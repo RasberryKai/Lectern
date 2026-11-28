@@ -211,7 +211,7 @@ public struct Card: Codable, Equatable, Identifiable, Sendable {
         guard issue == nil, (!(requiresSourcePages || solve != nil) || !sourcePages.isEmpty),
               sourcePages.allSatisfy({ $0 > 0 && (allowedSourcePages?.contains($0) ?? true) }),
               !front.solveTrimmed.isEmpty, !back.solveTrimmed.isEmpty else { return false }
-        if let solve { return solve.draft.validated != nil }
+        if let solve { return solve.hasValidDraftAndCaseIDs }
         return [front, back].allSatisfy { (try? FlashcardMathFormatter.formatForAnki($0, interpretations: mathInterpretations)) != nil }
     }
 
@@ -228,8 +228,11 @@ public struct Card: Codable, Equatable, Identifiable, Sendable {
         back = validated.sample.explanation
         guard solve?.draft != validated else { return }
         var replacement = SolveCard(draft: validated)
-        for var former in solve?.cases ?? [] {
-            if former.content.signature == validated.sample.signature {
+        let formerCases = solve?.cases ?? []
+        let signature = validated.sample.signature
+        let match = formerCases.firstIndex { $0.content.signature == signature }
+        for (index, var former) in formerCases.enumerated() {
+            if index == match {
                 // A revised key or explanation does not make the same exercise unseen.
                 var sample = replacement.cases[0]
                 sample.id = former.id

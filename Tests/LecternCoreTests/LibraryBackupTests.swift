@@ -141,8 +141,16 @@ struct LibraryBackupTests {
         let retry = try #require(try await reopened.restorePendingLibraryBackup(previousPreferences: importedPreferences))
         #expect(retry.preferences == restore.preferences)
         #expect(retry.previousLibrary == restore.previousLibrary)
+        let retainedFolder = retry.previousLibrary.deletingLastPathComponent()
+        try files.createDirectory(at: retainedFolder, withIntermediateDirectories: false)
+        await #expect(throws: (any Error).self) { try await reopened.finishPendingLibraryBackupImport() }
+        let service = LibraryService(store: reopened, runner: JobRunner(store: reopened, providers: []))
+        await #expect(throws: LibraryError.self) { try await service.bootstrap(importLegacy: false) }
+        #expect(try await reopened.loadLecture(moduleID: module.id, lectureID: lecture.id) == savedLecture)
+        try files.removeItem(at: retainedFolder)
         try await reopened.finishPendingLibraryBackupImport()
         #expect(try await reopened.restorePendingLibraryBackup(previousPreferences: importedPreferences) == nil)
+        _ = try await service.bootstrap(importLegacy: false)
         #expect(try Data(contentsOf: restore.previousLibrary.deletingLastPathComponent().appendingPathComponent("Preferences.plist")) == oldPreferences)
         for name in lockNames { #expect(!files.fileExists(atPath: restore.previousLibrary.appendingPathComponent(name).path)) }
         let prior = LibraryStore(rootURL: restore.previousLibrary)

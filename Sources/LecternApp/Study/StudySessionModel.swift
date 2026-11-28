@@ -180,7 +180,16 @@ final class StudySessionModel {
     var unseenCount: Int { refreshedPlan.totalUnseen }
     var dueRemaining: Int { refreshedPlan.dueCount }
     var deferredSolveCount: Int { refreshedPlan.deferredSolveCount }
-    var readySolveCount: Int { refreshedPlan.cards.count { $0.card.solve != nil } }
+    var solveContinuationOptions: StudySessionOptions {
+        var solveOptions = options
+        solveOptions.cardTypes = .solve
+        return solveOptions
+    }
+    var readySolveCount: Int {
+        guard options.cardTypes != .flip else { return 0 }
+        return app.studyCatalog.plan(scope: scope, options: solveContinuationOptions, includeFuture: includeFuture,
+                                     extraNewPerModule: extraNewPerModule, now: app.studyNow).cards.count
+    }
     var approvedCount: Int { status == .empty ? plan.approvedCount : refreshedPlan.approvedCount }
     var nextDue: Date? { refreshedPlan.nextDue ?? (status == .empty ? plan.nextDue : nil) }
     var canKeepGoing: Bool { position < queue.count }

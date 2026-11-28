@@ -58,6 +58,12 @@ extension LibraryStore {
         try Self.renameBackupItem(from: payload, to: pendingBackupImport, flags: UInt32(RENAME_EXCL))
     }
 
+    func assertNoPendingBackupImport() throws {
+        if try Self.backupItemExists(at: pendingBackupImport) {
+            throw LibraryError.unavailable("Finish restoring the pending backup before opening the library.")
+        }
+    }
+
     /// Call with the library session lock held, before opening any live lecture or starting jobs.
     /// Until finish succeeds, subsequent launches receive the same preferences and retained library path.
     public func restorePendingLibraryBackup(previousPreferences: Data) throws -> LibraryBackupRestore? {

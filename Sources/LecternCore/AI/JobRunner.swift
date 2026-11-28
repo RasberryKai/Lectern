@@ -652,6 +652,10 @@ public actor JobRunner {
                 try LectureReducer.reduce(&lecture, action: .landGeneration(jobID: work.job.id, cards: cards, skipped: output.skipped + missing, usage: response.usage))
             case .revise:
                 guard let output = frozenRevised else { throw AIError.invalidResponse("Missing revision payload.") }
+                if let card = lecture.cards.first(where: { $0.id == work.job.targetCardID }),
+                   card.solve != nil || card.history.first(where: { $0.id == work.job.baseRevisionID })?.solve != nil {
+                    guard output.cards.count == 1 else { throw AIError.invalidResponse("A solve revision must return exactly one card.") }
+                }
                 try LectureReducer.reduce(&lecture, action: .landProposal(jobID: work.job.id, cards: output.cards.map(\.draft), rationale: output.rationale, usage: response.usage))
                 var message = ChatMessage(role: .assistant, text: output.rationale.isEmpty ? "Revision ready to review on the card." : output.rationale); message.editJobID = work.job.id
                 if let id = work.job.targetCardID { message.context = [.card(id)] }

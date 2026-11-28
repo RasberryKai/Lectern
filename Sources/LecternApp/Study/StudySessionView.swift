@@ -549,9 +549,10 @@ struct StudySessionView: View {
                 }.buttonStyle(PrimaryButtonStyle())
             } else if session.status == .done || session.status == .empty, session.readySolveCount > 0 {
                 Button("Study ready solve cards") {
-                    var nextOptions = session.options
-                    nextOptions.cardTypes = .solve
-                    Task { await session.app.startStudy(scope: session.scope, options: nextOptions) }
+                    Task {
+                        await session.app.startStudy(scope: session.scope, options: session.solveContinuationOptions,
+                                                     includeFuture: session.includeFuture, extraNewPerModule: session.extraNewPerModule)
+                    }
                 }
                 .buttonStyle(PrimaryButtonStyle())
             } else if session.status == .done, let next = session.nextModule {

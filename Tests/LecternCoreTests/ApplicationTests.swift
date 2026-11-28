@@ -40,7 +40,12 @@ import Testing
     }
     @Test func refreshKeepsStagedTextUntilConcurrentFlushesFinish() async throws {
         let (store, module, lecture, root) = try await setup(); defer { try? FileManager.default.removeItem(at: root) }
-        let session = LectureSession(lecture: lecture, store: store, runner: JobRunner(store: store, providers: []))
+        let (autosave, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let session = LectureSession(lecture: lecture, store: store, runner: JobRunner(store: store, providers: [])) {
+            var iterator = autosave.makeAsyncIterator()
+            _ = await iterator.next()
+        }
         let card = lecture.cards[0]
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
             try LectureReducer.reduce(&$0, action: .setFeedback(cardID: card.id, "Background change"))

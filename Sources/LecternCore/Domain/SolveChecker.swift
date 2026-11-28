@@ -256,12 +256,40 @@ extension SolveChecker {
                     letters.append(character)
                 }
             }
-            if !letters.isEmpty { syllables.append(String(letters)) }
+            if !letters.isEmpty { syllables.append(contentsOf: splitJoinedPinyin(letters)) }
         }
         let normalized = syllables.joined(separator: " ").decomposedStringWithCanonicalMapping
         if tonesMatter { return normalized.precomposedStringWithCanonicalMapping }
         let scalars = normalized.unicodeScalars.filter { !pinyinToneMarks.contains($0) }
         return String(scalars).precomposedStringWithCanonicalMapping
+    }
+
+    private static func splitJoinedPinyin(_ letters: [Character]) -> [String] {
+        let spelling = letters.map {
+            String($0).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        }
+        let vowels: Set = ["a", "e", "i", "o", "u"]
+        let initials: Set = ["b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h", "j", "q", "x", "r", "z", "c", "s", "w", "y"]
+        let digraphStarts: Set = ["z", "c", "s"]
+        var syllables: [String] = []
+        var start = 0
+        // Vowel-initial syllables need an explicit boundary inside a word. Split
+        // only at a written initial followed by a vowel, keeping zh, ch and sh together.
+        for index in spelling.indices.dropFirst() {
+            let initial = spelling[index]
+            guard initials.contains(initial),
+                  !(initial == "h" && digraphStarts.contains(spelling[index - 1])) else { continue }
+            var vowelIndex = index + 1
+            if digraphStarts.contains(initial), spelling.indices.contains(vowelIndex), spelling[vowelIndex] == "h" {
+                vowelIndex += 1
+            }
+            guard spelling.indices.contains(vowelIndex), vowels.contains(spelling[vowelIndex]),
+                  spelling[start..<index].contains(where: vowels.contains) else { continue }
+            syllables.append(String(letters[start..<index]))
+            start = index
+        }
+        syllables.append(String(letters[start...]))
+        return syllables
     }
 
     private static func markedSyllable(_ letters: [Character], tone: Int) -> String? {

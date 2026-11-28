@@ -249,7 +249,8 @@ public struct ChatReply: Codable, Equatable, Sendable {
 
 public enum AIOutputSchema {
     public static func json(for kind: JobKind, allowsCardCreation: Bool = false, allowsCardDeletion: Bool = false,
-                            allowsSolveCardEdits: Bool = false, allowsSolveCaseEdits: Bool = false) -> String? {
+                            allowsSolveCardEdits: Bool = false, allowsSolveCaseEdits: Bool = false,
+                            revisingSolveCard: Bool = false) -> String? {
         switch kind {
         case .ask: return nil
         case .chat:
@@ -266,7 +267,7 @@ public enum AIOutputSchema {
         case .generate:
             return #"{"type":"object","additionalProperties":false,"required":["cards","skipped"],"properties":{"cards":{"type":"array","items":\#(cardSchema(generated: true))},"skipped":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["slide","reason"],"properties":{"slide":{"type":"integer"},"reason":{"type":"string"}}}}},"$defs":\#(solveDefinitions)}"#
         case .revise:
-            return #"{"type":"object","additionalProperties":false,"required":["cards","rationale"],"properties":{"cards":{"type":"array","minItems":1,"maxItems":3,"items":\#(cardSchema(generated: false))},"rationale":{"type":"string"}},"$defs":\#(solveDefinitions)}"#
+            return #"{"type":"object","additionalProperties":false,"required":["cards","rationale"],"properties":{"cards":{"type":"array","minItems":1,"maxItems":\#(revisingSolveCard ? 1 : 3),"items":\#(cardSchema(generated: false))},"rationale":{"type":"string"}},"$defs":\#(solveDefinitions)}"#
         case .distil:
             return #"{"type":"object","additionalProperties":false,"required":["learningPoints","summary"],"properties":{"summary":{"type":"string"},"learningPoints":{"type":"array","maxItems":3,"items":{"type":"object","additionalProperties":false,"required":["text","pages"],"properties":{"text":{"type":"string"},"pages":{"type":"array","items":{"type":"integer"}}}}}}}"#
         }

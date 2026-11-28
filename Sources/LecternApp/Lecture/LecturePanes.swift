@@ -34,13 +34,11 @@ struct LecturePanes<Left: View, Stage: View, Right: View>: View {
     @ViewBuilder let stage: () -> Stage
     @ViewBuilder let right: () -> Right
 
-    private var leftVisible: Bool { model.mode == .prepare ? model.thumbnailsVisible : model.panes.reviewLeftVisible }
-
     var body: some View {
         GeometryReader { geometry in
             let available = max(360, geometry.size.width)
-            let showLeft = leftVisible && available >= 516
-            let showRight = model.rightPaneVisible && available >= (showLeft ? 822 : 666)
+            let showLeft = model.showsLeftPane(at: available)
+            let showRight = model.showsRightPane(at: available)
             let budget = available - 360 - (showLeft ? 6 : 0) - (showRight ? 6 : 0)
             let desiredLeft = model.panes.width(.left, mode: model.mode)
             let desiredRight = model.panes.width(.right, mode: model.mode)
@@ -71,6 +69,16 @@ struct LecturePanes<Left: View, Stage: View, Right: View>: View {
             else if model.mode == .prepare { model.thumbnailsVisible = false }
             else { model.panes.reviewLeftVisible = false }
         }
+    }
+}
+
+extension LectureWindowModel {
+    func showsLeftPane(at width: CGFloat) -> Bool {
+        width >= 516 && (mode == .prepare ? thumbnailsVisible : panes.reviewLeftVisible)
+    }
+
+    func showsRightPane(at width: CGFloat) -> Bool {
+        rightPaneVisible && width >= (showsLeftPane(at: width) ? 822 : 666)
     }
 }
 

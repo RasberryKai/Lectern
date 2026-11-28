@@ -137,17 +137,36 @@ import Testing
         term.language = "zh-Hans"
         term.tonesMatter = true
         term.allowTypo = true
-        for value in ["你好", "Ni3 Hao3", "Ni3hao3"] {
+        for value in ["你好", "Ni3 Hao3", "Ni3hao3", "nǐhǎo"] {
             #expect(check(term, value).status == .correct)
         }
         #expect(check(term, "ni hao").status == .incorrect)
         #expect(check(term, "ni4 hao3").status == .incorrect)
+        #expect(check(term, "nǐhào").status == .incorrect)
         #expect(check(term, "你们").status == .incorrect)
         term.tonesMatter = false
         #expect(check(term, "ni hao").status == .correct)
+        #expect(check(term, "nihao").status == .correct)
         term.answers = ["lǜ"]
         #expect(check(term, "lv4").status == .correct)
         #expect(check(term, "lu").status == .incorrect)
+    }
+
+    @Test func joinedPinyinKeepsDigraphsAndExplicitBoundaries() {
+        var term = SolveInput(kind: .term, answers: ["zhōng guó", "cháng chéng"])
+        term.language = "zh"
+        #expect(check(term, "zhōngguó").status == .correct)
+        #expect(check(term, "chángchéng").status == .correct)
+        #expect(check(term, "zhōnggǔo").status == .incorrect)
+
+        term.answers = ["Xī'ān"]
+        #expect(check(term, "xī ān").status == .correct)
+        #expect(check(term, "xīān").status == .incorrect)
+        term.tonesMatter = false
+        #expect(check(term, "xi’an").status == .correct)
+        #expect(check(term, "xian").status == .incorrect)
+        term.answers = ["xiān"]
+        #expect(check(term, "xi'an").status == .incorrect)
     }
 
     @Test func choiceReportsOmissionsDistractorsAndExclusiveNone() {
@@ -227,6 +246,23 @@ import Testing
         let mismatch = check(field, answer: .grid([["A"], ["B"], ["B"]]))
         #expect(mismatch.cells.map { $0[0].status } == [.incorrect, .correct, .incorrect])
         #expect(check(field, answer: .grid([["X"], ["B"], ["A"]])).status == .invalid)
+    }
+
+    @Test func staticGridExportShowsRowFormatsAndAcceptedAnswers() throws {
+        let percent = SolveInput(kind: .number, answers: ["0.125"], formats: [.percent])
+        let date = SolveInput(kind: .date, answers: ["2024-02-29"], formats: [.dayMonthYear])
+        let grid = SolveGrid(columns: ["Value"], rows: [[percent], [date]], rowLabels: ["Probability", "Date"],
+                             options: [], rowOrderMatters: true, shuffle: false)
+        let exercise = SolveCaseContent(prompt: "Fill the values", fields: [
+            SolveField(prompt: "Inputs", grid: grid), SolveField(prompt: "Date as text", input: date)
+        ], explanation: "Calculate the values.")
+        let checked = try #require(exercise.checkedContent)
+
+        #expect(checked.staticQuestion.contains("Probability | Value (%)"))
+        #expect(checked.staticQuestion.contains("Date | Value (DD.MM.YYYY)"))
+        #expect(checked.staticAnswer.contains("Probability | 12.5%"))
+        #expect(checked.staticAnswer.contains("Date | 29.02.2024"))
+        #expect(checked.staticAnswer.contains("Date as text\n29.02.2024"))
     }
 
     @Test func locallyComputedVarianceExplainsRecognizableMistakes() {

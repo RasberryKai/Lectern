@@ -481,6 +481,7 @@ private struct SolvePoolCase: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 12) {
                     SolveExerciseView(content: exercise.content, canReveal: true, canRetry: true, usesKeyboardShortcuts: false)
+                        .id(exercise.content)
                     if let remove {
                         Button("Remove case", action: remove).buttonStyle(LinkButtonStyle(color: Theme.bad))
                     }
@@ -748,6 +749,7 @@ private struct ProposalCard: View {
                         SolveExerciseView(content: solve.sample, mode: .browse, showsMistakeMessages: true)
                             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
                             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
+                            .id(solve.sample)
                             .id(proposal.id)
                         Text(solve.skill).font(Theme.heading(16, weight: .semibold))
                         Text(solve.reason).font(Theme.body)
@@ -793,6 +795,10 @@ private struct ProposalCard: View {
         if proposal.state == .ready {
             Button(addsSolveCard ? "Add solve card" : "Accept ↩") { Task { await model.acceptProposal(approve: false) } }
                 .buttonStyle(PrimaryButtonStyle())
+                .disabled(proposal.cards.contains { draft in
+                    if let solve = draft.solve { return solve.sample.checkedContent == nil }
+                    return false
+                })
         }
         if proposal.state == .ready, proposal.cards.count == 1, proposal.cards.first?.solve == nil, card.solve == nil {
             Button("Accept and mark Good") { Task { await model.acceptProposal(approve: true) } }

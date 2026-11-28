@@ -71,6 +71,7 @@ final class AppModel {
     private(set) var settingsLoaded = false
     private(set) var backupStatus: BackupStatus?
     private(set) var backupImportStatus: BackupImportStatus?
+    private(set) var backupRestoreNeedsRetry = false
     private(set) var apiKeySaved = false
     private(set) var bootstrapReport: BootstrapReport? = nil
     var showBootstrapReport = false
@@ -160,19 +161,33 @@ final class AppModel {
         started = true
         do {
             librarySessionLock = try LibrarySessionLock(rootURL: store.rootURL)
-            await applyPendingBackup()
         } catch {
             phase = .failed(error.localizedDescription)
+            await loadAISettings()
+            return
         }
-        // Preferences remain available even when the library cannot be opened.
-        settings = await settingsStore.load()
-        providerConfiguration.update(settings)
-        settingsLoaded = true
-        refreshAPIKeyState()
-        guard librarySessionLock != nil else { return }
+        await finishStartup()
+    }
+
+    func retryBackupRestore() async {
+        guard backupRestoreNeedsRetry, case .failed = phase else { return }
+        phase = .loading
+        await finishStartup()
+    }
+
+    private func finishStartup() async {
+        let restoredBackup: Bool
         do {
-            let restoredBackup: Bool
-            if case .restored = backupImportStatus { restoredBackup = true } else { restoredBackup = false }
+            restoredBackup = try await applyPendingBackup()
+        } catch {
+            backupRestoreNeedsRetry = true
+            backupImportStatus = .failed(error.localizedDescription)
+            phase = .failed(error.localizedDescription)
+            return
+        }
+        backupRestoreNeedsRetry = false
+        await loadAISettings()
+        do {
             let skipLegacy = restoredBackup || ProcessInfo.processInfo.environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
             let report = try await library.bootstrap(importLegacy: !skipLegacy)
             bootstrapReport = report
@@ -186,6 +201,13 @@ final class AppModel {
         }
         observeJobs()
         observeEnvironment()
+    }
+
+    private func loadAISettings() async {
+        settings = await settingsStore.load()
+        providerConfiguration.update(settings)
+        settingsLoaded = true
+        refreshAPIKeyState()
     }
 
     private func observeJobs() {
@@ -222,6 +244,7 @@ final class AppModel {
 
     /// Coalesces bursts (job events, typing-driven saves) into one dashboard read.
     func scheduleReload() {
+        guard phase == .ready else { return }
         reloadTask?.cancel()
         reloadTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
@@ -621,24 +644,28 @@ final class AppModel {
         return try PropertyListSerialization.data(fromPropertyList: preferences, format: .xml, options: 0)
     }
 
-    private func applyPendingBackup() async {
-        do {
-            guard let restored = try await store.restorePendingLibraryBackup(previousPreferences: backupPreferences()) else { return }
-            let plist = try PropertyListSerialization.propertyList(from: restored.preferences, options: [], format: nil)
-            guard let preferences = plist as? [String: Any] else {
-                throw LibraryError.invalid("The backup preferences could not be read.")
+    private func applyPendingBackup() async throws -> Bool {
+        guard let restored = try await store.restorePendingLibraryBackup(previousPreferences: backupPreferences()) else {
+            if backupRestoreNeedsRetry {
+                throw LibraryError.unavailable("Lectern couldn't find the pending backup.")
             }
-            let defaults = UserDefaults.standard
-            defaults.setPersistentDomain(preferences, forName: preferencesDomain)
-            guard defaults.synchronize() else {
-                throw LibraryError.unavailable("Lectern couldn't save the imported preferences.")
-            }
-            try await store.finishPendingLibraryBackupImport()
-            backupImportStatus = .restored(restored.previousLibrary)
-        } catch {
-            backupImportStatus = .failed(error.localizedDescription)
-            errorMessage = "Lectern couldn't finish importing the backup. \(error.localizedDescription)"
+            return false
         }
+        let plist = try PropertyListSerialization.propertyList(from: restored.preferences, options: [], format: nil)
+        guard let preferences = plist as? [String: Any] else {
+            throw LibraryError.invalid("The backup preferences could not be read.")
+        }
+        let defaults = UserDefaults.standard
+        defaults.setPersistentDomain(preferences, forName: preferencesDomain)
+        guard defaults.synchronize() else {
+            throw LibraryError.unavailable("Lectern couldn't save the imported preferences.")
+        }
+        try await store.finishPendingLibraryBackupImport()
+        adhdModeEnabled = defaults.bool(forKey: "lectern.adhdMode")
+        adhdModeActivity = defaults.string(forKey: "lectern.adhdModeActivity")
+            .flatMap(AskWaitPreference.init(rawValue:)) ?? .random
+        backupImportStatus = .restored(restored.previousLibrary)
+        return true
     }
 
     var hasPendingSettings: Bool {

@@ -75,8 +75,10 @@ private actor RetriedAskProvider: AIProvider {
         let revision = RevisedCards(cards: [
             WireCard(front: "Revised variance exercise", back: "Compute all three values.", sourceSlides: [1], solve: revised)
         ], rationale: "Changed the probability weights.")
+        let invalidRevision = RevisedCards(cards: revision.cards + revision.cards, rationale: "Split the exercise.")
         let provider = try FakeAIProvider(responses: [
             AIResponse(content: String(decoding: JSONEncoder().encode(generatedCards), as: UTF8.self)),
+            AIResponse(content: String(decoding: JSONEncoder().encode(invalidRevision), as: UTF8.self)),
             AIResponse(content: String(decoding: JSONEncoder().encode(revision), as: UTF8.self))
         ])
         let runner = JobRunner(store: store, providers: [provider])
@@ -90,6 +92,14 @@ private actor RetriedAskProvider: AIProvider {
         #expect(card.solve?.cases.count == 1)
         #expect(card.solve?.draft.sample.fields.count == 3)
 
+        let invalidJob = try await runner.revise(moduleID: module.id, lectureID: lecture.id, cardID: card.id, feedback: "Split the exercise.")
+        await runner.waitUntilIdle()
+        let failed = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        let rejected = try #require(failed.jobs.first { $0.id == invalidJob })
+        #expect(rejected.state == .failed)
+        #expect(rejected.error?.contains("must return exactly one card") == true)
+        #expect(failed.cards.first { $0.id == card.id }?.proposal == nil)
+
         _ = try await runner.revise(moduleID: module.id, lectureID: lecture.id, cardID: card.id, feedback: "Change the probability weights.")
         await runner.waitUntilIdle()
         let updated = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
@@ -97,7 +107,8 @@ private actor RetriedAskProvider: AIProvider {
         #expect(current.solve == card.solve)
         #expect(current.proposal?.cards.first?.solve?.sample.variance == revised.sample.variance)
         let requests = await provider.requests
-        #expect(requests.count == 2)
+        #expect(requests.count == 3)
+        #expect(requests[1].outputSchema?.contains(#""maxItems":1"#) == true)
         let heading = "# Lectern card rules \(preset.title)\n"
         #expect(requests.allSatisfy { $0.prompt.contains(heading) })
         #expect(updated.jobs.filter { $0.kind == .generate || $0.kind == .revise }
@@ -112,7 +123,7 @@ private actor RetriedAskProvider: AIProvider {
         #expect(requests[0].prompt.contains("Practice with discrete probability tables."))
         #expect(requests[0].pdf != nil)
         #expect(requests[1].prompt.contains("CURRENT SOLVE DESIGN"))
-        #expect(requests[1].prompt.contains("Change the probability weights."))
+        #expect(requests[2].prompt.contains("Change the probability weights."))
     }
 
     @Test(arguments: [ThreadContext.none, .slide, .lecture], [FlashcardContext.none, .all, .current])

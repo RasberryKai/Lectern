@@ -221,6 +221,7 @@ public struct SolveCaseContent: Codable, Hashable, Sendable {
             fieldText.append(field.prompt)
             fieldText.append(contentsOf: field.choice?.options.map(\.label).sorted() ?? [])
             fieldText.append(contentsOf: field.order?.items.sorted() ?? [])
+            fieldText.append(contentsOf: field.grid?.columns ?? [])
             fieldText.append(contentsOf: field.grid?.rowLabels ?? [])
             fieldText.append(contentsOf: field.grid?.options.sorted() ?? [])
         }
@@ -264,6 +265,10 @@ public struct SolveCard: Codable, Equatable, Sendable {
     init(draft: SolveDraft) {
         self.draft = draft
         cases = [SolveCase(content: draft.sample)]
+    }
+
+    var hasValidDraftAndCaseIDs: Bool {
+        draft.validated != nil && Set(cases.map(\.id)).count == cases.count
     }
 
     public var activeCases: [SolveCase] { cases.filter { !$0.retired } }
@@ -364,6 +369,8 @@ extension SolveInput {
     func hasSameFormat(as other: Self) -> Bool {
         var lhs = self, rhs = other
         lhs.answers = []; rhs.answers = []
+        lhs.formats = acceptedFormats
+        rhs.formats = other.acceptedFormats
         return lhs == rhs
     }
 

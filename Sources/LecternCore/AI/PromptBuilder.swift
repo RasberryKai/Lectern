@@ -87,7 +87,10 @@ public enum PromptBuilder {
                 parts.append("ADDITIONAL GENERATION INSTRUCTIONS (explicit student instructions for this generation; take precedence over other card-content guidance, including global rules, learning points, and slide notes; the output contract remains mandatory):\n\(try json(generationInstructions))")
             }
         case .revise:
-            parts.append("Propose 1 to 3 replacement cards and explain why. A split is allowed. Return proposals only; never approve anything. Use only the provided source slide numbers. A card imported without source slides may retain an empty sourceSlides array.")
+            parts.append(card?.solve == nil
+                ? "Propose 1 to 3 replacement cards and explain why. A split is allowed."
+                : "Propose exactly one replacement card and explain why.")
+            parts.append("Return proposals only; never approve anything. Use only the provided source slide numbers. A card imported without source slides may retain an empty sourceSlides array.")
             parts.append(solveCardGuidance(for: cardRulesPreset))
             let addSolve = cardRulesPreset == .v2Solve
                 ? "If the student explicitly asks to add a solve based on a flip, return one solve proposal and explain what it teaches. Lectern keeps the original flip when adding a solve this way."
@@ -100,7 +103,9 @@ public enum PromptBuilder {
         case .distil:
             parts.append("Extract 0 to 3 NEW concise learning points from the latest question and answer, using earlier messages only to resolve references. Capture the specific concept the student struggled with and the correct explanation that clarified it. Ground every point in the supplied slides and notes; omit unresolved or unsupported claims. Never turn a false student guess into a fact. Each point must be a self-contained study insight, not a conversation summary or a flashcard. Do not repeat, paraphrase, or reintroduce any existing learning point, including excluded points. Return an empty learningPoints array when there is no new supported insight. Cite only the provided original source slide numbers in pages.")
         }
-        if let schema = AIOutputSchema.json(for: kind) { parts.append(outputContractPrefix + schema) }
+        if let schema = AIOutputSchema.json(for: kind, revisingSolveCard: card?.solve != nil) {
+            parts.append(outputContractPrefix + schema)
+        }
         return parts.joined(separator: "\n\n")
     }
     private static let outputContractPrefix = "OUTPUT CONTRACT: return only JSON conforming to:\n"

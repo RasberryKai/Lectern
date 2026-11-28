@@ -16,6 +16,7 @@ struct ChatPreparationFailure {
     let attachments: [ChatAttachment]
     let allowsCardCreation: Bool
     let cardScope: ReviewCardScope
+    let studyContext: String?
     let message: String
 }
 
@@ -112,7 +113,7 @@ extension LectureWindowModel {
         let attachments = failure?.attachments ?? chatDraftAttachments
         let allowsCardCreation = failure?.allowsCardCreation ?? (mode == .review && studySolveContext == nil)
         let cardScope = failure?.cardScope ?? reviewCardScope
-        let studyContext = studySolveContext
+        let studyContext = failure == nil ? studySolveContext : failure?.studyContext
         let chatID = lecture.currentChat.id
         let sourcePage = screenChatContext.compactMap { ref -> Int? in
             if case .slide(let page) = ref { return page }
@@ -153,9 +154,8 @@ extension LectureWindowModel {
             if lecture.currentChat.messages.contains(where: { $0.id == messageID }) {
                 errorMessage = Self.describe(error)
             } else {
-                askFlashcard = nil
-                waitTowerTask?.cancel()
-                chatPreparationFailure = ChatPreparationFailure(chatID: chatID, messageID: messageID, question: question, refs: refs, attachments: attachments, allowsCardCreation: allowsCardCreation, cardScope: cardScope, message: Self.describe(error))
+                clearAskActivity()
+                chatPreparationFailure = ChatPreparationFailure(chatID: chatID, messageID: messageID, question: question, refs: refs, attachments: attachments, allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyContext: studyContext, message: Self.describe(error))
                 // Keep a newer draft intact; the failure retains the original request for retry.
                 if chatDraft.isEmpty && chatDraftAttachments.isEmpty {
                     chatDraft = failure == nil ? submittedDraft : question

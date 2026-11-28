@@ -66,7 +66,7 @@ public extension Lecture {
         if card.sourcePages.contains(where: { $0 < 1 || $0 > pageCount }) { result.append(CardIssue(kind: .invalidSource, message: "Source pages must belong to the document and job scope.")) }
         if let allowed = card.allowedSourcePages, card.sourcePages.contains(where: { !allowed.contains($0) }), !result.contains(where: { $0.kind == .invalidSource }) { result.append(CardIssue(kind: .invalidSource, message: "Source pages are outside the job scope.")) }
         if let solve = card.solve {
-            if solve.draft.validated == nil || Set(solve.cases.map(\.id)).count != solve.cases.count {
+            if !solve.hasValidDraftAndCaseIDs {
                 result.append(CardIssue(kind: .invalidSolve, message: "Ask the AI sidebar to revise the exercise with a complete answer key."))
             }
         } else if ![card.front, card.back].allSatisfy({ (try? FlashcardMathFormatter.formatForAnki($0, interpretations: card.mathInterpretations)) != nil }) { result.append(CardIssue(kind: .unresolvedMath, message: "Choose how to interpret ambiguous or unbalanced math.")) }
@@ -245,8 +245,11 @@ public enum LectureReducer {
         case .setMathInterpretation(let id, let span, let choice): lecture.cards[try index(id, in: lecture)].mathInterpretations[span] = choice
         case .restoreOriginal(let id):
             let i = try index(id, in: lecture)
-            guard let original = lecture.cards[i].history.first else { return }
-            guard (lecture.cards[i].solve == nil) == (original.solve == nil) else {
+            let card = lecture.cards[i]
+            guard let original = card.history.first else { return }
+            let restoresUnapprovedSolve = card.solve == nil && original.solve != nil
+                && card.verdict != .good && card.hasApprovedSolve != true
+            guard (card.solve == nil) == (original.solve == nil) || restoresUnapprovedSolve else {
                 throw LectureError.invalidMetadata("Request a new proposal to change the card type.")
             }
             if lecture.cards[i].front != original.front || lecture.cards[i].back != original.back { lecture.cards[i].mathInterpretations = [:] }
@@ -260,9 +263,9 @@ public enum LectureReducer {
             if lecture.cards[i].solve != nil || proposal.cards.contains(where: { $0.solve != nil }) {
                 guard proposal.baseRevisionID == lecture.cards[i].currentRevisionID else { throw LectureError.invalidProposal(id) }
             }
+            let rootPointID = lecture.cards[i].learningPointID ?? lecture.learningPoints.first(where: { ($0.cardIDs ?? []).contains(id) })?.id
             if proposal.cards.count > 1 {
                 guard lecture.cards[i].solve == nil else { throw LectureError.invalidProposal(id) }
-                let rootPointID = lecture.cards[i].learningPointID ?? lecture.learningPoints.first(where: { ($0.cardIDs ?? []).contains(id) })?.id
                 let children = try proposal.cards.map { draft -> Card in
                     var child = Card(sourcePages: draft.sourcePages, front: draft.front, back: draft.back, flag: draft.flag,
                                      history: [CardRevision(front: draft.front, back: draft.back, author: .ai, reason: proposal.rationale, at: now)],
@@ -292,11 +295,15 @@ public enum LectureReducer {
                     var sibling = Card(sourcePages: draft.sourcePages, front: draft.front, back: draft.back, flag: draft.flag,
                                        history: [], origin: .splitFrom(cardID: id),
                                        allowedSourcePages: proposal.allowedSourcePages ?? lecture.cards[i].allowedSourcePages)
+                    sibling.learningPointID = rootPointID
                     try sibling.setSolveDraft(draft.solve)
                     appendRevision(&sibling, author: .ai, reason: proposal.rationale, now: now)
                     lecture.cards[i].proposal = nil
                     lecture.cards.append(sibling)
                     let siblingIndex = lecture.cards.count - 1
+                    if let rootPointID, let p = lecture.learningPoints.firstIndex(where: { $0.id == rootPointID }) {
+                        lecture.learningPoints[p].cardIDs = (lecture.learningPoints[p].cardIDs ?? []) + [sibling.id]
+                    }
                     if approve { try setVerdict(.good, at: siblingIndex, in: &lecture) }
                     return
                 }
@@ -684,9 +691,15 @@ public struct LectureController: Sendable {
                 if old.solve?.draft != changed.solve?.draft {
                     var previous = old.solve
                     let known = Set(previous?.cases.map(\.id) ?? [])
-                    for var former in current.solve?.cases ?? [] where !known.contains(former.id) {
-                        former.retired = true
-                        previous?.cases.append(former)
+                    for var former in current.solve?.cases ?? [] {
+                        if !known.contains(former.id) {
+                            former.retired = true
+                            previous?.cases.append(former)
+                        } else if let after = changed.solve?.cases.first(where: { $0.id == former.id }),
+                                  after.retired != former.retired,
+                                  let index = previous?.cases.firstIndex(where: { $0.id == former.id }) {
+                            previous?.cases[index].retired = former.retired
+                        }
                     }
                     current.solve = previous
                 }

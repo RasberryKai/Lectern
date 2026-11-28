@@ -4,11 +4,30 @@ import Foundation
 struct ChatProviderContext {
     let request: AIRequest
     let snapshot: ChatSnapshot
+    let allowedFiles: [String]
+    private let allowedFileSet: Set<String>
+
+    init(request: AIRequest, snapshot: ChatSnapshot) {
+        self.request = request
+        self.snapshot = snapshot
+        let solveCasePaths: [String] = snapshot.solveCaseContextVersion == 1
+            ? snapshot.cards.indices.compactMap { index in
+                snapshot.cards[index].solve == nil ? nil : snapshot.solveCasePath(at: index)
+            } : []
+        let slidePaths = snapshot.slides.flatMap { slide in
+            [String(format: "slides/%03d.png", slide.page), String(format: "slides/%03d.txt", slide.page)]
+        }
+        let files = (snapshot.images ?? []).map(\.relativePath) + ["cards.json"]
+            + [snapshot.allSetsCardPath].compactMap { $0 }
+            + snapshot.cards.indices.map { snapshot.cardPath(at: $0) } + solveCasePaths + slidePaths
+        allowedFiles = files
+        allowedFileSet = Set(files)
+    }
 
     private func assetURL(_ relative: String) throws -> URL {
         let root = request.workingDirectory.standardizedFileURL.resolvingSymlinksInPath()
         let url = root.appendingPathComponent(relative).standardizedFileURL
-        guard allowedFiles.contains(relative), url.resolvingSymlinksInPath() == url,
+        guard allowedFileSet.contains(relative), url.resolvingSymlinksInPath() == url,
               url.path.hasPrefix(root.path + "/"), FileManager.default.fileExists(atPath: url.path) else {
             throw AIError.configuration("The frozen chat context file is unavailable or outside its job folder: \(relative)")
         }
@@ -38,7 +57,7 @@ struct ChatProviderContext {
         return try assetURL(relative)
     }
     func verifyAssets() throws {
-        guard let hashes = snapshot.assetHashes, Set(hashes.keys) == Set(allowedFiles) else {
+        guard let hashes = snapshot.assetHashes, Set(hashes.keys) == allowedFileSet else {
             throw AIError.configuration("The frozen chat context has an incomplete asset manifest. Send a new message using the current lecture context.")
         }
         for relative in allowedFiles { _ = try data(relative) }
@@ -119,15 +138,6 @@ struct ChatProviderContext {
                 if snapshot.cards.contains(where: { $0.id == id }) { return id }
             }
             throw AIError.invalidResponse("Unknown card \(reference). Use a displayed reference such as C12 or a frozen card UUID.")
-        }
-    }
-    var allowedFiles: [String] {
-        (snapshot.images ?? []).map(\.relativePath) + ["cards.json"] + [snapshot.allSetsCardPath].compactMap { $0 } + snapshot.cards.indices.map { snapshot.cardPath(at: $0) } + solveCasePaths + snapshot.slides.flatMap { [String(format: "slides/%03d.png", $0.page), String(format: "slides/%03d.txt", $0.page)] }
-    }
-    private var solveCasePaths: [String] {
-        guard snapshot.solveCaseContextVersion == 1 else { return [] }
-        return snapshot.cards.indices.compactMap { index in
-            snapshot.cards[index].solve == nil ? nil : snapshot.solveCasePath(at: index)
         }
     }
     func uploadedImages(_ ids: [UUID]) throws -> [[String: Any]] {

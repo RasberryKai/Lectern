@@ -15,12 +15,19 @@ public final class LectureSession {
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var editTask: Task<Void, Never>?
     @ObservationIgnored private var editingCards: [UUID: PendingEdit] = [:]
+    @ObservationIgnored private let waitBeforeAutosave: @MainActor () async throws -> Void
     @ObservationIgnored private var isMutating = false
     @ObservationIgnored private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
     private struct PendingEdit: Equatable, Sendable { var front: String; var back: String; var sourcePages: [Int] }
 
-    public init(lecture: Lecture, store: LibraryStore, runner: JobRunner) {
+    public convenience init(lecture: Lecture, store: LibraryStore, runner: JobRunner) {
+        self.init(lecture: lecture, store: store, runner: runner) { try await Task.sleep(for: .milliseconds(500)) }
+    }
+
+    init(lecture: Lecture, store: LibraryStore, runner: JobRunner,
+         waitBeforeAutosave: @escaping @MainActor () async throws -> Void) {
         self.lecture = lecture; self.store = store; self.runner = runner; self.controller = LectureController(lecture: lecture)
+        self.waitBeforeAutosave = waitBeforeAutosave
     }
     deinit { eventTask?.cancel(); editTask?.cancel() }
     /// Call once per open window; release the session when the window closes.
@@ -98,7 +105,8 @@ public final class LectureSession {
         // Retain this session until the scheduled save finishes, even if a window drops its reference.
         editTask = Task { [self] in
             do {
-                try await Task.sleep(for: .milliseconds(500))
+                try await waitBeforeAutosave()
+                try Task.checkCancellation()
                 editTask = nil
                 try await flushEdits()
             }

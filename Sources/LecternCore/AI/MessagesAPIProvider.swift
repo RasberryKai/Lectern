@@ -180,7 +180,11 @@ public struct MessagesAPIProvider: AIProvider {
                 do { reply = try JSONDecoder().decode(ChatReply.self, from: Data(text.utf8)) }
                 catch { throw AIError.invalidResponse("Claude returned invalid structured chat JSON.") }
                 // Tool calls propose changes; JobRunner validates/apply rules against frozen revisions.
-                for edit in proposed { reply.edits.removeAll { $0.cardID == edit.cardID }; reply.edits.append(edit) }
+                let solveEdits = Set(reply.edits.filter { $0.solve != nil || $0.caseEdits != nil }.map(\.cardID))
+                for edit in proposed where !solveEdits.contains(edit.cardID) {
+                    reply.edits.removeAll { $0.cardID == edit.cardID }
+                    reply.edits.append(edit)
+                }
                 var response = AIResponse(content: String(decoding: try JSONEncoder().encode(reply), as: UTF8.self), usage: total)
                 response.read = read; response.searchedLecture = searched
                 return response

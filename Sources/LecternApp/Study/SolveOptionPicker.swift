@@ -48,12 +48,18 @@ struct SolveOptionPicker<Label: View>: View {
 
         func updateNSView(_ popup: Popup, context: Context) {
             context.coordinator.selection = $selection
-            let titles = ["Choose…"] + options
-            if popup.itemTitles != titles {
-                popup.removeAllItems()
-                popup.addItems(withTitles: titles)
+            let values = [""] + options
+            if popup.itemArray.compactMap({ $0.representedObject as? String }) != values {
+                let menu = NSMenu()
+                for value in values {
+                    let item = NSMenuItem(title: value.isEmpty ? "Choose…" : value, action: nil, keyEquivalent: "")
+                    item.representedObject = value
+                    menu.addItem(item)
+                }
+                popup.menu = menu
             }
-            popup.selectItem(at: options.firstIndex(of: selection).map { $0 + 1 } ?? 0)
+            let index = popup.indexOfItem(withRepresentedObject: selection)
+            popup.selectItem(at: max(0, index))
             popup.isEnabled = isEnabled
             popup.setAccessibilityLabel(label)
             popup.onFocus = { focused = $0 }
@@ -66,7 +72,7 @@ struct SolveOptionPicker<Label: View>: View {
             init(selection: Binding<String>) { self.selection = selection }
 
             @objc func select(_ sender: NSPopUpButton) {
-                selection.wrappedValue = sender.indexOfSelectedItem == 0 ? "" : sender.titleOfSelectedItem ?? ""
+                selection.wrappedValue = sender.selectedItem?.representedObject as? String ?? ""
             }
         }
 

@@ -7,6 +7,7 @@ struct SolveExerciseView: View {
     enum Mode { case attempt, browse }
 
     let content: SolveCaseContent
+    private let hasValidContent: Bool
     var mode: Mode
     var canReveal: Bool
     var canRetry: Bool
@@ -27,8 +28,9 @@ struct SolveExerciseView: View {
         showsMistakeMessages: Bool = false, showsWorkedSolutionWhenCorrect: Bool = true, usesKeyboardShortcuts: Bool = true,
         onReveal: @escaping () -> Void = {}, onCheck: @escaping ([SolveAnswer]) -> Void = { _ in }
     ) {
-        let content = content.checkedContent ?? content
-        self.content = content
+        let checked = content.checkedContent
+        self.content = checked ?? content
+        hasValidContent = checked != nil
         self.mode = mode
         self.canReveal = canReveal
         self.canRetry = canRetry
@@ -38,10 +40,20 @@ struct SolveExerciseView: View {
         self.usesKeyboardShortcuts = usesKeyboardShortcuts
         self.onReveal = onReveal
         self.onCheck = onCheck
-        _attempt = State(initialValue: Attempt(content: content, answers: answers, shuffle: mode == .attempt))
+        _attempt = State(initialValue: Attempt(content: self.content, answers: answers, shuffle: mode == .attempt))
     }
 
     var body: some View {
+        if hasValidContent {
+            exerciseBody
+        } else {
+            Text("This exercise needs a valid answer key.")
+                .foregroundStyle(Theme.bad)
+                .padding(.horizontal, 26).padding(.vertical, 20)
+        }
+    }
+
+    private var exerciseBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
                 if promptCloze == nil {

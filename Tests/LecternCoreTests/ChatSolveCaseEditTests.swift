@@ -40,6 +40,50 @@ import Testing
                      caseEdits: cases)
     }
 
+    @Test func fullDraftRevisionKeepsTheSampleIDAndRetiredDuplicate() throws {
+        let sample = content("Calculate profit.", answer: "70", explanation: "Subtract costs from revenue.")
+        let draft = SolveDraft(skill: "Profit", reason: "Apply the formula", variation: "Change the values", sample: sample)
+        var card = Card(front: sample.prompt, back: sample.explanation)
+        try card.setSolveDraft(draft)
+        let current = try #require(card.solve?.cases.first)
+        var previous = SolveCase(content: sample)
+        previous.content.explanation = "An earlier explanation."
+        previous.retired = true
+        card.solve?.cases.append(previous)
+
+        var revised = draft
+        revised.skill = "Calculate profit"
+        try card.setSolveDraft(revised)
+
+        #expect(card.solve?.cases == [current, previous])
+    }
+
+    @Test func undoKeepsLaterRetirementsAndReversesRetirementFromTheRevision() async throws {
+        let (_, _, lecture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var before = lecture
+        let original = before.cards[0]
+        let sample = try #require(original.solve?.cases.first)
+        let alternate = try #require(original.solve?.cases.last)
+        var revised = try #require(original.solve?.draft)
+        revised.skill = "Apply the profit formula"
+        before.cards[0].proposal = Proposal(jobID: UUID(), baseRevisionID: try #require(original.currentRevisionID),
+                                           cards: [CardDraft(front: original.front, back: original.back,
+                                                             sourcePages: [1], solve: revised)])
+        var controller = LectureController(lecture: before)
+        try controller.dispatch(.acceptProposal(cardID: original.id, approve: true))
+        var latest = controller.lecture
+        #expect(latest.cards[0].solve?.cases.first { $0.id == alternate.id }?.retired == true)
+        latest.cards[0].solve?.cases[0].retired = true
+        try controller.receive(latest)
+        controller.undo()
+
+        let restored = try #require(controller.lecture.cards[0].solve)
+        #expect(restored.draft == original.solve?.draft)
+        #expect(restored.cases.first { $0.id == sample.id }?.retired == true)
+        #expect(restored.cases.first { $0.id == alternate.id }?.retired == false)
+    }
+
     @MainActor
     private func pending(_ store: LibraryStore, lecture: Lecture, edits: [ChatCardEdit]) async throws -> (UUID, LectureSession) {
         let jobID = UUID()

@@ -62,6 +62,7 @@ struct LectureWorkspace: View {
     @Environment(AppModel.self) private var app
     @Bindable var model: LectureWindowModel
     @FocusState private var focus: EditorField?
+    @State private var workspaceWidth: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -106,6 +107,7 @@ struct LectureWorkspace: View {
             EnlargedSlideSheet(model: model, page: item.page)
         }
         .background(KeyMonitor { event, editing in handleKey(event, editing: editing) })
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { workspaceWidth = $0 }
         .onChange(of: model.session.lecture) { _, _ in model.syncEditor() }
         .onChange(of: model.runningGenerate?.id) { old, new in
             if let old, new == nil { model.revealGenerated(old) }
@@ -138,7 +140,7 @@ struct LectureWorkspace: View {
         if event.keyCode == Key.escape, modifiers.isEmpty, SolveOrderingDragCancellation.cancel(in: event.window) {
             return true
         }
-        let askActivityVisible = model.isAskVisible && !generationOverlayVisible
+        let askActivityVisible = model.isAskVisible && model.showsRightPane(at: workspaceWidth) && !generationOverlayVisible
         if askActivityVisible, !editing || ChatComposerTextView.owns(NSApp.keyWindow?.firstResponder),
            model.handleWaitTowerKey(event) { return true }
         if modifiers == .command, letter == "n" {

@@ -637,15 +637,17 @@ final class LectureWindowModel {
     func revealGenerated(_ jobID: UUID) {
         guard mode == .review, let job = lecture.jobs.first(where: { $0.id == jobID }), job.state == .succeeded else { return }
         let generationIDs = lecture.cardGenerationIDs
-        guard activeCards.contains(where: { generationIDs[$0.id] == jobID }) else { return }
+        let generated = activeCards.filter { generationIDs[$0.id] == jobID }
+        guard let first = generated.first else { return }
         dismissedJobIDs.insert(jobID)
         reviewSearch = ""
-        reviewFilter = .unreviewed
+        let firstPending = generated.first(where: { $0.verdict.isAwaitingReview })
+        let filter: ReviewFilter = firstPending == nil ? .all : .unreviewed
+        reviewFilter = filter
         setReviewScope(.generation(jobID))
-        setReviewFilter(.unreviewed)
-        if reviewCardScope == .all, let first = visibleCards.first(where: { generationIDs[$0.id] == jobID }) {
-            selectCard(first.id)
-        }
+        if reviewCardScope != .generation(jobID) { setReviewScope(.all) }
+        setReviewFilter(filter)
+        selectCard(firstPending?.id ?? first.id)
     }
 
     func askContext(for page: Int) -> ThreadContext {
