@@ -5,10 +5,17 @@ struct StudySettingsTab: View {
     @Environment(AppModel.self) private var model
     @State private var draft = StudyPreferences()
     @State private var saved = StudyPreferences()
-    @State private var applying = false
     @State private var loaded = false
     @State private var timingChanged = false
     @State private var error: String?
+
+    private var preferences: Binding<StudyPreferences> {
+        Binding(get: { draft }, set: { value in
+            guard value != draft else { return }
+            draft = value
+            model.studyPreferencesAutosave.schedule(value)
+        })
+    }
 
     var body: some View {
         ScrollView {
@@ -16,20 +23,25 @@ struct StudySettingsTab: View {
                 HStack {
                     Text("Study").settingsHeading()
                     Spacer()
-                    Button("Save changes") { Task { await save() } }
-                        .buttonStyle(PrimaryButtonStyle()).disabled(draft == saved)
+                    if model.studyPreferencesAutosave.hasPendingChanges, model.studyPreferencesAutosave.error == nil {
+                        Text("Saving…").font(Theme.caption).foregroundStyle(Theme.quiet)
+                    }
                 }
-                if let error { ErrorBanner(message: error) }
+                if let error = error ?? model.studyPreferencesAutosave.error {
+                    ErrorBanner(message: error)
+                }
                 studyBlock("Daily workload") {
                     studyRow("New cards per module per day") {
-                        StudyNumber(value: $draft.defaults.newCardLimit, range: 0...Int.max, unit: "cards", label: "New cards per module per day")
+                        StudyNumber(value: preferences.defaults.newCardLimit, range: 0...Int.max, unit: "cards", label: "New cards per module per day")
                     }
                     Divider()
                     studyRow("Overall new cards per day") {
                         HStack {
                             Picker("Overall new cards per day", selection: Binding(
                                 get: { draft.overallNewLimit != nil },
-                                set: { draft.overallNewLimit = $0 ? draft.overallNewLimit ?? 20 : nil }
+                                set: { enabled in
+                                    preferences.overallNewLimit.wrappedValue = enabled ? draft.overallNewLimit ?? 20 : nil
+                                }
                             )) {
                                 Text("Off").tag(false)
                                 Text("Limit").tag(true)
@@ -37,34 +49,34 @@ struct StudySettingsTab: View {
                             if draft.overallNewLimit != nil {
                                 StudyNumber(value: Binding(
                                     get: { draft.overallNewLimit ?? 0 },
-                                    set: { draft.overallNewLimit = $0 }
+                                    set: { preferences.overallNewLimit.wrappedValue = $0 }
                                 ), range: 0...Int.max, unit: "cards", label: "Overall new-card limit")
                             }
                         }
                     }
                 }
                 studyBlock("Timing") {
-                    retention($draft.defaults.desiredRetention)
+                    retention(preferences.defaults.desiredRetention)
                     Divider()
-                    firstCorrect("First correct answer, flip card", $draft.defaults.flipFirstCorrect)
+                    firstCorrect("First correct answer, flip card", preferences.defaults.flipFirstCorrect)
                     Divider()
-                    firstCorrect("First correct answer, solve card", $draft.defaults.solveFirstCorrect)
+                    firstCorrect("First correct answer, solve card", preferences.defaults.solveFirstCorrect)
                     Divider()
-                    retryPicker($draft.defaults.retryAfterMiss)
+                    retryPicker(preferences.defaults.retryAfterMiss)
                     Divider()
-                    retryMinutes("Retry delay, new card", $draft.defaults.newRetryMinutes)
+                    retryMinutes("Retry delay, new card", preferences.defaults.newRetryMinutes)
                     Divider()
-                    retryMinutes("Retry delay, established card", $draft.defaults.establishedRetryMinutes)
+                    retryMinutes("Retry delay, established card", preferences.defaults.establishedRetryMinutes)
                     timingFlow(draft.defaults)
                 }
                 studyBlock("Session defaults") {
-                    StudySessionControls(options: $draft.defaults.session)
+                    StudySessionControls(options: preferences.defaults.session)
                 }
                 studyBlock("Advanced") {
-                    studyRow("Maximum review interval") { maximumInterval($draft.defaults.maximumInterval) }
+                    studyRow("Maximum review interval") { maximumInterval(preferences.defaults.maximumInterval) }
                     Divider()
                     studyRow("Spread review dates") {
-                        Toggle("Spread review dates", isOn: $draft.defaults.spreadReviewDates).labelsHidden().toggleStyle(.switch)
+                        Toggle("Spread review dates", isOn: preferences.defaults.spreadReviewDates).labelsHidden().toggleStyle(.switch)
                     }
                     Divider()
                     studyRow("FSRS weights", detail: "Standard FSRS-6 weights") {
@@ -73,10 +85,10 @@ struct StudySettingsTab: View {
                     Divider()
                     StudyRescheduleControls(moduleID: nil, recordCount: model.studyCatalog.decks.reduce(0) { $0 + $1.seenCount },
                                             settingsChanged: timingChanged || !sameSchedule(draft.defaults, saved.defaults),
-                                            hasUnsavedSettings: draft != saved)
+                                            hasUnsavedSettings: model.studyPreferencesAutosave.hasPendingChanges)
                 }
             }
-            .disabled(!loaded || applying)
+            .disabled(!loaded)
             .padding(.horizontal, 40).padding(.vertical, 32)
             .frame(maxWidth: 960, alignment: .leading)
             .frame(maxWidth: .infinity)
@@ -89,18 +101,11 @@ struct StudySettingsTab: View {
                 loaded = true
             } catch { self.error = error.localizedDescription }
         }
-    }
-
-    private func save() async {
-        applying = true
-        defer { applying = false }
-        do {
-            try await model.store.saveStudyPreferences(draft)
-            timingChanged = timingChanged || !sameSchedule(draft.defaults, saved.defaults)
-            saved = draft
-            error = nil
-            await model.refreshStudy()
-        } catch { self.error = error.localizedDescription }
+        .onChange(of: model.studyPreferencesAutosave.savedValue) { _, value in
+            guard let value else { return }
+            timingChanged = timingChanged || !sameSchedule(value.defaults, saved.defaults)
+            saved = value
+        }
     }
 }
 
@@ -265,7 +270,7 @@ private struct StudyRescheduleControls: View {
                 Label("Applies from the next grade", systemImage: "clock")
                     .font(Theme.small.weight(.semibold)).foregroundStyle(Theme.amber)
             }
-            studyRow("Reschedule existing cards", detail: hasUnsavedSettings ? "Save changes to preview updated due dates." : nil) {
+            studyRow("Reschedule existing cards", detail: rescheduleDetail) {
                 Button(settingsChanged && recordCount > 0 ? "Reschedule \(recordCount) cards…" : "Preview…") {
                     Task { await loadPreview() }
                 }
@@ -298,6 +303,13 @@ private struct StudyRescheduleControls: View {
         }
     }
 
+    private var rescheduleDetail: String? {
+        guard hasUnsavedSettings else { return nil }
+        if moduleID != nil { return "Save changes to preview updated due dates." }
+        if model.studyPreferencesAutosave.error != nil { return "Study settings must be saved before previewing updated due dates." }
+        return "Saving study settings…"
+    }
+
     private func loadPreview() async {
         busy = true
         defer { busy = false }
@@ -328,18 +340,36 @@ private struct StudyNumber: View {
     let range: ClosedRange<Int>
     let unit: String
     let label: String
+    @FocusState private var focused: Bool
+    @State private var editingText: String?
+
+    private var text: Binding<String> {
+        Binding(get: { editingText ?? String(value) }, set: { input in
+            editingText = input
+            if let number = Int(input.trimmingCharacters(in: .whitespacesAndNewlines)),
+               range.contains(number), number != value {
+                value = number
+            }
+        })
+    }
 
     var body: some View {
         HStack(spacing: 6) {
-            TextField(label, value: $value, format: .number)
+            TextField(label, text: text)
                 .labelsHidden().multilineTextAlignment(.trailing)
                 .monospacedDigit().frame(width: 62)
-                .onChange(of: value) { _, updated in value = min(max(updated, range.lowerBound), range.upperBound) }
+                .focused($focused)
+                .onChange(of: focused) { _, focused in
+                    if !focused { editingText = nil }
+                }
+                .onSubmit { editingText = nil }
             Text(unit).font(Theme.small).foregroundStyle(Theme.quiet)
             Stepper(label, onIncrement: {
                 if value < range.upperBound { value += 1 }
+                editingText = nil
             }, onDecrement: {
                 if value > range.lowerBound { value -= 1 }
+                editingText = nil
             })
             .labelsHidden()
         }

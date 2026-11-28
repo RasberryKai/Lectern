@@ -38,6 +38,32 @@ import Testing
         }
         #expect(saved?.cards[0].front == "Persist me")
     }
+    @Test func refreshKeepsStagedTextUntilConcurrentFlushesFinish() async throws {
+        let (store, module, lecture, root) = try await setup(); defer { try? FileManager.default.removeItem(at: root) }
+        let (autosave, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let session = LectureSession(lecture: lecture, store: store, runner: JobRunner(store: store, providers: [])) {
+            var iterator = autosave.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        let card = lecture.cards[0]
+        _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
+            try LectureReducer.reduce(&$0, action: .setFeedback(cardID: card.id, "Background change"))
+        }
+        session.stageCardEdit(cardID: card.id, front: "Edited question", back: card.back, sourcePages: [])
+        try await session.refresh()
+        #expect(session.lecture.cards[0].feedback == "Background change")
+        #expect(session.pendingCardEdit(cardID: card.id)?.front == "Edited question")
+        session.stageCardEdit(cardID: card.id, front: "Final question", back: card.back, sourcePages: [])
+        async let first: Void = session.flushEdits()
+        async let second: Void = session.flushEdits()
+        _ = try await (first, second)
+        #expect(session.pendingCardEdit(cardID: card.id) == nil)
+        let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        #expect(saved.cards[0].front == "Final question")
+        #expect(saved.cards[0].feedback == "Background change")
+        #expect(saved.cards[0].history.count == 2)
+    }
     @Test func rapidActionsSerializeAndUndoPersistsWithoutLosingOtherFields() async throws {
         let (store, module, lecture, root) = try await setup(); defer { try? FileManager.default.removeItem(at: root) }
         let session = LectureSession(lecture: lecture, store: store, runner: JobRunner(store: store, providers: []))

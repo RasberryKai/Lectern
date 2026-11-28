@@ -31,7 +31,7 @@ struct LecternApp: App {
                         model.showNewModule = true
                     }
                 }
-                    .disabled(model.showSettings || model.settingsModuleID != nil || model.showNewModule)
+                    .disabled(model.phase != .ready || model.showSettings || model.settingsModuleID != nil || model.showNewModule)
                     .keyboardShortcut("n", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .appSettings) {
@@ -39,12 +39,13 @@ struct LecternApp: App {
                     openWindow(id: "library")
                     model.showSettings = true
                 }
+                .disabled(model.phase == .loading || model.backupRestoreNeedsRetry)
                 .keyboardShortcut(",", modifiers: .command)
             }
             CommandGroup(after: .sidebar) {
                 Button("Overview") { Task { await model.returnToLibrary(destination: .overview) } }
                     .keyboardShortcut("0", modifiers: [.command])
-                    .disabled(model.showSettings || model.showNewModule || model.settingsModuleID != nil)
+                    .disabled(model.phase != .ready || model.showSettings || model.showNewModule || model.settingsModuleID != nil)
             }
         }
 
@@ -61,10 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await AppModel.shared.start() }
     }
 
-    /// Lecture windows hold staged edits. Quit waits until every one has saved.
+    /// Quit waits for settings and staged lecture or study edits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let model = AppModel.shared
-        guard model.hasOpenLectureWindows || model.studySession != nil else { return .terminateNow }
+        guard model.hasPendingSettings || model.hasOpenLectureWindows || model.studySession != nil else { return .terminateNow }
         Task { @MainActor in
             let saved = await model.closeForWindow()
             NSApp.reply(toApplicationShouldTerminate: saved)

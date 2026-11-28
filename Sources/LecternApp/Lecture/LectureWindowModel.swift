@@ -10,7 +10,7 @@ nonisolated enum PrepareFilter: Hashable { case all, selected, noCards }
 /// Navigation (mode, focused slide, filters, selected card) lives here and is written back
 /// as one `.setViewPreferences` when the window closes, so arrow-key browsing neither writes
 /// to disk per keystroke nor fills the undo stack, and archived lectures stay readable
-/// without any persisted change. Notes and card text use editor buffers that save per pause.
+/// without any persisted change. Card sets save on selection so the library can track them.
 @Observable
 final class LectureWindowModel {
     let ref: LectureRef
@@ -23,13 +23,22 @@ final class LectureWindowModel {
     var prepareFilter: PrepareFilter
     var reviewSearch = ""
     var reviewFilter: ReviewFilter
+    private(set) var reviewCardScope: ReviewCardScope
+    @ObservationIgnored private var reviewScopeSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var reviewSelections: [ReviewCardScope: UUID] = [:]
     var selectedCardID: UUID?
     var thumbnailSize: ThumbnailSize
     var notesVisible = false
     var thumbnailsVisible: Bool
     /// Coverage shows card backs under the fronts. Saved per lecture.
     var coverageShowsBacks: Bool
-    var askVisible = false
+    private(set) var coverageEntryPage: Int?
+    var rightPaneVisible = false
+    var reviewSidebarTab: CardSidebarTab = .ask
+    var reviewShowsSources: Bool { activeReviewSidebarTab == .slide }
+    var activeReviewSidebarTab: CardSidebarTab {
+        reviewSidebarTab == .variations && selectedCard?.solve == nil ? .slide : reviewSidebarTab
+    }
     var panes = LecturePaneState()
     var chatContext = ChatContext()
     var chatScrollTarget: UUID?
@@ -41,6 +50,11 @@ final class LectureWindowModel {
     var chatPreparationFailure: ChatPreparationFailure?
     var pendingChatMessage: PendingChatMessage?
     var isStartingChat = false
+    var askFlashcard: AskFlashcardReview?
+    var askFlashcardReceipts: [UUID: AskFlashcardReceipt] = [:]
+    var waitTower: AskWaitTower?
+    var waitTowerReceipts: [UUID: String] = [:]
+    @ObservationIgnored var waitTowerTask: Task<Void, Never>?
     @ObservationIgnored var chatDraftSaveTask: Task<Void, Never>?
     var titleDraft: String?
     private(set) var isSavingTitle = false
@@ -63,10 +77,11 @@ final class LectureWindowModel {
     var dismissedSessionError: String? = nil
     var showGenerateSheet = false
     var enlargedPage: Int? = nil
-    var reviewSourcesVisible = false
     var sourceIndex = 0
     var dismissedJobIDs: Set<UUID> = []
     var proposeResult: String? = nil
+    let isStudyChat: Bool
+    var studySolveContext: String? = nil
 
     // Note buffer (zero-based page index).
     private(set) var noteDraftPage: Int? = nil
@@ -78,7 +93,6 @@ final class LectureWindowModel {
     var editorFront = ""
     var editorBack = ""
     var editorSources = ""
-    @ObservationIgnored private var lastStaged: (front: String, back: String, sources: [Int])? = nil
 
     // Ask drafts per anchor page.
     var askDrafts: [Int: String] = [:]
@@ -87,21 +101,23 @@ final class LectureWindowModel {
 
     private(set) var isClosing = false
 
-    init(ref: LectureRef, session: LectureSession, app: AppModel) {
+    init(ref: LectureRef, session: LectureSession, app: AppModel, isStudyChat: Bool = false) {
         self.ref = ref
         self.session = session
         self.app = app
+        self.isStudyChat = isStudyChat
         let prefs = session.lecture.viewPreferences
         let lecture = session.lecture
         mode = lecture.pageCount == 0 ? .review : prefs.mode
         focusedPageIndex = lecture.pageCount > 0 ? (prefs.focusedPageIndex ?? 0) : nil
         prepareFilter = prefs.filter == .selected ? .selected : .all
-        reviewFilter = prefs.reviewFilter == .needsAdjustment ? .unreviewed : prefs.reviewFilter
+        reviewFilter = (prefs.reviewFilter == .unreviewed || prefs.reviewFilter == .needsAdjustment) ? .unreviewed : .all
+        reviewCardScope = lecture.selectedReviewCardScope
         selectedCardID = prefs.selectedCardID
         thumbnailSize = prefs.thumbnailSize
         thumbnailsVisible = prefs.sidebarVisible
         coverageShowsBacks = prefs.coverageShowsBacks
-        if selectedCardID == nil { selectedCardID = visibleCards.first?.id }
+        if !visibleCards.contains(where: { $0.id == selectedCardID }) { selectedCardID = visibleCards.first?.id }
         chatDraft = lecture.currentChat.draft
         chatDraftAttachments = lecture.currentChat.draftAttachments
         loadEditor()
@@ -111,6 +127,12 @@ final class LectureWindowModel {
     var readOnly: Bool { app.isArchived(ref.moduleID) || isClosing }
     var moduleName: String { app.module(ref.moduleID)?.name ?? "" }
     var settings: AISettings { app.settings }
+    var isAskVisible: Bool { rightPaneVisible && (mode == .prepare || (mode == .review && activeReviewSidebarTab == .ask)) }
+
+    func showAsk() {
+        if mode == .review { reviewSidebarTab = .ask }
+        rightPaneVisible = true
+    }
 
     // MARK: Errors
 
@@ -153,22 +175,47 @@ final class LectureWindowModel {
         }
     }
 
+    var reviewScopes: [(scope: ReviewCardScope, title: String)] {
+        var scopes: [(scope: ReviewCardScope, title: String)] = [(.all, "All cards")]
+        let generationIDs = lecture.cardGenerationIDs
+        let cards = activeCards
+        var activeGenerationIDs = Set(cards.compactMap { generationIDs[$0.id] })
+        if case .generation(let id) = reviewCardScope, generationIDs.values.contains(id) { activeGenerationIDs.insert(id) }
+        let hasOther = cards.contains { generationIDs[$0.id] == nil }
+            || (reviewCardScope == .other && lecture.cards.contains { generationIDs[$0.id] == nil })
+        guard reviewCardScope != .all || activeGenerationIDs.count + (hasOther ? 1 : 0) > 1 else { return scopes }
+
+        for (offset, id) in lecture.orderedCardGenerationIDs(generationIDs).enumerated() where activeGenerationIDs.contains(id) {
+            scopes.append((.generation(id), "Set \(offset + 1)"))
+        }
+        if hasOther { scopes.append((.other, "Other cards")) }
+        return scopes
+    }
+
+    var scopedCards: [Card] { lecture.cards(in: reviewCardScope) }
+
     var visibleCards: [Card] {
         var copy = lecture
+        let scoped = scopedCards
+        copy.cards = scoped
         copy.viewPreferences.reviewFilter = reviewFilter
-        let cards = reviewFilter == .aiFlagged ? activeCards.filter { $0.flag != nil || $0.proposal != nil } : copy.visibleCards
-        let order = Dictionary(uniqueKeysWithValues: activeCards.enumerated().map { ($0.element.id, $0.offset) })
-        return cards.sorted { (order[$0.id] ?? 0) < (order[$1.id] ?? 0) }.filter { reviewSearch.isEmpty || $0.front.localizedCaseInsensitiveContains(reviewSearch) || $0.back.localizedCaseInsensitiveContains(reviewSearch) }
+        let matching = reviewFilter == .aiFlagged
+            ? scoped.filter { $0.flag != nil || $0.proposal != nil } : copy.visibleCards
+        let ids = Set(matching.map(\.id))
+        return scoped.filter { card in
+            ids.contains(card.id) && (reviewSearch.isEmpty || card.front.localizedCaseInsensitiveContains(reviewSearch)
+                                     || card.back.localizedCaseInsensitiveContains(reviewSearch))
+        }
     }
 
-    func count(for filter: ReviewFilter) -> Int {
-        var copy = lecture
-        copy.viewPreferences.reviewFilter = filter
-        return filter == .aiFlagged ? activeCards.filter { $0.flag != nil || $0.proposal != nil }.count : copy.visibleCards.count
-    }
-
+    var scopedUnreviewedCount: Int { scopedCards.filter { $0.verdict.isAwaitingReview }.count }
+    var approvedCount: Int { scopedCards.count { $0.verdict == .good } }
     var activeCards: [Card] { lecture.cards.filter { !$0.isSuperseded } }
-    var reviewedCount: Int { activeCards.filter { !$0.verdict.isAwaitingReview }.count }
+
+    var scopedReviewProgress: (reviewed: Int, total: Int) {
+        let cards = scopedCards
+        return (reviewed: cards.count { !lecture.needsReview($0) }, total: cards.count)
+    }
 
     /// Stable display numbers in lecture order ("Card 19").
     var cardNumbers: [UUID: Int] {
@@ -197,14 +244,23 @@ final class LectureWindowModel {
 
     /// The latest Generate that landed while this window was open, until dismissed.
     var landedGenerate: Job? {
-        lecture.jobs.last { $0.kind == .generate && $0.state == .succeeded && ($0.finishedAt ?? .distantPast) > openedAt && !dismissedJobIDs.contains($0.id) }
+        guard let latest = lecture.jobs.filter({ $0.kind == .generate && $0.state == .succeeded })
+            .max(by: { ($0.finishedAt ?? .distantPast) < ($1.finishedAt ?? .distantPast) }),
+              (latest.finishedAt ?? .distantPast) > openedAt, !dismissedJobIDs.contains(latest.id) else { return nil }
+        return latest
     }
 
     // MARK: Navigation
 
     func setMode(_ new: LectureMode) {
         guard new != mode else { return }
-        if new != .review && lecture.pageCount == 0 { errorMessage = "This lecture has no slides. It was imported from the reviewer."; return }
+        if new != .review && lecture.pageCount == 0 { errorMessage = "This lecture has no slides."; return }
+        if new == .coverage && mode == .review {
+            let sources = selectedCard.map { session.pendingCardEdit(cardID: $0.id)?.sourcePages ?? $0.sourcePages } ?? []
+            coverageEntryPage = sources.first { $0 > 0 && slide($0 - 1) != nil }
+        } else {
+            coverageEntryPage = nil
+        }
         Task { await flushAll() }
         mode = new
         if new == .review, selectedCardID == nil || selectedCard == nil { selectedCardID = visibleCards.first?.id; loadEditor() }
@@ -260,15 +316,26 @@ final class LectureWindowModel {
     /// Prepare → Review showing the cards from one slide.
     func showCards(fromPage page: Int) {
         flushNote()
-        mode = .review
+        if let card = cards(from: page).first { showReviewCard(card.id) }
+        else { setMode(.review); showAllReviewCards() }
+    }
+
+    func showReviewCard(_ id: UUID) {
+        guard let card = activeCards.first(where: { $0.id == id }) else { return }
+        reviewSearch = ""
         reviewFilter = .all
-        selectCard(cards(from: page).first?.id ?? visibleCards.first?.id)
+        setMode(.review)
+        let generationID = lecture.cardGenerationIDs[id]
+        let scope = generationID.map(ReviewCardScope.generation) ?? .other
+        if !reviewCardScope.contains(card, generationID: generationID) { setReviewScope(scope) }
+        selectCard(id)
     }
 
     func selectCard(_ id: UUID?) {
         guard id != selectedCardID else { return }
         flushCardInBackground()
         selectedCardID = id
+        revealedCardID = nil
         sourceIndex = 0
         loadEditor()
     }
@@ -286,9 +353,31 @@ final class LectureWindowModel {
         selectCard(visibleCards.first?.id)
     }
 
+    func setReviewScope(_ scope: ReviewCardScope) {
+        guard reviewCardScope != scope else { return }
+        guard scope == .all || reviewScopes.contains(where: { $0.scope == scope }) else { return }
+        reviewSelections[reviewCardScope] = selectedCardID
+        reviewCardScope = scope
+        let cards = visibleCards
+        let previousID = reviewSelections[scope]
+        selectCard(cards.first(where: { $0.id == previousID })?.id ?? cards.first?.id)
+        guard !readOnly, !isStudyChat else { return }
+        let previousSave = reviewScopeSaveTask
+        reviewScopeSaveTask = Task { [weak self] in
+            await previousSave?.value
+            guard let self, self.reviewCardScope == scope else { return }
+            await self.dispatch(.setReviewCardScope(scope))
+        }
+    }
+
+    func showAllReviewCards() {
+        setReviewScope(.all)
+        setReviewFilter(.all)
+    }
+
     // MARK: Test mode
 
-    /// Review as flashcards: the back, sources and AI notes stay hidden until the answer is shown.
+    /// Review as flashcards: the back, readable sources and AI notes wait for the answer.
     private(set) var testMode = UserDefaults.standard.bool(forKey: "v2.review.testMode")
     /// The card whose answer is showing. Keyed by card so moving to another card hides it again.
     private(set) var revealedCardID: UUID?
@@ -301,8 +390,10 @@ final class LectureWindowModel {
         testMode = on
         revealedCardID = nil
         UserDefaults.standard.set(on, forKey: "v2.review.testMode")
-        // Testing starts with what is left to test; Good cards stay one filter click away.
-        if on, reviewFilter == .all, count(for: .unreviewed) > 0 { setReviewFilter(.unreviewed) }
+        // Flip review starts with unreviewed cards. Solve review tests the displayed sample.
+        if on, selectedCard?.solve == nil, reviewFilter == .all, scopedUnreviewedCount > 0 {
+            setReviewFilter(.unreviewed)
+        }
     }
 
     func revealAnswer() {
@@ -363,27 +454,31 @@ final class LectureWindowModel {
     func loadEditor() {
         let card = selectedCard
         editorCardID = card?.id
-        editorFront = card?.front ?? ""
-        editorBack = card?.back ?? ""
-        editorSources = card?.sourcePages.map(String.init).joined(separator: ", ") ?? ""
-        lastStaged = card.map { (front: $0.front, back: $0.back, sources: $0.sourcePages) }
+        let pending = card.flatMap { session.pendingCardEdit(cardID: $0.id) }
+        editorFront = pending?.front ?? card?.front ?? ""
+        editorBack = pending?.back ?? card?.back ?? ""
+        editorSources = (pending?.sourcePages ?? card?.sourcePages ?? []).map(String.init).joined(separator: ", ")
     }
 
     /// Called when the session's lecture changes. Keeps the user's in-flight typing, but picks
     /// up text that changed elsewhere (accepted proposal, restore, undo, another window).
     func syncEditor() {
+        if !reviewScopes.contains(where: { $0.scope == reviewCardScope }) { setReviewScope(.all) }
+        if let card = selectedCard, !scopedCards.contains(where: { $0.id == card.id }) {
+            selectCard(visibleCards.first?.id)
+        }
         if selectedCardID != nil && selectedCard == nil {
             // Selected card was split, undone or removed: fall back to a visible card.
-            selectedCardID = visibleCards.first?.id
-            loadEditor()
+            selectCard(visibleCards.first?.id)
             return
         }
         guard let card = selectedCard, card.id == editorCardID else { loadEditor(); return }
-        let staged = lastStaged
-        let matchesStaged = staged.map { $0.front == card.front && $0.back == card.back && $0.sources == card.sourcePages } ?? false
-        let matchesBuffer = card.front == editorFront && card.back == editorBack && card.sourcePages == parsedSources
-        if !matchesStaged && !matchesBuffer {
-            loadEditor()
+        // A job refresh or an older autosave may publish before the latest draft is committed.
+        guard session.pendingCardEdit(cardID: card.id) == nil else { return }
+        if editorFront != card.front { editorFront = card.front }
+        if editorBack != card.back { editorBack = card.back }
+        if parsedSources != card.sourcePages {
+            editorSources = card.sourcePages.map(String.init).joined(separator: ", ")
         }
     }
 
@@ -393,9 +488,7 @@ final class LectureWindowModel {
 
     func editorChanged() {
         guard !readOnly, let id = editorCardID else { return }
-        let sources = parsedSources
-        lastStaged = (front: editorFront, back: editorBack, sources: sources)
-        session.stageCardEdit(cardID: id, front: editorFront, back: editorBack, sourcePages: sources)
+        session.stageCardEdit(cardID: id, front: editorFront, back: editorBack, sourcePages: parsedSources)
     }
 
     private func flushCardInBackground() {
@@ -423,10 +516,11 @@ final class LectureWindowModel {
 
     func setVerdict(_ verdict: CardVerdict) async {
         guard let card = selectedCard else { return }
-        await run { try await session.flushEdits() }
+        let scope = reviewCardScope
         let before = visibleCards
+        await run { try await session.flushEdits() }
         await dispatch(.setVerdict(cardID: card.id, verdict))
-        guard errorMessage == nil else { return }
+        guard errorMessage == nil, reviewCardScope == scope, selectedCardID == card.id else { return }
         advance(from: card.id, previous: before)
     }
 
@@ -454,7 +548,8 @@ final class LectureWindowModel {
 
     /// "Edit first": take the proposal into the editors without accepting it.
     func editProposalFirst() async {
-        guard let card = selectedCard, let draft = card.proposal?.cards.first, card.proposal?.cards.count == 1 else { return }
+        guard let card = selectedCard, card.solve == nil, let draft = card.proposal?.cards.first,
+              draft.solve == nil, card.proposal?.cards.count == 1 else { return }
         editorFront = draft.front
         editorBack = draft.back
         editorSources = draft.sourcePages.map(String.init).joined(separator: ", ")
@@ -482,30 +577,77 @@ final class LectureWindowModel {
     private var backend: AIBackend { settings.backend }
     private var model: String { settings.selectedModel }
 
-    func generate(additionalInstructions: String) async {
-        guard !readOnly else { return }
-        var started = false
+    private var selectedSolveEntry: StudyCard? {
+        guard let card = selectedCard, card.solve != nil, card.verdict == .good else { return nil }
+        return StudyCard(moduleID: ref.moduleID, lectureID: ref.lectureID, lectureName: lecture.name,
+                         moduleName: moduleName, card: card, memory: nil)
+    }
+
+    var solveRefillError: String? {
+        selectedSolveEntry.flatMap { app.solveRefillStatus(for: $0).error }
+    }
+
+    var isRefillingSolveCases: Bool {
+        selectedSolveEntry.map { app.solveRefillStatus(for: $0).running } ?? false
+    }
+
+    func refillSolveCases() {
+        guard !readOnly, let entry = selectedSolveEntry else { return }
+        app.prepareSolveCases(for: entry, requested: true)
+    }
+
+    func retireSolveCase(_ id: UUID) async {
+        guard !readOnly, let entry = selectedSolveEntry else { return }
+        await run {
+            _ = try await app.store.retireSolveCase(entry, caseID: id)
+            try await session.refresh()
+        }
+        app.scheduleReload()
+    }
+
+    func requestSolveRevision(_ feedback: String) async {
+        guard !readOnly, let card = selectedCard, !feedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         await run {
             try await flushNoteNow()
-            _ = try await session.generate(backend: backend, model: model,
-                                           additionalInstructions: additionalInstructions, replaceExistingCards: true)
-            started = true
+            _ = try await session.revise(cardID: card.id, feedback: feedback, backend: backend, model: model)
+            try await session.refresh()
+        }
+        app.scheduleReload()
+    }
+
+    func generate(additionalInstructions: String) async {
+        guard !readOnly else { return }
+        var startedJobID: UUID?
+        await run {
+            try await flushNoteNow()
+            startedJobID = try await session.generate(backend: backend, model: model,
+                                                      additionalInstructions: additionalInstructions, createNewSet: true)
             try await session.refresh()
         }
         app.scheduleReload()
         // Review shows the generation overlay until the cards land, then reveals them.
-        if started { setMode(.review) }
+        if let startedJobID {
+            setMode(.review)
+            revealGenerated(startedJobID)
+        }
     }
 
     /// Called when a Generate stops running. In Review, show the new cards; with none,
     /// leave the job undismissed so Prepare's landing banner can explain the skipped slides.
     func revealGenerated(_ jobID: UUID) {
         guard mode == .review, let job = lecture.jobs.first(where: { $0.id == jobID }), job.state == .succeeded else { return }
-        let fresh = activeCards.filter { if case .generated(let id) = $0.origin { return id == jobID }; return false }
-        guard let first = fresh.first else { return }
+        let generationIDs = lecture.cardGenerationIDs
+        let generated = activeCards.filter { generationIDs[$0.id] == jobID }
+        guard let first = generated.first else { return }
         dismissedJobIDs.insert(jobID)
-        setReviewFilter(fresh.allSatisfy { $0.verdict == .unreviewed } ? .unreviewed : .all)
-        selectCard(first.id)
+        reviewSearch = ""
+        let firstPending = generated.first(where: { $0.verdict.isAwaitingReview })
+        let filter: ReviewFilter = firstPending == nil ? .all : .unreviewed
+        reviewFilter = filter
+        setReviewScope(.generation(jobID))
+        if reviewCardScope != .generation(jobID) { setReviewScope(.all) }
+        setReviewFilter(filter)
+        selectCard(firstPending?.id ?? first.id)
     }
 
     func askContext(for page: Int) -> ThreadContext {
@@ -590,10 +732,12 @@ final class LectureWindowModel {
     }
 
     func retry(_ jobID: UUID) async {
-        guard !readOnly else { return }
+        guard !readOnly, !isShowingAskActivity || lecture.jobs.first(where: { $0.id == jobID })?.kind != .chat else { return }
+        if askFlashcardJobID == jobID { askFlashcard = nil }
         await run {
             try await app.runner.retry(moduleID: ref.moduleID, lectureID: ref.lectureID, jobID: jobID)
             try await session.refresh()
+            revealGenerated(jobID)
         }
         app.scheduleReload()
     }
@@ -601,7 +745,16 @@ final class LectureWindowModel {
     // MARK: Lifecycle
 
     func reloadAfterExternalChange() async {
+        let previousLayout = lecture.pdfLayoutRevision
         await run { try await session.refresh() }
+        if lecture.pdfLayoutRevision != previousLayout {
+            focusedPageIndex = lecture.pageCount > 0 ? (lecture.viewPreferences.focusedPageIndex ?? 0) : nil
+            if lecture.pageCount == 0 { mode = .review }
+            coverageEntryPage = nil
+            enlargedPage = nil
+            sourceIndex = 0
+            chatContext.pins.removeAll { if case .slide = $0 { return true }; return false }
+        }
         syncEditor()
     }
 
@@ -611,6 +764,7 @@ final class LectureWindowModel {
         prefs.focusedPageIndex = focusedPageIndex.flatMap { lecture.slides.indices.contains($0) ? $0 : nil }
         prefs.filter = prepareFilter == .selected ? .selected : .all
         prefs.reviewFilter = reviewFilter
+        prefs.reviewCardScope = reviewCardScope == .all ? nil : reviewCardScope
         prefs.selectedCardID = selectedCardID.flatMap { id in lecture.cards.contains { $0.id == id } ? id : nil }
         prefs.thumbnailSize = thumbnailSize
         prefs.sidebarVisible = thumbnailsVisible
@@ -620,6 +774,7 @@ final class LectureWindowModel {
 
     /// Saves notes, card edits and view state. Throws so the window can stay open on failure.
     func closeAndFlush() async throws {
+        await reviewScopeSaveTask?.value
         chatDraftSaveTask?.cancel()
         if !readOnly { try await session.setChatDraft(chatDraft, attachments: chatDraftAttachments) }
         try await commitTitle()

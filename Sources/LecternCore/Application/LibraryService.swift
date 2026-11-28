@@ -13,6 +13,7 @@ public struct LibraryService: Sendable {
 
     /// Safe to repeat: imports skip existing provenance identities; missing legacy apps are normal.
     public func bootstrap(importLegacy: Bool = true) async throws -> BootstrapReport {
+        try await store.assertNoPendingBackupImport()
         try await store.recoverPendingExports()
         let interrupted = try await runner.recoverInterruptedJobs()
         _ = try await store.loadRules()

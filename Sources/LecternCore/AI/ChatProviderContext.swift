@@ -4,13 +4,30 @@ import Foundation
 struct ChatProviderContext {
     let request: AIRequest
     let snapshot: ChatSnapshot
+    let allowedFiles: [String]
+    private let allowedFileSet: Set<String>
+
+    init(request: AIRequest, snapshot: ChatSnapshot) {
+        self.request = request
+        self.snapshot = snapshot
+        let solveCasePaths: [String] = snapshot.solveCaseContextVersion == 1
+            ? snapshot.cards.indices.compactMap { index in
+                snapshot.cards[index].solve == nil ? nil : snapshot.solveCasePath(at: index)
+            } : []
+        let slidePaths = snapshot.slides.flatMap { slide in
+            [String(format: "slides/%03d.png", slide.page), String(format: "slides/%03d.txt", slide.page)]
+        }
+        let files = (snapshot.images ?? []).map(\.relativePath) + ["cards.json"]
+            + [snapshot.allSetsCardPath].compactMap { $0 }
+            + snapshot.cards.indices.map { snapshot.cardPath(at: $0) } + solveCasePaths + slidePaths
+        allowedFiles = files
+        allowedFileSet = Set(files)
+    }
 
     private func assetURL(_ relative: String) throws -> URL {
         let root = request.workingDirectory.standardizedFileURL.resolvingSymlinksInPath()
         let url = root.appendingPathComponent(relative).standardizedFileURL
-        guard (snapshot.images ?? []).contains(where: { $0.relativePath == relative }) || relative == "cards.json" || snapshot.cards.indices.contains(where: { relative == snapshot.cardPath(at: $0) }) || snapshot.slides.contains(where: {
-            relative == String(format: "slides/%03d.png", $0.page) || relative == String(format: "slides/%03d.txt", $0.page)
-        }), url.resolvingSymlinksInPath() == url,
+        guard allowedFileSet.contains(relative), url.resolvingSymlinksInPath() == url,
               url.path.hasPrefix(root.path + "/"), FileManager.default.fileExists(atPath: url.path) else {
             throw AIError.configuration("The frozen chat context file is unavailable or outside its job folder: \(relative)")
         }
@@ -40,7 +57,7 @@ struct ChatProviderContext {
         return try assetURL(relative)
     }
     func verifyAssets() throws {
-        guard let hashes = snapshot.assetHashes, Set(hashes.keys) == Set(allowedFiles) else {
+        guard let hashes = snapshot.assetHashes, Set(hashes.keys) == allowedFileSet else {
             throw AIError.configuration("The frozen chat context has an incomplete asset manifest. Send a new message using the current lecture context.")
         }
         for relative in allowedFiles { _ = try data(relative) }
@@ -56,26 +73,72 @@ struct ChatProviderContext {
             return [["type": "text", "text": "[S\(page)]\n\(slide.text)\nNote: \(slide.note)"], try image(page: page)]
         }
     }
+    static let cardLookupDescription = "Read cards in the current selection. Omit ids to view the selection, or pass references such as C12 or UUIDs for individual cards with edit revision IDs. To view all sets read-only, pass all_sets: true without ids."
+    static var cardLookupSchema: [String: Any] {
+        ["type": "object", "additionalProperties": false, "properties": [
+            "ids": ["type": "array", "minItems": 1, "items": ["type": "string"]],
+            "all_sets": ["type": "boolean"]
+        ]]
+    }
+
+    func cardLookup(_ arguments: [String: Any]) throws -> (text: String, refs: [ContextRef]) {
+        if arguments["all_sets"] as? Bool == true {
+            guard arguments["ids"] == nil else { throw AIError.invalidResponse("Omit ids when viewing all sets.") }
+            return (try ChatContextJSON.encode(snapshot.allSetsCardDeck), [.allCards])
+        }
+        guard let input = arguments["ids"] else { return (try ChatContextJSON.encode(snapshot.cardDeck), [.allCards]) }
+        guard let references = input as? [String] else {
+            throw AIError.invalidResponse("get_cards ids must be an array of card references.")
+        }
+        let ids = try cardIDs(references)
+        return (try cards(ids), ids.map(ContextRef.card))
+    }
+
     func cards(_ ids: [UUID]) throws -> String {
         let payload = try ids.map { id -> ChatCardContent in
             guard let index = snapshot.cards.firstIndex(where: { $0.id == id }) else { throw AIError.invalidResponse("Unknown card \(id).") }
-            return ChatCardContent(snapshot.cards[index], number: index + 1, includeEditIDs: true)
+            return ChatCardContent(snapshot.cards[index], number: snapshot.cardNumber(at: index), includeEditIDs: true)
         }
         return try ChatContextJSON.encode(payload)
     }
+    /// Resolve only frozen solve cards. Legacy snapshots can still use the native
+    /// Messages/Codex lookup, but their old CLI asset manifests remain untouched.
+    func solveCases(_ references: [String]) throws -> String {
+        guard !references.isEmpty, references.count <= 100 else {
+            throw AIError.invalidResponse("get_solve_cases requires 1–100 solve-card references, such as C12.")
+        }
+        let ids = try solveCaseCardIDs(references)
+        let lookups = try ids.enumerated().map { offset, id -> ChatSolveCaseLookup in
+            guard let index = snapshot.cards.firstIndex(where: { $0.id == id }),
+                  snapshot.cards[index].solve != nil else {
+                let reference = references[offset]
+                throw AIError.invalidResponse("Card \(reference) is a flip card. get_solve_cases only accepts solve cards.")
+            }
+            return ChatSolveCaseLookup(card: snapshot.cards[index], number: snapshot.cardNumber(at: index))
+        }
+        return try ChatContextJSON.encode(lookups)
+    }
+    func solveCaseCardIDs(_ references: [String]) throws -> [UUID] {
+        let ids = try cardIDs(references)
+        for (reference, id) in zip(references, ids) {
+            guard snapshot.cards.first(where: { $0.id == id })?.solve != nil else {
+                throw AIError.invalidResponse("Card \(reference) is a flip card. get_solve_cases only accepts solve cards.")
+            }
+        }
+        return ids
+    }
     func cardIDs(_ references: [String]) throws -> [UUID] {
         guard !references.isEmpty else { throw AIError.invalidResponse("get_cards requires at least one card reference, such as C12.") }
+        let citationIDs = snapshot.citationCardIDs
         return try references.map { reference in
             if let id = UUID(uuidString: reference), snapshot.cards.contains(where: { $0.id == id }) { return id }
             if reference.hasPrefix("C"), let number = Int(reference.dropFirst()),
-               number > 0, number <= snapshot.cards.count, reference == "C\(number)" {
-                return snapshot.cards[number - 1].id
+               number > 0, reference == "C\(number)", citationIDs.indices.contains(number - 1) {
+                let id = citationIDs[number - 1]
+                if snapshot.cards.contains(where: { $0.id == id }) { return id }
             }
             throw AIError.invalidResponse("Unknown card \(reference). Use a displayed reference such as C12 or a frozen card UUID.")
         }
-    }
-    var allowedFiles: [String] {
-        (snapshot.images ?? []).map(\.relativePath) + ["cards.json"] + snapshot.cards.indices.map { snapshot.cardPath(at: $0) } + snapshot.slides.flatMap { [String(format: "slides/%03d.png", $0.page), String(format: "slides/%03d.txt", $0.page)] }
     }
     func uploadedImages(_ ids: [UUID]) throws -> [[String: Any]] {
         try ids.flatMap { id -> [[String: Any]] in
@@ -92,7 +155,7 @@ struct ChatProviderContext {
         inlineContextLines.contains { line in
             if snapshot.cardContextVersion == 1 {
                 guard let cards = try? JSONDecoder().decode([ChatCardContent].self, from: Data(line.utf8)) else { return false }
-                return cards == ChatCardContent.deck(snapshot.cards)
+                return cards == snapshot.cardDeck
             }
             guard let cards = try? JSONDecoder().decode([Card].self, from: Data(line.utf8)) else { return false }
             return cards == snapshot.cards
@@ -111,8 +174,9 @@ struct ChatProviderContext {
         return request.prompt[start.upperBound..<end.lowerBound].split(separator: "\n")
     }
     func reference(for relative: String) -> ContextRef? {
-        if relative == "cards.json" { return .allCards }
+        if relative == "cards.json" || relative == snapshot.allSetsCardPath { return .allCards }
         if let index = snapshot.cards.indices.first(where: { snapshot.cardPath(at: $0) == relative }) { return .card(snapshot.cards[index].id) }
+        if let index = snapshot.cards.indices.first(where: { snapshot.solveCasePath(at: $0) == relative }) { return .card(snapshot.cards[index].id) }
         if relative.hasPrefix("slides/"), let page = Int(URL(fileURLWithPath: relative).deletingPathExtension().lastPathComponent), snapshot.slides.contains(where: { $0.page == page }) { return .slide(page) }
         return nil
     }
@@ -134,7 +198,7 @@ struct ChatProviderContext {
                 blocks.append(["type": "text", "text": snapshot.slides.map { "[S\($0.page)] \($0.text)\nNote: \($0.note)" }.joined(separator: "\n\n")]); record(ref)
             case .allCards:
                 if !hasVerifiedInlineDeck {
-                    blocks.append(["type": "text", "text": try ChatContextJSON.encode(ChatCardContent.deck(snapshot.cards))])
+                    blocks.append(["type": "text", "text": try ChatContextJSON.encode(snapshot.cardDeck)])
                 }
                 record(ref)
             }

@@ -207,6 +207,59 @@ private actor V2Gate: AIProvider {
         #expect(session.lecture.currentChat.messages.last == answer)
     }
 
+    @Test @MainActor func addsTwoCardsToTheSetSelectedAtSendTime() async throws {
+        let (store, module, fixtureLecture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let selectedSet = UUID(), otherSet = UUID()
+        var lecture = fixtureLecture
+        lecture = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
+            $0.cards[0].inheritedGenerationJobID = otherSet
+            $0.cards[1].inheritedGenerationJobID = selectedSet
+            $0.viewPreferences.reviewCardScope = .generation(otherSet)
+        }
+        let reply = ChatReply(message: "Two cards", newCards: [
+            .init(front: "First new card", back: "First answer", sourceSlides: []),
+            .init(front: "Second new card", back: "Second answer", sourceSlides: [])
+        ])
+        let provider = V2Gate(AIResponse(content: String(decoding: try JSONEncoder().encode(reply), as: UTF8.self)))
+        let runner = JobRunner(store: store, providers: [provider])
+        let session = LectureSession(lecture: lecture, store: store, runner: runner)
+        let jobID = try await session.chat(question: "Add two cards", contextRefs: [.allCards],
+                                           allowsCardCreation: true, cardScope: .generation(selectedSet))
+        _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
+            $0.viewPreferences.reviewCardScope = .other
+        }
+        await provider.release()
+        await runner.waitUntilIdle()
+        try await session.refresh()
+
+        let saved = session.lecture
+        let newIDs = try #require(saved.currentChat.messages.last?.createdCardIDs)
+        #expect(newIDs.count == 2)
+        #expect(saved.cards(in: .generation(selectedSet)).map(\.id) == [lecture.cards[1].id] + newIDs)
+        #expect(saved.cards(in: .generation(otherSet)).map(\.id) == [lecture.cards[0].id])
+        #expect(saved.chatCitationCardID(number: 2, jobID: jobID) == lecture.cards[1].id)
+
+        let directory = store.jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: jobID)
+        let request = try JSONDecoder().decode(JobRunner.Snapshot.self,
+            from: Data(contentsOf: directory.appendingPathComponent("snapshot.json"))).request
+        let snapshot = try #require(request.chatSnapshot)
+        let context = ChatProviderContext(request: request, snapshot: snapshot)
+        try context.verifyAssets()
+        #expect(snapshot.cards.map(\.id) == [lecture.cards[1].id])
+        #expect(snapshot.cardPath(at: 0) == "cards/C2.json")
+        #expect(try context.cardIDs(["C2"]) == [lecture.cards[1].id])
+        #expect(throws: AIError.self) { try context.cardLookup(["ids": ["C1"]]) }
+        #expect(throws: AIError.self) { try context.cardLookup(["ids": [lecture.cards[0].id.uuidString]]) }
+        let currentSet = try JSONDecoder().decode([ChatCardContent].self, from: Data(context.cardLookup([:]).text.utf8))
+        #expect(currentSet.map(\.number) == [2])
+        let allSets = try JSONDecoder().decode([ChatCardContent].self, from: Data(context.cardLookup(["all_sets": true]).text.utf8))
+        #expect(allSets.map(\.number) == Array(1...lecture.cards.count))
+        #expect(allSets.allSatisfy { $0.cardID == nil && $0.baseRevisionID == nil })
+        #expect(try context.data("cards-all-sets.json") == Data(ChatContextJSON.encode(allSets).utf8))
+        #expect(!request.prompt.contains(lecture.cards[0].front))
+    }
+
     @Test(arguments: [false, true])
     @MainActor func rejectsOutOfScopeOrInvalidCardCreationWithoutSavingAnyCards(allowsCreation: Bool) async throws {
         let (store, _, lecture, root) = try await fixture()
@@ -247,6 +300,142 @@ private actor V2Gate: AIProvider {
         let oneCard = try JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("cards/C1.json"))) as! [String: Any]
         #expect(oneCard["cardID"] as? String == lecture.cards[0].id.uuidString); #expect(oneCard["baseRevisionID"] as? String == lecture.cards[0].currentRevisionID?.uuidString)
         #expect(requests[0].pdf == nil); #expect(requests[0].chatSnapshot?.initialRefs == [.allCards])
+    }
+
+    @Test(arguments: [1, 4]) @MainActor
+    func studyChatEditsKeepCurrentAndQueuedCardsApproved(editCount: Int) async throws {
+        let (store, module, fixture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lecture = try await store.updateLecture(moduleID: module.id, lectureID: fixture.id) { lecture in
+            for index in lecture.cards.indices { lecture.cards[index].verdict = .good }
+            lecture.cards[0].front = "Interpret $foo$."
+            lecture.cards[0].history[0].front = lecture.cards[0].front
+            lecture.cards[0].mathInterpretations = ["$foo$": .keepAsText]
+        }
+        let now = Date(timeIntervalSince1970: 1_767_312_000)
+        let before = try await store.studyCatalog(now: now)
+        let firstCard = try #require(before.decks.first?.approvedCards.first)
+        let memory = try await store.gradeStudyCard(firstCard, rating: .good, eventID: UUID(), now: now,
+                                                    answeringTime: 5, permitEarly: false, extraNewPerModule: 0)
+        let provider = FakeAIProvider(responses: [try response(lecture.cards, count: editCount)])
+        let runner = JobRunner(store: store, providers: [provider])
+        let session = LectureSession(lecture: lecture, store: store, runner: runner)
+
+        let jobID = try await session.chat(question: "Rewrite the answers", contextRefs: [.allCards],
+                                           preservesCardApproval: true)
+        await runner.waitUntilIdle()
+        try await session.refresh()
+        if editCount > 3 {
+            #expect(session.lecture.jobs.first(where: { $0.id == jobID })?.chatEditDisposition == .proposed)
+            #expect(session.lecture.cards == lecture.cards)
+            let proposal = try #require(session.lecture.currentChat.messages.last(where: { $0.role == .assistant }))
+            try await session.resolveChatEdits(messageID: proposal.id, apply: true)
+        }
+
+        #expect(session.lecture.jobs.first(where: { $0.id == jobID })?.chatEditDisposition == .applied)
+        #expect(session.lecture.cards.allSatisfy { $0.verdict == .good })
+        #expect(session.lecture.cards.prefix(editCount).allSatisfy { $0.back == "Revised" })
+        #expect(session.lecture.cards[0].mathInterpretations == lecture.cards[0].mathInterpretations)
+        #expect(session.lecture.canUndoChatEdits(jobID: jobID))
+        let after = try await store.studyCatalog(now: now)
+        let planned = after.plan(scope: .module(module.id), includeFuture: true, now: now).cards
+        #expect(Set(planned.map(\.id)) == Set(lecture.cards.map(\.id)))
+        #expect(planned.first(where: { $0.id == firstCard.id })?.memory == memory)
+        let editedFirst = try #require(planned.first(where: { $0.id == firstCard.id }))
+        #expect(try await store.setStudyCardDisabled(editedFirst, disabled: true).verdict == .unreviewed)
+        let disabled = try await store.studyCatalog(now: now)
+        #expect(!disabled.plan(scope: .module(module.id), includeFuture: true, now: now).cards.contains { $0.id == firstCard.id })
+        #expect(disabled.decks.first?.memory[firstCard.id] == memory)
+    }
+
+    @Test(arguments: ["format", "key", "invalidKey", "missingExercise"])
+    @MainActor func sidebarRevisesSolveCardsInPlaceAndValidatesTheAnswerKey(change: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-chat-solve-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        let module = try await store.createModule(name: "Accounting")
+        let pdf = root.appendingPathComponent("Source.pdf")
+        var box = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let context = try #require(CGContext(pdf as CFURL, mediaBox: &box, nil))
+        context.beginPDFPage(nil); context.endPDFPage(); context.closePDF()
+
+        let sample = SolveCaseContent(
+            prompt: "Revenue is 2400000 and costs are 1000000 and 300000. Calculate profit.",
+            fields: [SolveField(prompt: "Profit", input: SolveInput(kind: .number, answers: ["1100000"]))],
+            explanation: "Subtract both costs from revenue."
+        )
+        let draft = SolveDraft(skill: "Calculate profit", reason: "Apply the formula", variation: "Vary the costs", sample: sample)
+        var card = Card(sourcePages: [1], front: sample.prompt, back: sample.explanation, verdict: .good)
+        try card.setSolveDraft(draft)
+        card.history[0].solve = draft
+        var variant = sample
+        variant.prompt = "Calculate profit if revenue is 3,000,000 and costs are 1,200,000."
+        variant.fields[0].input?.answers = ["1800000"]
+        card.solve?.cases.append(SolveCase(content: variant))
+        let created = try await store.createLecture(
+            Lecture(moduleID: module.id, name: "Profit", pageCount: 1, cards: [card]), sourceURL: pdf)
+        let lecture = try await store.loadLecture(moduleID: module.id, lectureID: created.id)
+        let original = try #require(lecture.cards.first)
+
+        var revised = draft
+        let question: String
+        switch change {
+        case "format":
+            question = "Add thousands separators to the numbers in the question."
+            revised.sample.prompt = "Revenue is 2,400,000 and costs are 1,000,000 and 300,000. Calculate profit."
+        case "key":
+            question = "Accept a tolerance of one in the answer."
+            revised.sample.fields[0].input?.tolerance = 1
+        default:
+            question = "Revise the answer key."
+            revised.sample.fields[0].input?.answers = []
+        }
+        let edit = ChatCardEdit(cardID: original.id, baseRevisionID: try #require(original.currentRevisionID),
+                                front: revised.sample.prompt, back: revised.sample.explanation,
+                                solve: change == "missingExercise" ? nil : revised)
+        let reply = ChatReply(message: "Here is the requested revision.", edits: [edit])
+        let provider = FakeAIProvider(responses: [AIResponse(content: String(decoding: try JSONEncoder().encode(reply), as: UTF8.self))])
+        let runner = JobRunner(store: store, providers: [provider])
+        let session = LectureSession(lecture: lecture, store: store, runner: runner)
+        let jobID = try await session.chat(question: question, contextRefs: [.card(original.id)], allowsCardCreation: true)
+        await runner.waitUntilIdle()
+        try await session.refresh()
+        let request = try #require(await provider.requests.first)
+        let schema = try #require(request.outputSchema)
+        let contract = try #require(JSONSerialization.jsonObject(with: Data(schema.utf8)) as? [String: Any])
+        let properties = try #require(contract["properties"] as? [String: Any])
+        let edits = try #require(properties["edits"] as? [String: Any])
+        let item = try #require(edits["items"] as? [String: Any])
+        #expect((item["required"] as? [String])?.contains("solve") == true)
+        #expect((contract["$defs"] as? [String: Any])?["solveDraft"] != nil)
+        #expect(request.prompt.contains(schema))
+        #expect(request.prompt.contains(original.id.uuidString))
+        #expect(!request.systemPrompt.contains("Request revision"))
+
+        let saved = try #require(session.lecture.cards.first)
+        let job = try #require(session.lecture.jobs.first(where: { $0.id == jobID }))
+        if change == "invalidKey" || change == "missingExercise" {
+            #expect(job.state == .failed)
+            #expect(saved == original)
+            return
+        }
+        #expect(job.chatEditDisposition == .applied)
+        #expect(saved.id == original.id)
+        #expect(saved.sourcePages == original.sourcePages)
+        #expect(saved.verdict == .unreviewed)
+        #expect(saved.front == revised.sample.prompt)
+        #expect(saved.solve?.draft == revised)
+        #expect(saved.history.last?.solve == revised)
+        #expect(saved.currentRevisionID != original.currentRevisionID)
+        let answer = change == "key" ? "1100001" : "1100000"
+        #expect(SolveChecker.check(try #require(saved.solve?.draft.sample), answers: [.text(answer)]).fields[0].status == .correct)
+
+        #expect(session.lecture.canUndoChatEdits(jobID: jobID))
+        try await session.dispatch(.undoChatEdits(jobID: jobID))
+        let undone = try #require(session.lecture.cards.first)
+        #expect(undone.solve == original.solve)
+        #expect(undone.front == original.front)
+        #expect(undone.verdict == .good)
     }
 
     @Test @MainActor func deletionRequestsWaitForIndividualOrBatchApproval() async throws {

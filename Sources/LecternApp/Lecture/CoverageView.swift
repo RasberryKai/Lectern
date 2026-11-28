@@ -4,8 +4,8 @@ import SwiftUI
 /// Coverage: selected slides on the left, a curved line to each card made from them on the right.
 ///
 /// View-only. It reads card sources, slide selection, skip reasons and verdicts the lecture
-/// already stores, so it needs no AI and changes nothing. A slide that is selected but has no
-/// card that isn't Bad gets a red outline; slides left out in Prepare are hidden.
+/// already stores. Uncovered slides get a red outline. Opening from Review can also
+/// show the focused card's source slide when it was left out in Prepare.
 struct CoverageView: View {
     let model: LectureWindowModel
 
@@ -13,29 +13,39 @@ struct CoverageView: View {
 
     var body: some View {
         let lecture = model.lecture
-        let cards = model.activeCards
+        let cards = model.scopedCards
         let numbers = model.cardNumbers
         var cardsByPage: [Int: [Card]] = [:]
         for card in cards { for page in Set(card.sourcePages) { cardsByPage[page, default: []].append(card) } }
         var skipReasons: [Int: String] = [:]
-        for skipped in lecture.skippedSlides { skipReasons[skipped.slide] = skipped.reason }
-        let selected = lecture.slides.filter(\.isSelected)
-        return ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: 28) {
-                if selected.isEmpty {
-                    Text("Select slides in Prepare to see their cards here.")
-                        .font(Theme.body).foregroundStyle(Theme.quiet)
+        // Skip reasons are stored for the lecture and can be replaced by a later generation.
+        if model.reviewCardScope == .all {
+            for skipped in lecture.skippedSlides { skipReasons[skipped.slide] = skipped.reason }
+        }
+        let entryPage = model.coverageEntryPage
+        let slides = lecture.slides.filter { $0.isSelected || $0.pageIndex + 1 == entryPage }
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                LazyVStack(alignment: .leading, spacing: 28) {
+                    if slides.isEmpty {
+                        Text("Select slides in Prepare to see their cards here.")
+                            .font(Theme.body).foregroundStyle(Theme.quiet)
+                    }
+                    ForEach(slides) { slide in
+                        let page = slide.pageIndex + 1
+                        CoverageRow(slide: slide, cards: cardsByPage[page] ?? [], numbers: numbers,
+                                    skipReason: skipReasons[page], showsBacks: model.coverageShowsBacks,
+                                    isEntrySlide: page == entryPage, sourceURL: sourceURL) { model.enlargedPage = page }
+                            .id(page)
+                    }
                 }
-                ForEach(selected) { slide in
-                    let page = slide.pageIndex + 1
-                    CoverageRow(slide: slide, cards: cardsByPage[page] ?? [], numbers: numbers,
-                                skipReason: skipReasons[page], showsBacks: model.coverageShowsBacks,
-                                sourceURL: sourceURL) { model.enlargedPage = page }
-                }
+                .frame(maxWidth: 880, alignment: .leading)
+                .padding(.horizontal, 32).padding(.top, 32).padding(.bottom, 40)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 880, alignment: .leading)
-            .padding(.horizontal, 32).padding(.top, 32).padding(.bottom, 40)
-            .frame(maxWidth: .infinity)
+            .onAppear {
+                if let entryPage { proxy.scrollTo(entryPage, anchor: .center) }
+            }
         }
         .background(Theme.canvasGrid)
     }
@@ -49,6 +59,7 @@ private struct CoverageRow: View {
     let numbers: [UUID: Int]
     let skipReason: String?
     let showsBacks: Bool
+    let isEntrySlide: Bool
     let sourceURL: URL
     let enlarge: () -> Void
 
@@ -98,6 +109,10 @@ private struct CoverageRow: View {
                         if uncovered {
                             RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.bad, lineWidth: 2).padding(-2)
                         }
+                        if isEntrySlide {
+                            RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.ai, lineWidth: 3).padding(-6)
+                                .allowsHitTesting(false)
+                        }
                     }
                     .frame(width: Self.slideWidth)
             }
@@ -105,6 +120,7 @@ private struct CoverageRow: View {
             .help("Enlarge slide \(page)")
             .alignmentGuide(.slideCenter) { $0[VerticalAlignment.center] }
             .accessibilityLabel("Slide \(page), \(statusText ?? "\(cards.count) cards")")
+            .accessibilityAddTraits(isEntrySlide ? .isSelected : [])
             if let statusText {
                 Text(statusText)
                     .font(.system(size: 12, weight: uncovered ? .semibold : .regular))

@@ -1,3 +1,4 @@
+import AppKit
 import LecternCore
 import SwiftUI
 
@@ -12,44 +13,68 @@ struct ReviewView: View {
             GeometryReader { geometry in
                 ScrollView {
                     reviewStage
-                        .frame(maxWidth: 600)
-                        .padding(.horizontal, geometry.size.width >= 480 ? 40 : 12)
+                        .frame(maxWidth: 640)
+                        .padding(.horizontal, min(40, max(12, geometry.size.width * 0.04)))
                         .padding(.vertical, 24)
                         .frame(maxWidth: .infinity)
                 }
             }
         } right: {
-            LectureChatSidebar(model: model, focus: focus)
+            LectureSidebar(model: model, focus: focus)
         }
     }
 
     private var reviewStage: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
                 if model.selectedCard != nil { CardPager(model: model) }
                 Spacer()
-                SegmentedControl(options: [(false, "Browse"), (true, "Test")],
-                                 selection: Binding(get: { model.testMode }, set: { model.setTestMode($0) }),
-                                 activeFill: Theme.ink, activeText: Theme.canvas)
-                    .help("Test hides the answer until you press Space · T switches")
+                modePicker
             }
             if let card = model.selectedCard {
-                if !model.answerHidden {
-                    DisclosureGroup("Source slides", isExpanded: $model.reviewSourcesVisible) {
-                        ReviewSourceSection(model: model, card: card)
-                            .padding(.top, 10)
-                    }
-                    .font(Theme.body)
-                    .panel(padding: 12)
+                if let solve = card.solve {
+                    SolveCardDetail(model: model, card: card, solve: solve)
+                        .id(card.id)
+                } else {
+                    CardDetail(model: model, card: card, focus: focus)
+                        .id(card.id)
                 }
-                CardDetail(model: model, card: card, focus: focus)
             } else { emptyState }
         }
     }
 
+    private var modePicker: some View {
+        HStack(spacing: 0) {
+            reviewModeButton("Browse", test: false)
+            reviewModeButton("Test", test: true)
+        }
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Review mode")
+        .help("T switches Browse / Test")
+    }
+
+    private func reviewModeButton(_ title: String, test: Bool) -> some View {
+        let selected = model.testMode == test
+        return Button { model.setTestMode(test) } label: {
+            Text(title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(selected ? Theme.canvas : Theme.quiet)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(selected ? Theme.ink : .clear)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if model.activeCards.isEmpty {
+            let progress = model.scopedReviewProgress
+            if model.activeCards.isEmpty && model.reviewCardScope == .all {
                 Text("No cards yet").font(Theme.heading(22))
                 Text(model.lecture.pageCount > 0
                      ? "Select slides and note what matters in Prepare, then Generate. New cards land here as Unreviewed."
@@ -58,18 +83,23 @@ struct ReviewView: View {
                 if model.lecture.pageCount > 0 {
                     Button("Go to Prepare") { model.setMode(.prepare) }.buttonStyle(PrimaryButtonStyle())
                 }
-            } else if model.testMode && model.reviewFilter == .unreviewed && model.count(for: .unreviewed) == 0 {
-                Text("Every card is tested").font(Theme.heading(22))
-                Text("\(Format.count(model.count(for: .good), "Good card")) ready for Anki. Bad cards stay here.")
+            } else if model.reviewSearch.isEmpty && (model.reviewFilter == .unreviewed || progress.total == 0)
+                        && progress.reviewed == progress.total {
+                Text("Review done").font(Theme.heading(22))
+                Text("\(Format.count(model.approvedCount, "Good card")) ready for study.")
                     .font(Theme.body).foregroundStyle(Theme.quiet)
                 HStack(spacing: 10) {
-                    Button("Export to Anki") {
-                        Task { await model.app.returnToLibrary(destination: .export(model.ref.moduleID, lectureID: model.ref.lectureID)) }
-                    }.buttonStyle(PrimaryButtonStyle())
-                    Button("Show all cards") { model.setReviewFilter(.all) }.buttonStyle(SecondaryButtonStyle())
+                    if model.testMode && model.reviewCardScope == .all {
+                        Button("Export to Anki") {
+                            Task { await model.app.returnToLibrary(destination: .export(model.ref.moduleID, lectureID: model.ref.lectureID)) }
+                        }.buttonStyle(PrimaryButtonStyle())
+                    }
+                    if progress.total > 0 {
+                        Button("Show all cards") { model.setReviewFilter(.all) }.buttonStyle(SecondaryButtonStyle())
+                    }
                 }
             } else {
-                Text("Nothing in this filter").font(Theme.heading(22))
+                Text("No cards in this view").font(Theme.heading(22))
                 if model.reviewSearch.isEmpty {
                     Button("Show all cards") { model.setReviewFilter(.all) }.buttonStyle(SecondaryButtonStyle())
                 } else {
@@ -87,41 +117,42 @@ struct ReviewView: View {
 private struct CardList: View {
     @Bindable var model: LectureWindowModel
 
-    private let filters: [(ReviewFilter, String)] = [
-        (.all, "All"), (.unreviewed, "To review"), (.aiFlagged, "AI flagged"),
-        (.bad, "Bad"), (.good, "Good"), (.proposals, "Proposals")
-    ]
-
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Theme.faint)
-                    TextField("Search cards", text: $model.reviewSearch).textFieldStyle(.plain).font(Theme.body)
+                    TextField("Search cards", text: $model.reviewSearch).textFieldStyle(.plain).font(.system(size: 13))
                         .accessibilityLabel("Search cards")
                         .onChange(of: model.reviewSearch) { _, _ in model.setReviewFilter(model.reviewFilter) }
                 }
-                .padding(8).background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
                 .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.border))
-                ViewThatFits(in: .horizontal) {
-                    filterRows(columns: 3)
-                    filterRows(columns: 2)
-                    filterRows(columns: 1)
-                }
-            }.padding(14)
-            Divider().overlay(Theme.border)
+                SegmentedControl(options: [(ReviewFilter.all, "All"), (ReviewFilter.unreviewed, "To Review")],
+                                 selection: Binding(get: { model.reviewFilter }, set: { model.setReviewFilter($0) }),
+                                 activeFill: Theme.borderStrong, activeText: Theme.ink, fillsWidth: true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+            Rectangle().fill(Theme.border).frame(height: 1)
             let numbers = model.cardNumbers
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(model.visibleCards) { card in
                             Button { model.selectCard(card.id) } label: {
-                                CardRow(card: card, number: numbers[card.id] ?? 0, issues: !model.lecture.issues(for: card).isEmpty,
+                                CardRow(card: card, number: numbers[card.id] ?? 0, largestNumber: numbers.count,
+                                        issues: !model.lecture.issues(for: card).isEmpty,
                                         revising: model.runningJobs.contains { $0.kind == .revise && $0.targetCardID == card.id },
                                         selected: card.id == model.selectedCardID)
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(card.id == model.selectedCardID ? .isSelected : [])
+                            .accessibilityLabel("Card \(numbers[card.id] ?? 0), \(card.front), \(card.verdict.v2Title)")
+                            .accessibilityHint(card.solve == nil ? "" : "Solve card")
                             .id(card.id)
                         }
                     }
@@ -133,46 +164,43 @@ private struct CardList: View {
                 }
             }
         }
+        .background(Theme.inset)
     }
-    private func filterRows(columns: Int) -> some View {
-        let shown = filters.filter { $0.0 != .proposals || model.count(for: .proposals) > 0 }
-        return VStack(alignment: .leading, spacing: 5) {
-            ForEach(0..<((shown.count + columns - 1) / columns), id: \.self) { row in
-                HStack(spacing: 5) {
-                    ForEach(Array(shown.dropFirst(row * columns).prefix(columns)), id: \.0) { filter, title in
-                        let active = model.reviewFilter == filter
-                        Button { model.setReviewFilter(filter) } label: {
-                            HStack(spacing: 5) {
-                                if filter == .aiFlagged { Image(systemName: "sparkles").foregroundStyle(active ? Theme.canvas : Theme.ai) }
-                                Text(title)
-                                Text("\(model.count(for: filter))").fontWeight(.semibold)
-                            }
-                            .font(Theme.small).foregroundStyle(active ? Theme.canvas : Theme.quiet)
-                            .padding(.horizontal, 9).padding(.vertical, 3)
-                            .background(active ? Theme.ink : Theme.surface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(active ? Theme.ink : Theme.border))
-                            .fixedSize()
-                        }.buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-    }
-
 }
 
 private struct CardRow: View {
     let card: Card
     let number: Int
+    let largestNumber: Int
     let issues: Bool
     let revising: Bool
     let selected: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text("\(number)").font(Theme.caption).monospacedDigit().foregroundStyle(Theme.quiet).frame(width: 22, alignment: .leading)
-            Text(card.front.isEmpty ? "Empty front" : card.front).font(Theme.small).lineLimit(1)
-            Spacer(minLength: 4)
+        HStack(spacing: 8) {
+            Text("\(largestNumber)")
+                .hidden()
+                .overlay(alignment: .leading) { Text("\(number)") }
+                .font(Theme.caption)
+                .monospacedDigit()
+                .foregroundStyle(Theme.quiet)
+                .fixedSize()
+                .frame(minWidth: 20, alignment: .leading)
+                .accessibilityHidden(true)
+            HStack(spacing: 5) {
+                if card.solve != nil {
+                    Text("solve")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.ai)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 4))
+                }
+                Text(card.front.isEmpty ? "Empty front" : card.front)
+                    .font(.system(size: 12.5))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             tag
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
@@ -185,9 +213,287 @@ private struct CardRow: View {
         HStack(spacing: 5) {
             if card.proposal != nil || card.flag != nil { Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(Theme.ai) }
             if revising { ProgressView().controlSize(.mini) }
-            else { Circle().fill(issues ? Theme.bad : card.verdict.v2Color).frame(width: 7, height: 7) }
+            else { Circle().fill(issues ? Theme.bad : verdictColor).frame(width: 7, height: 7) }
         }
         .accessibilityLabel(card.verdict.v2Title)
+    }
+
+    private var verdictColor: Color {
+        switch card.verdict {
+        case .good: Theme.solveGreen
+        case .bad: Theme.bad
+        default: Theme.borderStrong
+        }
+    }
+}
+
+private struct SolveCardDetail: View {
+    @Bindable var model: LectureWindowModel
+    let card: Card
+    let solve: SolveCard
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let sample = solve.draft.sample.checkedContent {
+                    SolveExerciseView(
+                        content: sample, mode: model.testMode ? .attempt : .browse, canReveal: model.testMode,
+                        showAnswerKey: model.testMode && !model.answerHidden, showsMistakeMessages: true,
+                        onReveal: model.revealAnswer, onCheck: { _ in model.revealAnswer() }
+                    )
+                    .id(model.testMode)
+                    .id(sample)
+                } else {
+                    Text("This exercise needs a valid answer key.")
+                        .foregroundStyle(Theme.bad)
+                        .padding(.horizontal, 26).padding(.vertical, 20)
+                    if model.answerHidden { VerdictBar(model: model) }
+                }
+                if !model.answerHidden {
+                    if let flag = card.flag {
+                        Label(flag, systemImage: "sparkles").font(Theme.small).foregroundStyle(Theme.ai)
+                            .padding(.horizontal, 26).padding(.bottom, 14)
+                    }
+                    let issues = model.lecture.issues(for: card)
+                    if !issues.isEmpty {
+                        ReviewIssues(model: model, card: card, issues: issues)
+                            .padding(.horizontal, 26).padding(.bottom, 14)
+                    }
+                    Rectangle().fill(Theme.border).frame(height: 1)
+                    variation.padding(.horizontal, 26).padding(.vertical, 20)
+                    VerdictBar(model: model, wholeCard: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border).allowsHitTesting(false))
+            hints
+            if !model.answerHidden, let proposal = card.proposal {
+                ProposalCard(model: model, card: card, proposal: proposal)
+            }
+        }
+    }
+
+    private var variation: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("What changes between versions")
+                .font(.system(size: 11.5, weight: .semibold))
+                .tracking(0.2)
+                .foregroundStyle(Theme.quiet)
+            Text(answerFormat).foregroundStyle(Theme.quiet)
+            if solve.draft.reusesSample {
+                Text("The starting order is shuffled each time.")
+                stableVariation("The items and their accepted order.")
+            } else {
+                Text(solve.draft.variation)
+                stableVariation(solve.draft.skill)
+            }
+        }
+        .font(.system(size: 14))
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Theme.inset, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
+    }
+
+    private var answerFormat: String {
+        let descriptions = solve.draft.sample.fields.compactMap { field -> String? in
+            if let input = field.input {
+                let name = input.kind.rawValue.capitalized
+                let details = input.acceptedFormats.map(\.label).joined(separator: " / ")
+                return details.isEmpty ? name : "\(name): \(details)"
+            }
+            if let choice = field.choice { return choice.multiple ? "Choice: select all that apply" : "Choice: select one" }
+            if field.order != nil { return "Order: put the items in sequence" }
+            if let grid = field.grid { return "Grid: \(grid.columns.joined(separator: " · "))" }
+            return nil
+        }
+        var seen = Set<String>()
+        return descriptions.filter { seen.insert($0).inserted }.joined(separator: " · ")
+    }
+
+    private func stableVariation(_ description: String) -> some View {
+        Text("\(Text("Stays the same:").fontWeight(.semibold).foregroundStyle(Theme.ink)) \(description)")
+            .foregroundStyle(Theme.quiet)
+    }
+
+    private var hints: some View {
+        let left = model.answerHidden ? ["Answer it like in Study", "↩ check"] : ["← → move", "T Browse / Test"]
+        let right = model.answerHidden ? ["Space show answer", "← → skip"] : ["Source slides and Ask AI live in the sidebar"]
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { hintLabels(left + right) }.fixedSize()
+            VStack(spacing: 6) {
+                HStack(spacing: 14) { hintLabels(left) }
+                HStack(spacing: 14) { hintLabels(right) }
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Theme.faint)
+        .frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
+    }
+
+    private func hintLabels(_ labels: [String]) -> some View {
+        ForEach(labels, id: \.self) { Text($0) }
+    }
+}
+
+struct ReviewVariationsPane: View {
+    let model: LectureWindowModel
+    let card: Card
+    let solve: SolveCard
+    @State private var showRequest = false
+    @State private var caseToRemove: UUID?
+
+    var body: some View {
+        let seen = model.app.studyCatalog.decks.first { $0.id == model.ref.moduleID }?.seenSolveCases[card.id] ?? []
+        SidebarScrollContent {
+            if model.answerHidden {
+                Text("Show the answer to see its variations.").foregroundStyle(Theme.quiet)
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    if card.verdict == .good {
+                        SolveVariationsList(solve: solve, seen: seen, remove: model.readOnly ? nil : { caseToRemove = $0 }) { readyCount in
+                            refillControls(readyCount: readyCount)
+                        }
+                    } else {
+                        Text("Mark this card Good to prepare variations.").foregroundStyle(Theme.quiet)
+                    }
+                    Button("Request solve card change…") { showRequest = true }
+                        .buttonStyle(LinkButtonStyle(color: Theme.ai))
+                        .disabled(model.readOnly || card.proposal?.state == .pending)
+                }
+            }
+        }
+        .sheet(isPresented: $showRequest) {
+            SolveRevisionRequest(addsCard: false) { feedback in
+                Task { await model.requestSolveRevision(feedback) }
+            }
+        }
+        .alert("Remove this case?", isPresented: Binding(
+            get: { caseToRemove != nil }, set: { if !$0 { caseToRemove = nil } }
+        ), presenting: caseToRemove) { id in
+            Button("Remove case", role: .destructive) { Task { await model.retireSolveCase(id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The card and its review history stay in Study.")
+        }
+    }
+
+    @ViewBuilder private func refillControls(readyCount: Int) -> some View {
+        if let error = model.solveRefillError {
+            Text(error).font(Theme.small).foregroundStyle(Theme.bad)
+        }
+        if model.isRefillingSolveCases {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Preparing more cases…").font(Theme.small).foregroundStyle(Theme.quiet)
+            }
+        } else if readyCount < SolveCard.poolTarget && !model.readOnly {
+            Button(model.solveRefillError == nil ? "Prepare more cases" : "Retry preparing cases") {
+                model.refillSolveCases()
+            }
+            .buttonStyle(SecondaryButtonStyle())
+        }
+    }
+}
+
+struct SolveVariationsList<Actions: View>: View {
+    let solve: SolveCard
+    let seen: Set<UUID>
+    var remove: ((UUID) -> Void)?
+    @ViewBuilder let actions: (Int) -> Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if solve.draft.reusesSample {
+                Text("This card reuses its sample case.").foregroundStyle(Theme.quiet)
+            } else {
+                let readyCount = solve.activeCases.count { !seen.contains($0.id) && $0.content.checkedContent != nil }
+                HStack(spacing: 8) {
+                    Text("Verified cases").font(Theme.body.weight(.semibold))
+                    Text("\(readyCount) ready").font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
+                }
+                .accessibilityAddTraits(.isHeader)
+                if solve.activeCases.isEmpty {
+                    Text("No verified cases yet.").foregroundStyle(Theme.quiet)
+                }
+                ForEach(Array(solve.cases.enumerated()), id: \.element.id) { index, exercise in
+                    if !exercise.retired {
+                        SolvePoolCase(exercise: exercise, number: index + 1, seen: seen.contains(exercise.id),
+                                      remove: remove.map { action in { action(exercise.id) } })
+                            .panel(padding: 10)
+                    }
+                }
+                actions(readyCount)
+            }
+        }
+    }
+}
+
+private struct SolveRevisionRequest: View {
+    let addsCard: Bool
+    let submit: (String) -> Void
+    @State private var request = ""
+    @FocusState private var focused: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let feedback = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(addsCard ? "Add a solve card" : "Request a change").font(Theme.heading(20))
+            Text(addsCard ? "Lectern will draft a practice case based on this flip card."
+                 : "What should change about this exercise?").font(Theme.body).foregroundStyle(Theme.quiet)
+            TextField(addsCard ? "What should it practice? (optional)" : "Describe the change",
+                      text: $request, axis: .vertical)
+                .focused($focused)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(3...6)
+            HStack {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(addsCard ? "Request solve card" : "Request change") {
+                    dismiss()
+                    submit(addsCard ? "Add a separate solve card that applies this rule. \(feedback)" : feedback)
+                }
+                .buttonStyle(PrimaryButtonStyle(tint: Theme.ai))
+                .disabled(!addsCard && feedback.isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(width: 420)
+        .onAppear { focused = true }
+    }
+}
+
+private struct SolvePoolCase: View {
+    let exercise: SolveCase
+    let number: Int
+    let seen: Bool
+    let remove: (() -> Void)?
+    @State private var expanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            if expanded {
+                VStack(alignment: .leading, spacing: 12) {
+                    SolveExerciseView(content: exercise.content, canReveal: true, canRetry: true, usesKeyboardShortcuts: false)
+                        .id(exercise.content)
+                    if let remove {
+                        Button("Remove case", action: remove).buttonStyle(LinkButtonStyle(color: Theme.bad))
+                    }
+                }
+                .padding(.top, 8)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text("Case \(number)").font(Theme.body)
+                if seen { Text("Seen").font(Theme.caption).foregroundStyle(Theme.quiet) }
+            }
+        }
     }
 }
 
@@ -198,6 +504,7 @@ private struct CardDetail: View {
     let card: Card
     var focus: FocusState<EditorField?>.Binding
     @State private var editingSide: EditorField?
+    @State private var showSolveRequest = false
 
     var body: some View {
         let issues = model.lecture.issues(for: card)
@@ -212,6 +519,7 @@ private struct CardDetail: View {
                         HStack(spacing: 20) {
                             Button("Fix it with AI") { model.fixFlagWithClaude(cardID: card.id); focus.wrappedValue = .ask }
                                 .buttonStyle(LinkButtonStyle(color: Theme.ai))
+                                .disabled(model.isShowingAskActivity)
                             Button("Dismiss") { model.dismissFlag(cardID: card.id) }
                                 .buttonStyle(LinkButtonStyle(color: Theme.quiet))
                         }.disabled(model.readOnly)
@@ -219,7 +527,7 @@ private struct CardDetail: View {
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 10)).padding(16)
                 }
-                if !hidden, !issues.isEmpty { issueList(issues).padding(12) }
+                if !hidden, !issues.isEmpty { ReviewIssues(model: model, card: card, issues: issues).padding(12) }
                 side("Front", text: $model.editorFront, field: .front, size: 24)
                 Rectangle().fill(Theme.border).frame(height: 1)
                 if hidden { answerPrompt } else { answer }
@@ -228,16 +536,24 @@ private struct CardDetail: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border))
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            if !model.testMode, card.proposal == nil, !model.readOnly {
+                Button("Add solve card…") { showSolveRequest = true }
+                    .buttonStyle(LinkButtonStyle(color: Theme.ai))
+            }
             if !hidden { MathChoices(model: model, card: card) }
             hints(hidden: hidden)
             if !hidden { history }
         }
-        .onChange(of: card.id) { _, _ in editingSide = nil }
         .onChange(of: hidden) { _, hidden in
             if hidden && editingSide == .back { editingSide = nil }
         }
         .onChange(of: editingSide) { old, _ in
             if old != nil { Task { await model.run { try await model.session.flushEdits() } } }
+        }
+        .sheet(isPresented: $showSolveRequest) {
+            SolveRevisionRequest(addsCard: true) { feedback in
+                Task { await model.requestSolveRevision(feedback) }
+            }
         }
     }
 
@@ -283,25 +599,6 @@ private struct CardDetail: View {
         }.font(Theme.small).foregroundStyle(Theme.faint).frame(maxWidth: .infinity)
     }
 
-    private func issueList(_ issues: [CardIssue]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
-                HStack(alignment: .firstTextBaseline) {
-                    Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.bad)
-                    Text(issue.message).font(Theme.small)
-                    Spacer()
-                    if issue.kind == .importSyntax {
-                        Button("Mark as fixed") { Task { await model.dispatch(.resolveIssue(cardID: card.id)) } }
-                            .buttonStyle(LinkButtonStyle()).disabled(model.readOnly)
-                    }
-                }
-            }
-            Text("Approval is blocked until these are fixed.").font(Theme.caption).foregroundStyle(Theme.quiet)
-        }
-        .padding(10)
-        .background(Theme.badWash, in: RoundedRectangle(cornerRadius: 8))
-    }
-
     private func side(_ title: String, text: Binding<String>, field: EditorField, size: CGFloat) -> some View {
         let editing = editingSide == field && !model.readOnly
         let emphasized = field == .front
@@ -318,6 +615,7 @@ private struct CardDetail: View {
             if editing {
                 CardSourceEditor(
                     text: Binding(get: { text.wrappedValue }, set: {
+                        guard model.editorCardID == card.id else { return }
                         text.wrappedValue = $0
                         model.editorChanged()
                     }),
@@ -325,7 +623,6 @@ private struct CardDetail: View {
                 ) {
                     if editingSide == field { editingSide = nil }
                 }
-                .id(card.id)
             } else if model.readOnly {
                 content
             } else {
@@ -352,6 +649,31 @@ private struct CardDetail: View {
                 }
             }
         }
+    }
+}
+
+private struct ReviewIssues: View {
+    let model: LectureWindowModel
+    let card: Card
+    let issues: [CardIssue]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
+                HStack(alignment: .firstTextBaseline) {
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.bad)
+                    Text(issue.message).font(Theme.small)
+                    Spacer()
+                    if issue.kind == .importSyntax {
+                        Button("Mark as fixed") { Task { await model.dispatch(.resolveIssue(cardID: card.id)) } }
+                            .buttonStyle(LinkButtonStyle()).disabled(model.readOnly)
+                    }
+                }
+            }
+            Text("Approval is blocked until these are fixed.").font(Theme.caption).foregroundStyle(Theme.quiet)
+        }
+        .padding(10)
+        .background(Theme.badWash, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -400,6 +722,10 @@ private struct ProposalCard: View {
     let card: Card
     let proposal: Proposal
 
+    private var addsSolveCard: Bool {
+        card.solve == nil && proposal.cards.count == 1 && proposal.cards[0].solve != nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
@@ -416,14 +742,27 @@ private struct ProposalCard: View {
             case .pending:
                 HStack { ProgressView().controlSize(.small); Text("Waiting for AI…").font(Theme.small) }
             case .failed:
-                Text("This proposal failed. Discard it and request the change in chat again.").font(Theme.small).foregroundStyle(Theme.bad)
+                Text("This proposal failed. Discard it to request the change again.").font(Theme.small).foregroundStyle(Theme.bad)
             case .ready:
                 if proposal.cards.count == 1, let draft = proposal.cards.first {
-                    if draft.front != card.front { DiffText(label: "Front", before: card.front, after: draft.front) }
-                    if draft.back != card.back { DiffText(label: "Back", before: card.back, after: draft.back) }
-                    if draft.front == card.front && draft.back == card.back {
-                        Text("Text unchanged\(draft.sourcePages != card.sourcePages ? "; sources become \(Format.slides(draft.sourcePages))" : "").")
-                            .font(Theme.small).foregroundStyle(Theme.quiet)
+                    if let solve = draft.solve {
+                        SolveExerciseView(content: solve.sample, mode: .browse, showsMistakeMessages: true)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
+                            .id(solve.sample)
+                            .id(proposal.id)
+                        Text(solve.skill).font(Theme.heading(16, weight: .semibold))
+                        Text(solve.reason).font(Theme.body)
+                        if !solve.reusesSample {
+                            Text(solve.variation).font(Theme.small).foregroundStyle(Theme.quiet)
+                        }
+                    } else {
+                        if draft.front != card.front { DiffText(label: "Front", before: card.front, after: draft.front) }
+                        if draft.back != card.back { DiffText(label: "Back", before: card.back, after: draft.back) }
+                        if draft.front == card.front && draft.back == card.back {
+                            Text("Text unchanged\(draft.sourcePages != card.sourcePages ? "; sources become \(Format.slides(draft.sourcePages))" : "").")
+                                .font(Theme.small).foregroundStyle(Theme.quiet)
+                        }
                     }
                 } else {
                     ForEach(Array(proposal.cards.enumerated()), id: \.offset) { index, draft in
@@ -445,7 +784,7 @@ private struct ProposalCard: View {
                 HStack(spacing: 10) { proposalActions }
                 VStack(alignment: .leading, spacing: 8) { proposalActions }
             }
-            .disabled(model.readOnly || proposal.state != .ready)
+            .disabled(model.readOnly || proposal.state == .pending)
         }
         .padding(18)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -453,9 +792,15 @@ private struct ProposalCard: View {
     }
 
     @ViewBuilder private var proposalActions: some View {
-        Button("Accept ↩") { Task { await model.acceptProposal(approve: false) } }
-            .buttonStyle(PrimaryButtonStyle())
-        if proposal.cards.count == 1 {
+        if proposal.state == .ready {
+            Button(addsSolveCard ? "Add solve card" : "Accept ↩") { Task { await model.acceptProposal(approve: false) } }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(proposal.cards.contains { draft in
+                    if let solve = draft.solve { return solve.sample.checkedContent == nil }
+                    return false
+                })
+        }
+        if proposal.state == .ready, proposal.cards.count == 1, proposal.cards.first?.solve == nil, card.solve == nil {
             Button("Accept and mark Good") { Task { await model.acceptProposal(approve: true) } }
                 .buttonStyle(SecondaryButtonStyle())
         }
@@ -523,42 +868,58 @@ struct DiffText: View {
 
 // MARK: - Source slides
 
+struct ReviewSourcePane: View {
+    let model: LectureWindowModel
+
+    var body: some View {
+        SidebarScrollContent {
+            if let card = model.selectedCard {
+                ReviewSourceSection(model: model, card: card)
+                    .id(card.id)
+            } else {
+                Text("Select a card to see its source slides.").foregroundStyle(Theme.quiet)
+            }
+        }
+    }
+}
+
 private struct ReviewSourceSection: View {
     @Bindable var model: LectureWindowModel
     let card: Card
     @State private var showSourcePicker = false
 
     var body: some View {
+        let hidden = model.answerHidden
+        let hiddenMessage = "Show the answer to see its source slides."
         VStack(alignment: .leading, spacing: 12) {
-            sourceActions
+            if !hidden { sourceActions }
             if card.sourcePages.isEmpty {
-                Text("No source slides linked to this card.").foregroundStyle(Theme.quiet)
+                Text(hidden ? hiddenMessage : "No source slides linked to this card.").foregroundStyle(Theme.quiet)
             } else {
                 let index = min(model.sourceIndex, card.sourcePages.count - 1)
                 let page = card.sourcePages[index]
                 if page > 0, page <= model.lecture.pageCount {
                     let url = model.app.store.sourceURL(moduleID: model.ref.moduleID, lectureID: model.ref.lectureID)
-                    SlideImage(sourceURL: url, pageIndex: page - 1, width: 900)
-                        .onTapGesture { model.enlargedPage = page }
-                    HStack {
-                        Text("Slide \(page)")
-                        Spacer()
-                        Button("Enlarge") { model.enlargedPage = page }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
-                        Button("Prepare") { model.jumpToPrepare(page: page) }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
+                    SidebarSlidePreview(sourceURL: url, page: page, isHidden: hidden, hiddenMessage: hiddenMessage) {
+                        model.enlargedPage = page
                     }
-                    let note = model.noteText(for: page - 1)
-                    if !note.isEmpty { Text(note).foregroundStyle(Theme.quiet) }
+                    if !hidden {
+                        SidebarSlideControls(page: page, enlarge: { model.enlargedPage = page },
+                                             openPrepare: { model.jumpToPrepare(page: page) })
+                        let note = model.noteText(for: page - 1)
+                        if !note.isEmpty { Text(note).foregroundStyle(Theme.quiet) }
+                    }
+                } else if hidden {
+                    Text(hiddenMessage).foregroundStyle(Theme.quiet)
                 } else {
                     Text("This source slide is unavailable. Choose Edit source slides to update its number.").foregroundStyle(Theme.bad)
                 }
-                if card.sourcePages.count > 1 {
-                    HStack {
-                        Button { model.sourceIndex = (index - 1 + card.sourcePages.count) % card.sourcePages.count } label: { Image(systemName: "chevron.left") }
-                            .accessibilityLabel("Previous source slide")
-                        Text("\(index + 1) of \(card.sourcePages.count) sources · S cycles").font(Theme.caption).foregroundStyle(Theme.faint)
-                        Button { model.sourceIndex = (index + 1) % card.sourcePages.count } label: { Image(systemName: "chevron.right") }
-                            .accessibilityLabel("Next source slide")
-                    }.buttonStyle(.plain)
+                if !hidden, card.sourcePages.count > 1 {
+                    let count = card.sourcePages.count
+                    SidebarSourcePager(index: index, count: count,
+                                       previous: { model.sourceIndex = (index - 1 + count) % count },
+                                       next: { model.sourceIndex = (index + 1) % count })
+                        .help("S cycles through source slides")
                 }
             }
         }
@@ -572,10 +933,13 @@ private struct ReviewSourceSection: View {
                 .popover(isPresented: $showSourcePicker) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Source slides").fontWeight(.semibold)
-                        TextField("e.g. 1, 2", text: $model.editorSources)
+                        TextField("e.g. 1, 2", text: Binding(get: { model.editorSources }, set: {
+                            guard model.editorCardID == card.id else { return }
+                            model.editorSources = $0
+                            model.editorChanged()
+                        }))
                             .textFieldStyle(.roundedBorder)
                             .accessibilityLabel("Source slide numbers")
-                            .onChange(of: model.editorSources) { _, _ in model.editorChanged() }
                         Button("Done") { showSourcePicker = false }
                             .buttonStyle(PrimaryButtonStyle())
                     }
@@ -600,13 +964,22 @@ private struct ReviewSourceSection: View {
 
 private struct VerdictBar: View {
     let model: LectureWindowModel
+    var wholeCard = false
 
     var body: some View {
-        trailing
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
+        HStack(spacing: 10) {
+            if wholeCard {
+                Text("The verdict is for the whole card.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.quiet)
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
 
     @ViewBuilder private var trailing: some View {
@@ -632,18 +1005,22 @@ private struct VerdictBar: View {
 
     private func verdictButton(_ title: String, key: String, value: CardVerdict) -> some View {
         let active = model.selectedCard?.verdict == value
+        let color = wholeCard && value == .good ? Theme.solveGreen : value.v2Color
+        let wash = wholeCard ? (value == .good ? Theme.goodWash : Theme.badWash) : color.opacity(0.08)
         return Button {
             Task { await model.setVerdict(value) }
         } label: {
             HStack(spacing: 6) {
-                Circle().fill(value.v2Color).frame(width: 7, height: 7)
+                Circle().fill(color).frame(width: 7, height: 7).accessibilityHidden(true)
                 Text(title).font(.system(size: 12.5, weight: active ? .semibold : .medium))
-                ShortcutKey(text: key)
+                ShortcutKey(text: key).accessibilityHidden(true)
             }
-            .foregroundStyle(active ? value.v2Color : Theme.quiet)
+            .foregroundStyle(active ? color : Theme.quiet)
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(active ? value.v2Color.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 7))
-        }.disabled(model.readOnly)
+            .background(active ? wash : .clear, in: RoundedRectangle(cornerRadius: 7))
+        }
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .disabled(model.readOnly)
     }
 }
 
@@ -651,11 +1028,23 @@ private struct CardPager: View {
     let model: LectureWindowModel
 
     var body: some View {
+        let cards = model.scopedCards
+        let position = cards.firstIndex { $0.id == model.selectedCardID }.map { $0 + 1 } ?? 0
         HStack(spacing: 10) {
-            Button { model.stepCard(-1) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Previous card")
-            Text("\(model.selectedCard.flatMap { model.cardNumbers[$0.id] } ?? 0) / \(model.activeCards.count)")
-                .font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
-            Button { model.stepCard(1) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Next card")
+            step("chevron.left", label: "Previous card", delta: -1)
+            Text("\(position) / \(cards.count)")
+                .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.quiet)
+            step("chevron.right", label: "Next card", delta: 1)
         }.buttonStyle(.plain).fixedSize()
+    }
+
+    private func step(_ icon: String, label: String, delta: Int) -> some View {
+        Button { model.stepCard(delta) } label: {
+            Image(systemName: icon).font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
     }
 }

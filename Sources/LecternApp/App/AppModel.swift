@@ -50,6 +50,7 @@ final class AppModel {
 
     enum Phase: Equatable { case loading, ready, failed(String) }
     enum BackupStatus: Equatable { case saving, saved(URL), failed(String) }
+    enum BackupImportStatus: Equatable { case preparing, readyToRestore, restored(URL), failed(String) }
 
     let store: LibraryStore
     let runner: JobRunner
@@ -69,6 +70,8 @@ final class AppModel {
     private(set) var settings: AISettings = .default
     private(set) var settingsLoaded = false
     private(set) var backupStatus: BackupStatus?
+    private(set) var backupImportStatus: BackupImportStatus?
+    private(set) var backupRestoreNeedsRetry = false
     private(set) var apiKeySaved = false
     private(set) var bootstrapReport: BootstrapReport? = nil
     var showBootstrapReport = false
@@ -80,6 +83,19 @@ final class AppModel {
     var errorMessage: String? = nil
     var showSettings = false
     var showStudySettingsOnOpen = false
+    var showLibrarySettingsOnOpen = false
+    var adhdModeEnabled = UserDefaults.standard.bool(forKey: "lectern.adhdMode") {
+        didSet {
+            UserDefaults.standard.set(adhdModeEnabled, forKey: "lectern.adhdMode")
+            if !adhdModeEnabled {
+                for window in lectureWindows.values { window.clearAskActivity() }
+            }
+        }
+    }
+    var adhdModeActivity = UserDefaults.standard.string(forKey: "lectern.adhdModeActivity")
+        .flatMap(AskWaitPreference.init(rawValue:)) ?? .random {
+        didSet { UserDefaults.standard.set(adhdModeActivity.rawValue, forKey: "lectern.adhdModeActivity") }
+    }
     var showNewModule = false
     var settingsModuleID: UUID? = nil
     var showModuleStudySettingsOnOpen = false
@@ -88,6 +104,12 @@ final class AppModel {
     /// Lecture windows read and clear this to switch mode when "Review"/"Open" targets an open window.
     var requestedModes: [UUID: LectureMode] = [:]
     var requestedSourcePages: [UUID: Int] = [:]
+    private var lectureJobVersions: [UUID: Int] = [:]
+    private(set) var unpersistedJobFailures = Set<UUID>()
+
+    @ObservationIgnored private(set) lazy var aiSettingsAutosave = makeAISettingsAutosave()
+    @ObservationIgnored private(set) lazy var cardRulesAutosave = makeCardRulesAutosave()
+    @ObservationIgnored private(set) lazy var studyPreferencesAutosave = makeStudyPreferencesAutosave()
 
     @ObservationIgnored private var lectureWindows: [UUID: LectureWindowModel] = [:]
     @ObservationIgnored private var eventTask: Task<Void, Never>? = nil
@@ -97,8 +119,21 @@ final class AppModel {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var started = false
     @ObservationIgnored private var librarySessionLock: LibrarySessionLock?
-    @ObservationIgnored private var settingsSaveTask: Task<Void, Error>?
-    @ObservationIgnored private var settingsRevision = 0
+    @ObservationIgnored private var cardRulesSelectionTask: Task<CardRulesSelection, Error>?
+    private var solveRefillTasks: [SolveRefillKey: Task<Void, Never>] = [:]
+    private var solveRefillFailures: [SolveRefillKey: (date: Date, message: String)] = [:]
+
+    private nonisolated struct SolveRefillKey: Hashable {
+        let lecture: LectureRef
+        let cardID: UUID
+        let revisionID: UUID?
+
+        init(_ entry: StudyCard) {
+            lecture = LectureRef(moduleID: entry.moduleID, lectureID: entry.lectureID)
+            cardID = entry.id
+            revisionID = entry.card.currentRevisionID
+        }
+    }
 
     private init() {
         let environment = ProcessInfo.processInfo.environment
@@ -124,19 +159,36 @@ final class AppModel {
     func start() async {
         guard !started else { return }
         started = true
-        // Preferences remain available even when the library cannot be opened.
-        settings = await settingsStore.load()
-        providerConfiguration.update(settings)
-        settingsLoaded = true
-        refreshAPIKeyState()
         do {
             librarySessionLock = try LibrarySessionLock(rootURL: store.rootURL)
         } catch {
             phase = .failed(error.localizedDescription)
+            await loadAISettings()
             return
         }
+        await finishStartup()
+    }
+
+    func retryBackupRestore() async {
+        guard backupRestoreNeedsRetry, case .failed = phase else { return }
+        phase = .loading
+        await finishStartup()
+    }
+
+    private func finishStartup() async {
+        let restoredBackup: Bool
         do {
-            let skipLegacy = ProcessInfo.processInfo.environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
+            restoredBackup = try await applyPendingBackup()
+        } catch {
+            backupRestoreNeedsRetry = true
+            backupImportStatus = .failed(error.localizedDescription)
+            phase = .failed(error.localizedDescription)
+            return
+        }
+        backupRestoreNeedsRetry = false
+        await loadAISettings()
+        do {
+            let skipLegacy = restoredBackup || ProcessInfo.processInfo.environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
             let report = try await library.bootstrap(importLegacy: !skipLegacy)
             bootstrapReport = report
             showBootstrapReport = report.interruptedJobs > 0 || !report.warnings.isEmpty
@@ -151,17 +203,32 @@ final class AppModel {
         observeEnvironment()
     }
 
+    private func loadAISettings() async {
+        settings = await settingsStore.load()
+        providerConfiguration.update(settings)
+        settingsLoaded = true
+        refreshAPIKeyState()
+    }
+
     private func observeJobs() {
         eventTask = Task { [weak self, runner] in
             let events = await runner.events()
             for await event in events {
                 guard let self else { return }
                 if ["Succeeded", "Failed", "Cancelled", "Persistence failed", "Queued"].contains(event.stage) {
+                    self.lectureJobVersions[event.moduleID, default: 0] += 1
+                    if event.stage == "Persistence failed" {
+                        self.unpersistedJobFailures.insert(event.jobID)
+                    } else {
+                        self.unpersistedJobFailures.remove(event.jobID)
+                    }
                     self.scheduleReload()
                 }
             }
         }
     }
+
+    func lectureJobVersion(for moduleID: UUID) -> Int { lectureJobVersions[moduleID, default: 0] }
 
     private func observeEnvironment() {
         let center = NotificationCenter.default
@@ -177,6 +244,7 @@ final class AppModel {
 
     /// Coalesces bursts (job events, typing-driven saves) into one dashboard read.
     func scheduleReload() {
+        guard phase == .ready else { return }
         reloadTask?.cancel()
         reloadTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
@@ -209,6 +277,9 @@ final class AppModel {
             studyNow = now
             studyError = nil
             scheduleStudyRefresh()
+            for entry in catalog.decks.lazy.flatMap(\.approvedCards) where entry.card.solve != nil {
+                prepareSolveCases(for: entry)
+            }
         } catch {
             guard revision == studyRefreshRevision else { return }
             studyError = error.localizedDescription
@@ -245,6 +316,57 @@ final class AppModel {
     func endStudy() {
         studySession = nil
         scheduleReload()
+    }
+
+    func solveRefillStatus(for entry: StudyCard) -> (running: Bool, error: String?) {
+        let key = SolveRefillKey(entry)
+        return (solveRefillTasks[key] != nil, solveRefillFailures[key]?.message)
+    }
+
+    func prepareSolveCases(for entry: StudyCard, requested: Bool = false, checkLatest: Bool = false) {
+        let key = SolveRefillKey(entry)
+        guard let solve = entry.card.solve, !solve.draft.reusesSample, solveRefillTasks[key] == nil else { return }
+        if !requested {
+            guard checkLatest || entry.availableSolveCases.count < SolveCard.refillThreshold,
+                  solveRefillFailures[key].map({ Date().timeIntervalSince($0.date) >= 900 }) != false else { return }
+        }
+        solveRefillFailures[key] = nil
+        solveRefillTasks[key] = Task { [weak self] in
+            guard let self else { return }
+            defer { self.solveRefillTasks[key] = nil }
+            do {
+                guard let latest = try await self.store.solveRefillCandidate(entry), let solve = latest.card.solve else { return }
+                let available = latest.availableSolveCases.count
+                guard requested || available < SolveCard.refillThreshold else { return }
+                let count = SolveCard.poolTarget - available
+                guard count > 0 else { return }
+                let contents: [SolveCaseContent]
+                if solve.draft.sample.variance != nil {
+                    contents = solve.varianceVariants(count: count)
+                } else {
+                    let lecture = try await self.store.loadLecture(moduleID: latest.moduleID, lectureID: latest.lectureID)
+                    let notes = lecture.slides.filter { latest.card.sourcePages.contains($0.pageIndex + 1) }
+                        .map { $0.note }.filter { !$0.isEmpty }
+                    contents = try await self.runner.prepareSolveVariants(
+                        draft: solve.draft, existingCases: solve.cases, count: count,
+                        backend: self.settings.backend, model: self.settings.selectedModel,
+                        sourceContext: notes.joined(separator: "\n\n"), moduleID: latest.moduleID,
+                        lectureID: latest.lectureID, sourcePages: latest.card.sourcePages,
+                        isStillApproved: { [store = self.store] in try await store.solveRefillCandidate(latest) != nil }
+                    )
+                }
+                if contents.isEmpty {
+                    throw LibraryError.unavailable("No new cases with a verified answer key were returned.")
+                }
+                let added = try await self.store.appendSolveCases(contents, to: latest)
+                guard added > 0 else { return }
+                if let window = self.lectureWindows[latest.lectureID] { try? await window.session.refresh() }
+                // Clear the in-flight marker after refreshing so a partial batch does not immediately retry.
+                await self.refreshStudy()
+            } catch {
+                self.solveRefillFailures[key] = (Date(), error.localizedDescription)
+            }
+        }
     }
 
     func openStudySource(_ entry: StudyCard, page: Int) {
@@ -387,7 +509,6 @@ final class AppModel {
         guard urls.isEmpty || !pdfs.isEmpty else { errorMessage = "Only PDF files can be added."; return }
         do {
             let lecture = try await store.loadLecture(moduleID: ref.moduleID, lectureID: ref.lectureID)
-            guard lecture.pageCount > 0 else { return }
             let parts = lecture.editablePDFParts
             var offset = 0
             let existing = parts.map { part in
@@ -404,10 +525,12 @@ final class AppModel {
         } catch { errorMessage = error.localizedDescription }
     }
 
-    func savePDFEdits(_ edits: [LecturePDFEdit], basedOn parts: [LecturePDFPart], for ref: LectureRef) async throws {
+    func savePDFEdits(_ edits: [LecturePDFEdit], removing removedRanges: [Range<Int>],
+                      confirming confirmation: LecturePDFRemovalImpact?, basedOn parts: [LecturePDFPart], for ref: LectureRef) async throws {
         let workspace = lectureWindows[ref.lectureID]
         try await workspace?.flushAllThrowing()
-        let lecture = try await store.editPDFs(edits, basedOn: parts, moduleID: ref.moduleID, lectureID: ref.lectureID)
+        let lecture = try await store.editPDFs(edits, removing: removedRanges, confirming: confirmation,
+                                               basedOn: parts, moduleID: ref.moduleID, lectureID: ref.lectureID)
         await workspace?.reloadAfterExternalChange()
         try? await reloadNow()
         if lecture.pageCount > parts.reduce(0, { $0 + $1.pageCount }) {
@@ -456,8 +579,30 @@ final class AppModel {
 
     // MARK: Settings
 
+    private func makeAISettingsAutosave() -> SettingsAutosave<AISettings> {
+        SettingsAutosave(delay: .zero) { [weak self] value in
+            guard let self else { return }
+            try await self.settingsStore.save(value)
+            self.settings = value
+            self.providerConfiguration.update(value)
+        }
+    }
+
+    private func makeCardRulesAutosave() -> SettingsAutosave<CardRulesSelection> {
+        SettingsAutosave { [store] selection in
+            try await store.saveRules(selection.rules, for: selection.preset)
+        }
+    }
+
+    private func makeStudyPreferencesAutosave() -> SettingsAutosave<StudyPreferences> {
+        SettingsAutosave { [weak self, store] value in
+            try await store.saveStudyPreferences(value)
+            await self?.refreshStudy()
+        }
+    }
+
     func exportLibraryBackup(to url: URL) async {
-        guard backupStatus != .saving else { return }
+        guard backupStatus != .saving, backupImportStatus != .preparing else { return }
         backupStatus = .saving
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -465,40 +610,85 @@ final class AppModel {
             for window in Array(lectureWindows.values) {
                 try await window.flushAllThrowing()
             }
-            try await settingsSaveTask?.value
-            let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
-            let preferences = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
-            let plist = try PropertyListSerialization.data(fromPropertyList: preferences, format: .xml, options: 0)
-            try await store.exportLibraryBackup(to: url, preferences: plist)
+            try await flushSettings()
+            try await store.exportLibraryBackup(to: url, preferences: backupPreferences())
             backupStatus = .saved(url)
         } catch {
             backupStatus = .failed(error.localizedDescription)
         }
     }
 
-    func updateSettings(_ new: AISettings) async throws {
-        try Task.checkCancellation()
-        settingsRevision += 1
-        let revision = settingsRevision
-        let previous = settingsSaveTask
-        let task = Task { [settingsStore] in
-            // Autosave tasks can be cancelled by subsequent edits. Once accepted,
-            // finish writes in order and publish only the newest saved settings.
-            _ = try? await previous?.value
-            try await settingsStore.save(new)
+    func prepareBackupImport(from url: URL) async {
+        guard backupStatus != .saving, backupImportStatus != .preparing, backupImportStatus != .readyToRestore else { return }
+        guard librarySessionLock != nil else {
+            backupImportStatus = .failed("Open this library in Lectern before importing a backup.")
+            return
         }
-        settingsSaveTask = task
+        backupImportStatus = .preparing
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
-            try await task.value
-            guard revision == settingsRevision else { return }
-            settings = new
-            providerConfiguration.update(new)
-            settingsSaveTask = nil
+            try await store.stageLibraryBackupImport(from: url)
+            backupImportStatus = .readyToRestore
         } catch {
-            guard revision == settingsRevision else { return }
-            settingsSaveTask = nil
-            throw error
+            backupImportStatus = .failed(error.localizedDescription)
         }
+    }
+
+    private var preferencesDomain: String {
+        Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+    }
+
+    private func backupPreferences() throws -> Data {
+        let preferences = UserDefaults.standard.persistentDomain(forName: preferencesDomain) ?? [:]
+        return try PropertyListSerialization.data(fromPropertyList: preferences, format: .xml, options: 0)
+    }
+
+    private func applyPendingBackup() async throws -> Bool {
+        guard let restored = try await store.restorePendingLibraryBackup(previousPreferences: backupPreferences()) else {
+            if backupRestoreNeedsRetry {
+                throw LibraryError.unavailable("Lectern couldn't find the pending backup.")
+            }
+            return false
+        }
+        let plist = try PropertyListSerialization.propertyList(from: restored.preferences, options: [], format: nil)
+        guard let preferences = plist as? [String: Any] else {
+            throw LibraryError.invalid("The backup preferences could not be read.")
+        }
+        let defaults = UserDefaults.standard
+        defaults.setPersistentDomain(preferences, forName: preferencesDomain)
+        guard defaults.synchronize() else {
+            throw LibraryError.unavailable("Lectern couldn't save the imported preferences.")
+        }
+        try await store.finishPendingLibraryBackupImport()
+        adhdModeEnabled = defaults.bool(forKey: "lectern.adhdMode")
+        adhdModeActivity = defaults.string(forKey: "lectern.adhdModeActivity")
+            .flatMap(AskWaitPreference.init(rawValue:)) ?? .random
+        backupImportStatus = .restored(restored.previousLibrary)
+        return true
+    }
+
+    var hasPendingSettings: Bool {
+        cardRulesSelectionTask != nil || aiSettingsAutosave.hasPendingChanges
+            || cardRulesAutosave.hasPendingChanges || studyPreferencesAutosave.hasPendingChanges
+    }
+
+    func flushSettings() async throws {
+        try await aiSettingsAutosave.flush()
+        try await cardRulesAutosave.flush()
+        _ = try await cardRulesSelectionTask?.value
+        try await studyPreferencesAutosave.flush()
+    }
+
+    func selectCardRulesPreset(_ preset: CardRulesPreset) -> Task<CardRulesSelection, Error> {
+        if let cardRulesSelectionTask { return cardRulesSelectionTask }
+        let task = Task {
+            defer { cardRulesSelectionTask = nil }
+            try await cardRulesAutosave.flush()
+            return try await store.selectCardRulesPreset(preset)
+        }
+        cardRulesSelectionTask = task
+        return task
     }
 
     func refreshAPIKeyState() {
@@ -528,6 +718,14 @@ final class AppModel {
     var hasOpenLectureWindows: Bool { !lectureWindows.isEmpty }
 
     func closeForWindow() async -> Bool {
+        do { try await flushSettings() }
+        catch {
+            let alert = NSAlert()
+            alert.messageText = "Settings could not be saved"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            return false
+        }
         if let studySession, !(await studySession.prepareForWindowClose()) { return false }
         return await closeAllLectureWindows()
     }

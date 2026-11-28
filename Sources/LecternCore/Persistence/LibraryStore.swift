@@ -1,17 +1,19 @@
 import Foundation
 import PDFKit
-import CryptoKit
 import Darwin
 import ImageIO
 
 public enum LibraryError: Error, LocalizedError, Sendable {
-    case unsupportedSchema(Int), invalid(String), unavailable(String), alreadyExists(UUID), archivedModule(UUID)
+    case unsupportedSchema(Int), invalid(String), unavailable(String), alreadyExists(UUID), archivedModule(UUID), studyCardChanged
+    case studyEditConflict(Card)
     public var errorDescription: String? {
         switch self {
         case .unsupportedSchema(let version): "Unsupported library schema \(version)."
         case .invalid(let message), .unavailable(let message): message
         case .alreadyExists(let id): "Lecture \(id) already exists."
         case .archivedModule: "This module is archived and read-only. Unarchive it before making changes."
+        case .studyCardChanged: "This card changed or is no longer eligible for study. Refresh the session."
+        case .studyEditConflict: "This card was edited while your draft was open."
         }
     }
 }
@@ -35,10 +37,14 @@ public actor LibraryStore {
     }
     public func modules() throws -> [Module] { try locked { try modulesUnlocked() } }
     func modulesUnlocked() throws -> [Module] {
+        try moduleIDsUnlocked().map { try moduleUnlocked($0) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    func moduleIDsUnlocked() throws -> [UUID] {
         try directories(rootURL.appendingPathComponent("Modules")).map { directory in
             guard let id = UUID(uuidString: directory.lastPathComponent) else { throw LibraryError.invalid("Invalid module directory identity.") }
-            return try moduleUnlocked(id)
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            return id
+        }
     }
     /// A single lock makes all Overview totals describe the same library snapshot.
     public func dashboard(now: Date = Date(), timeZone: TimeZone = .current) throws -> DashboardSnapshot { try locked {
@@ -355,6 +361,9 @@ public actor LibraryStore {
         guard !urls.isEmpty else { throw LibraryError.invalid("Choose at least one PDF.") }
         try requireEditable(moduleUnlocked(moduleID))
         let lecture = try readLecture(moduleID, lectureID)
+        guard lecture.pageCount > 0 else {
+            throw LibraryError.invalid("This lecture has no slides. Import the PDFs as a new lecture instead.")
+        }
         var offset = 0
         let existing = lecture.editablePDFParts.map { part in
             let start = offset
@@ -363,26 +372,6 @@ public actor LibraryStore {
         }
         return try editPDFsUnlocked(lecture, edits: existing + urls.map(LecturePDFEdit.add))
     } }
-    public func loadRules() throws -> String { try locked {
-        let url = rootURL.appendingPathComponent("rules.md")
-        if FileManager.default.fileExists(atPath: url.path) {
-            let saved = try String(contentsOf: url, encoding: .utf8)
-            // Only replace the original v1 default. User-edited rules take precedence.
-            let v1DefaultHash = "5ec4304f730f073861f07f663660a6a551b02a093069d5dde66245f443180fa1"
-            if Self.rulesHash(Data(saved.utf8)) != v1DefaultHash { return saved }
-        }
-        guard let bundled = Bundle.module.url(forResource: "rules", withExtension: "md") else { throw LibraryError.unavailable("Bundled rules are missing.") }
-        let rules = try String(contentsOf: bundled, encoding: .utf8)
-        try Data(rules.utf8).write(to: url, options: .atomic); return rules
-    } }
-    @discardableResult public func saveRules(_ rules: String) throws -> String { try locked {
-        let data = Data(rules.utf8)
-        try data.write(to: rootURL.appendingPathComponent("rules.md"), options: .atomic)
-        return Self.rulesHash(data)
-    } }
-    private static func rulesHash(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
     /// Raw source metadata preserves every legacy field, including import warnings and raw malformed lines.
     public func saveLegacyProvenance(_ data: Data, moduleID: UUID, lectureID: UUID) throws { try locked {
         try requireEditable(moduleUnlocked(moduleID))
@@ -674,6 +663,11 @@ extension LibraryStore {
             }
         }
         return result
+    }
+    func validateAttachmentFiles(for lecture: Lecture) throws {
+        for attachment in try attachmentMetadata(for: lecture).values {
+            _ = try loadChatAttachmentUnlocked(moduleID: lecture.moduleID, lectureID: lecture.id, attachment: attachment)
+        }
     }
     private func attachmentBlobs(for lecture: Lecture) throws -> [String: Data] {
         try attachmentMetadata(for: lecture).mapValues { try loadChatAttachmentUnlocked(moduleID: lecture.moduleID, lectureID: lecture.id, attachment: $0) }

@@ -34,11 +34,13 @@ struct SettingsView: View {
     @AppStorage("lectern.appearance") private var appearance = AppAppearance.system
     @State private var selected = SettingsSection.ai
     @State private var visited: Set<SettingsSection> = [.ai]
+    @State private var closing = false
+    @State private var closeError: String?
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                Button { model.showSettings = false } label: {
+                Button(action: close) {
                     Label("Back", systemImage: "chevron.left")
                 }
                 .buttonStyle(.plain)
@@ -69,6 +71,9 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity)
             .background(Theme.surface)
             Divider()
+            if let closeError {
+                ErrorBanner(message: closeError).padding(.horizontal, 40).padding(.top, 16)
+            }
             ZStack(alignment: .topLeading) {
                 // Retain drafts, progress, and sign-in state when switching sections.
                 ForEach(SettingsSection.allCases.filter(visited.contains), id: \.self) { section in
@@ -81,19 +86,39 @@ struct SettingsView: View {
                 }
             }
         }
+        .disabled(closing)
         .background(Theme.canvasGrid)
         .foregroundStyle(Theme.ink)
         .tint(Theme.accentText)
         .navigationTitle(selected.rawValue)
-        .onAppear { selectStudyIfRequested() }
-        .onChange(of: model.showStudySettingsOnOpen) { _, _ in selectStudyIfRequested() }
+        .onAppear { selectRequestedSection() }
+        .onChange(of: model.showStudySettingsOnOpen) { _, _ in selectRequestedSection() }
+        .onChange(of: model.showLibrarySettingsOnOpen) { _, _ in selectRequestedSection() }
     }
 
-    private func selectStudyIfRequested() {
-        guard model.showStudySettingsOnOpen else { return }
-        visited.insert(.study)
-        selected = .study
-        model.showStudySettingsOnOpen = false
+    private func close() {
+        guard !closing else { return }
+        closeError = nil
+        closing = true
+        Task {
+            defer { closing = false }
+            do {
+                try await model.flushSettings()
+                model.showSettings = false
+            } catch { closeError = error.localizedDescription }
+        }
+    }
+
+    private func selectRequestedSection() {
+        if model.showLibrarySettingsOnOpen {
+            visited.insert(.library)
+            selected = .library
+            model.showLibrarySettingsOnOpen = false
+        } else if model.showStudySettingsOnOpen {
+            visited.insert(.study)
+            selected = .study
+            model.showStudySettingsOnOpen = false
+        }
     }
 
     @ViewBuilder
@@ -135,7 +160,16 @@ private struct AISettingsTab: View {
     @State private var codexStatus: String?
     @State private var codexBusy = false
 
+    private var settingsBinding: Binding<AISettings> {
+        Binding(get: { draft }, set: { value in
+            guard value != draft else { return }
+            draft = value
+            model.aiSettingsAutosave.schedule(value)
+        })
+    }
+
     var body: some View {
+        @Bindable var model = model
         ScrollView {
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -145,7 +179,21 @@ private struct AISettingsTab: View {
                     backendButton(.messagesAPI, "Anthropic API", "API key, billed per token")
                     Text("Applies to new jobs. Running jobs keep their original backend and model. Lectern never switches backend on its own.")
                         .font(Theme.small).foregroundStyle(Theme.quiet).padding(.top, 8)
-                    if let error { ErrorBanner(message: error) }
+                    Divider().padding(.vertical, 8)
+                    Toggle("ADHD mode", isOn: $model.adhdModeEnabled)
+                        .toggleStyle(.switch)
+                        .font(Theme.body.weight(.semibold))
+                    Picker("Ask AI activity", selection: $model.adhdModeActivity) {
+                        ForEach(AskWaitPreference.allCases, id: \.self) { preference in
+                            Text(preference.title).tag(preference)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(!model.adhdModeEnabled)
+                    Text("Random gives both activities an equal chance. Press Esc to return to chat.")
+                        .font(Theme.small).foregroundStyle(Theme.quiet)
+                    if let error = error ?? model.aiSettingsAutosave.error { ErrorBanner(message: error) }
                 }
                 .frame(width: 340, alignment: .leading)
                 VStack(alignment: .leading, spacing: 16) {
@@ -166,10 +214,6 @@ private struct AISettingsTab: View {
         .onChange(of: model.settingsLoaded, initial: true) { _, ready in
             if ready, !loaded { draft = model.settings; loaded = true }
         }
-        .task(id: draft) {
-            guard loaded, draft != model.settings else { return }
-            await save(draft)
-        }
         .task(id: draft.backend) {
             if draft.backend == .codexCLI, !codexBusy,
                FileManager.default.isExecutableFile(atPath: CodexCLIProvider.resolveExecutable(configuredPath: draft.codexCLIPath).path) {
@@ -181,7 +225,7 @@ private struct AISettingsTab: View {
 
     private func backendButton(_ backend: AIBackend, _ name: String, _ detail: String) -> some View {
         let selected = draft.backend == backend
-        return Button { draft.backend = backend } label: {
+        return Button { settingsBinding.backend.wrappedValue = backend } label: {
             HStack(spacing: 12) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                     .foregroundStyle(selected ? Theme.accentText : Theme.faint)
@@ -202,14 +246,14 @@ private struct AISettingsTab: View {
 
     @ViewBuilder
     private func cliFields(codex: Bool) -> some View {
-        let configuredPath = codex ? $draft.codexCLIPath : $draft.claudeCLIPath
+        let configuredPath = codex ? settingsBinding.codexCLIPath : settingsBinding.claudeCLIPath
         let resolve = codex ? CodexCLIProvider.resolveExecutable(configuredPath:) : ClaudeCLIProvider.resolveExecutable(configuredPath:)
         let resolved = resolve(configuredPath.wrappedValue)
         let found = FileManager.default.isExecutableFile(atPath: resolved.path)
         Text(codex ? "Codex" : "Claude CLI").font(.system(size: 19, weight: .bold))
         VStack(alignment: .leading, spacing: 6) {
             Text("Model").font(Theme.small.weight(.medium))
-            TextField("Model", text: codex ? $draft.codexModel : $draft.cliModel,
+            TextField("Model", text: codex ? settingsBinding.codexModel : settingsBinding.cliModel,
                       prompt: Text(codex ? AISettings.defaultCodexModel : AISettings.defaultCLIModel)).settingsField()
         }
         VStack(alignment: .leading, spacing: 6) {
@@ -242,13 +286,13 @@ private struct AISettingsTab: View {
         Text("Anthropic API").font(.system(size: 19, weight: .bold))
         VStack(alignment: .leading, spacing: 6) {
             Text("Model").font(Theme.small.weight(.medium))
-            TextField("Model", text: $draft.messagesAPIModel, prompt: Text(AISettings.defaultMessagesAPIModel)).settingsField()
+            TextField("Model", text: settingsBinding.messagesAPIModel, prompt: Text(AISettings.defaultMessagesAPIModel)).settingsField()
         }
         VStack(alignment: .leading, spacing: 6) {
             Text("API version").font(Theme.small.weight(.medium))
-            TextField("API version", text: $draft.messagesAPIVersion).settingsField()
+            TextField("API version", text: settingsBinding.messagesAPIVersion).settingsField()
         }
-        Stepper("Max output tokens · \(draft.maxOutputTokens.formatted())", value: $draft.maxOutputTokens, in: 256...128_000, step: 1024)
+        Stepper("Max output tokens · \(draft.maxOutputTokens.formatted())", value: settingsBinding.maxOutputTokens, in: 256...128_000, step: 1024)
         Divider()
         SecureField(model.apiKeySaved ? "Paste a replacement API key" : "Paste an API key", text: $apiKey).settingsField()
         HStack {
@@ -259,22 +303,14 @@ private struct AISettingsTab: View {
         if let message { Text(message).font(Theme.small).foregroundStyle(Theme.good) }
     }
 
-    private func save(_ settings: AISettings) async {
-        do {
-            try await model.updateSettings(settings)
-            error = nil
-        } catch is CancellationError {
-            // A newer draft owns saving and status reporting.
-        } catch { self.error = error.localizedDescription }
-    }
-
     private func chooseCLI(codex: Bool) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.message = codex ? "Choose the codex executable" : "Choose the claude executable"
         panel.showsHiddenFiles = true
         if panel.runModal() == .OK, let url = panel.url {
-            if codex { draft.codexCLIPath = url.path } else { draft.claudeCLIPath = url.path }
+            if codex { settingsBinding.codexCLIPath.wrappedValue = url.path }
+            else { settingsBinding.claudeCLIPath.wrappedValue = url.path }
         }
     }
 
@@ -336,32 +372,89 @@ private struct AISettingsTab: View {
 
 private struct RulesTab: View {
     @Environment(AppModel.self) private var model
-    @State private var saved = ""
+    @State private var selection: CardRulesSelection?
     @State private var draft = ""
     @State private var error: String?
+    @State private var busy = false
+
+    private var savedRules: String? {
+        guard let selection else { return nil }
+        let lastSave = model.cardRulesAutosave.savedValue
+        return lastSave?.preset == selection.preset ? lastSave?.rules : selection.rules
+    }
+
+    private var rulesBinding: Binding<String> {
+        let editorPreset = selection?.preset
+        return Binding(
+            get: { draft },
+            set: { content in
+                guard let editorPreset, editorPreset == selection?.preset, draft != content else { return }
+                draft = content
+                model.cardRulesAutosave.schedule(CardRulesSelection(preset: editorPreset, rules: content))
+            }
+        )
+    }
+
+    private var presetBinding: Binding<CardRulesPreset> {
+        Binding(
+            get: { selection?.preset ?? .v2 },
+            set: { selected in
+                guard let selection, selected != selection.preset, !busy else { return }
+                busy = true
+                let task = model.selectCardRulesPreset(selected)
+                Task { await select(task) }
+            }
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Global card rules").settingsHeading()
-                Text("version \(String(PromptBuilder.hash(saved).prefix(8)))").font(Theme.caption.monospaced()).foregroundStyle(Theme.faint)
+                Text("Preset").font(Theme.small.weight(.medium)).foregroundStyle(Theme.quiet)
+                Picker("Card rules preset", selection: presetBinding) {
+                    ForEach(CardRulesPreset.allCases, id: \.self) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(busy || selection == nil)
+                Text(savedRules.map { "version \(String(PromptBuilder.hash($0).prefix(8)))" } ?? "version —")
+                    .font(Theme.caption.monospaced()).foregroundStyle(Theme.faint)
                 Spacer()
             }
             Text("Sent with every Generate and revision. Module instructions come after these, and slide notes win over both.")
                 .font(Theme.small).foregroundStyle(Theme.quiet)
-            TextEditor(text: $draft)
+            TextEditor(text: rulesBinding)
                 .font(.system(size: 13, design: .monospaced))
                 .accessibilityLabel("Global card rules")
                 .scrollContentBackground(.hidden)
                 .padding(14)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border).allowsHitTesting(false))
-            if let error { Text(error).font(Theme.small).foregroundStyle(Theme.bad) }
+                .id(selection?.preset)
+                .disabled(busy || selection == nil)
+            if let error = error ?? model.cardRulesAutosave.error {
+                HStack {
+                    Text(error).font(Theme.small).foregroundStyle(Theme.bad)
+                    Spacer()
+                    if selection == nil {
+                        Button("Retry") { Task { await load() } }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
+                    } else if model.cardRulesAutosave.error != nil {
+                        Button("Retry") { Task { try? await model.cardRulesAutosave.flush() } }
+                            .buttonStyle(SecondaryButtonStyle()).disabled(busy)
+                    }
+                }
+            }
             HStack {
-                Text("Stored at \(model.store.rootURL.appendingPathComponent("rules.md").path)").font(Theme.caption).foregroundStyle(Theme.faint).lineLimit(1)
+                Text(selection.map { "Stored at \(model.store.rootURL.appendingPathComponent($0.preset.filename).path)" } ?? "Stored at —")
+                    .font(Theme.caption).foregroundStyle(Theme.faint).lineLimit(1)
                 Spacer()
-                Button("Revert") { draft = saved }.buttonStyle(SecondaryButtonStyle()).disabled(draft == saved)
-                Button("Save rules") { Task { await save() } }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut("s", modifiers: .command).disabled(draft == saved)
+                if model.cardRulesAutosave.hasPendingChanges, model.cardRulesAutosave.error == nil {
+                    Text("Saving…").font(Theme.caption).foregroundStyle(Theme.quiet)
+                }
             }
         }
         .padding(.horizontal, 40).padding(.vertical, 32)
@@ -369,17 +462,29 @@ private struct RulesTab: View {
     }
 
     private func load() async {
-        do { saved = try await model.store.loadRules(); draft = saved }
-        catch { self.error = error.localizedDescription }
+        guard !busy, selection == nil else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let selection = try await model.store.loadCardRules()
+            self.selection = selection
+            draft = selection.rules
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
-    private func save() async {
+    private func select(_ task: Task<CardRulesSelection, Error>) async {
+        defer { busy = false }
+        error = nil
         do {
-            let content = draft
-            try await model.store.saveRules(content)
-            saved = content
-            error = nil
-        } catch { self.error = error.localizedDescription }
+            let selection = try await task.value
+            self.selection = selection
+            draft = selection.rules
+        } catch {
+            if model.cardRulesAutosave.error == nil { self.error = error.localizedDescription }
+        }
     }
 }
 
@@ -558,7 +663,12 @@ private struct LibraryTab: View {
                         .font(Theme.small).foregroundStyle(Theme.quiet)
                     HStack(spacing: 10) {
                         Button("Download backup…") { saveBackup() }
-                            .buttonStyle(PrimaryButtonStyle()).disabled(model.backupStatus == .saving)
+                            .buttonStyle(PrimaryButtonStyle())
+                            .disabled(model.backupStatus == .saving || model.backupImportStatus == .preparing)
+                        Button("Import backup…") { selectBackup() }
+                            .buttonStyle(SecondaryButtonStyle())
+                            .disabled(model.backupStatus == .saving || model.backupImportStatus == .preparing ||
+                                      model.backupImportStatus == .readyToRestore)
                         if model.backupStatus == .saving {
                             ProgressView().controlSize(.small)
                             Text("Creating backup…").font(Theme.small).foregroundStyle(Theme.quiet)
@@ -575,6 +685,7 @@ private struct LibraryTab: View {
                     if case .failed(let message) = model.backupStatus {
                         ErrorBanner(message: message)
                     }
+                    backupImportFeedback
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).panel()
                 VStack(alignment: .leading, spacing: 12) {
@@ -605,6 +716,52 @@ private struct LibraryTab: View {
         panel.prompt = "Save Backup"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await model.exportLibraryBackup(to: url) }
+    }
+
+    private func selectBackup() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.zip]
+        panel.message = "Choose a ZIP made with Download backup in Lectern."
+        panel.prompt = "Choose Backup"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let confirmation = NSAlert()
+        confirmation.alertStyle = .warning
+        confirmation.messageText = "Import \(url.lastPathComponent)?"
+        confirmation.informativeText = "The backup replaces your library and app preferences the next time you open Lectern. A copy of your current library and preferences is kept beside the library folder."
+        confirmation.addButton(withTitle: "Import Backup")
+        confirmation.addButton(withTitle: "Cancel")
+        guard confirmation.runModal() == .alertFirstButtonReturn else { return }
+
+        Task { await model.prepareBackupImport(from: url) }
+    }
+
+    @ViewBuilder private var backupImportFeedback: some View {
+        switch model.backupImportStatus {
+        case .preparing:
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Checking backup…").font(Theme.small).foregroundStyle(Theme.quiet)
+            }
+        case .readyToRestore:
+            HStack {
+                Text("Backup is ready. Quit and reopen Lectern to import it.")
+                    .font(Theme.small).foregroundStyle(Theme.quiet)
+                Button("Quit Lectern") { NSApp.terminate(nil) }
+                    .buttonStyle(LinkButtonStyle())
+            }
+        case .restored(let previousLibrary):
+            HStack {
+                Label("Backup imported", systemImage: "checkmark.circle")
+                    .font(Theme.small).foregroundStyle(Theme.good)
+                Button("Show previous library") { NSWorkspace.shared.activateFileViewerSelecting([previousLibrary]) }
+                    .buttonStyle(LinkButtonStyle())
+            }
+        case .failed(let message):
+            ErrorBanner(message: message)
+        case nil:
+            EmptyView()
+        }
     }
 
     private func importSlides() async {

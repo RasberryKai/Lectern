@@ -41,7 +41,17 @@ struct CardSourceEditor: NSViewRepresentable {
 
     func updateNSView(_ editor: SourceTextView, context: Context) {
         context.coordinator.parent = self
-        if editor.string != text { editor.string = text }
+        guard editor.string != text else { return }
+        let selectedRanges = editor.selectedRanges
+        editor.string = text
+        if editor.window?.firstResponder === editor {
+            let length = text.utf16.count
+            editor.selectedRanges = selectedRanges.map { value in
+                let range = value.rangeValue
+                let start = min(range.location, length)
+                return NSValue(range: NSRange(location: start, length: min(range.length, length - start)))
+            }
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView editor: SourceTextView, context: Context) -> CGSize? {

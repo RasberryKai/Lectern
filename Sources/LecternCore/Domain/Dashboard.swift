@@ -131,18 +131,19 @@ public enum DashboardBuilder {
     }
 
     static func lectureProgress(_ lecture: Lecture) -> LectureProgress {
-        let cards = lecture.cards.filter { !$0.isSuperseded }
-        var review = 0, proposals = 0, ready = 0, changed = 0
-        for card in cards {
-            let valid = lecture.issues(for: card).isEmpty
-            if card.verdict == .unreviewed || card.verdict == .needsAdjustment || card.proposal != nil || (card.verdict == .good && !valid) {
-                review += 1
-            }
-            if card.proposal != nil { proposals += 1 }
-            if card.verdict == .good && valid && card.currentRevisionID != nil && (card.exported == nil || card.changedSinceExport) {
-                ready += 1
-                if card.exported != nil { changed += 1 }
-            }
+        let scope = lecture.selectedReviewCardScope
+        let cards = lecture.cards(in: scope)
+        let cardIDs = Set(cards.map(\.id))
+        let review = cards.count(where: lecture.needsReview)
+        let proposals = cards.count { $0.proposal != nil }
+        var ready = 0, changed = 0, hasExportableCardInScope = false
+        // Export actions still operate on the entire lecture.
+        for card in lecture.cards where !card.isSuperseded && card.verdict == .good
+            && (card.solve == nil || card.verifiedSolveExample != nil) && card.currentRevisionID != nil
+            && (card.exported == nil || card.changedSinceExport) && lecture.issues(for: card).isEmpty {
+            ready += 1
+            if card.exported != nil { changed += 1 }
+            if cardIDs.contains(card.id) { hasExportableCardInScope = true }
         }
         let selected = lecture.slides.filter(\.isSelected).map { $0.pageIndex + 1 }
         let meetsReviewMinimum = Double(cards.count) >= 0.3 * Double(selected.count)
@@ -152,26 +153,29 @@ public enum DashboardBuilder {
         let generated = lecture.successfullyGeneratedPages
         let needingGeneration = uncovered.filter { !generated.contains($0) }
         var reasons: [PreparationReason] = []
-        if lecture.pageCount > 0 {
-            if selected.isEmpty { reasons.append(.selectSlides) }
-            if !needingGeneration.isEmpty && !finishedReviewBelowMinimum {
-                let running = lecture.jobs.filter { $0.kind == .generate && $0.state == .running }.map(\.id)
-                if !running.isEmpty { reasons.append(.waitingForJobs(jobIDs: running)) }
-                reasons.append(.generateMissingCoverage(pages: needingGeneration))
+        // A selected set can be reviewed independently of the lecture's preparation.
+        if scope == .all {
+            if lecture.pageCount > 0 {
+                if selected.isEmpty { reasons.append(.selectSlides) }
+                if !needingGeneration.isEmpty && !finishedReviewBelowMinimum {
+                    let running = lecture.jobs.filter { $0.kind == .generate && $0.state == .running }.map(\.id)
+                    if !running.isEmpty { reasons.append(.waitingForJobs(jobIDs: running)) }
+                    reasons.append(.generateMissingCoverage(pages: needingGeneration))
+                }
+            } else if cards.isEmpty {
+                reasons.append(.addCards)
             }
-        } else if cards.isEmpty {
-            reasons.append(.addCards)
-        }
-        if review > 0 && !meetsReviewMinimum && reasons.isEmpty {
-            reasons.append(.generateMoreCards)
+            if review > 0 && !meetsReviewMinimum && reasons.isEmpty {
+                reasons.append(.generateMoreCards)
+            }
         }
         let status: LectureProgressStatus
-        if review > 0 && meetsReviewMinimum {
+        if review > 0 && (scope != .all || meetsReviewMinimum) {
             status = .toReview
         } else if !reasons.isEmpty {
             status = .preparing
         } else {
-            status = ready > 0 ? .toExport : .done
+            status = hasExportableCardInScope ? .toExport : .done
         }
         return LectureProgress(lectureID: lecture.id, name: lecture.name, automaticStatus: status,
                                statusOverride: lecture.progressOverride, cardMakingCompletedAt: lecture.cardMakingCompletedAt,

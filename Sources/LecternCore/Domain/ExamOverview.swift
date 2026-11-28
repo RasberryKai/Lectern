@@ -29,7 +29,8 @@ public struct ExamOverview: Equatable, Sendable {
     public let rows: [Row]
     public let totals: Metrics
 
-    public init(dashboard: DashboardSnapshot, study: StudyCatalog, now: Date, timeZone: TimeZone = .current) {
+    public init(dashboard: DashboardSnapshot, study: StudyCatalog, now: Date, timeZone: TimeZone = .current,
+                estimateCardTotals: Bool = true) {
         let decks = Dictionary(uniqueKeysWithValues: study.decks.map { ($0.id, $0) })
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
@@ -42,7 +43,8 @@ public struct ExamOverview: Equatable, Sendable {
             let limit = deck?.overrides.newCardLimit ?? study.preferences.defaults.newCardLimit
             return Row(
                 module: progress.module, daysUntilExam: days,
-                metrics: Self.metrics(for: progress, deck: deck, days: days, now: now, weekAgo: weekAgo, newCardLimit: limit)
+                metrics: Self.metrics(for: progress, deck: deck, days: days, now: now, weekAgo: weekAgo,
+                                      newCardLimit: limit, estimateCardTotals: estimateCardTotals)
             )
         }.sorted { ($0.daysUntilExam ?? .max) < ($1.daysUntilExam ?? .max) }
 
@@ -56,35 +58,37 @@ public struct ExamOverview: Equatable, Sendable {
     }
 
     private static func metrics(for progress: ModuleProgress, deck: StudyDeck?, days: Int?,
-                                now: Date, weekAgo: Date, newCardLimit: Int) -> Metrics {
+                                now: Date, weekAgo: Date, newCardLimit: Int, estimateCardTotals: Bool) -> Metrics {
         let lectures = Progress(completed: progress.cardMakingDoneCount, total: progress.totals.plannedLectureCount, isEstimate: false)
-        let cards = cardProgress(lectures: lectures, deck: deck)
+        let cards = cardProgress(deck: deck).flatMap { actual -> Progress? in
+            guard actual.total > 0 else { return nil }
+            guard estimateCardTotals, lectures.completed > 0, lectures.completed < lectures.total else { return actual }
+            let total = Int((Double(actual.total) / Double(lectures.completed) * Double(lectures.total)).rounded())
+            return Progress(completed: actual.completed, total: total, isEstimate: true)
+        }
         let finishedLastWeek = progress.lectures.count { lecture in
             guard lecture.status.cardMakingStatus == .done, let date = lecture.cardMakingCompletedAt else { return false }
             return (weekAgo...now).contains(date)
         }
         let lecturesPerWeek = pace(remaining: lectures.total - lectures.completed, days: days, period: 7, current: finishedLastWeek)
-        // Until at least one lecture is done, the card count is real but the remaining workload is unknown.
-        let cardsPerDay = lectures.completed > 0 ? cards.flatMap {
+        // A forecast needs at least one completed lecture. Existing cards can be paced on their own.
+        let cardsPerDay = !estimateCardTotals || lectures.completed > 0 ? cards.flatMap {
             pace(remaining: $0.total - $0.completed, days: days, period: 1, current: newCardLimit)
         } : nil
         return Metrics(lectures: lectures, cards: cards, lecturesPerWeek: lecturesPerWeek, cardsPerDay: cardsPerDay)
     }
 
-    private static func cardProgress(lectures: Progress, deck: StudyDeck?) -> Progress? {
+    private static func cardProgress(deck: StudyDeck?) -> Progress? {
         guard let deck else { return nil }
         var count = 0
         var seen = 0
         for lecture in deck.lectures where !lecture.isArchived && lecture.moduleID == deck.id {
-            for card in lecture.cards where !card.isSuperseded && (card.verdict != .bad || card.proposal != nil) {
+            for card in lecture.cards(in: lecture.selectedReviewCardScope) where card.verdict != .bad || card.proposal != nil {
                 count += 1
                 if deck.memory[card.id] != nil { seen += 1 }
             }
         }
-        guard count > 0 else { return nil }
-        let isEstimate = lectures.completed > 0 && lectures.completed < lectures.total
-        let total = isEstimate ? Int((Double(count) / Double(lectures.completed) * Double(lectures.total)).rounded()) : count
-        return Progress(completed: seen, total: total, isEstimate: isEstimate)
+        return Progress(completed: seen, total: count, isEstimate: false)
     }
 
     private static func pace(remaining: Int, days: Int?, period: Int, current: Int) -> Pace? {

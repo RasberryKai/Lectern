@@ -10,7 +10,10 @@ struct LibraryWindow: View {
     var body: some View {
         @Bindable var model = model
         Group {
-            if model.showNewModule {
+            if model.backupRestoreNeedsRetry {
+                detail.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
+            } else if model.showNewModule {
                 ModuleCreationForm(onClose: { model.showNewModule = false })
             } else if let moduleID = model.settingsModuleID {
                 ModuleSettingsSheet(moduleID: moduleID, opensToStudy: model.showModuleStudySettingsOnOpen) {
@@ -27,6 +30,7 @@ struct LibraryWindow: View {
             } else {
                 HStack(spacing: 0) {
                     Sidebar()
+                        .disabled(model.phase == .loading)
                         .frame(width: Self.sidebarWidth)
                         .background(Theme.sidebar.ignoresSafeArea(edges: .top))
                     Rectangle().fill(Theme.border).frame(width: 1).ignoresSafeArea(edges: .top)
@@ -67,9 +71,14 @@ struct LibraryWindow: View {
             }
         case .failed(let message):
             VStack(alignment: .leading, spacing: 12) {
-                Text("Lectern couldn't open its library").font(Theme.heading(26))
+                Text(model.backupRestoreNeedsRetry ? "Lectern couldn't finish restoring the backup" : "Lectern couldn't open its library")
+                    .font(Theme.heading(26))
                 Text(message).font(Theme.body).foregroundStyle(Theme.quiet).textSelection(.enabled)
                 Text(model.store.rootURL.path).font(Theme.caption.monospaced()).foregroundStyle(Theme.faint).textSelection(.enabled)
+                if model.backupRestoreNeedsRetry {
+                    Button("Retry Backup Restore") { Task { await model.retryBackupRestore() } }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
             }
             .frame(maxWidth: 560)
         case .ready:
@@ -289,6 +298,12 @@ struct ModuleCreationForm: View {
                     if let onClose {
                         Button("Cancel", action: onClose)
                             .buttonStyle(LinkButtonStyle(color: Theme.quiet)).keyboardShortcut(.cancelAction)
+                    } else {
+                        Button("Import a library backup…") {
+                            model.showLibrarySettingsOnOpen = true
+                            model.showSettings = true
+                        }
+                        .buttonStyle(LinkButtonStyle())
                     }
                 }
                 .padding(40)

@@ -6,22 +6,34 @@ struct StudySessionView: View {
     @Bindable var session: StudySessionModel
     @FocusState private var focus: EditorField?
     @State private var enlargedSource: StudySource?
-    @State private var imageDropTargeted = false
+    @State private var caseToRemove: UUID?
+    @AppStorage("v2.study.right") private var sidebarWidth = 360.0
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            Divider()
             if let entry = session.current {
                 GeometryReader { geometry in
+                    let maxSidebarWidth = min(680, geometry.size.width - 366)
+                    let displayedWidth = min(sidebarWidth, maxSidebarWidth)
                     HStack(spacing: 0) {
                         studyStage(entry)
                             .id(session.turnID)
+                            .task(id: session.turnID) {
+                                await session.refreshCurrentCard()
+                                guard !Task.isCancelled, session.error == nil else { return }
+                                await session.prepareCurrentSolveCase()
+                            }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if let pane = session.pane {
-                            Rectangle().fill(Theme.border).frame(width: 1)
+                        if let pane = session.pane, maxSidebarWidth >= 300 {
+                            PaneDivider(side: .right, width: displayedWidth, maximum: maxSidebarWidth, defaultWidth: 360) {
+                                sidebarWidth = max(300, $0)
+                            } focusChanged: { _ in
+                            } collapse: {
+                                closePane()
+                            }
                             rightPane(pane, entry: entry)
-                                .frame(width: min(360, max(280, geometry.size.width * 0.40)))
+                                .frame(width: displayedWidth)
                         }
                     }
                 }
@@ -32,32 +44,44 @@ struct StudySessionView: View {
         .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
         .navigationTitle("Study")
         .navigationSubtitle(session.scopeLabel)
-        .task { await session.refreshCardAfterNavigation() }
+        .onChange(of: session.chatModel?.lecture.cards, initial: true) { _, _ in
+            if let lecture = session.chatModel?.lecture { session.updateChatCards(lecture) }
+        }
+        .onChange(of: session.canSyncChatCards) { _, ready in
+            if ready { Task { await session.syncDeferredChatCards() } }
+        }
         .sheet(item: $enlargedSource) { source in
             StudySourceSheet(source: source) { page in
                 Task { await session.openPrepare(page: page) }
             }
+        }
+        .alert("Remove this case?", isPresented: Binding(
+            get: { caseToRemove != nil }, set: { if !$0 { caseToRemove = nil } }
+        ), presenting: caseToRemove) { id in
+            Button("Remove case", role: .destructive) {
+                guard session.currentSolveCase?.id == id else { return }
+                Task { await session.retireSolveCase() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Study will keep the card and its review history.")
         }
         .background(KeyMonitor { event, editing in handleKey(event, editing: editing) })
     }
 
     private var topBar: some View {
         HStack(spacing: 16) {
-            Button {
-                Task { await session.back() }
-            } label: {
-                Label(session.backLabel, systemImage: "arrow.left")
+            HStack(spacing: 10) {
+                WorkspaceBackButton(label: "Back to \(session.backLabel)") {
+                    Task { await session.back() }
+                }
+                .disabled(session.editDraft != nil)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Study").font(Theme.heading(17))
+                    Text(session.scopeLabel).font(Theme.body).foregroundStyle(Theme.quiet).lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Theme.quiet)
-            .disabled(session.isBusy || session.editDraft != nil)
-            .accessibilityLabel("Back to \(session.backLabel)")
-
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Study").font(Theme.heading(17))
-                Text(session.scopeLabel).font(Theme.body).foregroundStyle(Theme.quiet).lineLimit(1)
-            }
-            .accessibilityElement(children: .combine)
 
             Spacer(minLength: 0)
             if session.totalCount > 0 {
@@ -66,11 +90,22 @@ struct StudySessionView: View {
                         .tint(Theme.accent)
                         .frame(maxWidth: 220)
                         .accessibilityHidden(true)
-                    Text("\(session.cardNumber) of \(session.totalCount)")
-                        .font(Theme.body.monospacedDigit()).fixedSize()
-                        .accessibilityLabel("Card \(session.cardNumber) of \(session.totalCount)")
-                    if session.againCount > 0, session.status == .studying {
-                        studyBadge("\(session.againCount) again", fill: Theme.amberWash, text: Theme.amber)
+                    Text("\(session.totalCount) of \(session.totalCount)")
+                        .fixedSize()
+                        .hidden()
+                        .overlay(alignment: .trailing) {
+                            Text("\(session.cardNumber) of \(session.totalCount)")
+                                .accessibilityLabel("Card \(session.cardNumber) of \(session.totalCount)")
+                        }
+                        .font(Theme.body.monospacedDigit())
+                    if session.status == .studying {
+                        studyBadge("\(session.totalCount) again", fill: Theme.amberWash, text: Theme.amber)
+                            .hidden()
+                            .overlay(alignment: .trailing) {
+                                if session.againCount > 0 {
+                                    studyBadge("\(session.againCount) again", fill: Theme.amberWash, text: Theme.amber)
+                                }
+                            }
                     }
                 }
             }
@@ -94,12 +129,17 @@ struct StudySessionView: View {
                     HStack(spacing: 6) { Text("End session"); ShortcutKey(text: "Esc").accessibilityHidden(true) }
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .disabled(session.isBusy || session.editDraft != nil || session.hasPendingGrade)
+                .disabled(session.editDraft != nil || (!session.isBusy && session.hasPendingGrade))
             }
         }
-        .padding(.horizontal, 20)
-        .frame(height: 54)
+        .padding(.horizontal, 16)
+        .frame(height: 56)
         .background(Theme.surface)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+        .transaction {
+            $0.animation = nil
+            $0.disablesAnimations = true
+        }
     }
 
     private func studyStage(_ entry: StudyCard) -> some View {
@@ -107,39 +147,80 @@ struct StudySessionView: View {
             VStack(spacing: 14) {
                 if let error = session.error {
                     VStack(alignment: .trailing, spacing: 8) {
-                        ErrorBanner(message: error, dismiss: session.hasPendingGrade ? nil : { session.error = nil })
+                        ErrorBanner(message: error, dismiss: session.hasPendingGrade || session.canSkipCurrent ? nil : { session.error = nil })
                         if session.hasPendingGrade {
                             Button("Retry saving grade") { Task { await session.retrySavingGrade() } }
                                 .buttonStyle(SecondaryButtonStyle())
                                 .disabled(session.isBusy)
                         } else if session.canSkipCurrent {
-                            Button("Skip card") { Task { await session.skipUnavailableCard() } }
-                                .buttonStyle(LinkButtonStyle(color: Theme.quiet))
-                                .disabled(session.isBusy)
+                            HStack(spacing: 12) {
+                                if entry.card.solve != nil, session.currentSolveCase == nil {
+                                    Button("Retry loading case") { Task { await session.prepareCurrentSolveCase() } }
+                                        .buttonStyle(SecondaryButtonStyle())
+                                }
+                                Button("Skip card") { Task { await session.skipUnavailableCard() } }
+                                    .buttonStyle(LinkButtonStyle(color: Theme.quiet))
+                            }
+                            .disabled(session.isBusy)
                         }
                     }
                     .frame(maxWidth: 640)
                 } else if let notice = session.toast {
                     toast(notice)
                 }
-                studyCard(entry)
+                Group {
+                    if entry.card.solve != nil { solveCard }
+                    else { studyCard(entry) }
+                }
                     .frame(maxWidth: 640)
-                shortcuts
-                    .frame(maxWidth: 640)
+                HStack(spacing: 14) {
+                    shortcuts
+                    if session.canUndoDisable {
+                        toolButton("Undo disable", key: "U") { Task { await session.undoLast() } }
+                    }
+                }
+                .frame(maxWidth: 640)
             }
             .padding(.vertical, 28)
             .padding(.horizontal, 28)
             .frame(maxWidth: .infinity)
         }
+        .background(entry.card.solve != nil ? Theme.canvas : .clear)
+    }
+
+    private var solveCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let exercise = session.currentSolveCase {
+                SolveExerciseView(content: exercise.content, answers: session.currentSolveAnswers,
+                                  showsWorkedSolutionWhenCorrect: false,
+                                  onCheck: { session.checkSolve(answers: $0) })
+                .id(session.turnID)
+                .disabled(session.isBusy)
+                if session.revealed {
+                    Rectangle().fill(Theme.border).frame(height: 1)
+                    gradeActions.padding(.horizontal, 16).padding(.vertical, 12)
+                }
+            } else if session.error == nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Finding a verified case…").font(Theme.body).foregroundStyle(Theme.quiet)
+                }
+                .padding(.horizontal, 26).padding(.vertical, 20)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border).allowsHitTesting(false))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Solve card")
     }
 
     private func studyCard(_ entry: StudyCard) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 9) {
                 Text("Flip card").eyebrow()
-                if session.isRetry { studyBadge("Again", fill: Theme.amberWash, text: Theme.amber) }
-                else if entry.memory == nil { studyBadge("New", fill: Theme.goodWash, text: Theme.accentText) }
-                else { studyBadge("Review", fill: Theme.inset, text: Theme.quiet) }
+                cardStatus(entry)
                 Spacer(minLength: 0)
                 if session.revealed, let page = session.sourcePage {
                     Button {
@@ -154,21 +235,22 @@ struct StudySessionView: View {
                     .disabled(session.editDraft != nil)
                 }
             }
-            if session.editDraft != nil {
+            if let draft = session.editDraft {
                 editor("Front", field: .front, text: draftText(\.front))
                     .onAppear { focus = .front }
-            }
-            else {
-                RenderedCardText(text: entry.card.front, size: 26, emphasized: true)
+                editConflict("Latest saved front", savedText: draft.conflictingFront)
+            } else {
+                RenderedCardText(text: entry.card.front, size: 26, emphasized: true, showsListBullets: true)
                     .accessibilityLabel("Front, \(entry.card.front)")
             }
             Divider()
 
-            if session.editDraft != nil {
+            if let draft = session.editDraft {
                 editor("Back", field: .back, text: draftText(\.back))
+                editConflict("Latest saved back", savedText: draft.conflictingBack)
                 editActions
             } else if session.revealed {
-                RenderedCardText(text: entry.card.back, size: 17, emphasized: false)
+                RenderedCardText(text: entry.card.back, size: 17, emphasized: false, showsListBullets: true)
                     .accessibilityLabel("Back, \(entry.card.back)")
                 Divider()
                 gradeActions
@@ -215,12 +297,24 @@ struct StudySessionView: View {
 
     private var editActions: some View {
         HStack {
-            Button("Save card") { Task { await session.saveEdit() } }
+            Button(session.editDraft?.hasConflict == true ? "Save my edit" : "Save card") {
+                Task { await session.saveEdit() }
+            }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(session.editDraft?.canSave != true)
             Button("Cancel") { cancelEdit() }.buttonStyle(SecondaryButtonStyle())
         }
         .disabled(session.isBusy)
+    }
+
+    @ViewBuilder private func editConflict(_ label: String, savedText: String?) -> some View {
+        if let savedText {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(label).eyebrow()
+                RenderedCardText(text: savedText, size: 15, emphasized: false, showsListBullets: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private var gradeActions: some View {
@@ -250,7 +344,14 @@ struct StudySessionView: View {
 
     private var cardTools: some View {
         HStack(spacing: 10) {
-            toolButton("Edit", key: "E", action: session.beginEdit)
+            if let exercise = session.currentSolveCase {
+                if session.current?.card.solve?.draft.reusesSample != true {
+                    Button("Remove case") { caseToRemove = exercise.id }
+                        .buttonStyle(.plain).font(Theme.small).foregroundStyle(Theme.quiet)
+                }
+            } else {
+                toolButton("Edit", key: "E", action: session.beginEdit)
+            }
             toolButton("Disable", key: "D") { Task { await session.disable() } }
         }
         .fixedSize()
@@ -299,31 +400,33 @@ struct StudySessionView: View {
     }
 
     private var recallHints: some View {
-        Text("Space show · 1 Got it · 2 Missed · G Prepare")
+        Text(session.current?.card.solve == nil ? "Space show · 1 Got it · 2 Missed · G Prepare"
+             : session.revealed ? "1 Got it · 2 Missed · G Prepare" : "↩ to check")
     }
 
     private var navigationHints: some View {
-        Text("E edit · D disable · Esc end")
+        Text(session.current?.card.solve == nil ? "E edit · D disable · Esc end" : "D disable · Esc end")
     }
 
     private func toast(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            Text(message).font(Theme.small)
-                .accessibilityAddTraits(.updatesFrequently)
-            if session.canUndoDisable {
-                toolButton("Undo", key: "U") { Task { await session.undoLast() } }
-            }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(Theme.surface, in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.border))
+        Text(message).font(Theme.small)
+            .accessibilityAddTraits(.updatesFrequently)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Theme.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.border))
     }
 
     private func studyBadge(_ label: String, fill: Color, text: Color) -> some View {
-        Text(label).font(Theme.caption.weight(.semibold)).foregroundStyle(text)
+        Text(label).font(Theme.caption.weight(.semibold).monospacedDigit()).foregroundStyle(text)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(fill, in: Capsule())
             .fixedSize()
+    }
+
+    @ViewBuilder private func cardStatus(_ entry: StudyCard) -> some View {
+        if session.isRetry { studyBadge("Again", fill: Theme.amberWash, text: Theme.amber) }
+        else if entry.memory == nil { studyBadge("New", fill: Theme.goodWash, text: Theme.accentText) }
+        else { studyBadge("Review", fill: Theme.inset, text: Theme.quiet) }
     }
 
     private var completion: some View {
@@ -334,6 +437,9 @@ struct StudySessionView: View {
                     .accessibilityAddTraits(.isHeader)
                 Text(completionDetail).font(.system(size: 15)).foregroundStyle(Theme.quiet)
                     .fixedSize(horizontal: false, vertical: true)
+                if session.status != .empty, session.deferredSolveCount > 0 {
+                    Text(deferredSolveDetail).font(Theme.body).foregroundStyle(Theme.quiet)
+                }
                 if session.continuationDueCount == 0, let next = session.nextDue, session.status != .limited {
                     Text("Next review \(next.formatted(.relative(presentation: .numeric))).")
                         .font(Theme.body).foregroundStyle(Theme.quiet)
@@ -384,10 +490,13 @@ struct StudySessionView: View {
         switch session.status {
         case .studying: "Study"
         case .empty:
-            if session.continuationDueCount > 0 { "Cards ready to review" }
+            if session.continuationDueCount > 0 || session.readySolveCount > 0 { "Cards ready to review" }
+            else if session.deferredSolveCount > 0 { "Waiting for fresh cases" }
             else if session.approvedCount == 0 { "Ready when you are" }
             else { "Nothing due" }
-        case .done: session.continuationDueCount > 0 ? "Session complete" : "Done for today"
+        case .done:
+            session.continuationDueCount > 0 || session.readySolveCount > 0 || session.deferredSolveCount > 0
+                ? "Session complete" : "Done for today"
         case .ended: "Session ended"
         case .limited:
             switch session.options.stop {
@@ -403,8 +512,9 @@ struct StudySessionView: View {
         case .studying: ""
         case .empty:
             if session.continuationDueCount > 0 { "\(Format.count(session.continuationDueCount, "card")) due now." }
+            else if session.readySolveCount > 0 { "\(Format.count(session.readySolveCount, "solve card")) ready." }
+            else if session.deferredSolveCount > 0 { deferredSolveDetail }
             else if session.approvedCount == 0 { "Approve cards in Review first." }
-            else if session.options.cardTypes == .solve { "Choose Flip cards in session options to study the approved cards." }
             else if session.nextDue != nil { "Your scheduled cards are up to date." }
             else if session.unseenCount > 0 { "You’ve reached your new-card limit for today." }
             else { "Your scheduled cards are up to date." }
@@ -413,6 +523,11 @@ struct StudySessionView: View {
         case .limited:
             "\(Format.count(session.gradeCount, "grade")) in \(elapsedLabel). \(session.missCount) missed. \(Format.count(session.dueRemaining, "due card")) left for today."
         }
+    }
+
+    private var deferredSolveDetail: String {
+        let count = session.deferredSolveCount
+        return count == 1 ? "One solve card needs a fresh case." : "\(count) solve cards need fresh cases."
     }
 
     private var elapsedLabel: String {
@@ -432,6 +547,14 @@ struct StudySessionView: View {
                         await session.app.startStudy(scope: session.scope, options: session.options, limitNewInSession: 0)
                     }
                 }.buttonStyle(PrimaryButtonStyle())
+            } else if session.status == .done || session.status == .empty, session.readySolveCount > 0 {
+                Button("Study ready solve cards") {
+                    Task {
+                        await session.app.startStudy(scope: session.scope, options: session.solveContinuationOptions,
+                                                     includeFuture: session.includeFuture, extraNewPerModule: session.extraNewPerModule)
+                    }
+                }
+                .buttonStyle(PrimaryButtonStyle())
             } else if session.status == .done, let next = session.nextModule {
                 Button("Next · \(next.module.name) · \(next.count)") {
                     Task { await session.app.startStudy(scope: .module(next.module.id)) }
@@ -448,75 +571,56 @@ struct StudySessionView: View {
     }
 
     private func rightPane(_ pane: StudySessionModel.Pane, entry: StudyCard) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                paneTab(.ask, title: "Ask AI", icon: "sparkles", shortcut: "⌘⇧A")
-                paneTab(.slide, title: "Slide", icon: "display", shortcut: "⌘⇧S")
-                Spacer(minLength: 0)
-                if pane == .ask, let model = session.chatModel { ChatHistoryControls(model: model) }
-                Button(action: closePane) { Image(systemName: "xmark").font(Theme.caption) }
-                    .buttonStyle(.plain).padding(6)
-                    .accessibilityLabel("Hide right pane")
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 8)
-            Divider()
-            if pane == .slide { sourcePane(entry) }
-            else { askPane(entry) }
+        let chat = session.chatModel.flatMap { model in
+            model.ref.moduleID == entry.moduleID && model.ref.lectureID == entry.lectureID ? model : nil
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.surface)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Study right pane")
-    }
-
-    private func paneTab(_ pane: StudySessionModel.Pane, title: String, icon: String, shortcut: String) -> some View {
-        let selected = session.pane == pane
-        return Button {
-            if pane == .ask { openAsk() }
-            else { session.showSlide(); focus = nil }
-        } label: {
-            HStack(spacing: 5) {
-                Label(title, systemImage: icon).font(Theme.small.weight(.semibold))
-                ShortcutKey(text: shortcut).accessibilityHidden(true)
+        return WorkspaceSidebar(chatImageHandler: pane == .ask ? chatImageHandler(for: chat) : nil) {
+            SidebarHeader {
+                CardSidebarTabs(selection: pane, includesVariations: entry.card.solve != nil,
+                                askEnabled: entry.card.solve == nil || session.revealed, select: selectPane)
+                    .disabled(session.editDraft != nil || session.isBusy)
+            } tools: {
+                if pane == .ask, let chat { ChatHistoryControls(model: chat) }
+                }
+        } content: {
+            switch pane {
+            case .ask: askPane(entry, model: chat)
+            case .slide: sourcePane(entry)
+            case .variations: variationsPane(entry)
             }
-            .padding(.horizontal, 6).padding(.vertical, 8)
-            .foregroundStyle(selected ? Theme.ink : Theme.quiet)
-            .overlay(alignment: .bottom) { Rectangle().fill(selected ? Theme.ink : .clear).frame(height: 2) }
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .disabled(session.editDraft != nil || session.isBusy)
     }
 
-    private func askPane(_ entry: StudyCard) -> some View {
+    private func selectPane(_ pane: StudySessionModel.Pane) {
+        switch pane {
+        case .ask: openAsk()
+        case .slide: session.showSlide(); clearAskFocus()
+        case .variations: session.showVariations(); clearAskFocus()
+        }
+    }
+
+    private func chatImageHandler(for model: LectureWindowModel?) -> (([ChatImageInput]) -> Bool)? {
+        guard let model, model.canAttachChatImages, !session.isBusy else { return nil }
+        return { images in
+            guard !images.isEmpty else { return false }
+            Task {
+                if await model.importChatImages(images), session.pane == .ask { focus = .ask }
+            }
+            return true
+        }
+    }
+
+    private func askPane(_ entry: StudyCard, model: LectureWindowModel?) -> some View {
         Group {
-            if let model = session.chatModel, model.ref.moduleID == entry.moduleID, model.ref.lectureID == entry.lectureID {
-                VStack(spacing: 0) {
-                    Label(imageDropTargeted ? "Drop images to add to chat" : "Drop images anywhere in this pane",
-                          systemImage: "photo.badge.plus")
-                        .font(Theme.caption).foregroundStyle(imageDropTargeted ? Theme.ai : Theme.faint)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14).padding(.vertical, 7)
-                    AskPanel(model: model, page: session.sourcePage ?? 0, cardID: entry.id, focus: $focus)
-                }
-                .overlay {
-                    ChatImageDropOverlay(enabled: model.canAttachChatImages, isTargeted: $imageDropTargeted) { images in
-                        guard model.canAttachChatImages, !images.isEmpty else { return false }
-                        Task {
-                            if await model.importChatImages(images) { focus = .ask }
+            if let model {
+                AskPanel(model: model, page: session.sourcePage ?? 0, cardID: entry.id, focus: $focus)
+                    .onChange(of: model.enlargedPage) { _, page in
+                        if let page {
+                            enlarge(entry, page: page)
+                            model.enlargedPage = nil
                         }
-                        return true
                     }
-                }
-                .onChange(of: model.lecture, initial: true) { _, lecture in session.updateChatCard(lecture) }
-                .onChange(of: model.enlargedPage) { _, page in
-                    if let page {
-                        enlarge(entry, page: page)
-                        model.enlargedPage = nil
-                    }
-                }
-                .disabled(session.isBusy)
+                    .disabled(session.isBusy)
             } else if let error = session.chatError {
                 ErrorBanner(message: error).padding(14)
                     .frame(maxHeight: .infinity, alignment: .top)
@@ -528,62 +632,45 @@ struct StudySessionView: View {
     }
 
     private func sourcePane(_ entry: StudyCard) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if !session.revealed {
-                    hiddenSlide
-                } else if let page = session.sourcePage {
+        SidebarScrollContent {
+            VStack(alignment: .leading, spacing: 12) {
+                if let page = session.sourcePage {
                     let source = studySource(entry, page: page)
-                    Text(sourceLabel(entry, page: page)).eyebrow()
-                    Button {
+                    let message = entry.card.solve == nil ? "Show the answer to see its source slides."
+                        : "Check your answer to see its source slides."
+                    SidebarSlidePreview(sourceURL: source.url, page: page, isHidden: !session.revealed, hiddenMessage: message) {
                         enlarge(entry, page: page)
-                    } label: {
-                        SlideImage(sourceURL: source.url, pageIndex: page - 1, width: 720)
-                            .id(source.id)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Enlarge slide \(page)")
-                    .help("Enlarge slide · Space")
-                    HStack {
-                        if entry.card.sourcePages.count > 1 {
-                            Button(action: session.previousSource) {
-                                Image(systemName: "chevron.left").frame(width: 18, height: 20)
-                            }.accessibilityLabel("Previous source")
-                            Text("\(session.sourceIndex + 1) of \(entry.card.sourcePages.count) sources").font(Theme.caption)
-                            Button { session.showSlide(cycle: true) } label: {
-                                Image(systemName: "chevron.right").frame(width: 18, height: 20)
-                            }.accessibilityLabel("Next source")
+                    if session.revealed {
+                        SidebarSlideControls(page: page, enlarge: { enlarge(entry, page: page) }, openPrepare: {
+                            Task { await session.openPrepare(page: page) }
+                        }, canOpenPrepare: session.editDraft == nil && !session.isBusy)
+                        if let note = source.note, !note.isEmpty {
+                            Text(note).foregroundStyle(Theme.quiet).textSelection(.enabled)
                         }
-                        Spacer(minLength: 4)
-                        Button("Prepare") { Task { await session.openPrepare(page: page) } }
-                            .buttonStyle(LinkButtonStyle()).help("Open this slide in Prepare · G")
-                            .disabled(session.editDraft != nil || session.isBusy)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.quiet)
-                    if let note = source.note, !note.isEmpty {
-                        Text(note).font(Theme.body).foregroundStyle(Theme.quiet).textSelection(.enabled)
+                        if entry.card.sourcePages.count > 1 {
+                            SidebarSourcePager(index: session.sourceIndex, count: entry.card.sourcePages.count,
+                                               previous: session.previousSource) { session.showSlide(cycle: true) }
+                        }
                     }
                 } else {
-                    Text("No source slides linked to this card.").font(Theme.body).foregroundStyle(Theme.quiet)
+                    Text("No source slides linked to this card.").foregroundStyle(Theme.quiet)
                 }
             }
-            .padding(16)
         }
     }
 
-    private var hiddenSlide: some View {
-        RoundedRectangle(cornerRadius: 8)
-            .fill(Theme.inset)
-            .aspectRatio(16 / 10, contentMode: .fit)
-            .overlay {
-                VStack(spacing: 10) {
-                    Image(systemName: "display").font(.system(size: 30)).blur(radius: 3)
-                        .accessibilityHidden(true)
-                    Text("Hidden until you show the answer").font(Theme.small)
+    private func variationsPane(_ entry: StudyCard) -> some View {
+        SidebarScrollContent {
+            if !session.revealed {
+                Text("Check your answer to see its variations.").foregroundStyle(Theme.quiet)
+            } else if let solve = entry.card.solve {
+                let seen = session.currentSolveCase.map { entry.seenSolveCaseIDs.union([$0.id]) } ?? entry.seenSolveCaseIDs
+                SolveVariationsList(solve: solve, seen: seen) { _ in
+                    EmptyView()
                 }
-                .foregroundStyle(Theme.quiet)
             }
+        }
     }
 
     private func sourceLabel(_ entry: StudyCard, page: Int) -> String {
@@ -611,6 +698,10 @@ struct StudySessionView: View {
 
     private func closePane() {
         session.closePane()
+        clearAskFocus()
+    }
+
+    private func clearAskFocus() {
         if focus == .ask {
             focus = nil
             NSApp.keyWindow?.makeFirstResponder(nil)
@@ -628,6 +719,9 @@ struct StudySessionView: View {
         guard !session.app.showSettings else { return false }
         let mods = Key.modifiers(event)
         let letter = Key.letter(event)
+        if event.keyCode == Key.escape, mods.isEmpty, SolveOrderingDragCancellation.cancel(in: event.window) {
+            return true
+        }
         if event.isARepeat, event.keyCode == Key.space || ["1", "2", "d", "u"].contains(letter), !editing {
             return true
         }
@@ -661,7 +755,9 @@ struct StudySessionView: View {
         }
         if letter == "u", session.canUndo { Task { await session.undoLast() }; return true }
         guard let entry = session.current, !session.isBusy else { return false }
+        if entry.card.solve != nil, !session.revealed, ["1", "2"].contains(letter) { return false }
         if event.keyCode == Key.space {
+            guard entry.card.solve == nil else { return false }
             if !session.revealed { session.reveal() }
             else if let page = session.sourcePage { enlarge(entry, page: page) }
             return true
@@ -672,7 +768,10 @@ struct StudySessionView: View {
         case "g":
             if session.revealed, let page = session.sourcePage { Task { await session.openPrepare(page: page) } }
             return true
-        case "e": session.beginEdit(); return true
+        case "e":
+            guard entry.card.solve == nil else { return false }
+            session.beginEdit()
+            return true
         case "d": Task { await session.disable() }; return true
         default: return false
         }
