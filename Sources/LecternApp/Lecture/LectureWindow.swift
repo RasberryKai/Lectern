@@ -229,7 +229,7 @@ struct LectureWorkspace: View {
 
     private func showReviewSources() {
         clearAskFocus()
-        model.reviewShowsSources = true
+        model.reviewSidebarTab = .slide
         model.rightPaneVisible = true
     }
 
@@ -347,15 +347,11 @@ struct LectureTopBar: View {
     var body: some View {
         HStack(spacing: 16) {
             HStack(spacing: 10) {
-                Button {
+                WorkspaceBackButton(label: app.studySession == nil ? "Back" : "Back to study") {
                     Task {
                         await app.returnToLibrary(destination: app.studySession == nil ? .module(model.ref.moduleID) : nil)
                     }
-                } label: {
-                    Image(systemName: "arrow.backward").frame(width: 14, height: 16)
                 }
-                .buttonStyle(SecondaryButtonStyle())
-                .accessibilityLabel(app.studySession == nil ? "Back" : "Back to study")
                 .disabled(app.leavingLecture)
                 presentationTitle
             }
@@ -465,6 +461,7 @@ struct LectureTopBar: View {
 
     @ViewBuilder private var coverageTrailing: some View {
         coverageSummary
+        cardSetPicker(accessibilityID: "coverageCardSet")
         SegmentedControl(options: [(false, "Front"), (true, "Front + back")],
                          selection: $model.coverageShowsBacks, activeFill: Theme.inset, activeText: Theme.ink)
             .help("Show each card's back under its front")
@@ -485,8 +482,10 @@ struct LectureTopBar: View {
     }
 
     private var coverageSummary: some View {
-        let selected = model.lecture.slides.filter(\.isSelected).count
-        let without = model.lecture.uncoveredSelectedPages.count
+        let slides = model.lecture.slides.filter(\.isSelected)
+        let covered = Set(model.scopedCards.lazy.filter { $0.verdict != .bad }.flatMap(\.sourcePages))
+        let selected = slides.count
+        let without = slides.count { !covered.contains($0.pageIndex + 1) }
         return Group {
             if selected == 0 {
                 Text("No slides selected")
@@ -500,8 +499,14 @@ struct LectureTopBar: View {
     }
 
     @ViewBuilder private var reviewTrailing: some View {
-        Text("\(model.reviewedCount) of \(model.activeCards.count) reviewed")
+        let progress = model.scopedReviewProgress
+        let done = progress.reviewed == progress.total && (progress.total > 0 || model.reviewCardScope != .all)
+        Text(done ? "Review done" : "\(progress.reviewed) of \(progress.total) reviewed")
             .font(Theme.small).foregroundStyle(Theme.quiet).monospacedDigit()
+        cardSetPicker(accessibilityID: "reviewCardSet")
+    }
+
+    @ViewBuilder private func cardSetPicker(accessibilityID: String) -> some View {
         let scopes = model.reviewScopes
         if scopes.count > 1 {
             let title = scopes.first(where: { $0.scope == model.reviewCardScope })?.title ?? "All cards"
@@ -537,7 +542,7 @@ struct LectureTopBar: View {
             .fixedSize()
             .accessibilityLabel("Card set")
             .accessibilityValue(title)
-            .accessibilityIdentifier("reviewCardSet")
+            .accessibilityIdentifier(accessibilityID)
             .help("Switch card sets")
         }
     }

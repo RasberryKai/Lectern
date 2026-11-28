@@ -74,7 +74,7 @@ struct LecturePanes<Left: View, Stage: View, Right: View>: View {
     }
 }
 
-private struct PaneDivider: View {
+struct PaneDivider: View {
     let side: PaneSide
     let width: Double
     let maximum: Double
@@ -129,79 +129,284 @@ struct ShortcutKey: View {
     }
 }
 
-struct LectureSidebar: View {
-    @Bindable var model: LectureWindowModel
-    var focus: FocusState<EditorField?>.Binding
+struct WorkspaceBackButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.backward").frame(width: 14, height: 16)
+        }
+        .buttonStyle(SecondaryButtonStyle())
+        .accessibilityLabel(label)
+        .help(label)
+    }
+}
+
+nonisolated enum CardSidebarTab: CaseIterable, Hashable {
+    case ask, slide, variations
+
+    var title: String {
+        switch self {
+        case .ask: "AI"
+        case .slide: "Slide"
+        case .variations: "Variations"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .ask: "sparkles"
+        case .slide: "display"
+        case .variations: "square.stack"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .ask: "Ask AI · ⌘⇧A"
+        case .slide: "Source slides · ⌘⇧S"
+        case .variations: "Solve card variations"
+        }
+    }
+}
+
+struct SidebarHeader<Tabs: View, Tools: View>: View {
+    @ViewBuilder let tabs: () -> Tabs
+    @ViewBuilder let tools: () -> Tools
+
+    var body: some View {
+        HStack(spacing: 6) {
+            tabs()
+            Spacer(minLength: 0)
+            tools()
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        Divider().overlay(Theme.border)
+    }
+}
+
+struct CardSidebarTabs: View {
+    let selection: CardSidebarTab
+    let includesVariations: Bool
+    var askEnabled = true
+    let select: (CardSidebarTab) -> Void
+
+    var body: some View {
+        ForEach(CardSidebarTab.allCases, id: \.self) { tab in
+            if tab != .variations || includesVariations {
+                Button { select(tab) } label: {
+                    Label(tab.title, systemImage: tab.icon)
+                        .font(Theme.small.weight(.semibold))
+                        .foregroundStyle(tab == selection ? Theme.ink : Theme.quiet)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6).padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                        .overlay(alignment: .bottom) {
+                            Rectangle().fill(tab == selection ? Theme.ink : .clear).frame(height: 2)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == selection ? .isSelected : [])
+                .help(tab.help)
+                .disabled(tab == .ask && !askEnabled)
+            }
+        }
+    }
+}
+
+struct WorkspaceSidebar<Header: View, Content: View>: View {
+    var chatImageHandler: (([ChatImageInput]) -> Bool)?
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let content: () -> Content
     @State private var imageDropTargeted = false
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.mode == .review {
-                HStack(spacing: 6) {
-                    reviewTab("Ask AI", icon: "sparkles", showsSources: false)
-                    reviewTab("Source slides", icon: "display", showsSources: true)
-                    Spacer(minLength: 0)
-                    if model.isAskVisible && model.currentWaitTower == nil { ChatHistoryControls(model: model) }
-                }
-                .padding(.horizontal, 10).padding(.top, 4)
-                Divider().overlay(Theme.border)
-            } else if model.currentWaitTower == nil {
-                HStack {
-                    Label("Ask AI", systemImage: "sparkles")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
-                    ChatHistoryControls(model: model)
-                }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                Divider().overlay(Theme.border)
-            }
-            if model.isAskVisible {
-                AskPanel(model: model, page: model.mode == .prepare ? (model.focusedPage ?? 0) : (model.selectedCard?.sourcePages.first ?? 0), cardID: model.mode == .review ? model.selectedCardID : nil, focus: focus, offersAskActivity: true)
-            } else {
-                ReviewSourcePane(model: model)
-            }
+            header()
+            content()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.surface)
         .overlay {
-            ChatImageDropOverlay(enabled: acceptsChatImages, isTargeted: $imageDropTargeted) { images in
-                guard acceptsChatImages, !images.isEmpty else { return false }
-                Task {
-                    if await model.importChatImages(images), model.isAskVisible {
-                        focus.wrappedValue = .ask
-                    }
-                }
-                return true
+            ChatImageDropOverlay(enabled: chatImageHandler != nil, isTargeted: $imageDropTargeted) { images in
+                chatImageHandler?(images) ?? false
             }
         }
         .overlay {
-            if imageDropTargeted && acceptsChatImages {
+            if imageDropTargeted && chatImageHandler != nil {
                 RoundedRectangle(cornerRadius: 10).fill(Theme.aiWash.opacity(0.4))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.ai, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
                     .padding(6).allowsHitTesting(false)
             }
         }
     }
+}
+
+struct SidebarScrollContent<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @State private var scrollerStyle = NSScroller.preferredScrollerStyle
+
+    var body: some View {
+        GeometryReader { viewport in
+            // Keep the slide width stable when a legacy scrollbar starts or stops overflowing.
+            let gutter = scrollerStyle == .legacy
+                ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: scrollerStyle)
+                : 0
+
+            ScrollView {
+                content()
+                    .font(Theme.body)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .frame(width: max(0, viewport.size.width - gutter), alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+            scrollerStyle = NSScroller.preferredScrollerStyle
+        }
+    }
+}
+
+struct SidebarSlidePreview: View {
+    let sourceURL: URL
+    let page: Int
+    let isHidden: Bool
+    let hiddenMessage: String
+    let enlarge: () -> Void
+
+    var body: some View {
+        if isHidden {
+            image
+                .blur(radius: 18)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .accessibilityHidden(true)
+                .overlay {
+                    Text(hiddenMessage)
+                        .font(Theme.small.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
+                        .padding(8)
+                }
+        } else {
+            Button(action: enlarge) { image }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Enlarge slide \(page)")
+                .help("Enlarge slide")
+        }
+    }
+
+    private var image: some View {
+        SlideImage(sourceURL: sourceURL, pageIndex: page - 1, width: 900)
+            .id("\(sourceURL.path)#\(page)")
+    }
+}
+
+struct SidebarSlideControls: View {
+    let page: Int
+    let enlarge: () -> Void
+    let openPrepare: () -> Void
+    var canOpenPrepare = true
+
+    var body: some View {
+        HStack {
+            Text("Slide \(page)")
+            Spacer()
+            Button("Enlarge", action: enlarge).buttonStyle(LinkButtonStyle(color: Theme.quiet))
+            Button("Prepare", action: openPrepare).buttonStyle(LinkButtonStyle(color: Theme.quiet))
+                .help("Open this slide in Prepare · G")
+                .disabled(!canOpenPrepare)
+        }
+    }
+}
+
+struct SidebarSourcePager: View {
+    let index: Int
+    let count: Int
+    let previous: () -> Void
+    let next: () -> Void
+
+    var body: some View {
+        HStack {
+            Button(action: previous) { Image(systemName: "chevron.left") }
+                .accessibilityLabel("Previous source slide")
+            Text("\(index + 1) of \(count) sources").font(Theme.caption).foregroundStyle(Theme.faint)
+            Button(action: next) { Image(systemName: "chevron.right") }
+                .accessibilityLabel("Next source slide")
+        }.buttonStyle(.plain)
+    }
+}
+
+struct LectureSidebar: View {
+    @Bindable var model: LectureWindowModel
+    var focus: FocusState<EditorField?>.Binding
+
+    var body: some View {
+        WorkspaceSidebar(chatImageHandler: imageHandler, header: { header }, content: { pane })
+    }
+
+    @ViewBuilder private var header: some View {
+        if model.mode == .review {
+            SidebarHeader {
+                CardSidebarTabs(selection: model.activeReviewSidebarTab,
+                                includesVariations: model.selectedCard?.solve != nil, select: select)
+            } tools: {
+                chatHistory
+            }
+        } else if model.currentWaitTower == nil {
+            SidebarHeader {
+                Label("Ask AI", systemImage: "sparkles")
+                    .font(Theme.small.weight(.semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 8)
+                    .accessibilityAddTraits(.isHeader)
+            } tools: {
+                chatHistory
+            }
+        }
+    }
+
+    @ViewBuilder private var pane: some View {
+        if model.isAskVisible {
+            let isReview = model.mode == .review
+            let page = isReview ? model.selectedCard?.sourcePages.first : model.focusedPage
+            AskPanel(model: model, page: page ?? 0, cardID: isReview ? model.selectedCardID : nil, focus: focus, offersAskActivity: true)
+        } else if model.activeReviewSidebarTab == .variations, let card = model.selectedCard, let solve = card.solve {
+            ReviewVariationsPane(model: model, card: card, solve: solve).id(card.id)
+        } else {
+            ReviewSourcePane(model: model)
+        }
+    }
+
+    @ViewBuilder private var chatHistory: some View {
+        if model.isAskVisible && model.currentWaitTower == nil { ChatHistoryControls(model: model) }
+    }
 
     private var acceptsChatImages: Bool {
         model.isAskVisible && model.canAttachChatImages && model.currentWaitTower == nil
     }
 
-    private func reviewTab(_ title: String, icon: String, showsSources: Bool) -> some View {
-        let selected = model.reviewShowsSources == showsSources
-        return Button {
-            model.reviewShowsSources = showsSources
-            if showsSources, focus.wrappedValue == .ask { focus.wrappedValue = nil }
-        } label: {
-            Label(title, systemImage: icon)
-                .font(Theme.small.weight(.semibold))
-                .foregroundStyle(selected ? Theme.ink : Theme.quiet)
-                .padding(.horizontal, 6).padding(.vertical, 8)
-                .contentShape(Rectangle())
-                .overlay(alignment: .bottom) { Rectangle().fill(selected ? Theme.ink : .clear).frame(height: 2) }
+    private var imageHandler: (([ChatImageInput]) -> Bool)? {
+        guard acceptsChatImages else { return nil }
+        return addChatImages
+    }
+
+    private func addChatImages(_ images: [ChatImageInput]) -> Bool {
+        guard acceptsChatImages, !images.isEmpty else { return false }
+        Task {
+            if await model.importChatImages(images), model.isAskVisible { focus.wrappedValue = .ask }
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(showsSources ? "Source slides · ⌘⇧S" : "Ask AI · ⌘⇧A")
+        return true
+    }
+
+    private func select(_ tab: CardSidebarTab) {
+        model.reviewSidebarTab = tab
+        if tab != .ask, focus.wrappedValue == .ask {
+            focus.wrappedValue = nil
+            NSApp.keyWindow?.makeFirstResponder(nil)
+        }
     }
 }

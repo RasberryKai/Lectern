@@ -121,9 +121,7 @@ extension LibraryStore {
 
     // This store is rooted in the private extraction directory and cannot have other clients.
     private func validateBackupLibrary() throws {
-        if FileManager.default.fileExists(atPath: rootURL.appendingPathComponent("rules.md").path) {
-            _ = try String(contentsOf: rootURL.appendingPathComponent("rules.md"), encoding: .utf8)
-        }
+        try Self.validateCardRulesStorage(at: rootURL)
         let preferences = try studyPreferences()
         for module in try modulesUnlocked() {
             let directory = moduleDirectory(module.id)

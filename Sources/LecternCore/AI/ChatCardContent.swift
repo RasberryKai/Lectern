@@ -39,9 +39,26 @@ enum ChatContextJSON {
 }
 
 extension ChatSnapshot {
+    var citationCardIDs: [UUID] { lectureCardIDs ?? cards.map(\.id) }
+
+    func cardNumber(at index: Int) -> Int {
+        if let lectureCardIDs, let position = lectureCardIDs.firstIndex(of: cards[index].id) { return position + 1 }
+        return index + 1
+    }
+
+    var cardDeck: [ChatCardContent] {
+        cards.enumerated().map { ChatCardContent($0.element, number: cardNumber(at: $0.offset)) }
+    }
+
+    var allSetsCardDeck: [ChatCardContent] {
+        (cardDeck + (otherSetCards ?? [])).sorted { $0.number < $1.number }
+    }
+
+    var allSetsCardPath: String? { otherSetCards == nil ? nil : "cards-all-sets.json" }
+
     /// Legacy retry assets keep UUID filenames; new jobs use short displayed card numbers.
     func cardPath(at index: Int) -> String {
-        cardContextVersion == 1 ? "cards/C\(index + 1).json" : "cards/\(cards[index].id.uuidString).json"
+        cardContextVersion == 1 ? "cards/C\(cardNumber(at: index)).json" : "cards/\(cards[index].id.uuidString).json"
     }
 
     func cardPath(for id: UUID) -> String? {
@@ -51,6 +68,6 @@ extension ChatSnapshot {
     /// New retries expose per-card case pools only when the frozen manifest version
     /// explicitly includes those files.
     func solveCasePath(at index: Int) -> String {
-        "cases/C\(index + 1).json"
+        "cases/C\(cardNumber(at: index)).json"
     }
 }

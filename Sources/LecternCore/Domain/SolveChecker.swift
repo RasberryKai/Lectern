@@ -201,7 +201,7 @@ public enum SolveChecker {
             let value = normalizedTerm(text, for: input)
             let aliases = Set(input.answers.map { normalizedTerm($0, for: input) })
             if aliases.contains(value) { return .init(status: .correct, expected: expected) }
-            if input.allowTypo == true, !usesPinyin(input),
+            if input.allowTypo == true, !input.usesPinyin,
                aliases.count(where: { oneCharacterApart(value, $0, input: input) }) == 1 {
                 return .init(status: .correct, message: "Accepted a one-character typo.", expected: expected)
             }
@@ -230,12 +230,7 @@ extension SolveChecker {
                 break
             }
         }
-        return usesPinyin(input) ? normalizedPinyin(value, tonesMatter: input.tonesMatter ?? true) : value
-    }
-
-    private static func usesPinyin(_ input: SolveInput) -> Bool {
-        let language = input.language?.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first
-        return language == "zh" || language == "cmn" || (language == nil && input.tonesMatter != nil)
+        return input.usesPinyin ? normalizedPinyin(value, tonesMatter: input.tonesMatter ?? true) : value
     }
 
     private static let pinyinToneMarks: [Unicode.Scalar] = ["\u{0304}", "\u{0301}", "\u{030C}", "\u{0300}"]

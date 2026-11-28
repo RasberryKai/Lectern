@@ -6,6 +6,45 @@ struct StudyCatalogTests {
     private let now = Date(timeIntervalSince1970: 1_767_311_880)
     private let utc = TimeZone(secondsFromGMT: 0)!
 
+    @Test func legacyApprovedCardsMoveOnceAndPracticeUsesTheSelectedSet() throws {
+        let module = Module(name: "Module")
+        let first = Job(kind: .generate, pages: [1], state: .succeeded)
+        let latest = Job(kind: .generate, pages: [1], state: .succeeded)
+        let empty = Job(kind: .generate, pages: [1], state: .succeeded)
+        let approved = Card(sourcePages: [1], front: "Old approved", back: "Answer", verdict: .good,
+                            origin: .generated(jobID: first.id))
+        let other = Card(front: "Manual approved", back: "Answer", verdict: .good)
+        let firstDraft = Card(sourcePages: [1], front: "First draft", back: "Answer",
+                              origin: .generated(jobID: first.id))
+        let latestDraft = Card(sourcePages: [1], front: "Latest draft", back: "Answer",
+                               origin: .generated(jobID: latest.id))
+        var legacy = Lecture(moduleID: module.id, name: "Lecture", pageCount: 1,
+                             cards: [approved, other, firstDraft, latestDraft], jobs: [first, latest, empty])
+        legacy.viewPreferences.reviewCardScope = .approved
+        legacy.viewPreferences.reviewFilter = .unreviewed
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        var json = try #require(JSONSerialization.jsonObject(with: encoder.encode(legacy)) as? [String: Any])
+        json.removeValue(forKey: "keepsApprovedCardsInSets")
+        var migrated = try decoder.decode(Lecture.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(migrated.cardGenerationIDs == [approved.id: latest.id, other.id: latest.id,
+                                              firstDraft.id: first.id, latestDraft.id: latest.id])
+        #expect(migrated.viewPreferences.reviewCardScope == .generation(latest.id))
+        #expect(migrated.viewPreferences.reviewFilter == .all)
+        #expect(migrated.cards.first?.origin == approved.origin)
+        #expect(migrated.cards.first?.history == approved.history)
+
+        try LectureReducer.reduce(&migrated, action: .setVerdict(cardID: firstDraft.id, .good))
+        let reopened = try decoder.decode(Lecture.self, from: encoder.encode(migrated))
+        #expect(reopened.cardGenerationIDs[firstDraft.id] == first.id)
+        let neighboringLecture = Lecture(moduleID: module.id, name: "Another lecture", cards: [card("Elsewhere")])
+        let catalog = StudyCatalog(decks: [deck(module, lectures: [reopened, neighboringLecture])])
+        let scope = StudyScope.lectureSet(moduleID: module.id, lectureID: reopened.id, reviewScope: .generation(latest.id))
+        let allLectureCards = StudyScope.lectureSet(moduleID: module.id, lectureID: reopened.id, reviewScope: .all)
+        #expect(Set(catalog.plan(scope: scope, now: now).cards.map(\.id)) == [approved.id, other.id])
+        #expect(Set(catalog.plan(scope: allLectureCards, now: now).cards.map(\.id)) == [approved.id, other.id, firstDraft.id])
+    }
+
     @Test func legacySessionOptionsPreserveExistingSettingsAndInheritNewCardOrder() throws {
         let legacy = Data("""
             {"cardTypes":"flip","queueOrder":"mixed","spaceRelatedCards":false,"stop":{"cards":{"_0":12}}}

@@ -70,8 +70,9 @@ private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding
         #expect(await provider.requests.last?.outputSchemaOverride == AIOutputSchema.chatDistillation)
     }
 
-    @Test func reviewChatNeverMakesPointsButSuggestsACardAfterTheExplanationLanded() async throws {
-        let card = Card(sourcePages: [1], front: "When is payment in default?", back: "When it is late.")
+    @Test(arguments: [false, true])
+    func reviewChatNeverMakesPointsButSuggestsACardAfterTheExplanationLanded(preservesCardApproval: Bool) async throws {
+        let card = Card(sourcePages: [1], front: "When is payment in default?", back: "When it is late.", verdict: .good)
         let (store, module, lecture, root) = try await fixture(cards: [card])
         defer { try? FileManager.default.removeItem(at: root) }
         let provider = ScriptedProvider { request in
@@ -98,9 +99,10 @@ private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding
         #expect(suggestion.isEdit); #expect(suggestion.state == .pending)
         #expect(saved.cards.first?.front == card.front)
 
-        try LectureReducer.reduce(&saved, action: .resolveCardSuggestion(chatID: saved.currentChat.id, messageID: message.id, apply: true))
+        try LectureReducer.reduce(&saved, action: .resolveCardSuggestion(chatID: saved.currentChat.id, messageID: message.id, apply: true,
+                                                                       preservesCardApproval: preservesCardApproval))
         #expect(saved.cards.first?.front == "What is the difference between due and in default?")
-        #expect(saved.cards.first?.verdict == .unreviewed)
+        #expect(saved.cards.first?.verdict == (preservesCardApproval ? .good : .unreviewed))
         #expect(saved.currentChat.messages.last?.suggestion?.state == .applied)
         #expect(throws: (any Error).self) { try LectureReducer.reduce(&saved, action: .resolveCardSuggestion(chatID: saved.currentChat.id, messageID: message.id, apply: true)) }
     }
@@ -129,8 +131,9 @@ private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding
         #expect(saved.learningPoints.map(\.text) == ["Variance averages squared deviations."])
     }
 
-    @Test func draftsBecomeCardsAndGenerateKeepsThem() throws {
-        let existing = Card(sourcePages: [1], front: "Old?", back: "Old.", origin: .generated(jobID: UUID()), allowedSourcePages: [1])
+    @Test(arguments: [false, true])
+    func draftsBecomeCardsAndGenerateKeepsThem(preservesCardApproval: Bool) throws {
+        let existing = Card(sourcePages: [1], front: "Old?", back: "Old.", verdict: .good, origin: .generated(jobID: UUID()), allowedSourcePages: [1])
         var lecture = Lecture(moduleID: UUID(), name: "L", pageCount: 2, cards: [existing])
         var add = LearningPoint(text: "New insight", pages: [1]); add.draft = LearningPointDraft(front: "New?", back: "New.")
         var improve = LearningPoint(text: "Better", pages: [1]); improve.draft = LearningPointDraft(front: "Better?", back: "Better.", replacesCardID: existing.id)
@@ -138,11 +141,13 @@ private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding
         lecture.learningPoints = [add, improve, waiting]
 
         try LectureReducer.reduce(&lecture, action: .acceptLearningPointDraft(pointID: add.id, front: "New?", back: "New."))
-        try LectureReducer.reduce(&lecture, action: .acceptLearningPointDraft(pointID: improve.id, front: "Better?", back: "Better."))
+        try LectureReducer.reduce(&lecture, action: .acceptLearningPointDraft(pointID: improve.id, front: "Better?", back: "Better.",
+                                                                            preservesCardApproval: preservesCardApproval))
         #expect(lecture.cards.count == 2)
         let added = try #require(lecture.cards.last)
         #expect(added.learningPointID == add.id); #expect(lecture.learningPoints[0].cardIDs == [added.id]); #expect(!lecture.learningPoints[0].isPendingDraft)
         #expect(lecture.cards[0].front == "Better?"); #expect(lecture.cards[0].history.count == 2)
+        #expect(lecture.cards[0].verdict == (preservesCardApproval ? .good : .unreviewed))
 
         // Replacing every card brings chat-made cards back as drafts, plus the draft still waiting.
         let drafts = PromptBuilder.chatCardDrafts(lecture: lecture, pages: [1, 2], includeLinkedDrafts: true)

@@ -44,7 +44,7 @@ struct SolveExerciseView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
-                if !clozeInPrompt {
+                if promptCloze == nil {
                     prompt(content.prompt, isStatement: content.fields.count == 1 && binaryChoice(0))
                 }
                 ForEach(content.fields.indices, id: \.self) { index in
@@ -61,8 +61,8 @@ struct SolveExerciseView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 26)
-            .padding(.vertical, 20)
+            .padding(.horizontal, promptCloze == nil ? 26 : 29)
+            .padding(.vertical, promptCloze == nil ? 20 : 26)
 
             if !isLocked || canRetry && mode == .attempt && !showAnswerKey { footer }
         }
@@ -94,8 +94,9 @@ struct SolveExerciseView: View {
         usesKeyboardShortcuts && !isLocked && content.fields.count == 1 && content.fields.first?.choice != nil
     }
 
-    private var clozeInPrompt: Bool {
-        content.fields.count == 1 && content.fields.first?.input?.kind == .term && clozeParts(content.prompt) != nil
+    private var promptCloze: SolveTermCloze? {
+        guard content.fields.count == 1, content.fields.first?.input?.kind == .term else { return nil }
+        return SolveTermCloze(content.prompt)
     }
 
     private func prompt(_ text: String, isStatement: Bool) -> some View {
@@ -111,7 +112,8 @@ struct SolveExerciseView: View {
 
     @ViewBuilder private func field(_ field: SolveField, at index: Int) -> some View {
         let feedback = activeFeedback?.fields[safe: index]
-        let cloze = field.input?.kind == .term ? clozeParts(clozeInPrompt ? content.prompt : field.prompt) : nil
+        let inlinePrompt = promptCloze
+        let cloze = field.input?.kind == .term ? inlinePrompt ?? SolveTermCloze(field.prompt) : nil
         VStack(alignment: .leading, spacing: 8) {
             if cloze == nil && showsFieldLabel(field.prompt) {
                 Text(field.prompt)
@@ -120,7 +122,9 @@ struct SolveExerciseView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let input = field.input {
-                scalarField(input, label: field.prompt, index: index, cloze: cloze, feedback: feedback)
+                scalarField(input, label: field.prompt, index: index, cloze: cloze,
+                            cue: inlinePrompt != nil && showsFieldLabel(field.prompt) ? field.prompt : nil,
+                            feedback: feedback)
             } else if let choice = field.choice {
                 choiceInput(choice, at: index, feedback: feedback)
             } else if let order = field.order {
@@ -142,7 +146,7 @@ struct SolveExerciseView: View {
             && !["answer", "your answer", "answer:", "your answer:"].contains(normalized)
     }
 
-    private func scalarField(_ input: SolveInput, label: String, index: Int, cloze: [String]?,
+    private func scalarField(_ input: SolveInput, label: String, index: Int, cloze: SolveTermCloze?, cue: String?,
                              feedback: SolveFieldFeedback?) -> some View {
         let value = Binding(
             get: {
@@ -152,17 +156,21 @@ struct SolveExerciseView: View {
             set: { update(.text($0), at: index) }
         )
         let appearance = fieldAppearance(feedback?.status)
+        let gradingHint = isLocked ? "" : input.termGradingHint
         return VStack(alignment: .leading, spacing: 7) {
             if let cloze {
-                let sentence = cloze.joined(separator: " blank ")
+                let sentence = cloze.before + "blank" + cloze.after
                 SolveClozeLayout {
-                    clozeWords(cloze[0])
+                    clozeWords(cloze.before)
                     inputBox(value, input: input, label: sentence, location: .field(index), appearance: appearance)
-                        .frame(idealWidth: 190, maxWidth: 190)
-                    clozeWords(cloze[1])
+                        .frame(idealWidth: 218, maxWidth: 218)
+                    clozeWords(cloze.after)
                 }
-                .font(.system(size: 19))
+                .font(.system(size: 21))
                 .foregroundStyle(Theme.ink)
+            } else if input.kind == .term {
+                inputBox(value, input: input, label: label, location: .field(index), appearance: appearance)
+                    .frame(idealWidth: 190, maxWidth: 190)
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) {
@@ -177,7 +185,16 @@ struct SolveExerciseView: View {
                     }
                 }
             }
-            if cloze != nil { formatBadge(input) }
+            if cue != nil || !gradingHint.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let cue { Text(cue) }
+                    if !gradingHint.isEmpty { Text(gradingHint) }
+                }
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.quiet)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, cloze == nil ? 0 : 8)
+            }
             if feedback?.status == .incorrect, let expected = feedback?.expected {
                 expectedValue(expected)
             } else if isLocked, input.kind == .term, input.answers.count > 1 {
@@ -187,13 +204,6 @@ struct SolveExerciseView: View {
                     .textSelection(.enabled)
             }
         }
-    }
-
-    private func clozeParts(_ text: String) -> [String]? {
-        let parts = text.components(separatedBy: "____")
-        guard parts.count == 2, !text.contains("\n"), !text.contains("$"),
-              !parts.contains(where: { $0.hasPrefix("_") || $0.hasSuffix("_") }) else { return nil }
-        return parts
     }
 
     private func clozeWords(_ text: String) -> some View {
@@ -243,7 +253,7 @@ struct SolveExerciseView: View {
                     .multilineTextAlignment(alignTrailing ? .trailing : .leading)
                     .focused($focusedInput, equals: location)
                     .onSubmit(check)
-                    .accessibilityHint(input.instructions)
+                    .accessibilityHint(input.kind == .term ? input.termGradingHint : input.instructions)
             }
         }
         .font(.system(size: compact ? 15 : 16, weight: .medium).monospacedDigit())
@@ -1011,11 +1021,12 @@ private enum FieldAppearance {
 }
 
 private struct SolveClozeLayout: Layout {
-    private let spacing: CGFloat = 4
+    private let spacing: CGFloat = 5
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = layoutRows(subviews, width: proposal.width ?? .infinity)
-        return CGSize(width: rows.map(\.width).max() ?? 0,
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? rows.map(\.width).max() ?? 0
+        return CGSize(width: width,
                       height: rows.reduce(0) { $0 + $1.height } + CGFloat(max(0, rows.count - 1)) * spacing)
     }
 

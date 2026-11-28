@@ -319,6 +319,10 @@ public struct ChatSnapshot: Codable, Equatable, Sendable {
     public var slides: [ChatSlide]
     public var cards: [Card]
     public var initialRefs: [ContextRef]
+    var cardScope: ReviewCardScope? = nil
+    /// Lecture order preserves UI citation numbers across scoped and all-set views.
+    var lectureCardIDs: [UUID]? = nil
+    var otherSetCards: [ChatCardContent]? = nil
     /// Nil for older frozen snapshots and for chat outside Review.
     public var allowsCardCreation: Bool? = nil
     /// Nil on older snapshots, which keep their original contract when retried.

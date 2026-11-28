@@ -391,7 +391,10 @@ struct CardSuggestionBlock: View {
             }
             return "Suggested new card"
         case .applied:
-            if suggestion.isEdit { return number.map { "Card \($0) updated · To review" } ?? "Card edit applied · Target removed" }
+            if suggestion.isEdit {
+                guard let number else { return "Card edit applied · Target removed" }
+                return target?.verdict.isAwaitingReview == true ? "Card \(number) updated · To review" : "Card \(number) updated"
+            }
             if let id = suggestion.createdCardID, model.cardNumbers[id] == nil { return "Card added · No longer available" }
             return "Card added · To review"
         case .dismissed:

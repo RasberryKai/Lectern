@@ -43,6 +43,33 @@ final class ExamOverviewTests: XCTestCase {
         XCTAssertEqual(overview.totals.lectures.total, 11)
     }
 
+    func testDisablingCardEstimatesUsesExistingCardsAndKeepsPace() throws {
+        let partial = try deck("Partial", examDay: 7, planned: 6, done: 2, approved: 120, pending: 5, seen: 15, limit: 15)
+        let early = try deck("Early", examDay: 9, planned: 12, done: 0, pending: 3)
+        let finished = try deck("Finished", examDay: 11, planned: 1, done: 1, approved: 10, seen: 3)
+        let empty = try deck("Empty", examDay: 13, planned: 12, done: 0)
+        let decks = [partial, early, finished, empty]
+
+        let estimated = overview(decks)
+        let actual = overview(decks, estimateCardTotals: false)
+        XCTAssertEqual(actual.rows.map(\.metrics.lectures), estimated.rows.map(\.metrics.lectures))
+        XCTAssertEqual(actual.rows.map(\.metrics.lecturesPerWeek), estimated.rows.map(\.metrics.lecturesPerWeek))
+        XCTAssertEqual(actual.totals.lecturesPerWeek, estimated.totals.lecturesPerWeek)
+        XCTAssertEqual(estimated.rows[0].metrics.cards, .init(completed: 15, total: 375, isEstimate: true))
+        XCTAssertEqual(estimated.rows[0].metrics.cardsPerDay, .init(needed: 33, isBehind: true))
+        XCTAssertEqual(actual.rows.map(\.metrics.cards), [
+            .init(completed: 15, total: 125, isEstimate: false),
+            .init(completed: 0, total: 3, isEstimate: false),
+            .init(completed: 3, total: 10, isEstimate: false), nil
+        ])
+        XCTAssertEqual(actual.rows.map(\.metrics.cardsPerDay), [
+            .init(needed: 10, isBehind: false), .init(needed: 1, isBehind: false),
+            .init(needed: 1, isBehind: false), nil
+        ])
+        XCTAssertEqual(actual.totals.cards, .init(completed: 18, total: 138, isEstimate: false))
+        XCTAssertEqual(actual.totals.cardsPerDay, .init(needed: 12, isBehind: false))
+    }
+
     func testLectureAmberCountsOnlyRecentCompletions() throws {
         let day: TimeInterval = 86_400
         let onPace = try deck("On pace", examDay: 7, planned: 5, done: 3, approved: 3,
@@ -53,9 +80,52 @@ final class ExamOverviewTests: XCTestCase {
                        [.init(needed: 2, isBehind: false), .init(needed: 2, isBehind: true)])
     }
 
-    private func overview(_ decks: [StudyDeck]) -> ExamOverview {
+    func testSwitchingSelectedCardSetUpdatesOverviewAndReviewProgress() throws {
+        let first = Job(kind: .generate, pages: [1], state: .succeeded)
+        let second = Job(kind: .generate, pages: [2], state: .succeeded)
+        let reviewed = Card(sourcePages: [1], front: "Q1", back: "A1", verdict: .good, origin: .generated(jobID: first.id))
+        let pending = (2...3).map {
+            Card(sourcePages: [2], front: "Q\($0)", back: "A\($0)", origin: .generated(jobID: second.id))
+        }
+        let moduleID = UUID()
+        var lecture = Lecture(moduleID: moduleID, name: "Lecture", pageCount: 10,
+                              cards: [reviewed] + pending, jobs: [first, second])
+        let module = Module(id: moduleID, name: "Module", lectureIDs: [lecture.id], plannedLectureCount: 1)
+        let memory = try StudyScheduler.review(nil, rating: .again, at: now)
+        let scopedToFirst = StudyDeck(module: module, lectures: [lecture], memory: [reviewed.id: memory],
+                                      overrides: .init(), introducedToday: 0)
+        XCTAssertEqual(overview([scopedToFirst]).totals.cards?.total, 3)
+
+        try LectureReducer.reduce(&lecture, action: .setReviewCardScope(.generation(first.id)), now: now)
+        let firstProgress = DashboardBuilder.lectureProgress(lecture)
+        XCTAssertEqual(firstProgress.status.cardMakingStatus, .done)
+        XCTAssertEqual(firstProgress.reviewCardCount, 0)
+        XCTAssertEqual(firstProgress.coveredSelectedPageCount, 1)
+        let firstDeck = StudyDeck(module: module, lectures: [lecture], memory: [reviewed.id: memory],
+                                  overrides: .init(), introducedToday: 0)
+        XCTAssertEqual(overview([firstDeck]).totals.cards, .init(completed: 1, total: 1, isEstimate: false))
+
+        try LectureReducer.reduce(&lecture, action: .setReviewCardScope(.generation(second.id)), now: now)
+        let secondProgress = DashboardBuilder.lectureProgress(lecture)
+        XCTAssertEqual(secondProgress.status, .toReview)
+        XCTAssertEqual(secondProgress.reviewCardCount, 2)
+        XCTAssertEqual(secondProgress.readyExportCount, 1)
+        let secondDeck = StudyDeck(module: module, lectures: [lecture], memory: [reviewed.id: memory],
+                                   overrides: .init(), introducedToday: 0)
+        XCTAssertEqual(overview([secondDeck]).totals.cards, .init(completed: 0, total: 2, isEstimate: false))
+
+        lecture.cards[1].verdict = .bad
+        lecture.cards[2].supersededBy = []
+        XCTAssertEqual(DashboardBuilder.lectureProgress(lecture).status.cardMakingStatus, .done)
+        lecture.cards[1].supersededBy = []
+        XCTAssertEqual(lecture.selectedReviewCardScope, .generation(second.id))
+        XCTAssertEqual(DashboardBuilder.lectureProgress(lecture).status.cardMakingStatus, .done)
+    }
+
+    private func overview(_ decks: [StudyDeck], estimateCardTotals: Bool = true) -> ExamOverview {
         let dashboard = DashboardBuilder.build(modules: decks.map(\.module), lectures: decks.flatMap(\.lectures), now: now, timeZone: utc)
-        return ExamOverview(dashboard: dashboard, study: StudyCatalog(decks: decks), now: now, timeZone: utc)
+        return ExamOverview(dashboard: dashboard, study: StudyCatalog(decks: decks), now: now, timeZone: utc,
+                            estimateCardTotals: estimateCardTotals)
     }
 
     private func deck(_ name: String, month: Int = 12, examDay: Int?, planned: Int, done: Int,

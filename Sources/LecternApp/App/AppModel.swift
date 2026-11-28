@@ -103,6 +103,12 @@ final class AppModel {
     /// Lecture windows read and clear this to switch mode when "Review"/"Open" targets an open window.
     var requestedModes: [UUID: LectureMode] = [:]
     var requestedSourcePages: [UUID: Int] = [:]
+    private var lectureJobVersions: [UUID: Int] = [:]
+    private(set) var unpersistedJobFailures = Set<UUID>()
+
+    @ObservationIgnored private(set) lazy var aiSettingsAutosave = makeAISettingsAutosave()
+    @ObservationIgnored private(set) lazy var cardRulesAutosave = makeCardRulesAutosave()
+    @ObservationIgnored private(set) lazy var studyPreferencesAutosave = makeStudyPreferencesAutosave()
 
     @ObservationIgnored private var lectureWindows: [UUID: LectureWindowModel] = [:]
     @ObservationIgnored private var eventTask: Task<Void, Never>? = nil
@@ -112,8 +118,7 @@ final class AppModel {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var started = false
     @ObservationIgnored private var librarySessionLock: LibrarySessionLock?
-    @ObservationIgnored private var settingsSaveTask: Task<Void, Error>?
-    @ObservationIgnored private var settingsRevision = 0
+    @ObservationIgnored private var cardRulesSelectionTask: Task<CardRulesSelection, Error>?
     private var solveRefillTasks: [SolveRefillKey: Task<Void, Never>] = [:]
     private var solveRefillFailures: [SolveRefillKey: (date: Date, message: String)] = [:]
 
@@ -189,11 +194,19 @@ final class AppModel {
             for await event in events {
                 guard let self else { return }
                 if ["Succeeded", "Failed", "Cancelled", "Persistence failed", "Queued"].contains(event.stage) {
+                    self.lectureJobVersions[event.moduleID, default: 0] += 1
+                    if event.stage == "Persistence failed" {
+                        self.unpersistedJobFailures.insert(event.jobID)
+                    } else {
+                        self.unpersistedJobFailures.remove(event.jobID)
+                    }
                     self.scheduleReload()
                 }
             }
         }
     }
+
+    func lectureJobVersion(for moduleID: UUID) -> Int { lectureJobVersions[moduleID, default: 0] }
 
     private func observeEnvironment() {
         let center = NotificationCenter.default
@@ -543,6 +556,28 @@ final class AppModel {
 
     // MARK: Settings
 
+    private func makeAISettingsAutosave() -> SettingsAutosave<AISettings> {
+        SettingsAutosave(delay: .zero) { [weak self] value in
+            guard let self else { return }
+            try await self.settingsStore.save(value)
+            self.settings = value
+            self.providerConfiguration.update(value)
+        }
+    }
+
+    private func makeCardRulesAutosave() -> SettingsAutosave<CardRulesSelection> {
+        SettingsAutosave { [store] selection in
+            try await store.saveRules(selection.rules, for: selection.preset)
+        }
+    }
+
+    private func makeStudyPreferencesAutosave() -> SettingsAutosave<StudyPreferences> {
+        SettingsAutosave { [weak self, store] value in
+            try await store.saveStudyPreferences(value)
+            await self?.refreshStudy()
+        }
+    }
+
     func exportLibraryBackup(to url: URL) async {
         guard backupStatus != .saving, backupImportStatus != .preparing else { return }
         backupStatus = .saving
@@ -552,7 +587,7 @@ final class AppModel {
             for window in Array(lectureWindows.values) {
                 try await window.flushAllThrowing()
             }
-            try await settingsSaveTask?.value
+            try await flushSettings()
             try await store.exportLibraryBackup(to: url, preferences: backupPreferences())
             backupStatus = .saved(url)
         } catch {
@@ -606,29 +641,27 @@ final class AppModel {
         }
     }
 
-    func updateSettings(_ new: AISettings) async throws {
-        try Task.checkCancellation()
-        settingsRevision += 1
-        let revision = settingsRevision
-        let previous = settingsSaveTask
-        let task = Task { [settingsStore] in
-            // Autosave tasks can be cancelled by subsequent edits. Once accepted,
-            // finish writes in order and publish only the newest saved settings.
-            _ = try? await previous?.value
-            try await settingsStore.save(new)
+    var hasPendingSettings: Bool {
+        cardRulesSelectionTask != nil || aiSettingsAutosave.hasPendingChanges
+            || cardRulesAutosave.hasPendingChanges || studyPreferencesAutosave.hasPendingChanges
+    }
+
+    func flushSettings() async throws {
+        try await aiSettingsAutosave.flush()
+        try await cardRulesAutosave.flush()
+        _ = try await cardRulesSelectionTask?.value
+        try await studyPreferencesAutosave.flush()
+    }
+
+    func selectCardRulesPreset(_ preset: CardRulesPreset) -> Task<CardRulesSelection, Error> {
+        if let cardRulesSelectionTask { return cardRulesSelectionTask }
+        let task = Task {
+            defer { cardRulesSelectionTask = nil }
+            try await cardRulesAutosave.flush()
+            return try await store.selectCardRulesPreset(preset)
         }
-        settingsSaveTask = task
-        do {
-            try await task.value
-            guard revision == settingsRevision else { return }
-            settings = new
-            providerConfiguration.update(new)
-            settingsSaveTask = nil
-        } catch {
-            guard revision == settingsRevision else { return }
-            settingsSaveTask = nil
-            throw error
-        }
+        cardRulesSelectionTask = task
+        return task
     }
 
     func refreshAPIKeyState() {
@@ -658,6 +691,14 @@ final class AppModel {
     var hasOpenLectureWindows: Bool { !lectureWindows.isEmpty }
 
     func closeForWindow() async -> Bool {
+        do { try await flushSettings() }
+        catch {
+            let alert = NSAlert()
+            alert.messageText = "Settings could not be saved"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            return false
+        }
         if let studySession, !(await studySession.prepareForWindowClose()) { return false }
         return await closeAllLectureWindows()
     }

@@ -21,6 +21,11 @@ struct ModuleView: View {
     @State private var dropSlot: Int?
     @State private var importing = false
 
+    private struct LectureListVersion: Equatable {
+        let dashboard: DashboardSnapshot?
+        let jobs: Int
+    }
+
     private var module: Module? { model.module(moduleID) }
     private var progress: ModuleProgress? { model.progress(moduleID) }
     private var archived: Bool { module?.isArchived ?? false }
@@ -55,13 +60,19 @@ struct ModuleView: View {
                 .frame(maxWidth: 1240, alignment: .leading)
             }
         }
-        .task(id: model.dashboard) { await load() }
+        .task(id: LectureListVersion(dashboard: model.dashboard, jobs: model.lectureJobVersion(for: moduleID))) {
+            await load()
+        }
     }
 
     private func load() async {
         do {
-            allLectures = try await model.store.lectures(in: moduleID, includingArchived: true)
-        } catch { model.errorMessage = error.localizedDescription }
+            let lectures = try await model.store.lectures(in: moduleID, includingArchived: true)
+            guard !Task.isCancelled else { return }
+            allLectures = lectures
+        } catch {
+            if !Task.isCancelled { model.errorMessage = error.localizedDescription }
+        }
     }
 
     // MARK: Header
@@ -383,8 +394,6 @@ private struct LectureRow: View {
 
     private var lectureName: String { Format.lectureName(lecture.name, slotNumber: slotNumber) }
 
-    private var activeCards: [Card] { lecture.cards.filter { !$0.isSuperseded } }
-
     var body: some View {
         HStack(spacing: 0) {
             Button { open(nil) } label: {
@@ -442,8 +451,9 @@ private struct LectureRow: View {
     }
 
     private var cardsText: String {
-        if activeCards.isEmpty { return "No cards yet" }
-        let total = Format.count(activeCards.count, "card")
+        let count = lecture.cards(in: lecture.selectedReviewCardScope).count
+        if count == 0 { return "No cards yet" }
+        let total = Format.count(count, "card")
         guard let progress else { return total }
         switch progress.status {
         case .toReview: return "\(total) · \(progress.reviewCardCount) to review"
@@ -461,7 +471,9 @@ private struct LectureRow: View {
     }
 
     @ViewBuilder private var status: some View {
-        if let progress {
+        if lecture.jobs.contains(where: { $0.kind == .generate && $0.state == .running && !model.unpersistedJobFailures.contains($0.id) }) {
+            LectureGenerationProgress()
+        } else if let progress {
             let label = Format.statusLabel(progress.status.cardMakingStatus)
             LectureSteps(status: progress.status)
                 .help(progress.statusOverride == nil ? label : "\(label) · Manual")
@@ -477,6 +489,26 @@ private struct LectureRow: View {
             do { try await model.store.exportBackup(moduleID: lecture.moduleID, lectureID: lecture.id, to: url) }
             catch { model.errorMessage = error.localizedDescription }
         }
+    }
+}
+
+private struct LectureGenerationProgress: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+            let period = 1.8
+            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
+            let position = reduceMotion ? 0.5 : (1 - cos(phase * 2 * .pi)) / 2
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.goodWash)
+                Capsule().fill(Theme.good).frame(width: 45).offset(x: 91 * position)
+            }
+        }
+        .frame(width: 136, height: 5)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Generating flashcards")
+        .help("Generating flashcards")
     }
 }
 

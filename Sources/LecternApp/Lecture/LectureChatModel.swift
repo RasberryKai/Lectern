@@ -15,6 +15,7 @@ struct ChatPreparationFailure {
     let refs: [ContextRef]
     let attachments: [ChatAttachment]
     let allowsCardCreation: Bool
+    let cardScope: ReviewCardScope
     let message: String
 }
 
@@ -59,7 +60,11 @@ extension LectureWindowModel {
     var resolvedChatContext: [ContextRef] {
         var refs = chatContext.followsScreen ? visibleScreenChatContext : []
         for pin in chatContext.pins where !refs.contains(pin) { refs.append(pin) }
-        return refs
+        let ids = Set(scopedCards.map(\.id))
+        return refs.filter { ref in
+            if case .card(let id) = ref { return ids.contains(id) }
+            return true
+        }
     }
     var visibleScreenChatContext: [ContextRef] {
         screenChatContext.filter { ref in
@@ -84,7 +89,7 @@ extension LectureWindowModel {
          ChatMention(label: "All slides", icon: "rectangle.stack", ref: .allSlides),
          ChatMention(label: "All cards", icon: "rectangle.on.rectangle", ref: .allCards)]
         + lecture.slides.map { ChatMention(label: "Slide \($0.pageIndex + 1)", icon: "document", ref: .slide($0.pageIndex + 1)) }
-        + activeCards.map { ChatMention(label: "Card \(cardNumbers[$0.id] ?? 0) · \($0.front)", icon: "rectangle", ref: .card($0.id)) }
+        + scopedCards.map { ChatMention(label: "Card \(cardNumbers[$0.id] ?? 0) · \($0.front)", icon: "rectangle", ref: .card($0.id)) }
     }
     func setChatDraft(_ text: String) {
         chatDraft = text
@@ -106,6 +111,7 @@ extension LectureWindowModel {
         let refs = failure?.refs ?? resolvedChatContext
         let attachments = failure?.attachments ?? chatDraftAttachments
         let allowsCardCreation = failure?.allowsCardCreation ?? (mode == .review && studySolveContext == nil)
+        let cardScope = failure?.cardScope ?? reviewCardScope
         let studyContext = studySolveContext
         let chatID = lecture.currentChat.id
         let sourcePage = screenChatContext.compactMap { ref -> Int? in
@@ -139,7 +145,8 @@ extension LectureWindowModel {
             }
             _ = try await session.chat(question: question, contextRefs: refs, attachments: attachments,
                                        messageID: messageID, backend: settings.backend, model: settings.selectedModel,
-                                       allowsCardCreation: allowsCardCreation, studyExerciseContext: studyContext)
+                                       allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyContext,
+                                       preservesCardApproval: isStudyChat)
         } catch {
             // A refresh can fail after the job was committed; first check for the saved message.
             try? await session.refresh()
@@ -148,7 +155,7 @@ extension LectureWindowModel {
             } else {
                 askFlashcard = nil
                 waitTowerTask?.cancel()
-                chatPreparationFailure = ChatPreparationFailure(chatID: chatID, messageID: messageID, question: question, refs: refs, attachments: attachments, allowsCardCreation: allowsCardCreation, message: Self.describe(error))
+                chatPreparationFailure = ChatPreparationFailure(chatID: chatID, messageID: messageID, question: question, refs: refs, attachments: attachments, allowsCardCreation: allowsCardCreation, cardScope: cardScope, message: Self.describe(error))
                 // Keep a newer draft intact; the failure retains the original request for retry.
                 if chatDraft.isEmpty && chatDraftAttachments.isEmpty {
                     chatDraft = failure == nil ? submittedDraft : question
@@ -207,14 +214,21 @@ extension LectureWindowModel {
     /// Adds the card (or applies it to the card it improves). Edited text replaces the draft.
     func addChatCardDraft(_ point: LearningPoint, front: String? = nil, back: String? = nil) async {
         guard !readOnly, let draft = point.draft else { return }
-        await run { try await session.dispatch(.acceptLearningPointDraft(pointID: point.id, front: front ?? draft.front, back: back ?? draft.back)) }
+        await run {
+            try await session.dispatch(.acceptLearningPointDraft(pointID: point.id, front: front ?? draft.front, back: back ?? draft.back,
+                                                               preservesCardApproval: isStudyChat))
+        }
     }
     func addAllChatCardDrafts() async {
         guard !readOnly else { return }
         let drafts = newChatLearningPoints.filter { $0.draft != nil }
         let legacy = newChatLearningPoints.filter { $0.draft == nil }.map(\.id)
         await run {
-            for point in drafts { try await session.dispatch(.acceptLearningPointDraft(pointID: point.id, front: point.draft!.front, back: point.draft!.back)) }
+            for point in drafts {
+                guard let draft = point.draft else { continue }
+                try await session.dispatch(.acceptLearningPointDraft(pointID: point.id, front: draft.front, back: draft.back,
+                                                                   preservesCardApproval: isStudyChat))
+            }
         }
         await keepChatLearningPoints(legacy)
     }
@@ -226,7 +240,8 @@ extension LectureWindowModel {
         guard !readOnly else { return }
         await run {
             try await session.flushEdits()
-            try await session.dispatch(.resolveCardSuggestion(chatID: displayedChat.id, messageID: message.id, apply: apply))
+            try await session.dispatch(.resolveCardSuggestion(chatID: displayedChat.id, messageID: message.id, apply: apply,
+                                                              preservesCardApproval: isStudyChat))
         }
         syncEditor(); app.scheduleReload()
     }
@@ -276,12 +291,13 @@ extension LectureWindowModel {
         showAsk()
         let question = "Fix this flag on Card \(cardNumbers[cardID] ?? 0): \(card.flag ?? card.issue?.message ?? "Check this card for accuracy and clarity.")"
         let refs: [ContextRef] = [.card(cardID)] + card.sourcePages.map(ContextRef.slide)
+        let cardScope = reviewCardScope
         isStartingChat = true
         Task {
             defer { isStartingChat = false }
             await run {
                 try await flushAllThrowing()
-                _ = try await session.chat(question: question, contextRefs: refs, backend: settings.backend, model: settings.selectedModel)
+                _ = try await session.chat(question: question, contextRefs: refs, backend: settings.backend, model: settings.selectedModel, cardScope: cardScope)
                 try await session.setChatDraft(chatDraft, attachments: chatDraftAttachments)
                 try await session.refresh()
             }
@@ -565,7 +581,8 @@ extension LectureWindowModel {
         let force = !chatEditHasFlipReplacement(job) && chatEditConflicted(job)
         await run {
             try await session.flushEdits()
-            try await session.resolveChatEdits(messageID: message.id, apply: apply, force: force)
+            try await session.resolveChatEdits(messageID: message.id, apply: apply, force: force,
+                                               preservesCardApproval: isStudyChat)
             try await session.refresh()
         }
         syncEditor(); app.scheduleReload()

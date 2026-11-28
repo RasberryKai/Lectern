@@ -1,4 +1,5 @@
 import AppKit
+import LecternCore
 import SwiftUI
 import WebKit
 
@@ -10,11 +11,27 @@ struct RenderedCardText: View {
     private let analysis: MathPreviewAnalysis
     @State private var contentHeight: CGFloat = 0
 
-    init(text: String, size: CGFloat, emphasized: Bool) {
-        self.text = text
+    init(text: String, size: CGFloat, emphasized: Bool, showsListBullets: Bool = false) {
+        let displayText = showsListBullets ? Self.withListBullets(text) : text
+        self.text = displayText
         self.size = size
         self.emphasized = emphasized
-        analysis = MathPreviewAnalysis(text: text)
+        analysis = MathPreviewAnalysis(text: displayText)
+    }
+
+    private static let listDash = try? NSRegularExpression(pattern: #"(?m)^[ \t]*(-)[ \t]+(?=\S)"#)
+
+    private static func withListBullets(_ text: String) -> String {
+        guard let matches = listDash?.matches(in: text, range: NSRange(location: 0, length: text.utf16.count)),
+              !matches.isEmpty else { return text }
+        let math = FlashcardMathAnalyzer.analyze(text).filter { $0.kind != .currencyOrProse }
+        let display = NSMutableString(string: text)
+        for match in matches {
+            let dash = match.range(at: 1)
+            guard !math.contains(where: { $0.rangeUTF16.contains(dash.location) }) else { continue }
+            display.replaceCharacters(in: dash, with: "•")
+        }
+        return display as String
     }
 
     var body: some View {

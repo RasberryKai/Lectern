@@ -75,6 +75,39 @@ import Testing
         #expect(check(input, "2024-03-01").expected == "29.02.2024")
     }
 
+    @Test func termClozeRecognizesLegacyAndCanonicalBlanks() throws {
+        let legacy = try #require(SolveTermCloze(
+            "Complete the sentence: “Customers can order ___ bicycle frames made to their individual measurements.”"
+        ))
+        #expect(legacy.before == "Customers can order ")
+        #expect(legacy.after == " bicycle frames made to their individual measurements.")
+
+        let canonical = try #require(SolveTermCloze("Big supermarket chains buy in bulk and enjoy ____ that a corner shop can’t match."))
+        #expect(canonical.before == "Big supermarket chains buy in bulk and enjoy ")
+        #expect(canonical.after == " that a corner shop can’t match.")
+        #expect(SolveTermCloze("The answer is ____.")?.after == ".")
+
+        for prompt in ["Name the term.", "___", "Both ___ and ____ are missing.", "Use a___b.",
+                       #"Type \____ literally."#, "Find $x$ in ____.", "First line\nThen ____"] {
+            #expect(SolveTermCloze(prompt) == nil)
+        }
+    }
+
+    @Test func termInstructionsReflectGradingRules() {
+        var term = SolveInput(kind: .term, answers: ["customized", "customised"])
+        #expect(term.termGradingHint == "Ignores case.")
+        term.ignoreCase = false
+        #expect(term.termGradingHint.isEmpty)
+        term.articles = ["a", "the"]
+        term.allowTypo = true
+        #expect(term.termGradingHint == "Ignores articles. Accepts one typo when it matches a single answer.")
+        term.language = "zh"
+        term.articles = []
+        #expect(term.termGradingHint == "Pinyin tones required.")
+        term.tonesMatter = false
+        #expect(term.termGradingHint.isEmpty)
+    }
+
     @Test func termsHonorAliasesArticlesLocaleAndUnambiguousTypos() {
         var term = SolveInput(kind: .term, answers: ["l’arbre", "arbuste"])
         term.language = "fr"

@@ -4,18 +4,22 @@ public enum StudyScope: Hashable, Sendable {
     case all
     case module(UUID)
     case lectures(moduleID: UUID, lectureIDs: Set<UUID>)
+    case lectureSet(moduleID: UUID, lectureID: UUID, reviewScope: ReviewCardScope)
 
     public var moduleID: UUID? {
         switch self {
         case .all: nil
-        case .module(let id), .lectures(let id, _): id
+        case .module(let id), .lectures(let id, _), .lectureSet(let id, _, _): id
         }
     }
 
-    func includes(_ entry: StudyCard) -> Bool {
-        if let moduleID, entry.moduleID != moduleID { return false }
-        if case .lectures(_, let lectureIDs) = self { return lectureIDs.contains(entry.lectureID) }
-        return true
+    fileprivate func includes(_ lecture: Lecture) -> Bool {
+        if let moduleID, lecture.moduleID != moduleID { return false }
+        switch self {
+        case .all, .module: return true
+        case .lectures(_, let lectureIDs): return lectureIDs.contains(lecture.id)
+        case .lectureSet(_, let lectureID, _): return lectureID == lecture.id
+        }
     }
 }
 
@@ -87,10 +91,14 @@ public struct StudyDeck: Identifiable, Equatable, Sendable {
         self.seenSolveCases = seenSolveCases
     }
 
-    public var approvedCards: [StudyCard] {
+    public var approvedCards: [StudyCard] { approvedCards(in: .all) }
+
+    fileprivate func approvedCards(in scope: StudyScope) -> [StudyCard] {
         guard !module.isArchived else { return [] }
-        return lectures.filter { !$0.isArchived && $0.moduleID == id }.flatMap { lecture in
-            lecture.cards.filter { $0.verdict == .good && !$0.isSuperseded }.map { card in
+        let reviewScope = if case .lectureSet(_, _, let selection) = scope { selection } else { ReviewCardScope.all }
+        return lectures.filter { !$0.isArchived && $0.moduleID == id && scope.includes($0) }.flatMap { lecture in
+            let generationIDs = reviewScope == .all ? [:] : lecture.cardGenerationIDs
+            return lecture.cards.filter { $0.verdict == .good && reviewScope.contains($0, generationID: generationIDs[$0.id]) }.map { card in
                 StudyCard(moduleID: id, lectureID: lecture.id, lectureName: lecture.name, moduleName: module.name,
                           card: card, memory: memory[card.id], seenSolveCaseIDs: seenSolveCases[card.id, default: []])
             }
@@ -197,8 +205,7 @@ public struct StudyCatalog: Equatable, Sendable {
                      now: Date = Date()) -> StudyPlan {
         let options = options ?? configuration(moduleID: scope.moduleID).session
         let scopedDecks = decks.filter { scope.moduleID == nil || $0.id == scope.moduleID }
-        let approved = scopedDecks.flatMap(\.approvedCards).filter { entry in
-            guard scope.includes(entry) else { return false }
+        let approved = scopedDecks.flatMap { $0.approvedCards(in: scope) }.filter { entry in
             switch options.cardTypes {
             case .all: return true
             case .flip: return entry.card.solve == nil

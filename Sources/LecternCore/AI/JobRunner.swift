@@ -254,7 +254,8 @@ public actor JobRunner {
         let allLectures = try await store.lectures(in: moduleID)
         let fronts = allLectures.filter { !createNewSet || $0.id != lectureID }
             .flatMap(\.cards).filter { $0.verdict != .bad && !$0.isSuperseded }.map(\.front)
-        let rules = kind == .generate || kind == .revise ? try await store.loadRules() : ""
+        let cardRules = kind == .generate || kind == .revise ? try await store.loadCardRules() : nil
+        let rules = cardRules?.rules ?? ""
         let contextCards: [Card]?
         if kind == .ask || kind == .chat {
             switch thread?.flashcardContext ?? .none {
@@ -269,7 +270,8 @@ public actor JobRunner {
                                              pages: pages, existingFronts: fronts,
                                              card: (kind == .ask || kind == .chat) && thread?.flashcardContext != .current ? nil : card, feedback: feedback,
                                              thread: thread, question: question, generationInstructions: additionalInstructions,
-                                             contextCards: contextCards, includeLinkedDrafts: createNewSet)
+                                             contextCards: contextCards, includeLinkedDrafts: createNewSet,
+                                             cardRulesPreset: cardRules?.preset ?? .v2)
         let generationDrafts = kind == .generate
             ? PromptBuilder.chatCardDrafts(lecture: initial, pages: pages, includeLinkedDrafts: createNewSet).map(GenerationDraftSnapshot.init)
             : []

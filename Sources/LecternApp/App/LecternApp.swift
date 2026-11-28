@@ -61,10 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await AppModel.shared.start() }
     }
 
-    /// Lecture windows hold staged edits. Quit waits until every one has saved.
+    /// Quit waits for settings and staged lecture or study edits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let model = AppModel.shared
-        guard model.hasOpenLectureWindows || model.studySession != nil else { return .terminateNow }
+        guard model.hasPendingSettings || model.hasOpenLectureWindows || model.studySession != nil else { return .terminateNow }
         Task { @MainActor in
             let saved = await model.closeForWindow()
             NSApp.reply(toApplicationShouldTerminate: saved)

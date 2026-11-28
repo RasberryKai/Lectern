@@ -24,6 +24,7 @@ extension JobRunner {
             purpose: "solve_variant_generation", moduleID: moduleID, lectureID: lectureID,
             prompt: """
             Draft up to \(count) distinct new cases for the approved exercise design. Change the case facts, quantities, or context as described by variation. Match the skill, language, field kinds, number of fields, visible controls, and difficulty of the approved sample. Keep input formats, option counts, grid columns and grid dimensions consistent. Vary which options are correct when the skill allows. Use exactly one canonical answer per grid cell. State all facts required to solve the case. Include a short worked explanation and complete key. Use canonical ungrouped dot decimals, fractions or ISO dates in keys. Never set variance on these cases. Skip uncertain exercises. Do not return cases that only reword or rearrange an existing exercise.
+            \(PromptBuilder.termClozeGuidance)
 
             Approved design (including its example key):
             \(try PromptBuilder.json(draft))

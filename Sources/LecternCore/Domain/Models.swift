@@ -73,15 +73,17 @@ public enum SlideFilter: String, Codable, CaseIterable, Sendable { case all, sel
 public enum ThumbnailSize: String, Codable, CaseIterable, Sendable { case compact, regular, large }
 public enum ReviewFilter: String, Codable, CaseIterable, Sendable { case all, unreviewed, good, bad, needsAdjustment, aiFlagged, proposals }
 public enum ReviewCardScope: Codable, Hashable, Sendable {
-    case all, generation(UUID), other, approved
+    case all, generation(UUID), other
+    /// Only used to decode selections saved before approved cards stayed in their sets.
+    case approved
 
     public func contains(_ card: Card, generationID: UUID?) -> Bool {
         guard !card.isSuperseded else { return false }
         switch self {
         case .all: return true
-        case .generation(let id): return generationID == id && card.verdict != .good
-        case .other: return generationID == nil && card.verdict != .good
-        case .approved: return card.verdict == .good
+        case .generation(let id): return generationID == id
+        case .other: return generationID == nil
+        case .approved: return false
         }
     }
 }
@@ -178,7 +180,7 @@ public struct Card: Codable, Equatable, Identifiable, Sendable {
     public var history: [CardRevision]
     public var proposal: Proposal?
     public var origin: CardOrigin
-    /// Retains the set if the parent of a split card is removed with its source slides.
+    /// Explicit set membership when it differs from, or cannot be recovered from, card origin.
     var inheritedGenerationJobID: UUID? = nil
     public var supersededBy: [UUID]?
     public var exported: ExportMark?
@@ -443,6 +445,8 @@ public struct Job: Codable, Equatable, Identifiable, Sendable {
     public var isLectureChat: Bool? = nil
     /// True for Review chat. Nil on older jobs.
     public var allowsCardCreation: Bool? = nil
+    /// Study edits retain an approved card's review status when the job applies.
+    var preservesCardApproval: Bool? = nil
     public var chatEdits: [ChatCardEdit]? = nil
     public var chatEditDisposition: ChatEditDisposition? = nil
     public var chatCardVersions: [ChatCardVersion]? = nil
@@ -462,7 +466,7 @@ public struct SkippedSlide: Codable, Equatable, Sendable {
     public init(slide: Int, reason: String) { self.slide = slide; self.reason = reason }
 }
 public struct Lecture: Codable, Equatable, Identifiable, Sendable {
-    private enum CodingKeys: String, CodingKey { case schemaVersion,id,moduleID,name,sourceFilename,pageCount,createdAt,updatedAt,slides,cards,threads,currentChat,archivedChats,learningPoints,jobs,skippedSlides,archivedAt,progressOverride,cardMakingCompletedAt,viewPreferences,pdfParts,pdfLayoutRevision }
+    private enum CodingKeys: String, CodingKey { case schemaVersion,id,moduleID,name,sourceFilename,pageCount,createdAt,updatedAt,slides,cards,threads,currentChat,archivedChats,learningPoints,jobs,skippedSlides,archivedAt,progressOverride,cardMakingCompletedAt,viewPreferences,pdfParts,pdfLayoutRevision,keepsApprovedCardsInSets }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decode(Int.self, forKey: .schemaVersion); id = try c.decode(UUID.self, forKey: .id); moduleID = try c.decode(UUID.self, forKey: .moduleID); name = try c.decode(String.self, forKey: .name)
@@ -476,6 +480,9 @@ public struct Lecture: Codable, Equatable, Identifiable, Sendable {
         viewPreferences = try c.decode(ViewPreferences.self, forKey: .viewPreferences)
         pdfParts = try c.decodeIfPresent([LecturePDFPart].self, forKey: .pdfParts)
         pdfLayoutRevision = try c.decodeIfPresent(UUID.self, forKey: .pdfLayoutRevision)
+        if try c.decodeIfPresent(Bool.self, forKey: .keepsApprovedCardsInSets) != true {
+            migrateApprovedCardSet()
+        }
     }
 
     public static let currentSchemaVersion = 1
@@ -504,6 +511,7 @@ public struct Lecture: Codable, Equatable, Identifiable, Sendable {
     /// The first time this lecture became complete for card making. Legacy records have no reliable event time.
     public var cardMakingCompletedAt: Date?
     public var viewPreferences: ViewPreferences
+    private var keepsApprovedCardsInSets = true
     public init(id: UUID = UUID(), moduleID: UUID, name: String, sourceFilename: String = "", pageCount: Int = 0, createdAt: Date = Date(), updatedAt: Date? = nil, slides: [SlideState]? = nil, cards: [Card] = [], threads: [SlideThread] = [], jobs: [Job] = [], skippedSlides: [SkippedSlide] = [], cardMakingCompletedAt: Date? = nil, viewPreferences: ViewPreferences = .default, schemaVersion: Int = 1) {
         self.schemaVersion = schemaVersion; self.id = id; self.moduleID = moduleID; self.name = name; self.sourceFilename = sourceFilename; self.pageCount = pageCount; self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt; self.slides = slides ?? (0..<max(0, pageCount)).map { SlideState(pageIndex: $0) }; self.cards = cards; self.threads = threads; self.currentChat = LectureChat.migrating(threads); self.archivedChats = []; self.learningPoints = threads.flatMap(\.learningPoints); self.jobs = jobs; self.skippedSlides = skippedSlides; self.cardMakingCompletedAt = cardMakingCompletedAt; self.viewPreferences = viewPreferences
     }

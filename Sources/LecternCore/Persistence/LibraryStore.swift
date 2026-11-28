@@ -1,17 +1,19 @@
 import Foundation
 import PDFKit
-import CryptoKit
 import Darwin
 import ImageIO
 
 public enum LibraryError: Error, LocalizedError, Sendable {
-    case unsupportedSchema(Int), invalid(String), unavailable(String), alreadyExists(UUID), archivedModule(UUID)
+    case unsupportedSchema(Int), invalid(String), unavailable(String), alreadyExists(UUID), archivedModule(UUID), studyCardChanged
+    case studyEditConflict(Card)
     public var errorDescription: String? {
         switch self {
         case .unsupportedSchema(let version): "Unsupported library schema \(version)."
         case .invalid(let message), .unavailable(let message): message
         case .alreadyExists(let id): "Lecture \(id) already exists."
         case .archivedModule: "This module is archived and read-only. Unarchive it before making changes."
+        case .studyCardChanged: "This card changed or is no longer eligible for study. Refresh the session."
+        case .studyEditConflict: "This card was edited while your draft was open."
         }
     }
 }
@@ -370,26 +372,6 @@ public actor LibraryStore {
         }
         return try editPDFsUnlocked(lecture, edits: existing + urls.map(LecturePDFEdit.add))
     } }
-    public func loadRules() throws -> String { try locked {
-        let url = rootURL.appendingPathComponent("rules.md")
-        if FileManager.default.fileExists(atPath: url.path) {
-            let saved = try String(contentsOf: url, encoding: .utf8)
-            // Only replace the original v1 default. User-edited rules take precedence.
-            let v1DefaultHash = "5ec4304f730f073861f07f663660a6a551b02a093069d5dde66245f443180fa1"
-            if Self.rulesHash(Data(saved.utf8)) != v1DefaultHash { return saved }
-        }
-        guard let bundled = Bundle.module.url(forResource: "rules", withExtension: "md") else { throw LibraryError.unavailable("Bundled rules are missing.") }
-        let rules = try String(contentsOf: bundled, encoding: .utf8)
-        try Data(rules.utf8).write(to: url, options: .atomic); return rules
-    } }
-    @discardableResult public func saveRules(_ rules: String) throws -> String { try locked {
-        let data = Data(rules.utf8)
-        try data.write(to: rootURL.appendingPathComponent("rules.md"), options: .atomic)
-        return Self.rulesHash(data)
-    } }
-    private static func rulesHash(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
     /// Raw source metadata preserves every legacy field, including import warnings and raw malformed lines.
     public func saveLegacyProvenance(_ data: Data, moduleID: UUID, lectureID: UUID) throws { try locked {
         try requireEditable(moduleUnlocked(moduleID))

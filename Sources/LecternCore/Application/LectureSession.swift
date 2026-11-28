@@ -17,7 +17,7 @@ public final class LectureSession {
     @ObservationIgnored private var editingCards: [UUID: PendingEdit] = [:]
     @ObservationIgnored private var isMutating = false
     @ObservationIgnored private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
-    private struct PendingEdit: Sendable { var front: String; var back: String; var sourcePages: [Int] }
+    private struct PendingEdit: Equatable, Sendable { var front: String; var back: String; var sourcePages: [Int] }
 
     public init(lecture: Lecture, store: LibraryStore, runner: JobRunner) {
         self.lecture = lecture; self.store = store; self.runner = runner; self.controller = LectureController(lecture: lecture)
@@ -56,6 +56,9 @@ public final class LectureSession {
     public func dispatch(_ action: LectureAction) async throws {
         // Serialized by the MainActor gate plus the store transaction, including async landings.
         await acquire(); defer { release() }
+        try await dispatchLocked(action)
+    }
+    private func dispatchLocked(_ action: LectureAction) async throws {
         let previous = controller
         let result = try await store.transaction(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
             var next = previous; try next.receive(latest); try next.dispatch(action)
@@ -75,26 +78,43 @@ public final class LectureSession {
         controller = result.result; try controller.receive(result.lecture)
         lecture = result.lecture; canUndo = controller.canUndo
     }
+    /// Return the latest local text even while a save or refresh is in flight.
+    public func pendingCardEdit(cardID: UUID) -> (front: String, back: String, sourcePages: [Int])? {
+        editingCards[cardID].map { ($0.front, $0.back, $0.sourcePages) }
+    }
+
     /// Coalesce typing until a 500 ms pause. UI keeps its editor buffer and calls
     /// flushEdits on focus loss, window close and before starting any job.
     public func stageCardEdit(cardID: UUID, front: String, back: String, sourcePages: [Int]) {
         guard !isClosed else { lastError = "This lecture window is closed."; return }
-        editingCards[cardID] = PendingEdit(front: front, back: back, sourcePages: sourcePages)
+        let draft = PendingEdit(front: front, back: back, sourcePages: sourcePages)
+        if let pending = editingCards[cardID] {
+            guard draft != pending else { return }
+        } else if let card = lecture.cards.first(where: { $0.id == cardID }) {
+            guard draft != PendingEdit(front: card.front, back: card.back, sourcePages: card.sourcePages) else { return }
+        }
+        editingCards[cardID] = draft
         editTask?.cancel()
         // Retain this session until the scheduled save finishes, even if a window drops its reference.
         editTask = Task { [self] in
-            do { try await Task.sleep(for: .milliseconds(500)); try await flushEdits() }
+            do {
+                try await Task.sleep(for: .milliseconds(500))
+                editTask = nil
+                try await flushEdits()
+            }
             catch is CancellationError { }
             catch { lastError = error.localizedDescription }
         }
     }
     public func flushEdits() async throws {
         editTask?.cancel(); editTask = nil
+        // Snapshot after entering the mutation gate so overlapping flushes cannot replay old drafts.
+        await acquire(); defer { release() }
         let edits = editingCards
         for (id, value) in edits {
-            try await dispatch(.commitEdit(cardID: id, front: value.front, back: value.back, sourcePages: value.sourcePages))
+            try await dispatchLocked(.commitEdit(cardID: id, front: value.front, back: value.back, sourcePages: value.sourcePages))
             // Keep a newer editor buffer if it changed while the save awaited the store.
-            if let current = editingCards[id], current.front == value.front && current.back == value.back && current.sourcePages == value.sourcePages { editingCards.removeValue(forKey: id) }
+            if editingCards[id] == value { editingCards.removeValue(forKey: id) }
         }
     }
     /// Window/app close must await this method and keep the window open if saving fails.

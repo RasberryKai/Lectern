@@ -18,7 +18,7 @@ public enum SolveInputFormat: String, Codable, Sendable, CaseIterable {
     var isDate: Bool { [.isoDate, .dayMonthYear, .monthDayYear].contains(self) }
 }
 
-public struct SolveInput: Codable, Equatable, Sendable {
+public struct SolveInput: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable, CaseIterable { case number, date, term, option }
     public var kind: Kind
     public var answers: [String]
@@ -57,14 +57,60 @@ public struct SolveInput: Codable, Equatable, Sendable {
         }
         return parts.joined(separator: " · ")
     }
+
+    public var termGradingHint: String {
+        guard kind == .term else { return "" }
+        var ignored: [String] = []
+        if ignoreCase != false { ignored.append("case") }
+        if articles?.contains(where: { !$0.solveTrimmed.isEmpty }) == true { ignored.append("articles") }
+        let allowance = ignored.isEmpty ? [] : ["Ignores \(ignored.joined(separator: " and "))."]
+        let typo = allowTypo == true && !usesPinyin ? ["Accepts one typo when it matches a single answer."] : []
+        let tones = usesPinyin && tonesMatter != false ? ["Pinyin tones required."] : []
+        return (allowance + typo + tones).joined(separator: " ")
+    }
+
+    var usesPinyin: Bool {
+        let language = language?.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first
+        return language == "zh" || language == "cmn" || (language == nil && tonesMatter != nil)
+    }
 }
 
-public struct SolveOption: Codable, Equatable, Sendable {
+/// The text surrounding a single inline answer field in a term exercise.
+public struct SolveTermCloze: Equatable, Sendable {
+    public let before: String
+    public let after: String
+
+    public init?(_ prompt: String) {
+        var sentence = prompt.solveTrimmed
+        let wrapper = "Complete the sentence:"
+        if sentence.lowercased().hasPrefix(wrapper.lowercased()) {
+            sentence = String(sentence.dropFirst(wrapper.count)).solveTrimmed
+            if (sentence.hasPrefix("“") && sentence.hasSuffix("”"))
+                || (sentence.hasPrefix("\"") && sentence.hasSuffix("\"")) {
+                sentence = String(sentence.dropFirst().dropLast())
+            }
+        }
+
+        guard !sentence.contains(where: \.isNewline), !sentence.contains("$") else { return nil }
+        let blanks = sentence.ranges(of: /_{3,}/).filter { blank in
+            let previous = sentence[..<blank.lowerBound].last
+            let next = sentence[blank.upperBound...].first
+            return previous != "\\" && previous?.isLetter != true && previous?.isNumber != true
+                && next?.isLetter != true && next?.isNumber != true
+        }
+        guard blanks.count == 1, let blank = blanks.first else { return nil }
+        before = String(sentence[..<blank.lowerBound])
+        after = String(sentence[blank.upperBound...])
+        guard !(before + after).solveTrimmed.isEmpty else { return nil }
+    }
+}
+
+public struct SolveOption: Codable, Hashable, Sendable {
     public var label: String
     public var reason: String
 }
 
-public struct SolveChoice: Codable, Equatable, Sendable {
+public struct SolveChoice: Codable, Hashable, Sendable {
     public var options: [SolveOption]
     public var correct: [String]
     public var multiple: Bool
@@ -72,7 +118,7 @@ public struct SolveChoice: Codable, Equatable, Sendable {
     public var shuffle: Bool
 }
 
-public struct SolveOrder: Codable, Equatable, Sendable {
+public struct SolveOrder: Codable, Hashable, Sendable {
     public var items: [String]
     public var sequences: [[String]]
 
@@ -102,7 +148,7 @@ public struct SolveOrder: Codable, Equatable, Sendable {
     }
 }
 
-public struct SolveGrid: Codable, Equatable, Sendable {
+public struct SolveGrid: Codable, Hashable, Sendable {
     public var columns: [String]
     public var rows: [[SolveInput]]
     public var rowLabels: [String]?
@@ -111,7 +157,7 @@ public struct SolveGrid: Codable, Equatable, Sendable {
     public var shuffle: Bool
 }
 
-public struct SolveField: Codable, Equatable, Sendable {
+public struct SolveField: Codable, Hashable, Sendable {
     public var prompt: String
     public var input: SolveInput? = nil
     public var choice: SolveChoice? = nil
@@ -119,7 +165,7 @@ public struct SolveField: Codable, Equatable, Sendable {
     public var grid: SolveGrid? = nil
 }
 
-public struct SolveVariance: Codable, Equatable, Sendable {
+public struct SolveVariance: Codable, Hashable, Sendable {
     public var outcomes: [Int]
     public var weights: [Int]
 
@@ -150,7 +196,7 @@ public struct SolveVariance: Codable, Equatable, Sendable {
     }
 }
 
-public struct SolveCaseContent: Codable, Equatable, Sendable {
+public struct SolveCaseContent: Codable, Hashable, Sendable {
     public var prompt: String
     public var fields: [SolveField]
     public var explanation: String

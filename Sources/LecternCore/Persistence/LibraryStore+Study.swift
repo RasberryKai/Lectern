@@ -100,7 +100,8 @@ extension LibraryStore {
             let lecture = try readLecture(entry.moduleID, entry.lectureID)
             let card = lecture.cards[try Self.studyCardIndex(entry, in: lecture, verdict: .good)]
             if let solve = card.solve {
-                guard let solveResponse, let exercise = solve.activeCases.first(where: { $0.id == solveResponse.caseID })?.content.checkedContent,
+                // The journal also checks that this exact case was presented for this card and schedule.
+                guard let solveResponse, let exercise = solve.cases.first(where: { $0.id == solveResponse.caseID })?.content.checkedContent,
                       !SolveChecker.check(exercise, answers: solveResponse.answers).hasInvalidInput else {
                     throw LibraryError.invalid("Check a valid solve response before rating this card.")
                 }
@@ -259,9 +260,16 @@ extension LibraryStore {
 
     public func editStudyCard(_ entry: StudyCard, front: String, back: String) throws -> Card {
         try transaction(moduleID: entry.moduleID, lectureID: entry.lectureID) { lecture in
-            let index = try Self.studyCardIndex(entry, in: lecture, verdict: .good)
+            let index = try Self.studyCardIndex(entry, in: lecture, verdict: .good, requiresSameRevision: false)
             let old = lecture.cards[index]
             guard old.solve == nil else { throw LibraryError.invalid("Revise the solve exercise in Review.") }
+            let base = entry.card
+            if (front != base.front && old.front != base.front && front != old.front) ||
+                (back != base.back && old.back != base.back && back != old.back) {
+                throw LibraryError.studyEditConflict(old)
+            }
+            let front = front == base.front ? old.front : front
+            let back = back == base.back ? old.back : back
             guard front != old.front || back != old.back else { return old }
             let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
             try LectureReducer.reduce(&lecture, action: .commitEdit(
@@ -303,13 +311,17 @@ extension LibraryStore {
         }
     }
 
-    private static func studyCardIndex(_ entry: StudyCard, in lecture: Lecture, verdict: CardVerdict) throws -> Int {
+    private static func studyCardIndex(
+        _ entry: StudyCard, in lecture: Lecture, verdict: CardVerdict, requiresSameRevision: Bool = true
+    ) throws -> Int {
         guard !lecture.isArchived, let index = lecture.cards.firstIndex(where: { $0.id == entry.id }),
               !lecture.cards[index].isSuperseded, lecture.cards[index].verdict == verdict,
-              lecture.cards[index].currentRevisionID == entry.card.currentRevisionID,
               lecture.cards[index].studyScheduleID == entry.card.studyScheduleID,
-              lecture.cards[index].sourcePages == entry.card.sourcePages else {
-            throw LibraryError.invalid("This card changed or is no longer eligible for study. Refresh the session.")
+              !requiresSameRevision || (
+                lecture.cards[index].currentRevisionID == entry.card.currentRevisionID &&
+                lecture.cards[index].sourcePages == entry.card.sourcePages
+              ) else {
+            throw LibraryError.studyCardChanged
         }
         return index
     }

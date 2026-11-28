@@ -156,6 +156,35 @@ struct StudyPersistenceTests {
         #expect(deck.approvedCards.first?.memory == first)
     }
 
+    @Test func overlappingStudyEditsMergeBySideAndPreserveApproval() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        let module = try await addDeck("Accounting", to: store)
+        let base = try await firstCard(in: module.id, store: store)
+        let first = try await grade(.good, base, in: store)
+        let external = try await store.editStudyCard(base, front: "AI question", back: base.card.back)
+        let merged = try await store.editStudyCard(base, front: base.card.front, back: "My answer")
+        #expect(merged.front == external.front)
+        #expect(merged.back == "My answer")
+        #expect(merged.verdict == .good)
+        #expect(merged.studyScheduleID == base.card.studyScheduleID)
+        #expect(try await firstCard(in: module.id, store: store).memory == first)
+
+        do {
+            _ = try await store.editStudyCard(base, front: "My question", back: base.card.back)
+            Issue.record("Expected a conflict for two edits to the front")
+        } catch LibraryError.studyEditConflict(let latest) {
+            #expect(latest == merged)
+            var rebased = base
+            rebased.card = latest
+            let resolved = try await store.editStudyCard(rebased, front: "My question", back: latest.back)
+            #expect(resolved.front == "My question")
+            #expect(resolved.back == "My answer")
+            #expect(resolved.verdict == .good)
+        }
+    }
+
     private func addDeck(_ name: String, to store: LibraryStore) async throws -> Module {
         let module = try await store.createModule(name: name)
         let card = Card(front: "A question", back: "An answer", verdict: .good)

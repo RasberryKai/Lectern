@@ -76,7 +76,8 @@ public extension Lecture {
     var uncoveredSelectedPages: [Int] { slides.filter { $0.isSelected && coverage(page: $0.pageIndex + 1) == 0 }.map { $0.pageIndex + 1 } }
     /// Includes superseded parents so split cards keep their original set.
     var cardGenerationIDs: [UUID: UUID] {
-        let cardsByID = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
+        // Decoding old sets can look up membership before validation rejects duplicate IDs.
+        let cardsByID = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var result: [UUID: UUID] = [:]
         for card in cards {
             var current = card
@@ -100,6 +101,35 @@ public extension Lecture {
         }
         return result
     }
+    func cards(in scope: ReviewCardScope) -> [Card] {
+        let generationIDs = scope == .all ? [:] : cardGenerationIDs
+        return cards.filter { scope.contains($0, generationID: generationIDs[$0.id]) }
+    }
+
+    var selectedReviewCardScope: ReviewCardScope {
+        switch viewPreferences.reviewCardScope {
+        case .generation(let id) where cardGenerationIDs.values.contains(id): return .generation(id)
+        case .other:
+            let generationIDs = cardGenerationIDs
+            return cards.contains { generationIDs[$0.id] == nil } ? .other : .all
+        default: return .all
+        }
+    }
+
+    func needsReview(_ card: Card) -> Bool {
+        card.verdict.isAwaitingReview || card.proposal != nil || (card.verdict == .good && !issues(for: card).isEmpty)
+    }
+
+    func orderedCardGenerationIDs(_ generationIDs: [UUID: UUID]) -> [UUID] {
+        let originIDs = cards.compactMap { card -> UUID? in
+            if case .generated(let id) = card.origin { return id }
+            return nil
+        }
+        let representedIDs = Set(generationIDs.values).union(originIDs)
+        var seen = Set<UUID>()
+        return (jobs.map(\.id) + cards.compactMap { generationIDs[$0.id] })
+            .filter { representedIDs.contains($0) && seen.insert($0).inserted }
+    }
     var visibleCards: [Card] {
         cards.filter { card in
             guard !card.isSuperseded else { return false }
@@ -118,6 +148,24 @@ public extension Lecture {
         }.map(\.element)
     }
 }
+
+extension Lecture {
+    mutating func migrateApprovedCardSet() {
+        let generationIDs = cardGenerationIDs
+        let activeIDs = Set(cards.lazy.filter { !$0.isSuperseded }.compactMap { generationIDs[$0.id] })
+        let latest = orderedCardGenerationIDs(generationIDs).last(where: { activeIDs.contains($0) })
+        if let latest {
+            for index in cards.indices where !cards[index].isSuperseded && cards[index].verdict == .good {
+                cards[index].inheritedGenerationJobID = latest
+            }
+        }
+        if viewPreferences.reviewCardScope == .approved {
+            viewPreferences.reviewCardScope = latest.map(ReviewCardScope.generation)
+            viewPreferences.reviewFilter = .all
+        }
+    }
+}
+
 public enum LectureAction: Equatable, Sendable {
     case setVerdict(cardID: UUID, CardVerdict)
     case commitEdit(cardID: UUID, front: String, back: String, sourcePages: [Int])
@@ -138,13 +186,14 @@ public enum LectureAction: Equatable, Sendable {
     case setSlideSelection(pageIndex: Int, Bool)
     case updateNote(pageIndex: Int, String)
     case setViewPreferences(ViewPreferences)
+    case setReviewCardScope(ReviewCardScope)
     case markExported(cardIDs: [UUID])
     case markExportEntries([ExportEntry])
     /// Turns a chat learning point's draft into a card, or applies it to the card it improves.
-    case acceptLearningPointDraft(pointID: UUID, front: String, back: String)
+    case acceptLearningPointDraft(pointID: UUID, front: String, back: String, preservesCardApproval: Bool = false)
     /// The student doesn't want a card for this point; it no longer feeds Generate either.
     case skipLearningPoint(pointID: UUID)
-    case resolveCardSuggestion(chatID: UUID, messageID: UUID, apply: Bool)
+    case resolveCardSuggestion(chatID: UUID, messageID: UUID, apply: Bool, preservesCardApproval: Bool = false)
     case resolveChatDeletions(chatID: UUID, messageID: UUID, cardIDs: Set<UUID>, delete: Bool)
 }
 public enum LectureReducer {
@@ -381,8 +430,12 @@ public enum LectureReducer {
                     guard before.front != edit.front || before.back != edit.back || before.solve?.draft != edit.solve else { continue }
                     candidate.cards[i].front = edit.front; candidate.cards[i].back = edit.back
                     try candidate.cards[i].setSolveDraft(edit.solve)
-                    candidate.cards[i].mathInterpretations = [:]
-                    if candidate.cards[i].verdict == .good || candidate.jobs[j].chatEdits != nil { candidate.cards[i].verdict = .unreviewed }
+                    if candidate.jobs[j].preservesCardApproval == true, !edit.replacesFlipCard {
+                        retainCurrentMathChoices(in: &candidate.cards[i])
+                    } else {
+                        candidate.cards[i].mathInterpretations = [:]
+                        if before.verdict == .good || candidate.jobs[j].chatEdits != nil { candidate.cards[i].verdict = .unreviewed }
+                    }
                 }
                 let reason = edit.replacesFlipCard ? "Replaced with a solve card in chat" : "Chat edit"
                 let revisionID = appendRevision(&candidate.cards[i], author: .ai, reason: reason, now: now)
@@ -449,6 +502,7 @@ public enum LectureReducer {
             lecture.slides[page].note = text
             if wasEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lecture.slides[page].isSelected = true }
         case .setViewPreferences(let preferences): lecture.viewPreferences = preferences
+        case .setReviewCardScope(let scope): lecture.viewPreferences.reviewCardScope = scope == .all ? nil : scope
         case .markExportEntries(let entries):
             for entry in entries where entry.lectureID == lecture.id {
                 let i = try index(entry.cardID, in: lecture)
@@ -456,7 +510,7 @@ public enum LectureReducer {
                 if let solveCaseID = entry.solveCaseID, lecture.cards[i].verifiedSolveExample?.id != solveCaseID { continue }
                 lecture.cards[i].exported = ExportMark(revisionID: entry.revisionID, date: now)
             }
-        case .acceptLearningPointDraft(let id, let front, let back):
+        case .acceptLearningPointDraft(let id, let front, let back, let preservesCardApproval):
             guard let p = lecture.learningPoints.firstIndex(where: { $0.id == id }), let draft = lecture.learningPoints[p].draft,
                   (lecture.learningPoints[p].cardIDs ?? []).isEmpty else { throw LectureError.invalidMetadata("This card draft is no longer available.") }
             let front = front.trimmingCharacters(in: .whitespacesAndNewlines), back = back.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -464,11 +518,12 @@ public enum LectureReducer {
             let point = lecture.learningPoints[p]
             let cardID: UUID
             if let target = draft.replacesCardID, let i = lecture.cards.firstIndex(where: { $0.id == target && !$0.isSuperseded && $0.solve == nil }) {
-                if lecture.cards[i].front != front || lecture.cards[i].back != back { lecture.cards[i].mathInterpretations = [:] }
+                let textChanged = lecture.cards[i].front != front || lecture.cards[i].back != back
                 lecture.cards[i].front = front; lecture.cards[i].back = back
+                updateEditedCard(&lecture.cards[i], textChanged: textChanged, preservesCardApproval: preservesCardApproval)
                 lecture.cards[i].sourcePages = Array(Set(lecture.cards[i].sourcePages + point.pages)).sorted()
                 if let allowed = lecture.cards[i].allowedSourcePages { lecture.cards[i].allowedSourcePages = Array(Set(allowed + point.pages)).sorted() }
-                lecture.cards[i].verdict = .unreviewed; lecture.cards[i].learningPointID = id
+                lecture.cards[i].learningPointID = id
                 appendRevision(&lecture.cards[i], author: .ai, reason: "From your chat", now: now)
                 cardID = target
             } else {
@@ -481,7 +536,7 @@ public enum LectureReducer {
         case .skipLearningPoint(let id):
             guard let p = lecture.learningPoints.firstIndex(where: { $0.id == id }) else { return }
             lecture.learningPoints[p].included = false; lecture.learningPoints[p].reviewed = true
-        case .resolveCardSuggestion(let chatID, let messageID, let apply):
+        case .resolveCardSuggestion(let chatID, let messageID, let apply, let preservesCardApproval):
             func resolve(_ chat: inout LectureChat) throws {
                 guard let m = chat.messages.firstIndex(where: { $0.id == messageID }), var suggestion = chat.messages[m].suggestion, suggestion.state == .pending else {
                     throw LectureError.invalidMetadata("This suggestion is no longer available.")
@@ -496,11 +551,11 @@ public enum LectureReducer {
                     guard !lecture.cards[i].isSuperseded, lecture.cards[i].currentRevisionID == suggestion.baseRevisionID else {
                         throw LectureError.invalidMetadata("This card changed after the suggestion was made. Dismiss it, or ask again.")
                     }
-                    if lecture.cards[i].front != suggestion.front || lecture.cards[i].back != suggestion.back { lecture.cards[i].mathInterpretations = [:] }
+                    let textChanged = lecture.cards[i].front != suggestion.front || lecture.cards[i].back != suggestion.back
                     lecture.cards[i].front = suggestion.front; lecture.cards[i].back = suggestion.back
+                    updateEditedCard(&lecture.cards[i], textChanged: textChanged, preservesCardApproval: preservesCardApproval)
                     lecture.cards[i].sourcePages = suggestion.sourcePages.isEmpty ? lecture.cards[i].sourcePages : suggestion.sourcePages
                     if let allowed = lecture.cards[i].allowedSourcePages { lecture.cards[i].allowedSourcePages = Array(Set(allowed + lecture.cards[i].sourcePages)).sorted() }
-                    lecture.cards[i].verdict = .unreviewed
                     appendRevision(&lecture.cards[i], author: .ai, reason: "Suggested in Review chat", now: now)
                 } else {
                     let card = Card(sourcePages: suggestion.sourcePages, front: suggestion.front, back: suggestion.back,
@@ -543,6 +598,20 @@ public enum LectureReducer {
                 guard lecture.cards[i].verdict == .good, !lecture.cards[i].isSuperseded, lecture.issues(for: lecture.cards[i]).isEmpty, let revision = lecture.cards[i].currentRevisionID else { throw LectureError.invalidApproval(id) }
                 lecture.cards[i].exported = ExportMark(revisionID: revision, date: now)
             }
+        }
+    }
+
+    private static func retainCurrentMathChoices(in card: inout Card) {
+        let spans = Set([card.front, card.back].flatMap(FlashcardMathAnalyzer.analyze).map(\.source))
+        card.mathInterpretations = card.mathInterpretations.filter { spans.contains($0.key) }
+    }
+
+    private static func updateEditedCard(_ card: inout Card, textChanged: Bool, preservesCardApproval: Bool) {
+        if preservesCardApproval {
+            if textChanged { retainCurrentMathChoices(in: &card) }
+        } else {
+            if textChanged { card.mathInterpretations = [:] }
+            card.verdict = .unreviewed
         }
     }
 
@@ -599,7 +668,7 @@ public struct LectureController: Sendable {
         try LectureReducer.reduce(&lecture, action: action, now: now)
         switch action {
         case .startJob, .updateJob, .landGeneration, .landProposal, .applyChatEdits, .undoChatEdits, .upsertThread, .markExported, .markExportEntries,
-             .acceptLearningPointDraft, .skipLearningPoint, .resolveCardSuggestion, .resolveChatDeletions: return
+             .acceptLearningPointDraft, .skipLearningPoint, .resolveCardSuggestion, .resolveChatDeletions, .setReviewCardScope: return
         default: break
         }
         if before != lecture { undoStack.append(UndoEntry(before: before, after: lecture)); if undoStack.count > 50 { undoStack.removeFirst() } }

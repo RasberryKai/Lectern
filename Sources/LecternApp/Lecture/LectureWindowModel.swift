@@ -10,7 +10,7 @@ nonisolated enum PrepareFilter: Hashable { case all, selected, noCards }
 /// Navigation (mode, focused slide, filters, selected card) lives here and is written back
 /// as one `.setViewPreferences` when the window closes, so arrow-key browsing neither writes
 /// to disk per keystroke nor fills the undo stack, and archived lectures stay readable
-/// without any persisted change. Notes and card text use editor buffers that save per pause.
+/// without any persisted change. Card sets save on selection so the library can track them.
 @Observable
 final class LectureWindowModel {
     let ref: LectureRef
@@ -24,6 +24,7 @@ final class LectureWindowModel {
     var reviewSearch = ""
     var reviewFilter: ReviewFilter
     private(set) var reviewCardScope: ReviewCardScope
+    @ObservationIgnored private var reviewScopeSaveTask: Task<Void, Never>?
     @ObservationIgnored private var reviewSelections: [ReviewCardScope: UUID] = [:]
     var selectedCardID: UUID?
     var thumbnailSize: ThumbnailSize
@@ -31,8 +32,13 @@ final class LectureWindowModel {
     var thumbnailsVisible: Bool
     /// Coverage shows card backs under the fronts. Saved per lecture.
     var coverageShowsBacks: Bool
+    private(set) var coverageEntryPage: Int?
     var rightPaneVisible = false
-    var reviewShowsSources = false
+    var reviewSidebarTab: CardSidebarTab = .ask
+    var reviewShowsSources: Bool { activeReviewSidebarTab == .slide }
+    var activeReviewSidebarTab: CardSidebarTab {
+        reviewSidebarTab == .variations && selectedCard?.solve == nil ? .slide : reviewSidebarTab
+    }
     var panes = LecturePaneState()
     var chatContext = ChatContext()
     var chatScrollTarget: UUID?
@@ -74,6 +80,7 @@ final class LectureWindowModel {
     var sourceIndex = 0
     var dismissedJobIDs: Set<UUID> = []
     var proposeResult: String? = nil
+    let isStudyChat: Bool
     var studySolveContext: String? = nil
 
     // Note buffer (zero-based page index).
@@ -86,7 +93,6 @@ final class LectureWindowModel {
     var editorFront = ""
     var editorBack = ""
     var editorSources = ""
-    @ObservationIgnored private var lastStaged: (front: String, back: String, sources: [Int])? = nil
 
     // Ask drafts per anchor page.
     var askDrafts: [Int: String] = [:]
@@ -95,22 +101,22 @@ final class LectureWindowModel {
 
     private(set) var isClosing = false
 
-    init(ref: LectureRef, session: LectureSession, app: AppModel) {
+    init(ref: LectureRef, session: LectureSession, app: AppModel, isStudyChat: Bool = false) {
         self.ref = ref
         self.session = session
         self.app = app
+        self.isStudyChat = isStudyChat
         let prefs = session.lecture.viewPreferences
         let lecture = session.lecture
         mode = lecture.pageCount == 0 ? .review : prefs.mode
         focusedPageIndex = lecture.pageCount > 0 ? (prefs.focusedPageIndex ?? 0) : nil
         prepareFilter = prefs.filter == .selected ? .selected : .all
         reviewFilter = (prefs.reviewFilter == .unreviewed || prefs.reviewFilter == .needsAdjustment) ? .unreviewed : .all
-        reviewCardScope = prefs.reviewCardScope ?? .all
+        reviewCardScope = lecture.selectedReviewCardScope
         selectedCardID = prefs.selectedCardID
         thumbnailSize = prefs.thumbnailSize
         thumbnailsVisible = prefs.sidebarVisible
         coverageShowsBacks = prefs.coverageShowsBacks
-        if !reviewScopes.contains(where: { $0.scope == reviewCardScope }) { reviewCardScope = .all }
         if !visibleCards.contains(where: { $0.id == selectedCardID }) { selectedCardID = visibleCards.first?.id }
         chatDraft = lecture.currentChat.draft
         chatDraftAttachments = lecture.currentChat.draftAttachments
@@ -121,10 +127,10 @@ final class LectureWindowModel {
     var readOnly: Bool { app.isArchived(ref.moduleID) || isClosing }
     var moduleName: String { app.module(ref.moduleID)?.name ?? "" }
     var settings: AISettings { app.settings }
-    var isAskVisible: Bool { rightPaneVisible && mode != .coverage && !(mode == .review && reviewShowsSources) }
+    var isAskVisible: Bool { rightPaneVisible && (mode == .prepare || (mode == .review && activeReviewSidebarTab == .ask)) }
 
     func showAsk() {
-        if mode == .review { reviewShowsSources = false }
+        if mode == .review { reviewSidebarTab = .ask }
         rightPaneVisible = true
     }
 
@@ -173,35 +179,27 @@ final class LectureWindowModel {
         var scopes: [(scope: ReviewCardScope, title: String)] = [(.all, "All cards")]
         let generationIDs = lecture.cardGenerationIDs
         let cards = activeCards
-        let activeGenerationIDs = Set(cards.compactMap { generationIDs[$0.id] })
-        guard activeGenerationIDs.count > 1 else { return scopes }
+        var activeGenerationIDs = Set(cards.compactMap { generationIDs[$0.id] })
+        if case .generation(let id) = reviewCardScope, generationIDs.values.contains(id) { activeGenerationIDs.insert(id) }
+        let hasOther = cards.contains { generationIDs[$0.id] == nil }
+            || (reviewCardScope == .other && lecture.cards.contains { generationIDs[$0.id] == nil })
+        guard reviewCardScope != .all || activeGenerationIDs.count + (hasOther ? 1 : 0) > 1 else { return scopes }
 
-        let representedIDs = Set(generationIDs.values)
-        var seen = Set<UUID>()
-        let orderedIDs = (lecture.jobs.map(\.id) + lecture.cards.compactMap { generationIDs[$0.id] })
-            .filter { representedIDs.contains($0) && seen.insert($0).inserted }
-        for (offset, id) in orderedIDs.enumerated() where activeGenerationIDs.contains(id) {
+        for (offset, id) in lecture.orderedCardGenerationIDs(generationIDs).enumerated() where activeGenerationIDs.contains(id) {
             scopes.append((.generation(id), "Set \(offset + 1)"))
         }
-        if cards.contains(where: { generationIDs[$0.id] == nil }) {
-            scopes.append((.other, "Other cards"))
-        }
-        scopes.append((.approved, "Approved"))
+        if hasOther { scopes.append((.other, "Other cards")) }
         return scopes
     }
 
-    private var scopedCards: [Card] {
-        if reviewCardScope == .all { return activeCards }
-        let generationIDs = lecture.cardGenerationIDs
-        return activeCards.filter { reviewCardScope.contains($0, generationID: generationIDs[$0.id]) }
-    }
+    var scopedCards: [Card] { lecture.cards(in: reviewCardScope) }
 
     var visibleCards: [Card] {
         var copy = lecture
         let scoped = scopedCards
         copy.cards = scoped
-        copy.viewPreferences.reviewFilter = reviewCardScope == .approved ? .all : reviewFilter
-        let matching = reviewFilter == .aiFlagged && reviewCardScope != .approved
+        copy.viewPreferences.reviewFilter = reviewFilter
+        let matching = reviewFilter == .aiFlagged
             ? scoped.filter { $0.flag != nil || $0.proposal != nil } : copy.visibleCards
         let ids = Set(matching.map(\.id))
         return scoped.filter { card in
@@ -211,9 +209,13 @@ final class LectureWindowModel {
     }
 
     var scopedUnreviewedCount: Int { scopedCards.filter { $0.verdict.isAwaitingReview }.count }
-    var approvedCount: Int { activeCards.filter { $0.verdict == .good }.count }
+    var approvedCount: Int { scopedCards.count { $0.verdict == .good } }
     var activeCards: [Card] { lecture.cards.filter { !$0.isSuperseded } }
-    var reviewedCount: Int { activeCards.filter { !$0.verdict.isAwaitingReview }.count }
+
+    var scopedReviewProgress: (reviewed: Int, total: Int) {
+        let cards = scopedCards
+        return (reviewed: cards.count { !lecture.needsReview($0) }, total: cards.count)
+    }
 
     /// Stable display numbers in lecture order ("Card 19").
     var cardNumbers: [UUID: Int] {
@@ -253,6 +255,12 @@ final class LectureWindowModel {
     func setMode(_ new: LectureMode) {
         guard new != mode else { return }
         if new != .review && lecture.pageCount == 0 { errorMessage = "This lecture has no slides."; return }
+        if new == .coverage && mode == .review {
+            let sources = selectedCard.map { session.pendingCardEdit(cardID: $0.id)?.sourcePages ?? $0.sourcePages } ?? []
+            coverageEntryPage = sources.first { $0 > 0 && slide($0 - 1) != nil }
+        } else {
+            coverageEntryPage = nil
+        }
         Task { await flushAll() }
         mode = new
         if new == .review, selectedCardID == nil || selectedCard == nil { selectedCardID = visibleCards.first?.id; loadEditor() }
@@ -318,7 +326,7 @@ final class LectureWindowModel {
         reviewFilter = .all
         setMode(.review)
         let generationID = lecture.cardGenerationIDs[id]
-        let scope = card.verdict == .good ? .approved : generationID.map(ReviewCardScope.generation) ?? .all
+        let scope = generationID.map(ReviewCardScope.generation) ?? .other
         if !reviewCardScope.contains(card, generationID: generationID) { setReviewScope(scope) }
         selectCard(id)
     }
@@ -353,6 +361,13 @@ final class LectureWindowModel {
         let cards = visibleCards
         let previousID = reviewSelections[scope]
         selectCard(cards.first(where: { $0.id == previousID })?.id ?? cards.first?.id)
+        guard !readOnly, !isStudyChat else { return }
+        let previousSave = reviewScopeSaveTask
+        reviewScopeSaveTask = Task { [weak self] in
+            await previousSave?.value
+            guard let self, self.reviewCardScope == scope else { return }
+            await self.dispatch(.setReviewCardScope(scope))
+        }
     }
 
     func showAllReviewCards() {
@@ -362,7 +377,7 @@ final class LectureWindowModel {
 
     // MARK: Test mode
 
-    /// Review as flashcards: the back, sources and AI notes stay hidden until the answer is shown.
+    /// Review as flashcards: the back, readable sources and AI notes wait for the answer.
     private(set) var testMode = UserDefaults.standard.bool(forKey: "v2.review.testMode")
     /// The card whose answer is showing. Keyed by card so moving to another card hides it again.
     private(set) var revealedCardID: UUID?
@@ -439,10 +454,10 @@ final class LectureWindowModel {
     func loadEditor() {
         let card = selectedCard
         editorCardID = card?.id
-        editorFront = card?.front ?? ""
-        editorBack = card?.back ?? ""
-        editorSources = card?.sourcePages.map(String.init).joined(separator: ", ") ?? ""
-        lastStaged = card.map { (front: $0.front, back: $0.back, sources: $0.sourcePages) }
+        let pending = card.flatMap { session.pendingCardEdit(cardID: $0.id) }
+        editorFront = pending?.front ?? card?.front ?? ""
+        editorBack = pending?.back ?? card?.back ?? ""
+        editorSources = (pending?.sourcePages ?? card?.sourcePages ?? []).map(String.init).joined(separator: ", ")
     }
 
     /// Called when the session's lecture changes. Keeps the user's in-flight typing, but picks
@@ -450,25 +465,20 @@ final class LectureWindowModel {
     func syncEditor() {
         if !reviewScopes.contains(where: { $0.scope == reviewCardScope }) { setReviewScope(.all) }
         if let card = selectedCard, !scopedCards.contains(where: { $0.id == card.id }) {
-            if mode == .review, reviewCardScope == .approved, card.verdict.isAwaitingReview {
-                // Editing an approved card sends it back for review. Keep that editor open.
-                showReviewCard(card.id)
-            } else {
-                selectCard(visibleCards.first?.id)
-            }
+            selectCard(visibleCards.first?.id)
         }
         if selectedCardID != nil && selectedCard == nil {
             // Selected card was split, undone or removed: fall back to a visible card.
-            selectedCardID = visibleCards.first?.id
-            loadEditor()
+            selectCard(visibleCards.first?.id)
             return
         }
         guard let card = selectedCard, card.id == editorCardID else { loadEditor(); return }
-        let staged = lastStaged
-        let matchesStaged = staged.map { $0.front == card.front && $0.back == card.back && $0.sources == card.sourcePages } ?? false
-        let matchesBuffer = card.front == editorFront && card.back == editorBack && card.sourcePages == parsedSources
-        if !matchesStaged && !matchesBuffer {
-            loadEditor()
+        // A job refresh or an older autosave may publish before the latest draft is committed.
+        guard session.pendingCardEdit(cardID: card.id) == nil else { return }
+        if editorFront != card.front { editorFront = card.front }
+        if editorBack != card.back { editorBack = card.back }
+        if parsedSources != card.sourcePages {
+            editorSources = card.sourcePages.map(String.init).joined(separator: ", ")
         }
     }
 
@@ -478,9 +488,7 @@ final class LectureWindowModel {
 
     func editorChanged() {
         guard !readOnly, let id = editorCardID else { return }
-        let sources = parsedSources
-        lastStaged = (front: editorFront, back: editorBack, sources: sources)
-        session.stageCardEdit(cardID: id, front: editorFront, back: editorBack, sourcePages: sources)
+        session.stageCardEdit(cardID: id, front: editorFront, back: editorBack, sourcePages: parsedSources)
     }
 
     private func flushCardInBackground() {
@@ -740,6 +748,7 @@ final class LectureWindowModel {
         if lecture.pdfLayoutRevision != previousLayout {
             focusedPageIndex = lecture.pageCount > 0 ? (lecture.viewPreferences.focusedPageIndex ?? 0) : nil
             if lecture.pageCount == 0 { mode = .review }
+            coverageEntryPage = nil
             enlargedPage = nil
             sourceIndex = 0
             chatContext.pins.removeAll { if case .slide = $0 { return true }; return false }
@@ -763,6 +772,7 @@ final class LectureWindowModel {
 
     /// Saves notes, card edits and view state. Throws so the window can stay open on failure.
     func closeAndFlush() async throws {
+        await reviewScopeSaveTask?.value
         chatDraftSaveTask?.cancel()
         if !readOnly { try await session.setChatDraft(chatDraft, attachments: chatDraftAttachments) }
         try await commitTitle()

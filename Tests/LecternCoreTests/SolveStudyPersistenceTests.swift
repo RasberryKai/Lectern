@@ -80,7 +80,8 @@ struct SolveStudyPersistenceTests {
         #expect(try await reopened.askFlashcard(moduleID: module.id, lectureID: lecture.id, sourcePage: 1,
                                                 now: rerecorded.due)?.id == flip.id)
         let retry = try #require(try await reopened.studyCatalog(now: at).decks.first?.approvedCards.last)
-        let next = try #require(try await reopened.presentSolveCase(retry, presentationID: UUID(), now: at))
+        let nextPresentationID = UUID()
+        let next = try #require(try await reopened.presentSolveCase(retry, presentationID: nextPresentationID, now: at))
         #expect(next.id != exercise.id && next.content == variant)
         #expect(try await reopened.presentSolveCase(retry, presentationID: UUID(), now: at) == nil)
         _ = try await reopened.retireSolveCase(retry, caseID: next.id)
@@ -89,6 +90,15 @@ struct SolveStudyPersistenceTests {
         #expect(deferred.plan(options: options, now: rerecorded.due).cards.isEmpty)
         #expect(deferred.plan(options: options, now: rerecorded.due).deferredSolveCount == 1)
         #expect(deferred.decks.first?.memory[solve.id] == rerecorded)
+        let checkedAnswers: [SolveAnswer] = [.text("2"), .text("8"), .text("4")]
+        await #expect(throws: LibraryError.self) {
+            try await reopened.gradeStudyCard(retry, rating: .good, eventID: UUID(), now: rerecorded.due,
+                                              answeringTime: 1, permitEarly: false, extraNewPerModule: 0,
+                                              solveResponse: StudySolveResponse(presentationID: UUID(), caseID: next.id, answers: checkedAnswers))
+        }
+        _ = try await reopened.gradeStudyCard(retry, rating: .good, eventID: UUID(), now: rerecorded.due,
+                                              answeringTime: 1, permitEarly: false, extraNewPerModule: 0,
+                                              solveResponse: StudySolveResponse(presentationID: nextPresentationID, caseID: next.id, answers: checkedAnswers))
     }
 
     @Test func applyingSolveProposalKeepsTheFlipAndExportsTheWorkedSample() throws {

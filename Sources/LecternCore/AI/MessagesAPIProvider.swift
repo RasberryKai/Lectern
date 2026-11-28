@@ -201,11 +201,11 @@ public struct MessagesAPIProvider: AIProvider {
                     for page in pages { let ref = ContextRef.slide(page); if !read.contains(ref) { read.append(ref) }; onEvent(.read(ref)) }
                     if pages.contains(where: { !initial.refs.contains(.slide($0)) }) { searched = true }
                 case "get_cards":
-                    guard let strings = input["ids"] as? [String] else { throw AIError.invalidResponse("get_cards requires an array of card references, such as [\"C12\"].") }
-                    let ids = try context.cardIDs(strings)
-                    content = [["type": "text", "text": try context.cards(ids)]]
-                    for id in ids { let ref = ContextRef.card(id); if !read.contains(ref) { read.append(ref) }; onEvent(.read(ref)) }
-                    if !initial.refs.contains(.allCards), ids.contains(where: { !initial.refs.contains(.card($0)) }) { searched = true }
+                    let lookup = try context.cardLookup(input)
+                    content = [["type": "text", "text": lookup.text]]
+                    for ref in lookup.refs { if !read.contains(ref) { read.append(ref) }; onEvent(.read(ref)) }
+                    if input["all_sets"] as? Bool == true ||
+                        (!initial.refs.contains(.allCards) && lookup.refs.contains(where: { !initial.refs.contains($0) })) { searched = true }
                 case "get_solve_cases":
                     guard let strings = input["ids"] as? [String] else {
                         throw AIError.invalidResponse("get_solve_cases requires an array of solve-card references, such as [\"C12\"].")
@@ -256,7 +256,7 @@ public struct MessagesAPIProvider: AIProvider {
         return [
             ["name": "read_slides", "description": "Read frozen lecture slide PNGs and extracted text.", "input_schema": array("pages", ["type": "integer"])],
             ["name": "read_images", "description": "Read uploaded images from the frozen image index by UUID, including prior-turn uploads.", "input_schema": array("ids", ["type": "string"])],
-            ["name": "get_cards", "description": "Read current frozen cards and exact edit IDs by displayed reference (for example C12) or UUID. Supports the entire deck, including more than 100 cards.", "input_schema": array("ids", ["type": "string"])],
+            ["name": "get_cards", "description": ChatProviderContext.cardLookupDescription, "input_schema": ChatProviderContext.cardLookupSchema],
             ["name": "get_solve_cases", "description": "Read the frozen full case pool and editable status for solve cards by displayed reference (for example C12). Call before proposing a solve-case edit.", "input_schema": array("ids", ["type": "string"])],
             ["name": "edit_cards", "description": "Propose flip-card wording edits using each card's frozen base revision ID. For solve-card edits and flip-to-solve replacements use the final edits array.", "input_schema": array("edits", edit)]
         ]

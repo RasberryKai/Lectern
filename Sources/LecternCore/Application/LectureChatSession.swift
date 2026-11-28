@@ -2,9 +2,9 @@ import Foundation
 
 extension LectureSession {
     @discardableResult
-    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], messageID: UUID = UUID(), backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, studyExerciseContext: String? = nil) async throws -> UUID {
+    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], messageID: UUID = UUID(), backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, cardScope: ReviewCardScope = .all, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false) async throws -> UUID {
         try await flushEdits()
-        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, messageID: messageID, backend: backend, model: model, allowsCardCreation: allowsCardCreation, studyExerciseContext: studyExerciseContext)
+        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, messageID: messageID, backend: backend, model: model, allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyExerciseContext, preservesCardApproval: preservesCardApproval)
         try await refresh(); return id
     }
     public func setChatDraft(_ text: String, attachments: [ChatAttachment]? = nil, chatID expectedChatID: UUID? = nil) async throws {
@@ -58,7 +58,7 @@ extension LectureSession {
         try await runner.retryLectureChat(moduleID: lecture.moduleID, lectureID: lecture.id, jobID: jobID)
         try await refresh()
     }
-    public func resolveChatEdits(messageID: UUID, apply: Bool, force: Bool = false) async throws {
+    public func resolveChatEdits(messageID: UUID, apply: Bool, force: Bool = false, preservesCardApproval: Bool = false) async throws {
         _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
             guard let m = latest.currentChat.messages.firstIndex(where: { $0.id == messageID && $0.role == .assistant }),
                   let id = latest.currentChat.messages[m].editJobID,
@@ -88,6 +88,7 @@ extension LectureSession {
                     latest.jobs[j].chatCardVersions = latest.cards.compactMap { c in c.currentRevisionID.map { ChatCardVersion(cardID: c.id, revisionID: $0, verdict: c.verdict, mathInterpretations: c.mathInterpretations) } }
                 }
                 latest.jobs[j].state = .running
+                if preservesCardApproval { latest.jobs[j].preservesCardApproval = true }
                 try LectureReducer.reduce(&latest, action: .applyChatEdits(jobID: id, edits: edits,
                     confirmsFlipReplacement: hasReplacements))
                 latest.jobs[j].state = .succeeded; latest.jobs[j].chatEditDisposition = .applied

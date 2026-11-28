@@ -3,6 +3,7 @@ import SwiftUI
 
 struct OverviewView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("lectern.overview.showPaceForecasts") private var estimateCardTotals = true
 
     var body: some View {
         GeometryReader { geometry in
@@ -10,12 +11,19 @@ struct OverviewView: View {
             ScrollView {
                 if let dashboard = model.dashboard {
                     let now = model.studyNow
-                    let overview = ExamOverview(dashboard: dashboard, study: model.studyCatalog, now: now)
+                    let overview = ExamOverview(dashboard: dashboard, study: model.studyCatalog, now: now,
+                                                estimateCardTotals: estimateCardTotals)
                     VStack(alignment: .leading, spacing: 18) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(Format.longDay(now)).eyebrow()
-                            Text("Overview").font(Theme.heading(56)).tracking(-2.7)
-                                .accessibilityAddTraits(.isHeader)
+                        HStack(alignment: .bottom) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(Format.longDay(now)).eyebrow()
+                                Text("Overview").font(Theme.heading(56)).tracking(-2.7)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                            Spacer()
+                            Toggle("Estimate flashcard total", isOn: $estimateCardTotals)
+                                .toggleStyle(.switch)
+                                .font(Theme.body)
                         }
                         .padding(.bottom, 14)
                         if let error = model.studyError { ErrorBanner(message: error) }
@@ -26,7 +34,9 @@ struct OverviewView: View {
                                 .panel()
                         } else {
                             exams(overview, layout: layout)
-                            Text("Amber = faster than you're going now. ~ includes the cards your unfinished lectures are expected to add.")
+                            Text(estimateCardTotals
+                                 ? "Amber = faster than you're going now. ~ includes the cards your unfinished lectures are expected to add."
+                                 : "Amber = faster than you're going now. Cards per day uses the flashcards you've already created.")
                                 .font(Theme.small).foregroundStyle(Theme.quiet)
                                 .padding(.horizontal, 4)
                         }
@@ -44,8 +54,10 @@ struct OverviewView: View {
         VStack(spacing: 0) {
             HStack(spacing: layout.columnSpacing) {
                 Text("Exam").frame(width: layout.exam, alignment: .leading)
-                Text("Lectures done").frame(width: layout.progress, alignment: .leading)
-                Text("Cards seen").frame(width: layout.progress, alignment: .leading)
+                Text("Lectures done")
+                    .frame(width: layout.progress, alignment: .leading)
+                Text("Cards seen")
+                    .frame(width: layout.progress, alignment: .leading)
                 Text("Lectures /\nweek").frame(width: layout.pace, alignment: .trailing)
                     .accessibilityLabel("Lectures per week")
                 Text("Cards / day").frame(width: layout.pace, alignment: .trailing)
