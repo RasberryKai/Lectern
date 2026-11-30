@@ -37,7 +37,10 @@ OUTPUT CONTRACT: return only JSON conforming to:
 "input":{"anyOf":[
 {"type":"object","additionalProperties":false,"required":["kind","answers","formats","unit","tolerance","decimalPlaces"],"properties":{"kind":{"type":"string","enum":["number"]},"answers":{"$ref":"#/$defs/strings"},"formats":{"type":"array","items":{"type":"string","enum":["decimalPoint","decimalComma","fraction","percent"]}},"unit":{"type":["string","null"]},"tolerance":{"type":["number","null"]},"decimalPlaces":{"type":["integer","null"]}}},
 {"type":"object","additionalProperties":false,"required":["kind","answers","formats"],"properties":{"kind":{"type":"string","enum":["date"]},"answers":{"$ref":"#/$defs/strings"},"formats":{"type":"array","items":{"type":"string","enum":["isoDate","dayMonthYear","monthDayYear"]}}}},
-{"type":"object","additionalProperties":false,"required":["kind","answers","language","ignoreCase","articles","allowTypo","tonesMatter"],"properties":{"kind":{"type":"string","enum":["term"]},"answers":{"$ref":"#/$defs/strings"},"language":{"type":["string","null"]},"ignoreCase":{"type":"boolean"},"articles":{"$ref":"#/$defs/strings"},"allowTypo":{"type":"boolean"},"tonesMatter":{"type":["boolean","null"]}}},
+{"type":"object","additionalProperties":false,"required":["kind","answers","language","ignoreCase","articles","allowTypo","tonesMatter"],"properties":{"kind":{"type":"string","enum":["term"]},"answers":{"$ref":"#/$defs/strings"},"language":{"type":["string","null"]},"ignoreCase":{"type":"boolean"},"articles":{"$ref":"#/$defs/strings"},"allowTypo":{"type":"boolean"},"tonesMatter":{"type":["boolean","null"]}}}
+]},
+"gridInput":{"anyOf":[
+{"$ref":"#/$defs/input"},
 {"type":"object","additionalProperties":false,"required":["kind","answers"],"properties":{"kind":{"type":"string","enum":["option"]},"answers":{"$ref":"#/$defs/strings"}}}
 ]},
 "choice":{"type":"object","additionalProperties":false,"required":["options","correct","multiple","noneReason","shuffle"],"properties":{
@@ -45,5 +48,5 @@ OUTPUT CONTRACT: return only JSON conforming to:
 "correct":{"$ref":"#/$defs/strings"},"multiple":{"type":"boolean"},"noneReason":{"type":["string","null"]},"shuffle":{"type":"boolean"}}},
 "order":{"type":"object","additionalProperties":false,"required":["items","sequences"],"properties":{"items":{"$ref":"#/$defs/strings"},"sequences":{"type":"array","items":{"$ref":"#/$defs/strings"}}}},
 "grid":{"type":"object","additionalProperties":false,"required":["columns","rows","rowLabels","options","rowOrderMatters","shuffle"],"properties":{
-"columns":{"$ref":"#/$defs/strings"},"rows":{"type":"array","items":{"type":"array","items":{"$ref":"#/$defs/input"}}},"rowLabels":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/strings"}]},"options":{"$ref":"#/$defs/strings"},"rowOrderMatters":{"type":"boolean"},"shuffle":{"type":"boolean"}}},
+"columns":{"$ref":"#/$defs/strings"},"rows":{"type":"array","items":{"type":"array","items":{"$ref":"#/$defs/gridInput"}}},"rowLabels":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/strings"}]},"options":{"$ref":"#/$defs/strings"},"rowOrderMatters":{"type":"boolean"},"shuffle":{"type":"boolean"}}},
 "strings":{"type":"array","items":{"type":"string"}}}}

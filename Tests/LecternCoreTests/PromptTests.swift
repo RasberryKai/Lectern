@@ -60,6 +60,34 @@ import Testing
         #expect(PromptBuilder.hash("a") != PromptBuilder.hash("b"))
     }
 
+    @Test func solveChatSchemaReservesOptionInputsForGridCells() throws {
+        let schema = try #require(AIOutputSchema.json(for: .chat, allowsSolveCardEdits: true, allowsSolveCaseEdits: true))
+        let object = try #require(JSONSerialization.jsonObject(with: Data(schema.utf8)) as? [String: Any])
+        let definitions = try #require(object["$defs"] as? [String: [String: Any]])
+        let fields = try #require(definitions["field"]?["anyOf"] as? [[String: Any]])
+        let inputReferences = fields.compactMap {
+            ($0["properties"] as? [String: [String: Any]])?["input"]?["$ref"] as? String
+        }
+        let standaloneInput = try #require(inputReferences.first)
+        #expect(standaloneInput == "#/$defs/input")
+        let inputs = try #require(definitions["input"]?["anyOf"] as? [[String: Any]])
+        let grid = try #require(definitions["grid"]?["properties"] as? [String: Any])
+        let rows = try #require(grid["rows"] as? [String: Any])
+        let row = try #require(rows["items"] as? [String: Any])
+        let cell = try #require(row["items"] as? [String: String])
+        #expect(cell["$ref"] == "#/$defs/gridInput")
+        let gridInputs = try #require(definitions["gridInput"]?["anyOf"] as? [[String: Any]])
+
+        func kinds(in inputs: [[String: Any]]) -> [String] {
+            inputs.flatMap { input in
+                (input["properties"] as? [String: [String: Any]])?["kind"]?["enum"] as? [String] ?? []
+            }
+        }
+        #expect(Set(kinds(in: inputs)) == ["number", "date", "term"])
+        #expect(kinds(in: gridInputs) == ["option"])
+        #expect(gridInputs.contains { $0["$ref"] as? String == standaloneInput })
+    }
+
     @Test func chatPromptAllowsOnlyDirectEditsOfSuppliedCurrentCards() throws {
         let module = Module(name: "M", instructions: "Module rules must not authorize edits.")
         let card = Card(id: UUID(uuidString: "00000000-0000-0000-0000-000000000021")!, front: "Define mean", back: "Sum divided by count.")
