@@ -60,24 +60,33 @@ private struct DrawingLogoMark: View {
 
 extension LectureWindowModel {
     /// Plain-language hints for a running chat: what it is doing now, and the step it just finished.
-    func chatWorkingHint(_ progress: JobProgress?) -> (doing: String, done: String?) {
+    func chatWorkingHint(_ progress: JobProgress?, sourceLabel: String = "") -> (doing: String, done: String?) {
         guard let progress else { return ("Thinking about your question", nil) }
         if progress.stage == "Queued" { return ("Waiting for a free slot", nil) }
         let steps = progress.activity
         guard let current = steps.last else { return ("Thinking about your question", nil) }
-        let hasRead = steps.dropLast().contains { if case .reading = $0 { true } else { false } }
+        let hasRead = steps.dropLast().contains {
+            switch $0 {
+            case .reading, .readingSources, .pastedText: true
+            default: false
+            }
+        }
         let previous = steps.count > 1 ? steps[steps.count - 2] : nil
-        return (activityLabel(current, finished: false, afterReading: hasRead), previous.map { activityLabel($0, finished: true, afterReading: false) })
+        return (activityLabel(current, finished: false, afterReading: hasRead, sourceLabel: sourceLabel), previous.map { activityLabel($0, finished: true, afterReading: false, sourceLabel: sourceLabel) })
     }
 
-    private func activityLabel(_ step: JobActivity, finished: Bool, afterReading: Bool) -> String {
+    private func activityLabel(_ step: JobActivity, finished: Bool, afterReading: Bool, sourceLabel: String) -> String {
+        let selectedSources = sourceLabel.isEmpty ? "sources" : sourceLabel
         switch step {
-        case .thinking: finished ? "Thought it through" : (afterReading ? "Putting the answer together" : "Thinking about your question")
-        case .images: finished ? "Looked at your images" : "Looking at your images"
-        case .reading(.slide(let page)): (finished ? "Read slide " : "Reading slide ") + "\(page)"
-        case .reading(.card(let id)): (finished ? "Read " : "Reading ") + (cardNumbers[id].map { "card \($0)" } ?? "a deleted card")
-        case .reading(.allSlides): finished ? "Searched the slides" : "Searching the slides"
-        case .reading(.allCards): finished ? "Searched your cards" : "Searching your cards"
+        case .thinking: return finished ? "Thought it through" : (afterReading ? "Putting the answer together" : "Thinking about your question")
+        case .images: return finished ? "Looked at your images" : "Looking at your images"
+        case .reading(.slide(let page)): return (finished ? "Read slide " : "Reading slide ") + "\(page)"
+        case .reading(.card(let id)): return (finished ? "Read " : "Reading ") + (cardNumbers[id].map { "card \($0)" } ?? "a deleted card")
+        case .reading(.allSlides): return finished ? "Searched the slides" : "Searching the slides"
+        case .reading(.allCards): return finished ? "Searched your cards" : "Searching your cards"
+        case .searchingSources: return (finished ? "Searched " : "Searching ") + selectedSources
+        case .readingSources: return (finished ? "Read " : "Reading ") + selectedSources
+        case .pastedText: return finished ? "Read pasted text" : "Reading pasted text"
         }
     }
 }

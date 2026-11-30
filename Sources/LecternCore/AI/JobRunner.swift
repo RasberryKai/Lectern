@@ -30,12 +30,18 @@ public enum JobActivity: Equatable, Sendable {
     case thinking
     case reading(ContextRef)
     case images
+    case pastedText
+    case searchingSources
+    case readingSources
 
     init?(stage: String) {
         switch stage {
         // Bookkeeping stages, and ones the matching `.read` events describe better.
         case "Queued", "Writing", "Reading slides…", "Succeeded", "Failed", "Cancelled", "Persistence failed": return nil
         case "Reading uploaded images…": self = .images
+        case "Read pasted text": self = .pastedText
+        case "Searching sources…": self = .searchingSources
+        case "Reading sources…": self = .readingSources
         default: self = .thinking
         }
     }

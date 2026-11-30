@@ -6,6 +6,7 @@ struct ChatComposerTextView: NSViewRepresentable {
     static func owns(_ responder: NSResponder?) -> Bool { responder is ComposerEditor }
     @Binding var text: String
     @Binding var height: CGFloat
+    var sourceRange: NSRange?
     var focused: Bool
     var editable: Bool
     var maximumHeight: CGFloat
@@ -14,6 +15,7 @@ struct ChatComposerTextView: NSViewRepresentable {
     var onMenuKey: (UInt16) -> Bool
     var onFlashcardKey: (NSEvent) -> Bool
     var onImages: ([ChatImageInput]) -> Void
+    var onPastedTextAttachment: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSScrollView {
@@ -41,6 +43,9 @@ struct ChatComposerTextView: NSViewRepresentable {
         editor.receiveImages = { [weak coordinator = context.coordinator] images in
             coordinator?.parent.onImages(images)
         }
+        editor.receivePastedTextAttachment = { [weak coordinator = context.coordinator] text in
+            coordinator?.parent.onPastedTextAttachment(text)
+        }
         editor.focusChanged = { [weak coordinator = context.coordinator] focused in
             coordinator?.parent.onFocus(focused)
         }
@@ -65,6 +70,7 @@ struct ChatComposerTextView: NSViewRepresentable {
         editor.unregisterDraggedTypes()
         editor.registerForDraggedTypes([.string])
         editor.wantsFocus = focused
+        editor.updateSourceRangeHighlight(sourceRange)
         editor.focusIfNeeded()
         context.coordinator.resize(editor)
     }
@@ -88,6 +94,18 @@ private final class ComposerEditor: NSTextView {
     var command: ((NSEvent) -> Bool)?
     var focusChanged: ((Bool) -> Void)?
     var receiveImages: (([ChatImageInput]) -> Void)?
+    var receivePastedTextAttachment: ((String) -> Void)?
+    func updateSourceRangeHighlight(_ range: NSRange?) {
+        guard let layoutManager, textStorage != nil else { return }
+        let fullRange = NSRange(location: 0, length: (string as NSString).length)
+        layoutManager.removeTemporaryAttribute(.underlineStyle, forCharacterRange: fullRange)
+        layoutManager.removeTemporaryAttribute(.underlineColor, forCharacterRange: fullRange)
+        guard let range, range.location >= 0, range.length > 0, NSMaxRange(range) <= fullRange.length else { return }
+        layoutManager.addTemporaryAttribute(.underlineStyle,
+                                            value: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue,
+                                            forCharacterRange: range)
+        layoutManager.addTemporaryAttribute(.underlineColor, value: NSColor.systemBlue.withAlphaComponent(0.7), forCharacterRange: range)
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         focusIfNeeded()
@@ -103,6 +121,11 @@ private final class ComposerEditor: NSTextView {
     override func paste(_ sender: Any?) {
         let images = ChatImageInput.images(on: .general)
         if isEditable, !images.isEmpty { receiveImages?(images); return }
+        if isEditable, let pastedText = NSPasteboard.general.string(forType: .string),
+           pastedText.count > 500 {
+            receivePastedTextAttachment?(pastedText)
+            return
+        }
         super.paste(sender)
     }
     override func becomeFirstResponder() -> Bool {

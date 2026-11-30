@@ -14,12 +14,22 @@ if [ ! -x "$EXECUTABLE" ]; then
   exit 1
 fi
 
+# Claude Code launches this frozen-scope stdio server for source search.
+swift build -c release --product lectern
+TOOL_BIN_DIR=$(swift build -c release --product lectern --show-bin-path)
+TOOL_EXECUTABLE="$TOOL_BIN_DIR/lectern"
+if [ ! -x "$TOOL_EXECUTABLE" ]; then
+  printf 'Missing Lectern source MCP executable in %s\n' "$TOOL_BIN_DIR" >&2
+  exit 1
+fi
+
 STAGING_DIR=$(mktemp -d "$ROOT_DIR/.build/.lectern-package.XXXXXX")
 trap 'rm -rf "$STAGING_DIR"' EXIT
 STAGED_APP="$STAGING_DIR/Lectern.app"
 CONTENTS_DIR="$STAGED_APP/Contents"
 mkdir -p "$CONTENTS_DIR/MacOS" "$CONTENTS_DIR/Resources"
 cp "$EXECUTABLE" "$CONTENTS_DIR/MacOS/LecternApp"
+cp "$TOOL_EXECUTABLE" "$CONTENTS_DIR/MacOS/lectern"
 cp "$ROOT_DIR/Assets/Brand/Lectern.icns" "$CONTENTS_DIR/Resources/Lectern.icns"
 # SwiftPM resource bundles (MathJax, bundled card rules). Bundle.module finds them via
 # Bundle.main.resourceURL; at the .app root the app crashes at launch (checked on macOS).

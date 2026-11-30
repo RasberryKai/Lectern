@@ -317,6 +317,9 @@ public struct ChatSnapshot: Codable, Equatable, Sendable {
     public var assetHashes: [String: String]? = nil
     /// Upload metadata only; image bytes live in immutable, hash-verified job assets.
     public var images: [ChatSnapshotImage]? = nil
+    public var pastedText: [String]? = nil
+    public var priorPastedText: [String]? = nil
+    public var sourceLectures: [ChatSourceLecture]? = nil
     public var slides: [ChatSlide]
     public var cards: [Card]
     public var initialRefs: [ContextRef]

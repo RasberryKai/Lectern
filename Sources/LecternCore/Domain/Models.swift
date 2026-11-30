@@ -250,12 +250,14 @@ public enum ThreadContext: Codable, Equatable, Hashable, Sendable { case none, s
 public enum FlashcardContext: String, Codable, CaseIterable, Sendable { case none, all, current }
 public enum MessageRole: String, Codable, Sendable { case user, assistant }
 public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
-    private enum CodingKeys: String, CodingKey { case id, role, text, citedPages, at, editJobID, attachments, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
+    private enum CodingKeys: String, CodingKey { case id, role, text, citedPages, at, editJobID, attachments, sourceLectures, sourceReceipt, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); role = try c.decode(MessageRole.self, forKey: .role); text = try c.decode(String.self, forKey: .text)
         citedPages = try c.decodeIfPresent([Int].self, forKey: .citedPages) ?? []; at = try c.decode(Date.self, forKey: .at); editJobID = try c.decodeIfPresent(UUID.self, forKey: .editJobID)
         attachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
+        sourceLectures = try c.decodeIfPresent([ChatSourceLecture].self, forKey: .sourceLectures)
+        sourceReceipt = try c.decodeIfPresent(ChatSourceReceipt.self, forKey: .sourceReceipt)
         context = try c.decodeIfPresent([ContextRef].self, forKey: .context) ?? []; read = try c.decodeIfPresent([ContextRef].self, forKey: .read) ?? []; quiz = try c.decodeIfPresent([QuizItem].self, forKey: .quiz) ?? []; stopped = try c.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
         searchedLecture = try c.decodeIfPresent(Bool.self, forKey: .searchedLecture) ?? false
         createdCardIDs = try c.decodeIfPresent([UUID].self, forKey: .createdCardIDs)
@@ -271,6 +273,8 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
     public var citedPages: [Int]
     public var at: Date
     public var attachments: [ChatAttachment] = []
+    public var sourceLectures: [ChatSourceLecture]? = nil
+    public var sourceReceipt: ChatSourceReceipt? = nil
     public var context: [ContextRef] = []
     public var read: [ContextRef] = []
     public var quiz: [QuizItem] = []

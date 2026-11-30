@@ -12,6 +12,13 @@ import LecternCore
     }
     static func run() async throws {
         var arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.first == "mcp-sources" {
+            guard arguments.count == 3, arguments[1] == "--job" else {
+                throw LibraryError.invalid("mcp-sources requires exactly --job <frozen-job-directory>.")
+            }
+            try SourceMCPServer(jobDirectory: URL(fileURLWithPath: arguments[2], isDirectory: true)).run()
+            return
+        }
         var root: URL?
         if let i = arguments.firstIndex(of: "--root") {
             guard arguments.indices.contains(i + 1) else { throw LibraryError.invalid("--root requires a directory.") }

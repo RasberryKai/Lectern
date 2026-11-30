@@ -45,6 +45,9 @@ struct LectureWindow: View {
             if let mode = app.requestedModes.removeValue(forKey: ref.lectureID) { windowModel.setMode(mode) }
             if let page = app.requestedSourcePages.removeValue(forKey: ref.lectureID),
                page > 0, page <= lecture.pageCount { windowModel.focus(page - 1) }
+            if let cardID = app.requestedSourceCards.removeValue(forKey: ref.lectureID) {
+                windowModel.showReviewCard(cardID)
+            }
             app.register(windowModel)
             model = windowModel
             if !windowModel.readOnly { Task { await session.endIdleChatDiscussions(backend: app.settings.backend, model: app.settings.selectedModel) } }

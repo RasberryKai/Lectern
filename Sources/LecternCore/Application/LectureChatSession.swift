@@ -2,9 +2,9 @@ import Foundation
 
 extension LectureSession {
     @discardableResult
-    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], messageID: UUID = UUID(), backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, cardScope: ReviewCardScope = .all, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false) async throws -> UUID {
+    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, cardScope: ReviewCardScope = .all, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false) async throws -> UUID {
         try await flushEdits()
-        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, messageID: messageID, backend: backend, model: model, allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyExerciseContext, preservesCardApproval: preservesCardApproval)
+        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, sources: sources, messageID: messageID, backend: backend, model: model, allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyExerciseContext, preservesCardApproval: preservesCardApproval)
         try await refresh(); return id
     }
     public func setChatDraft(_ text: String, attachments: [ChatAttachment]? = nil, chatID expectedChatID: UUID? = nil) async throws {
@@ -15,11 +15,19 @@ extension LectureSession {
             if let attachments { latest.currentChat.draftAttachments = attachments }
         }; try await refresh()
     }
+    public func setChatSources(_ sources: ChatSources?, chatID expectedChatID: UUID? = nil) async throws {
+        let chatID = expectedChatID ?? lecture.currentChat.id
+        _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
+            guard latest.currentChat.id == chatID else { return }
+            latest.currentChat.sources = sources?.isEmpty == false ? sources : nil
+        }
+        try await refresh()
+    }
     public func newChat(backend: AIBackend = .claudeCLI, model: String = "opus") async throws {
         let leaving = lecture.currentChat.id
         _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
             guard !latest.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("Stop the answer before starting another chat.") }
-            if !latest.currentChat.messages.isEmpty || !latest.currentChat.draft.isEmpty || !latest.currentChat.draftAttachments.isEmpty { latest.archivedChats.insert(latest.currentChat, at: 0) }
+            if !latest.currentChat.messages.isEmpty || !latest.currentChat.draft.isEmpty || !latest.currentChat.draftAttachments.isEmpty || latest.currentChat.sources != nil { latest.archivedChats.insert(latest.currentChat, at: 0) }
             latest.currentChat = LectureChat()
         }; try await refresh()
         try? await runner.endChatDiscussions(moduleID: lecture.moduleID, lectureID: lecture.id, chatID: leaving, reason: .newChat, backend: backend, model: model)
@@ -30,7 +38,7 @@ extension LectureSession {
             guard !latest.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("Stop the answer before switching chats.") }
             guard let index = latest.archivedChats.firstIndex(where: { $0.id == id }) else { return }
             let chat = latest.archivedChats.remove(at: index)
-            if !latest.currentChat.messages.isEmpty || !latest.currentChat.draft.isEmpty || !latest.currentChat.draftAttachments.isEmpty { latest.archivedChats.insert(latest.currentChat, at: 0) }
+            if !latest.currentChat.messages.isEmpty || !latest.currentChat.draft.isEmpty || !latest.currentChat.draftAttachments.isEmpty || latest.currentChat.sources != nil { latest.archivedChats.insert(latest.currentChat, at: 0) }
             latest.currentChat = chat
         }; try await refresh()
         if leaving != lecture.currentChat.id {

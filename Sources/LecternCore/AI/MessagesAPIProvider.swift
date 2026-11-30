@@ -146,6 +146,15 @@ public struct MessagesAPIProvider: AIProvider {
                              onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         let trace = AIDiagnostics.current
         let context = ChatProviderContext(request: request, snapshot: snapshot)
+        ChatSourceToolContract.reportPastedTextIfPresent(in: snapshot, onEvent: onEvent)
+        let sourceService: SourceSearchService?
+        if ChatSourceToolContract.isEnabled(in: snapshot) {
+            sourceService = try SourceSearchService(jobDirectory: request.workingDirectory)
+        } else {
+            sourceService = nil
+        }
+        let tools = Self.chatTools + (sourceService == nil ? [] : ChatSourceToolContract.messagesTools)
+        let maximumRounds = sourceService == nil ? 16 : 20
         let initial = try context.initialContent()
         var read = initial.refs
         for ref in read { onEvent(.read(ref)) }
@@ -153,7 +162,7 @@ public struct MessagesAPIProvider: AIProvider {
         var total = AIUsage()
         var proposed: [ChatCardEdit] = []
         var searched = false
-        for _ in 0..<16 {
+        for _ in 0..<maximumRounds {
             try Task.checkCancellation()
             var urlRequest = try Self.makeURLRequest(prompt: request.prompt, kind: .chat, pdf: nil,
                 systemPrompt: request.systemPrompt, apiKey: apiKey,
@@ -162,7 +171,7 @@ public struct MessagesAPIProvider: AIProvider {
             var body = try JSONSerialization.jsonObject(with: urlRequest.httpBody!) as! [String: Any]
             body["messages"] = messages
             body["stream"] = true
-            body["tools"] = Self.chatTools
+            body["tools"] = tools
             urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
             urlRequest.setValue("text/event-stream", forHTTPHeaderField: "accept")
             guard urlRequest.httpBody!.count <= maximumRequestBytes else { throw AIError.limit("The chat exceeds the Messages API request limit.") }
@@ -198,6 +207,7 @@ public struct MessagesAPIProvider: AIProvider {
                 guard let id = tool["id"] as? String, let name = tool["name"] as? String,
                       let input = tool["input"] as? [String: Any] else { throw AIError.invalidResponse("Malformed chat tool call.") }
                 var content: [[String: Any]]
+                var isToolError = false
                 switch name {
                 case "read_slides":
                     guard let pages = input["pages"] as? [Int], !pages.isEmpty, pages.count <= 100 else { throw AIError.invalidResponse("read_slides requires 1–100 page numbers.") }
@@ -227,6 +237,31 @@ public struct MessagesAPIProvider: AIProvider {
                           strings.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw AIError.invalidResponse("read_images requires 1–4 valid uploaded image IDs.") }
                     onEvent(.stage("Reading uploaded images…"))
                     content = try context.uploadedImages(strings.compactMap(UUID.init(uuidString:)))
+                case ChatSourceToolContract.searchName:
+                    guard let sourceService else { throw AIError.invalidResponse("search_sources is unavailable without selected source lectures.") }
+                    onEvent(.stage("Searching sources…"))
+                    do {
+                        let groups = try ChatSourceToolContract.searchGroups(from: input)
+                        searched = true
+                        let hits = try sourceService.search(groups: groups)
+                        content = [["type": "text", "text": try ChatSourceToolContract.searchResultText(hits)]]
+                    } catch {
+                        guard let message = ChatSourceToolContract.recoverableToolError(error) else { throw error }
+                        content = [["type": "text", "text": message]]
+                        isToolError = true
+                    }
+                case ChatSourceToolContract.readName:
+                    guard let sourceService else { throw AIError.invalidResponse("read_source is unavailable without selected source lectures.") }
+                    onEvent(.stage("Reading sources…"))
+                    do {
+                        let refs = try ChatSourceToolContract.sourceRefs(from: input)
+                        searched = true
+                        content = try ChatSourceToolContract.anthropicReadContent(sourceService.read(refs: refs))
+                    } catch {
+                        guard let message = ChatSourceToolContract.recoverableToolError(error) else { throw error }
+                        content = [["type": "text", "text": message]]
+                        isToolError = true
+                    }
                 case "edit_cards":
                     guard let edits = input["edits"], JSONSerialization.isValidJSONObject(edits) else { throw AIError.invalidResponse("edit_cards requires edits.") }
                     let decoded = try JSONDecoder().decode([ChatCardEdit].self, from: JSONSerialization.data(withJSONObject: edits))
@@ -244,7 +279,9 @@ public struct MessagesAPIProvider: AIProvider {
                     content = [["type": "text", "text": "Changes proposed for review. Do not repeat card contents in the answer."]]
                 default: throw AIError.invalidResponse("Unknown chat tool: \(name).")
                 }
-                results.append(["type": "tool_result", "tool_use_id": id, "content": content])
+                var result: [String: Any] = ["type": "tool_result", "tool_use_id": id, "content": content]
+                if isToolError { result["is_error"] = true }
+                results.append(result)
             }
             messages.append(["role": "user", "content": results])
         }

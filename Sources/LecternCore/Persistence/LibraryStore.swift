@@ -612,8 +612,18 @@ extension LibraryStore {
     public func importChatAttachment(moduleID: UUID, lectureID: UUID, data: Data, filename: String, mediaType: String) throws -> ChatAttachment { try locked {
         try requireEditable(moduleUnlocked(moduleID))
         guard !(try readLecture(moduleID, lectureID)).isArchived else { throw LibraryError.invalid("This lecture is archived and read-only.") }
-        guard !data.isEmpty, data.count <= ChatAttachment.maximumImageBytes else { throw LibraryError.invalid("Images must be at most 5 MiB each.") }
-        let attachment = ChatAttachment(filename: URL(fileURLWithPath: filename).lastPathComponent, mediaType: mediaType, byteCount: data.count, sha256: PromptBuilder.hash(data))
+        let wordCount: Int?
+        if mediaType == "text/plain" {
+            guard data.count <= ChatAttachment.maximumTextBytes, let text = String(data: data, encoding: .utf8) else {
+                throw LibraryError.invalid("Pasted text must be UTF-8 and at most 64 KiB per attachment.")
+            }
+            wordCount = LearningPoint.wordCount(text)
+        } else {
+            guard !data.isEmpty, data.count <= ChatAttachment.maximumImageBytes else { throw LibraryError.invalid("Images must be at most 5 MiB each.") }
+            wordCount = nil
+        }
+        let attachment = ChatAttachment(filename: URL(fileURLWithPath: filename).lastPathComponent, mediaType: mediaType,
+                                        byteCount: data.count, sha256: PromptBuilder.hash(data), wordCount: wordCount)
         try Self.validateAttachmentData(data, attachment: attachment)
         let root = lectureDirectory(moduleID, lectureID).standardizedFileURL.resolvingSymlinksInPath()
         let destination = root.appendingPathComponent(attachment.relativePath)
@@ -634,14 +644,20 @@ extension LibraryStore {
         let url = root.appendingPathComponent(attachment.relativePath)
         guard url.resolvingSymlinksInPath() == url else { throw LibraryError.invalid("The attachment file is outside this lecture.") }
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        guard attributes[.type] as? FileAttributeType == .typeRegular, (attributes[.size] as? NSNumber)?.intValue == attachment.byteCount else { throw LibraryError.invalid("The image attachment has changed or is incomplete.") }
+        guard attributes[.type] as? FileAttributeType == .typeRegular, (attributes[.size] as? NSNumber)?.intValue == attachment.byteCount else { throw LibraryError.invalid("The attachment has changed or is incomplete.") }
         let data = try Data(contentsOf: url)
         try Self.validateAttachmentData(data, attachment: attachment)
         return data
     }
     private static func validateAttachmentData(_ data: Data, attachment: ChatAttachment) throws {
         try ChatAttachment.validateSelection([attachment])
-        guard data.count == attachment.byteCount, PromptBuilder.hash(data) == attachment.sha256 else { throw LibraryError.invalid("The image attachment has changed or is incomplete.") }
+        guard data.count == attachment.byteCount, PromptBuilder.hash(data) == attachment.sha256 else { throw LibraryError.invalid("The attachment has changed or is incomplete.") }
+        if attachment.isText {
+            guard let text = String(data: data, encoding: .utf8), LearningPoint.wordCount(text) == attachment.wordCount else {
+                throw LibraryError.invalid("The text attachment does not match its metadata.")
+            }
+            return
+        }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source) as String?,
               type == (attachment.mediaType == "image/png" ? "public.png" : "public.jpeg"),
@@ -658,7 +674,7 @@ extension LibraryStore {
         for selection in selections {
             try ChatAttachment.validateSelection(selection)
             for attachment in selection {
-                if let existing = identities[attachment.id], existing != attachment { throw LibraryError.invalid("An image attachment has inconsistent metadata.") }
+                if let existing = identities[attachment.id], existing != attachment { throw LibraryError.invalid("An attachment has inconsistent metadata.") }
                 identities[attachment.id] = attachment; result[attachment.relativePath] = attachment
             }
         }
@@ -674,7 +690,7 @@ extension LibraryStore {
     }
     private func validateAttachmentBlobs(_ blobs: [String: Data], lecture: Lecture) throws {
         let metadata = try attachmentMetadata(for: lecture)
-        guard Set(blobs.keys) == Set(metadata.keys) else { throw LibraryError.invalid("Backup image attachments are missing or do not match this lecture.") }
+        guard Set(blobs.keys) == Set(metadata.keys) else { throw LibraryError.invalid("Backup attachments are missing or do not match this lecture.") }
         for (path, attachment) in metadata { try Self.validateAttachmentData(blobs[path]!, attachment: attachment) }
     }
     private func writeAttachmentBlobs(_ blobs: [String: Data], lecture: Lecture, directory: URL) throws {

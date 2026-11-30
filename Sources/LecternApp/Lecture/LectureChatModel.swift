@@ -17,6 +17,7 @@ struct ChatPreparationFailure {
     let allowsCardCreation: Bool
     let cardScope: ReviewCardScope
     let studyContext: String?
+    let sources: ChatSources?
     let message: String
 }
 
@@ -106,7 +107,7 @@ extension LectureWindowModel {
             } catch is CancellationError {} catch { self?.errorMessage = Self.describe(error) }
         }
     }
-    func sendChat(retrying failure: ChatPreparationFailure? = nil, offersAskActivity: Bool = false) async {
+    func sendChat(retrying failure: ChatPreparationFailure? = nil, sources: ChatSources? = nil, offersAskActivity: Bool = false) async {
         guard !readOnly, runningChat == nil, !isStartingChat, !isImportingChatImages, !isShowingAskActivity else { return }
         let question = failure?.question ?? chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let refs = failure?.refs ?? resolvedChatContext
@@ -114,6 +115,7 @@ extension LectureWindowModel {
         let allowsCardCreation = failure?.allowsCardCreation ?? (mode == .review && studySolveContext == nil)
         let cardScope = failure?.cardScope ?? reviewCardScope
         let studyContext = failure == nil ? studySolveContext : failure?.studyContext
+        let sourceSelection = failure?.sources ?? sources
         let chatID = lecture.currentChat.id
         let sourcePage = screenChatContext.compactMap { ref -> Int? in
             if case .slide(let page) = ref { return page }
@@ -145,7 +147,7 @@ extension LectureWindowModel {
                 await beginAskFlashcard(turn: turn, sourcePage: sourcePage)
             }
             _ = try await session.chat(question: question, contextRefs: refs, attachments: attachments,
-                                       messageID: messageID, backend: settings.backend, model: settings.selectedModel,
+                                       sources: sourceSelection, messageID: messageID, backend: settings.backend, model: settings.selectedModel,
                                        allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyContext,
                                        preservesCardApproval: isStudyChat)
         } catch {
@@ -155,7 +157,7 @@ extension LectureWindowModel {
                 errorMessage = Self.describe(error)
             } else {
                 clearAskActivity()
-                chatPreparationFailure = ChatPreparationFailure(chatID: chatID, messageID: messageID, question: question, refs: refs, attachments: attachments, allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyContext: studyContext, message: Self.describe(error))
+                chatPreparationFailure = ChatPreparationFailure(chatID: chatID, messageID: messageID, question: question, refs: refs, attachments: attachments, allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyContext: studyContext, sources: sourceSelection, message: Self.describe(error))
                 // Keep a newer draft intact; the failure retains the original request for retry.
                 if chatDraft.isEmpty && chatDraftAttachments.isEmpty {
                     chatDraft = failure == nil ? submittedDraft : question
@@ -328,6 +330,8 @@ extension LectureWindowModel {
                 return
             }
             openChatCard(id)
+        case .source:
+            break
         }
     }
     func previewLearningPointSlide(_ page: Int) {

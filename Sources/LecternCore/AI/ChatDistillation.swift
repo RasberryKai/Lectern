@@ -126,7 +126,7 @@ enum ChatDistillationRules {
     - front/back: one short atomic flashcard that tests the point: a short question, a short answer. A misconception card contrasts the trap with the truth.
     - replacesCardID: when an EXISTING CARD already tests this concept but misses what the student needed, give its id and write the improved card. When an existing card already covers it fully, return no point.
     - mergesPointID: when an EXISTING POINT covers the same idea, give its id and a sharper version instead of a new point. Never repeat or reintroduce an excluded point.
-    - pages: the slides the discussion is about, only from READ SLIDES. Check facts against READ SLIDES and omit anything they don't support. Never turn a false student guess into a fact.
+    - pages: the current lecture slides the discussion is about, only from READ SLIDES. Ignore other lectures and their citations, such as [L6 S14] or [FA L6 S14], as evidence. Check facts against READ SLIDES and omit anything they don't support. Never turn a false student guess into a fact.
     - closedThroughMessageID: the last message of the last ended discussion, or null when none has ended.
     """
 
@@ -140,7 +140,7 @@ enum ChatDistillationRules {
     Never while the student is still confused. Never for formatting, length or style requests: those are handled directly. Never when LATEST EXCHANGE CHANGED CARDS is true, unless TARGET is clicked.
 
     Prefer editing the discussed card: give its cardID and baseRevisionID from DISCUSSED CARDS and the complete new front and back. Suggest a new card (cardID and baseRevisionID null) only for a separate concept that no card in ALL CARD FRONTS tests. Write from the explanation that worked, in the student's words where possible. Keep the card short and atomic, in the style of the existing cards. reason: one short sentence the student will read, such as "The due/default difference is what made this card click."
-    sourceSlides: only from READ SLIDES; for an edit keep the card's sources unless the explanation relied on others.
+    sourceSlides: only from the current lecture's READ SLIDES. Cross-lecture citations in CHAT do not identify these slides. For an edit, keep the card's sources unless the explanation relied on others.
     Return suggestion null when none of this applies. Null is the usual answer.
     """
 }
@@ -644,7 +644,16 @@ extension JobRunner {
                 evidence.append(LearningPointEvidence(messageID: id, quote: item.quote))
             }
             guard evidenceValid, fromStudentOrClick else { decision.rejected += 1; continue }
-            let replaces = wire.replacesCardID.flatMap(UUID.init(uuidString:)).flatMap { id in activeCards.first { $0.id == id && $0.solve == nil }?.id }
+            let replaces: UUID?
+            if let replacement = wire.replacesCardID {
+                guard let id = UUID(uuidString: replacement), activeCards.contains(where: { $0.id == id && $0.solve == nil }) else {
+                    decision.rejected += 1
+                    continue
+                }
+                replaces = id
+            } else {
+                replaces = nil
+            }
             let draft = LearningPointDraft(front: front, back: back, replacesCardID: replaces)
             if let mergeID = wire.mergesPointID.flatMap(UUID.init(uuidString:)),
                var target = decision.added.first(where: { $0.id == mergeID }) ?? decision.merged.first(where: { $0.id == mergeID }) ?? mergeable[mergeID] {

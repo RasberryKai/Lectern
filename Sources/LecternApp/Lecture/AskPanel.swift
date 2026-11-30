@@ -14,6 +14,13 @@ struct AskPanel: View {
     @State private var mentionSelection = 0
     @State private var dismissedMentionDraft: String?
     @State private var learningPointsExpanded = false
+    @State private var sourcePickerPresented = false
+    @State private var sourceCatalog: [ChatSourceModule] = []
+    @State private var sourceCatalogLoaded = false
+    @State private var preparingSourceSelectionForSend = false
+    @State private var dismissedSourceSuggestionDraft: String?
+    @State private var pickerInitialSelection: ChatSources?
+    @State private var pickerSuggestedDraft: String?
 
     private var mentionQuery: String? {
         guard dismissedMentionDraft != model.chatDraft,
@@ -31,6 +38,33 @@ struct AskPanel: View {
     private var visibleMessages: [ChatMessage] {
         guard let waitingJobID else { return model.chatMessages }
         return model.chatMessages.filter { $0.role != .assistant || $0.editJobID != waitingJobID }
+    }
+    private var parsedSourceRange: ChatSourceRange? {
+        guard dismissedSourceSuggestionDraft != model.chatDraft else { return nil }
+        return ChatSourceRange.parse(model.chatDraft, catalog: sourceCatalog)
+    }
+    private var sourceSuggestion: ChatSources? {
+        guard case let .resolved(sources, _)? = parsedSourceRange else { return nil }
+        return sources
+    }
+    private var hasUnresolvedSourceRange: Bool {
+        if case .unresolved? = parsedSourceRange { return true }
+        return false
+    }
+    private var promptSourceRange: NSRange? {
+        guard case let .resolved(_, range)? = parsedSourceRange else { return nil }
+        return range
+    }
+    private var currentSourceLabel: String {
+        ChatSourceLabel.selection(model.displayedChat.sources, catalog: sourceCatalog, currentLectureID: model.ref.lectureID)
+    }
+    private func workingSourceLabel(for jobID: UUID?) -> String {
+        guard let jobID else { return currentSourceLabel }
+        if let userMessage = model.chatMessages.first(where: { $0.role == .user && $0.editJobID == jobID }) {
+            guard let lectures = userMessage.sourceLectures, !lectures.isEmpty else { return "" }
+            return ChatSourceLabel.messages(lectures)
+        }
+        return currentSourceLabel
     }
 
     var body: some View {
@@ -99,7 +133,7 @@ struct AskPanel: View {
     private func flashcard(_ review: AskFlashcardReview) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if !answerReady {
-                let hint = model.chatWorkingHint(waitingJobID.flatMap { model.progress($0) })
+                let hint = model.chatWorkingHint(waitingJobID.flatMap { model.progress($0) }, sourceLabel: workingSourceLabel(for: waitingJobID))
                 ChatWorkingIndicator(doing: hint.doing, done: hint.done)
             }
             AskFlashcardView(review: review, answerReady: answerReady, reveal: model.revealAskFlashcard) { rating in
@@ -159,7 +193,7 @@ struct AskPanel: View {
                     }
                     ChatCitedMarkdownView(model: model, text: text, jobID: job.id, streaming: true)
                 } else {
-                    let hint = model.chatWorkingHint(progress)
+                    let hint = model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: job.id))
                     ChatWorkingIndicator(doing: hint.doing, done: hint.done)
                 }
             }
@@ -215,12 +249,20 @@ struct AskPanel: View {
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: model.newChatLearningPoints.map(\.id))
             .clipped()
+            if hasUnresolvedSourceRange {
+                HStack(spacing: 4) {
+                    Text("Couldn’t match that lecture range.").foregroundStyle(Theme.quiet)
+                    Button("Pick sources") { openSourcePicker(preferSuggestion: true) }.buttonStyle(.plain).foregroundStyle(Theme.ai)
+                }.font(.system(size: 11)).padding(.top, 1)
+            }
             attachmentError
         }.padding(.horizontal, 12).padding(.bottom, 12).padding(.top, 8)
             .onChange(of: model.chatDraft) { _, draft in
                 if draft != dismissedMentionDraft { dismissedMentionDraft = nil }
+                if draft != dismissedSourceSuggestionDraft { dismissedSourceSuggestionDraft = nil }
             }
             .onChange(of: mentionQuery) { _, _ in mentionSelection = 0 }
+            .task(id: model.displayedChat.id) { await loadSourceCatalog() }
     }
     private func composerBox(maximumHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -229,8 +271,16 @@ struct AskPanel: View {
                     if model.chatContext.followsScreen && !model.visibleScreenChatContext.isEmpty {
                         contextChip(model.chatContextLabel(model.visibleScreenChatContext), automatic: true) { model.chatContext.followsScreen = false }
                     }
+                    if let sourceSuggestion {
+                        sourceChip(sourceSuggestion, suggested: true)
+                    } else if let sources = model.displayedChat.sources, !sources.isEmpty {
+                        sourceChip(sources)
+                    }
                     ForEach(model.chatContext.pins, id: \.self) { ref in contextChip(model.contextLabel(ref)) { model.chatContext.pins.removeAll { $0 == ref } } }
                 }.padding(.horizontal, 10).padding(.top, 9)
+            }
+            if sourceSuggestion != nil {
+                Text("from your message").font(.system(size: 10.5)).foregroundStyle(Theme.quiet).padding(.horizontal, 14).padding(.top, 3)
             }
             if !model.chatDraftAttachments.isEmpty {
                 ChatAttachmentStrip(model: model, attachments: model.chatDraftAttachments, remove: model.readOnly || model.isStartingChat ? nil : { model.removeChatImage($0) })
@@ -238,11 +288,12 @@ struct AskPanel: View {
             }
             ZStack(alignment: .topLeading) {
                 if model.chatDraft.isEmpty { Text(composerPlaceholder).font(.system(size: 13.5)).foregroundStyle(Theme.faint).padding(.horizontal, 12).padding(.top, 10).allowsHitTesting(false) }
-                ChatComposerTextView(text: Binding(get: { model.chatDraft }, set: { model.setChatDraft($0) }), height: $composerHeight,
+                ChatComposerTextView(text: Binding(get: { model.chatDraft }, set: { model.setChatDraft($0) }), height: $composerHeight, sourceRange: promptSourceRange,
                                      focused: focus.wrappedValue == .ask, editable: !model.readOnly, maximumHeight: max(76, maximumHeight - 80),
                                      onFocus: { focus.wrappedValue = $0 ? .ask : nil }, onSend: send, onMenuKey: menuKey,
                                      onFlashcardKey: model.handleAskFlashcardKey,
-                                     onImages: { images in Task { await model.importChatImages(images) }; focus.wrappedValue = .ask })
+                                     onImages: { images in Task { await model.importChatImages(images) }; focus.wrappedValue = .ask },
+                                     onPastedTextAttachment: { text in Task { await model.importChatText(text) }; focus.wrappedValue = .ask })
                     .focused(focus, equals: .ask)
                     .frame(height: composerHeight).padding(.horizontal, 5)
             }
@@ -252,14 +303,36 @@ struct AskPanel: View {
                 Button { model.chooseChatImages() } label: { Image(systemName: "paperclip").frame(width: 24, height: 24).contentShape(Rectangle()) }
                     .buttonStyle(.plain).help("Attach images · paste or drop anywhere in this pane")
                     .accessibilityLabel("Attach images").disabled(model.readOnly || model.isImportingChatImages || model.isStartingChat)
-                if model.isImportingChatImages { ProgressView().controlSize(.mini).accessibilityLabel("Preparing images") }
+                Button { openSourcePicker(preferSuggestion: true) } label: {
+                    Label("Sources", systemImage: "books.vertical").font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(model.displayedChat.sources?.isEmpty == false ? Theme.aiWash : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(model.displayedChat.sources?.isEmpty == false ? Theme.ai : Theme.quiet)
+                .help("Choose read-only lecture sources")
+                .disabled(model.readOnly || model.isStartingChat || model.runningChat != nil)
+                .popover(isPresented: $sourcePickerPresented, arrowEdge: .bottom) {
+                    ChatSourcesPicker(model: model, isPresented: $sourcePickerPresented, catalog: $sourceCatalog,
+                                      initialSelection: pickerInitialSelection ?? model.displayedChat.sources,
+                                      onSaved: {
+                                          if let draft = pickerSuggestedDraft { dismissedSourceSuggestionDraft = draft }
+                                          pickerSuggestedDraft = nil
+                                      })
+                }
+                if model.isImportingChatImages { ProgressView().controlSize(.mini).accessibilityLabel("Preparing attachment") }
                 Spacer()
                 if let job = model.runningChat {
                     Button { Task { await model.cancel(job.id) } } label: { Label("Stop", systemImage: "stop.fill") }
                         .buttonStyle(.plain).foregroundStyle(Theme.ai).help("Stop and keep the partial answer")
                 } else {
-                    Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)).frame(width: 27, height: 27).background(Theme.ai, in: Circle()).foregroundStyle(.white) }
-                        .buttonStyle(.plain).disabled((model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.chatDraftAttachments.isEmpty) || model.readOnly || model.isStartingChat || model.isImportingChatImages || waitingFlashcard != nil).help("Send")
+                    Button(action: send) {
+                        Group {
+                            if preparingSourceSelectionForSend { ProgressView().controlSize(.small).tint(.white) }
+                            else { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
+                        }.frame(width: 27, height: 27).background(Theme.ai, in: Circle()).foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain).disabled((model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.chatDraftAttachments.isEmpty) || model.readOnly || model.isStartingChat || model.isImportingChatImages || waitingFlashcard != nil || preparingSourceSelectionForSend).help("Send")
                 }
             }.padding(.horizontal, 12).padding(.bottom, 9)
         }
@@ -301,6 +374,68 @@ struct AskPanel: View {
             Button(action: remove) { Image(systemName: "xmark").font(.system(size: 8, weight: .semibold)) }.buttonStyle(.plain)
         }.font(.system(size: 10.5)).foregroundStyle(Theme.ai).padding(.horizontal, 7).padding(.vertical, 4).background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 5))
     }
+    private func sourceChip(_ sources: ChatSources, suggested: Bool = false) -> some View {
+        let groups = ChatSourceLabel.groups(sources, catalog: sourceCatalog, currentLectureID: model.ref.lectureID)
+        let title = ChatSourceLabel.selection(sources, catalog: sourceCatalog, currentLectureID: model.ref.lectureID)
+        return HStack(spacing: 5) {
+            Button { openSourcePicker(preferSuggestion: suggested) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "books.vertical")
+                    if groups.count == 1, let group = groups.first {
+                        Text(group.moduleName).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(group.range).fixedSize().layoutPriority(1)
+                    } else if groups.count > 1 {
+                        Text("\(groups.count) modules").lineLimit(1).frame(maxWidth: 100, alignment: .leading)
+                        Text(multiModuleRangeSummary(groups)).lineLimit(1).fixedSize().layoutPriority(1)
+                    } else {
+                        Text("Sources").lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: 240)
+            }
+            .buttonStyle(.plain).help(title.isEmpty ? "Edit sources" : title)
+            Button {
+                if suggested {
+                    dismissedSourceSuggestionDraft = model.chatDraft
+                    return
+                }
+                Task {
+                    do {
+                        try await model.session.setChatSources(ChatSources(), chatID: model.lecture.currentChat.id)
+                        try await model.session.refresh()
+                    } catch { model.errorMessage = LectureWindowModel.describe(error) }
+                }
+            } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .semibold)) }
+                .buttonStyle(.plain).help(suggested ? "Ignore sources from this message" : "Clear sources")
+                .disabled(model.readOnly || model.isStartingChat || model.runningChat != nil)
+        }
+        .font(.system(size: 10.5)).foregroundStyle(Theme.ai)
+        .padding(.horizontal, 7).padding(.vertical, 4)
+        .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.ai, style: StrokeStyle(lineWidth: 1, dash: suggested ? [3, 2] : [])))
+    }
+    private func multiModuleRangeSummary(_ groups: [ChatSourceLabel.Group]) -> String {
+        guard let first = groups.first else { return "" }
+        return groups.count == 1 ? first.range : "\(first.range) +\(groups.count - 1)"
+    }
+    private func loadSourceCatalog() async {
+        do {
+            sourceCatalog = try await model.app.store.chatSourceCatalog()
+            sourceCatalogLoaded = true
+        } catch {
+            sourceCatalogLoaded = false
+            model.errorMessage = LectureWindowModel.describe(error)
+        }
+    }
+    private func openSourcePicker(preferSuggestion: Bool) {
+        if preferSuggestion, let sourceSuggestion {
+            pickerInitialSelection = sourceSuggestion
+        } else {
+            pickerInitialSelection = model.displayedChat.sources ?? ChatSources()
+        }
+        pickerSuggestedDraft = sourceSuggestion == nil ? nil : model.chatDraft
+        sourcePickerPresented = true
+    }
     private func menuKey(_ key: UInt16) -> Bool {
         guard mentionQuery != nil else { return false }
         if key == 53 { dismissedMentionDraft = model.chatDraft; return true }
@@ -319,8 +454,16 @@ struct AskPanel: View {
         focus.wrappedValue = .ask
     }
     private func send() {
-        guard model.runningChat == nil, waitingFlashcard == nil else { return }
-        Task { await model.sendChat(offersAskActivity: offersAskActivity) }
+        guard model.runningChat == nil, waitingFlashcard == nil, !preparingSourceSelectionForSend else { return }
+        preparingSourceSelectionForSend = true
+        Task {
+            defer { preparingSourceSelectionForSend = false }
+            if !sourceCatalogLoaded, ChatSourceRange.parse(model.chatDraft, catalog: []) != nil {
+                await loadSourceCatalog()
+                guard sourceCatalogLoaded else { return }
+            }
+            await model.sendChat(sources: sourceSuggestion, offersAskActivity: offersAskActivity)
+        }
     }
 }
 

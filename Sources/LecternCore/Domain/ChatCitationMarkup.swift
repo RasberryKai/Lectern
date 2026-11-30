@@ -2,7 +2,14 @@ import Foundation
 
 public enum ChatCitationMarkup {
     public static let literalPattern = #"`([^`]+)`|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|!\[[^\]]*\]\([^)]*\)"#
-    public static let citationPattern = #"\[([SC]\d+(?:\s*[,;–—-]\s*[SC]?\d+)*)\]"#
+    private static let sourcePattern = #"(?:[A-Z][A-Z0-9]* )?L[1-9]\d* [SC][1-9]\d*"#
+    public static let citationPattern = #"\[("# + sourcePattern + #"|[SC]\d+(?:\s*[,;–—-]\s*[SC]?\d+)*)\]"#
+    private static let exactSource = try! NSRegularExpression(pattern: "^" + sourcePattern + "$")
+
+    public static func sourceReference(in text: String) -> String? {
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return exactSource.firstMatch(in: text, range: range)?.range == range ? text : nil
+    }
 
     public static func targets(in source: String) -> [(String, Int)]? {
         let pattern = #"^\s*([SC])?(\d+)(?:\s*[–—-]\s*([SC])?(\d+))?\s*$"#

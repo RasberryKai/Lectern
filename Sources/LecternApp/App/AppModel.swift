@@ -104,6 +104,7 @@ final class AppModel {
     /// Lecture windows read and clear this to switch mode when "Review"/"Open" targets an open window.
     var requestedModes: [UUID: LectureMode] = [:]
     var requestedSourcePages: [UUID: Int] = [:]
+    var requestedSourceCards: [UUID: UUID] = [:]
     private var lectureJobVersions: [UUID: Int] = [:]
     private(set) var unpersistedJobFailures = Set<UUID>()
 
@@ -759,6 +760,7 @@ final class AppModel {
             if let ref = activeLecture {
                 requestedModes.removeValue(forKey: ref.lectureID)
                 requestedSourcePages.removeValue(forKey: ref.lectureID)
+                requestedSourceCards.removeValue(forKey: ref.lectureID)
             }
             activeLecture = nil
             if let destination {
@@ -775,5 +777,44 @@ final class AppModel {
     func openLecture(_ ref: LectureRef, mode: LectureMode?) {
         if let mode { requestedModes[ref.lectureID] = mode }
         activeLecture = ref
+    }
+
+    func openLectureSource(_ ref: LectureRef, page: Int?, cardID: UUID?) async {
+        let mode: LectureMode = cardID == nil ? .prepare : .review
+        if activeLecture == ref {
+            if let window = lectureWindows[ref.lectureID] {
+                if let cardID { window.showReviewCard(cardID) }
+                else if let page { window.jumpToPrepare(page: page) }
+            } else {
+                if let page { requestedSourcePages[ref.lectureID] = page }
+                if let cardID { requestedSourceCards[ref.lectureID] = cardID }
+                requestedModes[ref.lectureID] = mode
+            }
+            return
+        }
+        guard !leavingLecture else { return }
+        leavingLecture = true
+        defer { leavingLecture = false }
+        do {
+            if let current = activeLecture, let workspace = lectureWindows[current.lectureID] {
+                try await workspace.closeAndFlush()
+            }
+        } catch {
+            errorMessage = "Your edits could not be saved. The lecture stays open. \(error.localizedDescription)"
+            return
+        }
+        if let current = activeLecture {
+            requestedModes.removeValue(forKey: current.lectureID)
+            requestedSourcePages.removeValue(forKey: current.lectureID)
+            requestedSourceCards.removeValue(forKey: current.lectureID)
+        }
+        if let window = lectureWindows[ref.lectureID] {
+            if let cardID { window.showReviewCard(cardID) }
+            else if let page { window.jumpToPrepare(page: page) }
+        } else {
+            if let page { requestedSourcePages[ref.lectureID] = page }
+            if let cardID { requestedSourceCards[ref.lectureID] = cardID }
+        }
+        openLecture(ref, mode: mode)
     }
 }

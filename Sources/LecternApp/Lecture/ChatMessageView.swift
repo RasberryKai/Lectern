@@ -12,7 +12,12 @@ struct ChatMessageView: View {
                 HStack {
                     Spacer(minLength: 28)
                     VStack(alignment: .trailing, spacing: 5) {
-                        if !message.context.isEmpty { Text("on " + model.chatContextLabel(message.context)).font(.system(size: 10.5)).foregroundStyle(Theme.faint) }
+                        if !message.context.isEmpty || message.sourceLectures?.isEmpty == false {
+                            HStack(spacing: 5) {
+                                if !message.context.isEmpty { Text("on " + model.chatContextLabel(message.context)) }
+                                if message.sourceLectures?.isEmpty == false { Text("with " + ChatSourceLabel.messages(message.sourceLectures ?? [])) }
+                            }.font(.system(size: 10.5)).foregroundStyle(Theme.faint)
+                        }
                         if !message.attachments.isEmpty { ChatAttachmentStrip(model: model, attachments: message.attachments) }
                         if !message.text.isEmpty { Text(message.text).font(.system(size: 13.5)).lineSpacing(4).textSelection(.enabled)
                             .padding(.horizontal, 12).padding(.vertical, 9).background(Theme.inset, in: RoundedRectangle(cornerRadius: 12))
@@ -21,10 +26,13 @@ struct ChatMessageView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    if !message.read.isEmpty { Label("Read " + model.chatContextLabel(message.read), systemImage: "sparkle").font(.system(size: 10.5)).foregroundStyle(Theme.faint) }
-                    ChatCitedMarkdownView(model: model, text: message.text, jobID: message.editJobID)
+                    if !message.read.isEmpty || message.sourceReceipt != nil {
+                        Label(readReceipt, systemImage: "sparkle").font(.system(size: 10.5)).foregroundStyle(Theme.faint)
+                    }
+                    ChatCitedMarkdownView(model: model, text: message.text, jobID: message.editJobID,
+                                          sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []))
                     if message.stopped { Text("Stopped").font(Theme.caption).foregroundStyle(Theme.faint) }
-                    if message.searchedLecture { Text("Searched the lecture").font(Theme.caption).foregroundStyle(Theme.faint) }
+                    if message.searchedLecture && message.sourceReceipt == nil { Text("Searched the lecture").font(Theme.caption).foregroundStyle(Theme.faint) }
                     if !message.quiz.isEmpty { quiz }
                     if let ids = message.createdCardIDs, !ids.isEmpty { createdCards(ids) }
                     if let requests = message.deletionRequests, !requests.isEmpty {
@@ -60,6 +68,17 @@ struct ChatMessageView: View {
         guard let id = message.editJobID else { return nil }
         return model.lecture.jobs.first { $0.id == id && $0.kind == .chat && $0.isLectureChat == true }
     }
+    private var readReceipt: String {
+        var parts: [String] = []
+        if let receipt = message.sourceReceipt,
+           let lectures = message.sourceLectures, !lectures.isEmpty {
+            let label = ChatSourceLabel.messages(lectures)
+            let counts = [Format.count(receipt.slideCount, "slide"), Format.count(receipt.cardCount, "card")]
+            parts.append("Read \(label) · \(counts.joined(separator: ", "))")
+        }
+        if !message.read.isEmpty { parts.append("Read " + model.chatContextLabel(message.read)) }
+        return parts.joined(separator: " · ")
+    }
     private var canRetryAnswer: Bool {
         guard let job = lectureChatJob else { return false }
         guard model.chatEditHasFlipReplacement(job) else { return true }
@@ -89,7 +108,8 @@ struct ChatMessageView: View {
         VStack(alignment: .leading, spacing: 7) {
             ForEach(Array(message.quiz.enumerated()), id: \.offset) { index, item in
                 DisclosureGroup {
-                    ChatCitedMarkdownView(model: model, text: item.answer, jobID: message.editJobID).padding(.top, 6)
+                    ChatCitedMarkdownView(model: model, text: item.answer, jobID: message.editJobID,
+                                          sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? [])).padding(.top, 6)
                 } label: { Text("\(index + 1). \(item.question)").font(.system(size: 13, weight: .medium)) }
                     .padding(10).background(Theme.inset, in: RoundedRectangle(cornerRadius: 8))
             }
@@ -102,13 +122,22 @@ struct ChatCitedMarkdownView: View {
     let model: LectureWindowModel
     let text: String
     let jobID: UUID?
+    var sourceReferences: Set<String> = []
     var streaming = false
 
     var body: some View {
-        ChatMarkdownView(text: text, streaming: streaming) { citation in
-            model.openChatCitation(citation, jobID: jobID)
+        ChatMarkdownView(text: text, streaming: streaming, sourceReferences: sourceReferences) { citation in
+            if case .source(let ref) = citation {
+                Task { sourcePreview = await model.loadChatSourceCitationPreview(ref: ref, jobID: jobID) }
+            } else {
+                model.openChatCitation(citation, jobID: jobID)
+            }
+        }
+        .popover(item: $sourcePreview, arrowEdge: .bottom) { preview in
+            ChatSourceCitationPopover(model: model, preview: preview)
         }
     }
+    @State private var sourcePreview: ChatSourceCitationPreview?
 }
 
 struct ChatEditBlock: View {

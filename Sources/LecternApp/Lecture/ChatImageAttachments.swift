@@ -84,6 +84,36 @@ extension LectureWindowModel {
     }
 
     @discardableResult
+    func importChatText(_ text: String) async -> Bool {
+        guard canAttachChatImages, text.count > 500 else { return false }
+        let chatID = lecture.currentChat.id
+        isImportingChatImages = true
+        chatAttachmentError = nil
+        chatDraftSaveTask?.cancel()
+        defer { isImportingChatImages = false }
+        do {
+            let data = Data(text.utf8)
+            guard data.count <= ChatAttachment.maximumTextBytes else {
+                throw LibraryError.invalid("Pasted text must be at most 64 KiB.")
+            }
+            guard lecture.currentChat.id == chatID, !isClosing else { return false }
+            let attachment = try await app.store.importChatAttachment(
+                moduleID: ref.moduleID, lectureID: ref.lectureID,
+                data: data, filename: "Pasted text.txt", mediaType: "text/plain"
+            )
+            guard lecture.currentChat.id == chatID, !isClosing else { return false }
+            let additions = chatDraftAttachments + [attachment]
+            try ChatAttachment.validateSelection(additions)
+            chatDraftAttachments = additions
+            try await session.setChatDraft(chatDraft, attachments: chatDraftAttachments, chatID: chatID)
+            return true
+        } catch {
+            chatAttachmentError = Self.describe(error)
+            return false
+        }
+    }
+
+    @discardableResult
     func importChatImages(_ inputs: [ChatImageInput]) async -> Bool {
         guard canAttachChatImages, !inputs.isEmpty else { return false }
         let chatID = lecture.currentChat.id
@@ -138,9 +168,64 @@ struct ChatAttachmentStrip: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(attachments) { attachment in
-                    ChatAttachmentThumbnail(model: model, attachment: attachment, remove: remove)
+                    if attachment.isText {
+                        ChatTextAttachmentChip(model: model, attachment: attachment, remove: remove)
+                    } else {
+                        ChatAttachmentThumbnail(model: model, attachment: attachment, remove: remove)
+                    }
                 }
             }.padding(3)
+        }
+    }
+}
+
+private struct ChatTextAttachmentChip: View {
+    let model: LectureWindowModel
+    let attachment: ChatAttachment
+    let remove: ((UUID) -> Void)?
+    @State private var preview = false
+    @State private var text: String?
+    @State private var failed = false
+
+    var body: some View {
+        Button { preview = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "doc.text").frame(width: 28, height: 28)
+                    .background(Theme.inset, in: RoundedRectangle(cornerRadius: 6))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Pasted text").font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                    Text("\(Format.count(attachment.wordCount ?? 0, "word"))")
+                        .font(.system(size: 10)).foregroundStyle(Theme.quiet)
+                }
+                if failed { Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.bad) }
+            }
+            .padding(6).frame(width: 190, alignment: .leading)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
+        }
+        .buttonStyle(.plain).help("Preview pasted text").accessibilityLabel("Pasted text, \(attachment.wordCount ?? 0) words")
+        .overlay(alignment: .topTrailing) {
+            if let remove {
+                Button { remove(attachment.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 22, height: 22)
+                        .background(Theme.surface.opacity(0.95), in: Circle()).contentShape(Circle())
+                }.buttonStyle(.plain).help("Remove pasted text").accessibilityLabel("Remove pasted text").offset(x: 3, y: -3)
+            }
+        }
+        .popover(isPresented: $preview) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Pasted text").font(.system(size: 14, weight: .semibold))
+                ScrollView { Text(text ?? (failed ? "This text is unavailable." : "Loading…"))
+                    .font(Theme.small).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(width: 440, height: 300)
+            }.padding(14)
+        }
+        .task(id: attachment.id) {
+            do {
+                let data = try await model.app.store.loadChatAttachment(moduleID: model.ref.moduleID, lectureID: model.ref.lectureID, attachment: attachment)
+                text = String(data: data, encoding: .utf8)
+                failed = text == nil
+            } catch { failed = true }
         }
     }
 }

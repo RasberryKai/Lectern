@@ -90,12 +90,17 @@ public struct ClaudeCLIProvider: AIProvider {
         let arguments = try Self.arguments(for: request,
                                            model: request.model.isEmpty ? defaultModel : request.model,
                                            pdfURL: pdfURL)
+        let scopedMCP = request.chatSnapshot.map { ChatSourceToolContract.isEnabled(in: $0) } ?? false
         onEvent(.stage("Starting Claude"))
         // The inline deck is in the prompt from the start; report it now so progress hints and the receipt show it while streaming.
         if let snapshot = request.chatSnapshot, snapshot.initialRefs.contains(.allCards),
            ChatProviderContext(request: request, snapshot: snapshot).hasVerifiedInlineDeck { onEvent(.read(.allCards)) }
+        if let snapshot = request.chatSnapshot {
+            ChatSourceToolContract.reportPastedTextIfPresent(in: snapshot, onEvent: onEvent)
+        }
         let preview = ChatPreviewEmitter(onEvent: onEvent)
         let tracker = request.chatSnapshot.map { ChatCLIReadTracker(context: ChatProviderContext(request: request, snapshot: $0), onEvent: onEvent) }
+        let sourceTracker = request.chatSnapshot.flatMap { ChatSourceToolContract.isEnabled(in: $0) ? ChatSourceProgressTracker(onEvent: onEvent) : nil }
         let invocation = CLIInvocation(executableURL: executableURL,
                                        arguments: arguments,
                                        workingDirectory: inputDirectory,
@@ -104,9 +109,11 @@ public struct ClaudeCLIProvider: AIProvider {
                                        outputLimit: maximumOutputBytes,
                                        errorLimit: maximumErrorBytes,
                                        timeout: timeout,
+                                       enablingScopedMCP: scopedMCP,
                                        onText: { text in if request.chatSnapshot == nil { onEvent(.text(text)) } else { preview.append(text) } },
                                        onLine: { line in
                                            tracker?.receive(line)
+                                           sourceTracker?.receive(line)
                                            Self.captureReportedUsage(line, trace: trace)
                                        })
         trace.phase("cli_execution")
@@ -125,6 +132,9 @@ public struct ClaudeCLIProvider: AIProvider {
         guard result.terminationStatus == 0 else {
             let message = Self.message(from: result.stdout, stderr: result.stderr,
                                        fallback: "Claude Code exited with status \(result.terminationStatus).")
+            if scopedMCP && Self.isUnsupportedRestrictedFlag(message) {
+                throw AIError.configuration("Claude Code source search requires --restricted (Claude Code v2.1.248 or later). Update Claude Code and retry.")
+            }
             if Self.looksLikeLimit(message) { throw AIError.limit(message) }
             throw AIError.transport(message)
         }
@@ -223,13 +233,15 @@ public struct ClaudeCLIProvider: AIProvider {
         return request.prompt + "\n\nSOURCE PDF: The current request's slide snapshot is at this absolute path: \(path). Before answering, use Read with that exact file_path. Do not resolve input.pdf against the filesystem root. Read this snapshot even if an earlier thread message says the PDF was inaccessible. PDF page positions are distinct from the original source slide labels printed on the pages."
     }
 
-    static func arguments(for request: AIRequest, model: String, pdfURL: URL?) throws -> [String] {
+    static func arguments(for request: AIRequest, model: String, pdfURL: URL?,
+                          sourceMCPExecutableURL: URL? = nil) throws -> [String] {
         var tools = pdfURL == nil && request.chatSnapshot == nil ? [] : ["Read"]
         let webTools = request.allowsWebSearch ? ["WebSearch", "WebFetch"] : []
         tools += webTools
+        let sourcesEnabled = request.chatSnapshot.map { ChatSourceToolContract.isEnabled(in: $0) } ?? false
         var arguments = [
             "-p",
-            "--safe-mode",
+            sourcesEnabled ? "--restricted" : "--safe-mode",
             "--no-session-persistence",
             "--no-chrome",
             "--disable-slash-commands",
@@ -241,6 +253,15 @@ public struct ClaudeCLIProvider: AIProvider {
         ]
         if !webTools.isEmpty {
             arguments += ["--allowedTools", webTools.joined(separator: ",")]
+        }
+        if let snapshot = request.chatSnapshot, ChatSourceToolContract.isEnabled(in: snapshot) {
+            guard let executable = sourceMCPExecutableURL ?? resolveSourceMCPExecutableURL() else {
+                throw AIError.configuration("The Lectern source-search helper is missing. Run the packaged app or build the lectern command-line tool alongside the app.")
+            }
+            arguments += ["--strict-mcp-config", "--mcp-config", try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory),
+                          "--allowedTools", "mcp__lectern__search_sources",
+                          "--allowedTools", "mcp__lectern__read_source",
+                          "--max-turns", "32"]
         }
         if let snapshot = request.chatSnapshot {
             let context = ChatProviderContext(request: request, snapshot: snapshot)
@@ -268,14 +289,82 @@ public struct ClaudeCLIProvider: AIProvider {
         return arguments
     }
 
+    static func sourceMCPConfiguration(executableURL: URL, jobDirectory: URL) throws -> String {
+        let configuration: [String: Any] = ["mcpServers": [ChatSourceToolContract.mcpServerName: [
+            "command": executableURL.standardizedFileURL.path,
+            "args": ["mcp-sources", "--job", jobDirectory.standardizedFileURL.path]
+        ]]]
+        let data = try JSONSerialization.data(withJSONObject: configuration,
+                                              options: [.sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func isUnsupportedRestrictedFlag(_ message: String) -> Bool {
+        let text = message.lowercased()
+        return text.contains("--restricted") &&
+            ["unknown", "unrecognized", "unknown option", "invalid option", "unexpected argument"].contains(where: text.contains)
+    }
+
+    private static func mcpServerStartupError(_ event: [String: Any]) -> String? {
+        guard let rawErrors = event["mcp_server_errors"] else { return nil }
+        let errors = rawErrors as? [Any] ?? [rawErrors]
+        guard !errors.isEmpty else { return nil }
+        let detail = errors.compactMap { value -> String? in
+            if let message = (value as? [String: Any])?["message"] as? String { return message }
+            if let text = value as? String { return text }
+            return nil
+        }.joined(separator: "; ")
+        return detail.isEmpty ? "Update Lectern and retry." : detail
+    }
+
+    private static func fatalSourceToolError(in block: [String: Any]) -> String? {
+        let marker = "LECTERN_FATAL_SOURCE_ERROR:"
+        func strings(in value: Any) -> [String] {
+            if let text = value as? String { return [text] }
+            if let values = value as? [Any] { return values.flatMap(strings(in:)) }
+            if let values = value as? [String: Any] { return values.values.flatMap(strings(in:)) }
+            return []
+        }
+        for text in strings(in: block["content"] ?? []) where text.hasPrefix(marker) {
+            return text.dropFirst(marker.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
+    }
+
+    static func resolveSourceMCPExecutableURL(bundleURL: URL = Bundle.main.bundleURL,
+                                              executablePath: String? = CommandLine.arguments.first,
+                                              searchPath: String = ProcessInfo.processInfo.environment["PATH"] ?? "") -> URL? {
+        let bundled = bundleURL.appendingPathComponent("Contents/MacOS/lectern", isDirectory: false)
+        if FileManager.default.isExecutableFile(atPath: bundled.path) { return bundled.standardizedFileURL }
+        guard let executablePath, !executablePath.isEmpty else { return nil }
+        let launchDirectory: URL
+        if executablePath.contains("/") {
+            launchDirectory = URL(fileURLWithPath: executablePath).standardizedFileURL.deletingLastPathComponent()
+        } else {
+            let candidates = searchPath.split(separator: ":").map { URL(fileURLWithPath: String($0), isDirectory: true) }
+            guard let directory = candidates.first(where: {
+                FileManager.default.isExecutableFile(atPath: $0.appendingPathComponent(executablePath).path)
+            }) else { return nil }
+            launchDirectory = directory
+        }
+        let helper = launchDirectory.appendingPathComponent("lectern", isDirectory: false)
+        return FileManager.default.isExecutableFile(atPath: helper.path) ? helper.standardizedFileURL : nil
+    }
+
     static func parseChatStream(_ data: Data, request: AIRequest, snapshot: ChatSnapshot,
                                 emitFinalText: Bool = true, onEvent: @escaping @Sendable (AIEvent) -> Void) throws -> AIResponse {
         let context = ChatProviderContext(request: request, snapshot: snapshot)
-        var pending: [String: String] = [:], read: [ContextRef] = [], final: [String: Any]?
+        var pending: [String: String] = [:], pendingSourceTools = Set<String>(), read: [ContextRef] = [], final: [String: Any]?
         var completedFiles = Set<String>()
+        var usedSources = false
         for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) {
             guard let event = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
             if event["type"] as? String == "result" { final = event }
+            if event["type"] as? String == "system", event["subtype"] as? String == "init",
+               ChatSourceToolContract.isEnabled(in: snapshot),
+               let detail = Self.mcpServerStartupError(event) {
+                throw AIError.configuration("Claude Code could not start Lectern's scoped source-search MCP server: \(detail)")
+            }
             let message = event["message"] as? [String: Any] ?? [:]
             for block in message["content"] as? [[String: Any]] ?? [] {
                 if block["type"] as? String == "tool_use", block["name"] as? String == "Read",
@@ -286,12 +375,29 @@ public struct ClaudeCLIProvider: AIProvider {
                     guard let matching, try context.file(matching) == canonical else { throw AIError.configuration("Claude attempted to read outside its frozen chat context.") }
                     pending[id] = matching
                 }
-                if block["type"] as? String == "tool_result", block["is_error"] as? Bool != true,
-                   let id = block["tool_use_id"] as? String, let path = pending.removeValue(forKey: id) {
-                    completedFiles.insert(path)
-                    if let ref = context.reference(for: path), !read.contains(ref) { read.append(ref); onEvent(.read(ref)) }
-                } else if block["type"] as? String == "tool_result", block["is_error"] as? Bool == true {
-                    throw AIError.configuration("Claude could not read a frozen chat context file. Retry the request.")
+                if block["type"] as? String == "tool_use",
+                   let name = block["name"] as? String,
+                   ChatSourceToolContract.localName(for: name) != nil {
+                    guard ChatSourceToolContract.isEnabled(in: snapshot) else {
+                        throw AIError.configuration("Claude requested source search without a frozen source selection.")
+                    }
+                    usedSources = true
+                    if let id = block["id"] as? String { pendingSourceTools.insert(id) }
+                }
+                if block["type"] as? String == "tool_result", let id = block["tool_use_id"] as? String {
+                    if let path = pending.removeValue(forKey: id), block["is_error"] as? Bool != true {
+                        completedFiles.insert(path)
+                        if let ref = context.reference(for: path), !read.contains(ref) { read.append(ref); onEvent(.read(ref)) }
+                    } else if pendingSourceTools.remove(id) != nil {
+                        if block["is_error"] as? Bool == true,
+                           let detail = Self.fatalSourceToolError(in: block) {
+                            throw AIError.configuration("Lectern's frozen source lookup failed: \(detail)")
+                        }
+                        // The MCP server returns recoverable scope/limit failures as
+                        // tool errors so Claude can answer from evidence already read.
+                    } else if block["is_error"] as? Bool == true {
+                        throw AIError.configuration("Claude could not read a frozen chat context file. Retry the request.")
+                    }
                 }
             }
         }
@@ -337,7 +443,7 @@ public struct ClaudeCLIProvider: AIProvider {
             default: return [ref]
             }
         })
-        response.searchedLecture = read.contains { !initial.contains($0) }
+        response.searchedLecture = usedSources || read.contains { !initial.contains($0) }
         let reply = try JSONDecoder().decode(ChatReply.self, from: Data(response.content.utf8))
         if emitFinalText { onEvent(.text(reply.message)) }
         return response
@@ -464,7 +570,8 @@ public struct ClaudeCLIProvider: AIProvider {
         return path
     }
 
-    static func sanitizedEnvironment(inheriting inherited: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+    static func sanitizedEnvironment(inheriting inherited: [String: String] = ProcessInfo.processInfo.environment,
+                                     enablingScopedMCP: Bool = false) -> [String: String] {
         var environment = inherited
         for key in Array(environment.keys) {
             if key.hasPrefix("ANTHROPIC_") || key.hasPrefix("CLAUDE_CODE_USE_") ||
@@ -481,7 +588,13 @@ public struct ClaudeCLIProvider: AIProvider {
             + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         var seen = Set<String>()
         environment["PATH"] = directories.filter { seen.insert($0).inserted }.joined(separator: ":")
-        environment["CLAUDE_CODE_SAFE_MODE"] = "1"
+        if enablingScopedMCP {
+            // `--restricted` permits only explicitly passed MCP servers. An
+            // inherited env switch to safe mode would silently disable them.
+            environment.removeValue(forKey: "CLAUDE_CODE_SAFE_MODE")
+        } else {
+            environment["CLAUDE_CODE_SAFE_MODE"] = "1"
+        }
         return environment
     }
 
@@ -602,6 +715,7 @@ private final class CLIInvocation: @unchecked Sendable {
          outputLimit: Int,
          errorLimit: Int,
          timeout: TimeInterval,
+         enablingScopedMCP: Bool = false,
          onText: @escaping @Sendable (String) -> Void,
          onLine: @escaping @Sendable (Data) -> Void = { _ in },
          diagnosticPrefix: String = "cli") {
@@ -616,7 +730,7 @@ private final class CLIInvocation: @unchecked Sendable {
         process.executableURL = executableURL
         process.arguments = arguments
         process.currentDirectoryURL = workingDirectory
-        process.environment = ClaudeCLIProvider.sanitizedEnvironment()
+        process.environment = ClaudeCLIProvider.sanitizedEnvironment(enablingScopedMCP: enablingScopedMCP)
         trace?.writeJSON(diagnosticPrefix + "-invocation.json", [
             "executable": executableURL.path,
             "resolvedExecutable": executableURL.resolvingSymlinksInPath().path,

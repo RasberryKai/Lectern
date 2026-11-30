@@ -11,7 +11,7 @@ private struct FixtureView: View {
     let state: CitationState
     let text: String
     var body: some View {
-        ChatMarkdownView(text: text) { citation in
+        ChatMarkdownView(text: text, sourceReferences: ["FA L6 S14"]) { citation in
             state.clicks.append(citation)
         }
         .padding(16).frame(width: 660)
@@ -30,7 +30,7 @@ private struct FixtureView: View {
         | **Payment default**, with no consumer involved | **Basic rate + 9 percentage points** |
         | General default-interest rule | **Basic rate + 5 percentage points** | [S48]
 
-        Compare [C12] with [S48].
+        Compare [C12] with [S48]. Source: [FA L6 S14]. Unknown: [L5 C9].
         """
         // The probability table and range syntax reproduce the reported rendering failures.
         let mathMarkdown = #"""
@@ -117,7 +117,7 @@ private struct FixtureView: View {
                         literalPipe:tables[2].rows[3].cells[0].querySelector('code')?.textContent==='x|y',
                         pipeMath:tables[2].querySelectorAll('mjx-container').length,
                         mathErrors:document.querySelectorAll('[data-mjx-error],merror').length,
-                        buttons:[...document.querySelectorAll('.cite')].map(e=>e.dataset.type+e.dataset.n),
+                        buttons:[...document.querySelectorAll('.cite[data-type]')].map(e=>e.dataset.type+e.dataset.n),
                         literalCode:[...document.querySelectorAll('code')].some(e=>e.textContent.includes('[S79–S80]') && !e.querySelector('.cite,mjx-container'))
                     };
                 })()
@@ -149,12 +149,18 @@ private struct FixtureView: View {
                 })()
                 """) as? Bool == true
                 check("Slide and card hover sends no events and has no tooltip", hoverIsInert)
+                let sourceCitations = try await web.evaluateJavaScript("""
+                [...document.querySelectorAll('.cite[data-ref]')].map(e=>e.dataset.ref)
+                """) as? [String]
+                check("Only verified source references are clickable", sourceCitations == ["FA L6 S14"] &&
+                      ChatMarkdown.inline("[L5 C9]", sourceReferences: ["FA L6 S14"]) == "[L5 C9]")
                 _ = try await web.evaluateJavaScript("""
                 document.querySelector('[data-type="C"][data-n="12"]').click();
                 document.querySelector('[data-type="S"][data-n="80"]').click();
+                document.querySelector('[data-ref="FA L6 S14"]').click();
                 """)
                 await settle()
-                check("Card and slide clicks dispatch their exact targets", state.clicks == [.card(12), .slide(80)])
+                check("Citation clicks dispatch their exact targets", state.clicks == [.card(12), .slide(80), .source("FA L6 S14")])
                 if CommandLine.arguments.count > 1 {
                     let image = try await web.takeSnapshot(configuration: nil)
                     if let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff), let png = bitmap.representation(using: .png, properties: [:]) {

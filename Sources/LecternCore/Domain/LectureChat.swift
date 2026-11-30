@@ -30,7 +30,7 @@ public struct QuizItem: Codable, Equatable, Identifiable, Sendable {
     public init(question: String, answer: String) { self.question = question; self.answer = answer }
 }
 public struct LectureChat: Codable, Equatable, Identifiable, Sendable {
-    private enum CodingKeys: String, CodingKey { case id, title, messages, summary, summarizedMessageCount, pointCursor, processedClickedAnswerIDs, draft, draftAttachments, createdAt, updatedAt }
+    private enum CodingKeys: String, CodingKey { case id, title, messages, summary, summarizedMessageCount, pointCursor, processedClickedAnswerIDs, sources, draft, draftAttachments, createdAt, updatedAt }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); title = try c.decode(String.self, forKey: .title)
@@ -38,6 +38,7 @@ public struct LectureChat: Codable, Equatable, Identifiable, Sendable {
         summarizedMessageCount = try c.decodeIfPresent(Int.self, forKey: .summarizedMessageCount)
         pointCursor = try c.decodeIfPresent(Int.self, forKey: .pointCursor)
         processedClickedAnswerIDs = try c.decodeIfPresent([UUID].self, forKey: .processedClickedAnswerIDs) ?? []
+        sources = try c.decodeIfPresent(ChatSources.self, forKey: .sources)
         draft = try c.decode(String.self, forKey: .draft); draftAttachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .draftAttachments) ?? []
         createdAt = try c.decode(Date.self, forKey: .createdAt); updatedAt = try c.decode(Date.self, forKey: .updatedAt)
     }
@@ -53,12 +54,13 @@ public struct LectureChat: Codable, Equatable, Identifiable, Sendable {
     /// Clicked-answer requests already handled, including requests that correctly produced no point.
     /// Missing from older files; decodes as empty for compatibility.
     public var processedClickedAnswerIDs: [UUID] = []
+    public var sources: ChatSources? = nil
     public var draft: String
     public var draftAttachments: [ChatAttachment]
     public var createdAt: Date
     public var updatedAt: Date
-    public init(id: UUID = UUID(), title: String = "New chat", messages: [ChatMessage] = [], summary: String = "", draft: String = "", draftAttachments: [ChatAttachment] = [], createdAt: Date = Date(), updatedAt: Date? = nil) {
-        self.id = id; self.title = title; self.messages = messages; self.summary = summary; self.draft = draft; self.draftAttachments = draftAttachments; self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt
+    public init(id: UUID = UUID(), title: String = "New chat", messages: [ChatMessage] = [], summary: String = "", draft: String = "", draftAttachments: [ChatAttachment] = [], sources: ChatSources? = nil, createdAt: Date = Date(), updatedAt: Date? = nil) {
+        self.id = id; self.title = title; self.messages = messages; self.summary = summary; self.draft = draft; self.draftAttachments = draftAttachments; self.sources = sources; self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt
     }
     public static func migrating(_ threads: [SlideThread]) -> LectureChat {
         let messages = threads.flatMap { thread in thread.messages.map { message in
@@ -93,25 +95,55 @@ public struct ChatDeletionRequest: Codable, Equatable, Identifiable, Sendable {
 public struct ChatAttachment: Codable, Equatable, Identifiable, Sendable {
     public static let maximumImageBytes = 5 * 1_024 * 1_024
     public static let maximumSelectionBytes = 10 * 1_024 * 1_024
+    public static let maximumTextBytes = 64 * 1_024
+    public static let maximumTextSelectionBytes = 128 * 1_024
     public var id: UUID
     public var filename: String
     public var mediaType: String
     public var byteCount: Int
     public var sha256: String
-    public var relativePath: String { "chat-attachments/\(id.uuidString).\(mediaType == "image/jpeg" ? "jpg" : "png")" }
-    public init(id: UUID = UUID(), filename: String, mediaType: String, byteCount: Int, sha256: String) {
-        self.id = id; self.filename = filename; self.mediaType = mediaType; self.byteCount = byteCount; self.sha256 = sha256
+    public var wordCount: Int?
+    public var isText: Bool { mediaType == "text/plain" }
+    public var relativePath: String {
+        let ext = isText ? "txt" : (mediaType == "image/jpeg" ? "jpg" : "png")
+        return "chat-attachments/\(id.uuidString).\(ext)"
     }
+
+    public init(id: UUID = UUID(), filename: String, mediaType: String, byteCount: Int, sha256: String, wordCount: Int? = nil) {
+        self.id = id; self.filename = filename; self.mediaType = mediaType
+        self.byteCount = byteCount; self.sha256 = sha256; self.wordCount = wordCount
+    }
+
     public static func validateSelection(_ attachments: [ChatAttachment]) throws {
-        guard Set(attachments.map(\.id)).count == attachments.count else { throw LibraryError.invalid("An image is attached more than once.") }
-        var total = 0
-        for image in attachments {
-            guard ["image/png", "image/jpeg"].contains(image.mediaType), image.byteCount > 0, image.byteCount <= maximumImageBytes,
-                  image.sha256.count == 64, image.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
-                throw LibraryError.invalid("Images must be PNG or JPEG, at most 5 MiB each, with valid attachment metadata.")
-            }
-            total += image.byteCount
+        guard Set(attachments.map(\.id)).count == attachments.count else {
+            throw LibraryError.invalid("A file is attached more than once.")
         }
-        guard total <= maximumSelectionBytes else { throw LibraryError.invalid("Attached images must total at most 10 MiB per message.") }
+        var imageBytes = 0
+        var textBytes = 0
+        for attachment in attachments {
+            guard attachment.sha256.count == 64,
+                  attachment.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                throw LibraryError.invalid("An attachment has invalid metadata.")
+            }
+            if attachment.isText {
+                guard (1...maximumTextBytes).contains(attachment.byteCount),
+                      let words = attachment.wordCount, (1...attachment.byteCount).contains(words) else {
+                    throw LibraryError.invalid("Pasted text must be nonempty and at most 64 KiB per attachment.")
+                }
+                textBytes += attachment.byteCount
+                guard textBytes <= maximumTextSelectionBytes else {
+                    throw LibraryError.invalid("Pasted text must total at most 128 KiB per message.")
+                }
+            } else {
+                guard ["image/png", "image/jpeg"].contains(attachment.mediaType),
+                      (1...maximumImageBytes).contains(attachment.byteCount), attachment.wordCount == nil else {
+                    throw LibraryError.invalid("Images must be PNG or JPEG, at most 5 MiB each, with valid attachment metadata.")
+                }
+                imageBytes += attachment.byteCount
+                guard imageBytes <= maximumSelectionBytes else {
+                    throw LibraryError.invalid("Attached images must total at most 10 MiB per message.")
+                }
+            }
+        }
     }
 }

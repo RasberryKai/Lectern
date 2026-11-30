@@ -1,0 +1,368 @@
+import AppKit
+import LecternCore
+import SwiftUI
+
+struct ChatSourcesPicker: View {
+    @Bindable var model: LectureWindowModel
+    @Binding var isPresented: Bool
+    @Binding var catalog: [ChatSourceModule]
+    @State private var selection: ChatSources
+    @State private var query = ""
+    @State private var expandedModules: Set<UUID> = []
+    @State private var archivedExpanded = false
+    @State private var rangeAnchor: UUID?
+    @State private var loading = true
+    @State private var saving = false
+    @State private var error: String?
+    var onSaved: () -> Void
+
+    init(model: LectureWindowModel, isPresented: Binding<Bool>, catalog: Binding<[ChatSourceModule]>,
+         initialSelection: ChatSources?, onSaved: @escaping () -> Void) {
+        self.model = model
+        self._isPresented = isPresented
+        self._catalog = catalog
+        self._selection = State(initialValue: initialSelection ?? ChatSources())
+        self.onSaved = onSaved
+    }
+
+    private var archivedModules: [ChatSourceModule] { catalog.filter(\.isArchived) }
+    private var searchableModules: [ChatSourceModule] {
+        guard !query.isEmpty else { return catalog }
+        return catalog.filter { module in
+            module.name.localizedCaseInsensitiveContains(query)
+                || module.lectures.contains { $0.name.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.quiet)
+                TextField("Find a module or lecture", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .accessibilityLabel("Find a module or lecture")
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
+            .padding(10)
+
+            if loading {
+                ProgressView("Loading lectures…").font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if catalog.isEmpty {
+                Text("No lectures are available.").font(Theme.small).foregroundStyle(Theme.quiet)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(searchableModules.filter { !$0.isArchived }) { module in
+                            moduleSection(module)
+                        }
+                        if !archivedModules.isEmpty {
+                            archivedSection
+                        }
+                    }
+                    .padding(.horizontal, 8).padding(.bottom, 8)
+                }
+            }
+
+            Divider()
+            footer.padding(.horizontal, 12).padding(.vertical, 9)
+        }
+        .frame(width: 450, height: 540)
+        .background(Theme.surface)
+        .task { await loadCatalog() }
+    }
+
+    private var archivedSection: some View {
+        DisclosureGroup(isExpanded: archivedExpansion) {
+            ForEach(searchableModules.filter(\.isArchived)) { module in
+                moduleSection(module)
+            }
+        } label: {
+            HStack {
+                Text("Archived · \(archivedModules.count) modules").font(.system(size: 12.5, weight: .medium))
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .font(.system(size: 12.5))
+        .padding(.horizontal, 7).padding(.vertical, 5)
+    }
+
+    private var archivedExpansion: Binding<Bool> {
+        Binding(
+            get: { archivedExpanded || (!query.isEmpty && searchableModules.contains(where: \.isArchived)) },
+            set: { archivedExpanded = $0 }
+        )
+    }
+
+    private func moduleSection(_ module: ChatSourceModule) -> some View {
+        let isExpanded = expandedModules.contains(module.id) || (!query.isEmpty && searchableModules.contains(where: { $0.id == module.id }))
+        let selectedCount = module.lectures.filter(isSelected).count
+        let isAllSelected = !module.lectures.isEmpty && selectedCount == module.lectures.count
+        let isPartiallySelected = selectedCount > 0 && !isAllSelected
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button { toggleExpanded(module.id) } label: {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.quiet)
+                        .frame(width: 15, height: 24)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? "Collapse \(module.name)" : "Expand \(module.name)")
+
+                Button { toggleModule(module) } label: {
+                    Image(systemName: isAllSelected ? "checkmark.square.fill" : isPartiallySelected ? "minus.square.fill" : "square")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(isAllSelected || isPartiallySelected ? Theme.ai : Theme.borderStrong)
+                        .frame(width: 20, height: 24)
+                }
+                .buttonStyle(.plain)
+                .disabled(saving || module.lectures.isEmpty)
+                .accessibilityLabel("Select all lectures in \(module.name)")
+                .accessibilityValue(isAllSelected ? "Selected" : isPartiallySelected ? "Partially selected" : "Not selected")
+                .accessibilityAddTraits(.isToggle)
+
+                Button { toggleExpanded(module.id) } label: {
+                    Text(module.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+
+                if module.id == model.ref.moduleID {
+                    Text("this lecture, always on").font(.system(size: 10.5)).foregroundStyle(Theme.quiet)
+                } else {
+                    Text("\(selectedCount) of \(module.lectures.count)").font(.system(size: 10.5)).foregroundStyle(Theme.quiet)
+                }
+            }
+            .padding(.horizontal, 5).padding(.vertical, 3)
+
+            if isExpanded {
+                ForEach(visibleLectures(in: module)) { lecture in
+                    lectureRow(lecture, module: module)
+                }
+                if module.plannedLectureCount > (module.lectures.map(\.number).max() ?? 0) {
+                    unimportedRow(in: module)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func lectureRow(_ lecture: ChatSourceLecture, module: ChatSourceModule) -> some View {
+        let isCurrent = lecture.id == model.ref.lectureID
+        let chosen = isCurrent || isSelected(lecture)
+        return Button {
+            guard !isCurrent else { return }
+            toggleLecture(lecture)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: chosen ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(chosen ? Theme.ai : Theme.borderStrong)
+                    .frame(width: 20, height: 20)
+                Text(String(format: "%02d", lecture.number))
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.quiet)
+                    .frame(width: 27, alignment: .leading)
+                Text(lecture.name).font(.system(size: 12.5)).lineLimit(1)
+                    .foregroundStyle(Theme.ink)
+                Spacer(minLength: 4)
+                Text(lectureSummary(lecture))
+                    .font(.system(size: 10.5)).foregroundStyle(Theme.quiet).lineLimit(1)
+            }
+            .padding(.leading, 36).padding(.trailing, 7).padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isCurrent || saving)
+        .accessibilityLabel(isCurrent ? "\(lecture.name), current lecture, always included" : "\(lecture.name), \(lectureSummary(lecture))")
+        .accessibilityValue(chosen ? "Selected" : "Not selected")
+        .accessibilityAddTraits(.isToggle)
+        .help(isCurrent ? "The current lecture is always included." : lecture.name)
+    }
+
+    private func visibleLectures(in module: ChatSourceModule) -> [ChatSourceLecture] {
+        guard !query.isEmpty, !module.name.localizedCaseInsensitiveContains(query) else { return module.lectures }
+        return module.lectures.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func unimportedRow(in module: ChatSourceModule) -> some View {
+        let first = (module.lectures.map(\.number).max() ?? 0) + 1
+        let last = module.plannedLectureCount
+        let range = first == last ? String(format: "%02d", first) : String(format: "%02d–%02d", first, last)
+        return HStack(spacing: 8) {
+            Image(systemName: "square.dashed").font(.system(size: 14)).foregroundStyle(Theme.borderStrong).frame(width: 20)
+            Text(range).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.quiet).frame(width: 27, alignment: .leading)
+            Text("not imported yet").font(.system(size: 11.5)).foregroundStyle(Theme.quiet)
+            Spacer()
+        }
+        .padding(.leading, 36).padding(.trailing, 7).padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func lectureSummary(_ lecture: ChatSourceLecture) -> String {
+        let slideText = "\(lecture.slideCount) slides"
+        let cards = lecture.approvedCardCount == 0 ? "no approved cards" : "\(lecture.approvedCardCount) approved cards"
+        let textState = lecture.hasSearchableSlideText == false ? " · no text" : ""
+        return "\(slideText) · \(cards)\(textState)"
+    }
+
+    private var footer: some View {
+        let selected = selection.selectedLectures(in: catalog, excluding: model.ref.lectureID)
+        let slides = selected.reduce(0) { $0 + $1.slideCount }
+        let cards = selected.reduce(0) { $0 + $1.approvedCardCount }
+        return VStack(alignment: .leading, spacing: 7) {
+            if let error { Text(error).font(Theme.caption).foregroundStyle(Theme.bad).lineLimit(2) }
+            HStack(spacing: 3) {
+                Text(Format.count(selected.count, "lecture")).fontWeight(.semibold)
+                Text("· \(slides) slides · \(cards) approved cards").foregroundStyle(Theme.quiet)
+                Spacer(minLength: 8)
+                Text("⇧-click: range").font(.system(size: 10.5)).foregroundStyle(Theme.quiet).fixedSize()
+                Button {
+                    saveSelection()
+                } label: {
+                    if saving { ProgressView().controlSize(.small).frame(width: 48, height: 25) }
+                    else { Text("Done").font(.system(size: 12, weight: .semibold)).frame(minWidth: 48, minHeight: 25) }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.ink)
+                .disabled(loading || saving)
+                .keyboardShortcut(.return, modifiers: [])
+            }
+        }
+    }
+
+    private func loadCatalog() async {
+        do {
+            catalog = try await model.app.store.chatSourceCatalog()
+            expandedModules = [model.ref.moduleID]
+            loading = false
+        } catch {
+            self.error = error.localizedDescription
+            loading = false
+        }
+    }
+
+    private func saveSelection() {
+        guard !loading, !saving else { return }
+        saving = true
+        error = nil
+        Task {
+            do {
+                let selected = selection.selectedLectures(in: catalog, excluding: model.ref.lectureID)
+                try await model.app.store.prepareChatSources(selected)
+                try await model.session.setChatSources(selection, chatID: model.lecture.currentChat.id)
+                try await model.session.refresh()
+                model.app.scheduleReload()
+                onSaved()
+                isPresented = false
+            } catch {
+                self.error = error.localizedDescription
+                saving = false
+            }
+        }
+    }
+
+    private func toggleExpanded(_ moduleID: UUID) {
+        if expandedModules.contains(moduleID) { expandedModules.remove(moduleID) }
+        else { expandedModules.insert(moduleID) }
+    }
+
+    private func isSelected(_ lecture: ChatSourceLecture) -> Bool {
+        selection.wholeModuleIDs.contains(lecture.moduleID) || selection.lectureIDs.contains(lecture.id)
+    }
+
+    private func toggleModule(_ module: ChatSourceModule) {
+        let selectedCount = module.lectures.filter(isSelected).count
+        if !module.lectures.isEmpty && selectedCount == module.lectures.count {
+            selection.wholeModuleIDs.removeAll { $0 == module.id }
+            selection.lectureIDs.removeAll { id in module.lectures.contains(where: { $0.id == id }) }
+        } else {
+            if !selection.wholeModuleIDs.contains(module.id) { selection.wholeModuleIDs.append(module.id) }
+            selection.lectureIDs.removeAll { id in module.lectures.contains(where: { $0.id == id }) }
+        }
+    }
+
+    private func toggleLecture(_ lecture: ChatSourceLecture) {
+        if let anchor = rangeAnchor, NSEvent.modifierFlags.contains(.shift) {
+            selectRange(from: anchor, through: lecture.id)
+        } else {
+            setLecture(lecture, selected: !isSelected(lecture))
+        }
+        rangeAnchor = lecture.id
+    }
+
+    private func selectRange(from start: UUID, through end: UUID) {
+        let ids = displayedLectureRows.map(\.id).filter { $0 != model.ref.lectureID }
+        guard let first = ids.firstIndex(of: start), let last = ids.firstIndex(of: end) else {
+            if let lecture = displayedLectureRows.first(where: { $0.id == end }) { setLecture(lecture, selected: true) }
+            return
+        }
+        let low = min(first, last), high = max(first, last)
+        let range = Set(ids[low...high])
+        for lecture in displayedLectureRows where range.contains(lecture.id) {
+            setLecture(lecture, selected: true)
+        }
+    }
+
+    private var displayedLectureRows: [ChatSourceLecture] {
+        catalog.flatMap { module -> [ChatSourceLecture] in
+            let visibleModule = module.isArchived
+                ? (archivedExpanded || (!query.isEmpty && searchableModules.contains(where: { $0.id == module.id })))
+                : (expandedModules.contains(module.id) || (!query.isEmpty && searchableModules.contains(where: { $0.id == module.id })))
+            guard visibleModule else { return [] }
+            return visibleLectures(in: module)
+        }
+    }
+
+    private func setLecture(_ lecture: ChatSourceLecture, selected shouldSelect: Bool) {
+        let isWholeModule = selection.wholeModuleIDs.contains(lecture.moduleID)
+        if isWholeModule {
+            guard !shouldSelect else { return }
+            selection.wholeModuleIDs.removeAll { $0 == lecture.moduleID }
+            guard let module = catalog.first(where: { $0.id == lecture.moduleID }) else { return }
+            for sibling in module.lectures where sibling.id != lecture.id && sibling.id != model.ref.lectureID {
+                if !selection.lectureIDs.contains(sibling.id) { selection.lectureIDs.append(sibling.id) }
+            }
+            selection.lectureIDs.removeAll { $0 == lecture.id }
+            return
+        }
+        if shouldSelect {
+            if !selection.lectureIDs.contains(lecture.id) { selection.lectureIDs.append(lecture.id) }
+        } else {
+            selection.lectureIDs.removeAll { $0 == lecture.id }
+        }
+    }
+}
+
+enum ChatSourceLabel {
+    struct Group: Identifiable {
+        let id: UUID
+        let moduleName: String
+        let range: String
+    }
+
+    static func groups(_ sources: ChatSources?, catalog: [ChatSourceModule], currentLectureID: UUID) -> [Group] {
+        guard let sources else { return [] }
+        let selected = sources.selectedLectures(in: catalog, excluding: currentLectureID)
+        let selectedByModule = Dictionary(grouping: selected, by: \.moduleID)
+        return catalog.compactMap { module in
+            if sources.wholeModuleIDs.contains(module.id) {
+                return Group(id: module.id, moduleName: module.name, range: "all lectures")
+            }
+            guard let lectures = selectedByModule[module.id], !lectures.isEmpty else { return nil }
+            return Group(id: module.id, moduleName: module.name, range: ChatSourceLecture.rangeLabel(lectures.map(\.number)))
+        }
+    }
+
+    static func selection(_ sources: ChatSources?, catalog: [ChatSourceModule], currentLectureID: UUID) -> String {
+        groups(sources, catalog: catalog, currentLectureID: currentLectureID)
+            .map { "\($0.moduleName) \($0.range)" }.joined(separator: " · ")
+    }
+
+    static func messages(_ lectures: [ChatSourceLecture]) -> String {
+        ChatSourceLecture.selectionLabel(lectures)
+    }
+}

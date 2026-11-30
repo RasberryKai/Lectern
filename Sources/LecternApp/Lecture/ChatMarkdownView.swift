@@ -8,6 +8,7 @@ import WebKit
 enum ChatCitation: Equatable {
     case slide(Int)
     case card(Int)
+    case source(String)
 
     init?(kind: String, number: Int) {
         guard number > 0 else { return nil }
@@ -24,10 +25,12 @@ struct ChatMarkdownView: View {
     let text: String
     var streaming = false
     var textSize = 13.5
+    var sourceReferences: Set<String> = []
     let onCitation: (ChatCitation) -> Void
     @State private var height: CGFloat = 28
     var body: some View {
-        ChatMarkdownWeb(html: ChatMarkdown.html(streaming ? ChatMarkdown.finishedBlocks(text) : text), streaming: streaming,
+        ChatMarkdownWeb(html: ChatMarkdown.html(streaming ? ChatMarkdown.finishedBlocks(text) : text, sourceReferences: sourceReferences), streaming: streaming,
+                        sourceReferences: sourceReferences,
                         textSize: textSize, height: $height,
                         onCitation: onCitation)
             .frame(height: max(28, height))
@@ -39,6 +42,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
     @Environment(\.colorScheme) private var scheme
     let html: String
     var streaming = false
+    var sourceReferences: Set<String> = []
     let textSize: Double
     @Binding var height: CGFloat
     let onCitation: (ChatCitation) -> Void
@@ -55,7 +59,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
     }
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.parent = self
-        let key = "\(scheme)\(streaming)\(textSize)\(html)"
+        let key = "\(scheme)\(streaming)\(textSize)\(sourceReferences.sorted())\(html)"
         guard context.coordinator.key != key else { return }
         context.coordinator.key = key
         #if SWIFT_PACKAGE
@@ -78,7 +82,10 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
                 let measured = max(28, CGFloat(height))
                 if abs(parent.height - measured) > 0.5 { parent.height = measured }
             }
-            if let kind = body["type"] as? String, let number = body["number"] as? Int,
+            if body["type"] as? String == "source", let ref = body["ref"] as? String,
+               ChatCitationMarkup.sourceReference(in: ref) != nil {
+                parent.onCitation(.source(ref))
+            } else if let kind = body["type"] as? String, let number = body["number"] as? Int,
                let citation = ChatCitation(kind: kind, number: number) {
                 parent.onCitation(citation)
             }
@@ -117,7 +124,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
         function resize(){post({height:Math.ceil(content.getBoundingClientRect().height)+1})}
         new ResizeObserver(resize).observe(content);requestAnimationFrame(resize);
         document.querySelectorAll('.cite').forEach(e=>{
-            e.onclick=()=>post({type:e.dataset.type,number:Number(e.dataset.n)});
+            e.onclick=()=>e.dataset.ref?post({type:'source',ref:e.dataset.ref}):post({type:e.dataset.type,number:Number(e.dataset.n)});
         });
         if(window.MathJax.startup)window.MathJax.startup.promise.then(()=>window.MathJax.typesetPromise()).then(resize).catch(()=>{document.getElementById('status').textContent='Math could not be rendered; source is shown.';resize()});
         </script></body></html>
@@ -164,7 +171,7 @@ nonisolated enum ChatMarkdown {
         }
         return output
     }
-    static func inline(_ source: String) -> String {
+    static func inline(_ source: String, sourceReferences: Set<String> = []) -> String {
         var tokens: [String] = []
         func token(_ value: String) -> String { tokens.append(value); return "\u{E000}\(tokens.count - 1)\u{E001}" }
         var result = replacing(source, ChatCitationMarkup.literalPattern) { m, s in
@@ -175,7 +182,7 @@ nonisolated enum ChatMarkdown {
         result = escape(result)
         result = replacing(result, #"\[([^\]]+)\]\((https?://[^\s)]+|mailto:[^\s)]+)\)"#) { m,s in token("<a href=\"\(s.substring(with:m.range(at:2)))\">\(s.substring(with:m.range(at:1)))</a>") }
         result = replacing(result, ChatCitationMarkup.citationPattern) { m,s in
-            guard let buttons = citationButtons(s.substring(with: m.range(at: 1))) else { return s.substring(with: m.range) }
+            guard let buttons = citationButtons(s.substring(with: m.range(at: 1)), sourceReferences: sourceReferences) else { return s.substring(with: m.range) }
             return token(buttons)
         }
         result = replacing(result, #"\*\*(.+?)\*\*|__(.+?)__"#) { m,s in "<strong>\(s.substring(with:m.range(at:m.range(at:1).location == NSNotFound ? 2 : 1)))</strong>" }
@@ -184,13 +191,17 @@ nonisolated enum ChatMarkdown {
         return result
     }
 
-    private static func citationButtons(_ source: String) -> String? {
-        ChatCitationMarkup.targets(in: source)?.map { kind, number in
-            "<button class=\"cite\" data-type=\"\(kind)\" data-n=\"\(number)\">\(kind == "S" ? "Slide" : "Card") \(number)</button>"
+    private static func citationButtons(_ source: String, sourceReferences: Set<String>) -> String? {
+        if let ref = ChatCitationMarkup.sourceReference(in: source) {
+            guard sourceReferences.contains(ref) else { return nil }
+            return "<button class=\"cite\" data-ref=\"\(escape(ref))\">\(escape(ref))</button>"
+        }
+        return ChatCitationMarkup.targets(in: source)?.map { kind, number in
+            "<button class=\"cite\" data-type=\"\(kind)\" data-n=\"\(number)\">\(kind)\(number)</button>"
         }.joined()
     }
 
-    static func html(_ source: String) -> String {
+    static func html(_ source: String, sourceReferences: Set<String> = []) -> String {
         let lines = source.components(separatedBy: .newlines)
         var index = 0, blocks: [String] = []
         func cells(_ line: String) -> [String] {
@@ -228,7 +239,7 @@ nonisolated enum ChatMarkdown {
             }
             if index + 1 < lines.count, line.contains("|"), !cells(line).isEmpty, cells(lines[index + 1]).allSatisfy({ $0.range(of:#"^:?-{3,}:?$"#,options:.regularExpression) != nil }), !cells(lines[index + 1]).isEmpty {
                 let headers = cells(line)
-                let head = headers.map { "<th>\(inline($0))</th>" }.joined(); index += 2
+                let head = headers.map { "<th>\(inline($0, sourceReferences: sourceReferences))</th>" }.joined(); index += 2
                 var rows: [String] = []
                 while index < lines.count && lines[index].contains("|") && !lines[index].isEmpty {
                     var row = cells(lines[index])
@@ -238,7 +249,7 @@ nonisolated enum ChatMarkdown {
                         row = Array(row.prefix(headers.count - 1)) + [row.dropFirst(headers.count - 1).joined(separator: " ")]
                     }
                     row += Array(repeating: "", count: max(0, headers.count - row.count))
-                    rows.append("<tr>" + row.map { "<td>\(inline($0))</td>" }.joined() + "</tr>")
+                    rows.append("<tr>" + row.map { "<td>\(inline($0, sourceReferences: sourceReferences))</td>" }.joined() + "</tr>")
                     index += 1
                 }
                 blocks.append("<div class=\"table\"><table><thead><tr>\(head)</tr></thead><tbody>\(rows.joined())</tbody></table></div>"); continue
@@ -246,10 +257,10 @@ nonisolated enum ChatMarkdown {
             if trimmed.hasPrefix(">") {
                 var quotes: [String] = []
                 while index < lines.count && lines[index].trimmingCharacters(in:.whitespaces).hasPrefix(">") { quotes.append(String(lines[index].trimmingCharacters(in:.whitespaces).dropFirst())); index += 1 }
-                blocks.append("<blockquote>\(html(quotes.joined(separator:"\n")))</blockquote>"); continue
+                blocks.append("<blockquote>\(html(quotes.joined(separator:"\n"), sourceReferences: sourceReferences))</blockquote>"); continue
             }
             if trimmed.range(of:#"^#{1,6}\s"#,options:.regularExpression) != nil {
-                blocks.append("<h4>\(inline(trimmed.replacingOccurrences(of:#"^#{1,6}\s+"#,with:"",options:.regularExpression)))</h4>"); index += 1; continue
+                blocks.append("<h4>\(inline(trimmed.replacingOccurrences(of:#"^#{1,6}\s+"#,with:"",options:.regularExpression), sourceReferences: sourceReferences))</h4>"); index += 1; continue
             }
             if trimmed.range(of:#"^(?:[-+*]|\d+[.)])\s+"#,options:.regularExpression) != nil {
                 let ordered = trimmed.first?.isNumber == true, tag = ordered ? "ol" : "ul"
@@ -260,7 +271,7 @@ nonisolated enum ChatMarkdown {
                     let content = item.replacingOccurrences(of:#"^(?:[-+*]|\d+[.)])\s+"#,with:"",options:.regularExpression)
                     index += 1; var nested: [String] = []
                     while index < lines.count && (lines[index].hasPrefix("  ") || lines[index].hasPrefix("\t")) { nested.append(String(lines[index].dropFirst(2))); index += 1 }
-                    items.append("<li>\(inline(content))\(html(nested.joined(separator:"\n")))</li>")
+                    items.append("<li>\(inline(content, sourceReferences: sourceReferences))\(html(nested.joined(separator:"\n"), sourceReferences: sourceReferences))</li>")
                 }
                 blocks.append("<\(tag)>\(items.joined())</\(tag)>"); continue
             }
@@ -269,7 +280,7 @@ nonisolated enum ChatMarkdown {
                 if index + 1 < lines.count && lines[index].contains("|") && lines[index + 1].contains("---") { break }
                 paragraph.append(lines[index]); index += 1
             }
-            blocks.append("<p>\(inline(paragraph.joined(separator:"\n")))</p>")
+            blocks.append("<p>\(inline(paragraph.joined(separator:"\n"), sourceReferences: sourceReferences))</p>")
         }
         return blocks.joined(separator:"\n")
     }

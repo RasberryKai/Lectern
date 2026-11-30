@@ -1,5 +1,7 @@
 import Foundation
 import CoreGraphics
+import CoreText
+import PDFKit
 import Testing
 @testable import LecternCore
 
@@ -298,6 +300,45 @@ import Testing
         #expect(log.contains(ChatSolveCaseEdit.contentHash(variant)))
         #expect(log.contains("\\\"editable\\\":true"))
     }
+
+    @Test func codexSourceReadDispatchPreservesNativeImageBlocks() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = try fixture(in: root, mode: "sourceRead")
+        var request = try makeRequest(root: root, kind: .chat)
+        let store = LibraryStore(rootURL: root.appendingPathComponent("library", isDirectory: true))
+        let module = try await store.createModule(name: "Financial Accounting")
+        let pdfURL = root.appendingPathComponent("source.pdf")
+        try makeSourcePDF(at: pdfURL, text: "Unique ledger recognition phrase for the source-read fixture.")
+        let lecture = try await store.importPDF(from: pdfURL, moduleID: module.id)
+        let storedPDF = try #require(PDFDocument(url: store.sourceURL(moduleID: module.id, lectureID: lecture.id)))
+        let pageText = try #require(storedPDF.page(at: 0)?.string)
+        let source = ChatSourceLecture(id: lecture.id, moduleID: module.id, moduleName: module.name,
+            name: lecture.name, number: 1, slideCount: lecture.pageCount, approvedCardCount: 0)
+        var snapshot = ChatSnapshot(slides: [], cards: [], initialRefs: [])
+        snapshot.sourceLectures = [source]
+        let cardsData = try JSONEncoder().encode(ChatCardContent.deck([]))
+        try cardsData.write(to: request.workingDirectory.appendingPathComponent("cards.json"))
+        snapshot.assetHashes = ["cards.json": PromptBuilder.hash(cardsData)]
+        request.chatSnapshot = snapshot
+        let index = SourceSearchIndex(rootURL: store.rootURL)
+        _ = try index.replaceLecture(moduleName: module.name, lectureNumber: 1, lecture: lecture, slideTexts: [1: pageText])
+        _ = try SourceSearchService.freeze(index: index, jobDirectory: request.workingDirectory, lectures: [source])
+
+        let response = try await makeProvider(executable: executable, root: root).execute(request, onEvent: { _ in })
+        let reply = try JSONDecoder().decode(ChatReply.self, from: Data(response.content.utf8))
+        #expect(reply.message == "Read [L1 S1] from the selected source.")
+        #expect(response.searchedLecture)
+        let log = try String(contentsOf: root.appendingPathComponent("sourceRead/requests.jsonl"), encoding: .utf8)
+        #expect(log.contains("search_sources"))
+        #expect(log.contains("read_source"))
+        #expect(log.contains("inputText"))
+        #expect(log.contains("inputImage"))
+        let receipt = try SourceSearchService(jobDirectory: request.workingDirectory).receipt()
+        #expect(receipt.searchCount == 1)
+        #expect(receipt.readCount == 1)
+        #expect(receipt.references["L1 S1"]?.lectureID == lecture.id)
+    }
 }
 
 private func makeProvider(executable: URL, root: URL) -> CodexCLIProvider {
@@ -421,6 +462,28 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                 cases = json.loads(tool_result["result"]["contentItems"][0]["text"])
                 if cases[0]["cases"][1]["content"]["prompt"] != "Frozen second case":
                     sys.exit(14)
+            if mode == "sourceRead":
+                send({"id": 7001, "method": "item/tool/call", "params": {
+                    "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": "search_sources",
+                    "arguments": {"groups": [{"idea": "Ledger", "terms": ["ledger", "recognition"]}]}}})
+                search_result = read()
+                if search_result is None or search_result.get("result", {}).get("success") is not True:
+                    sys.exit(15)
+                hits = json.loads(search_result["result"]["contentItems"][0]["text"])
+                if not hits:
+                    sys.exit(16)
+                ref = hits[0]["ref"]
+                send({"id": 7002, "method": "item/tool/call", "params": {
+                    "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": "read_source",
+                    "arguments": {"refs": [ref]}}})
+                read_result = read()
+                if read_result is None or read_result.get("result", {}).get("success") is not True:
+                    sys.exit(17)
+                content = read_result["result"].get("contentItems", [])
+                if not any(item.get("type") == "inputText" for item in content):
+                    sys.exit(18)
+                if not any(item.get("type") == "inputImage" for item in content):
+                    sys.exit(19)
             if mode in ("largeDeck", "retryCardLookup"):
                 if mode == "retryCardLookup":
                     for index, arguments in enumerate(({"ids": []}, {"ids": ["C999"]}, {"ids": True})):
@@ -451,6 +514,8 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                 text = "{\"message\":\"Read the frozen material.\",\"edits\":[],\"quiz\":[]}"
             if mode == "solveCaseLookup":
                 text = "{\"message\":\"Read the frozen solve cases.\",\"edits\":[],\"quiz\":[]}"
+            if mode == "sourceRead":
+                text = "{\"message\":\"Read [L1 S1] from the selected source.\",\"edits\":[],\"quiz\":[]}"
             if mode == "commentary":
                 private_text = json.dumps({"message": "private planning", "edits": [], "quiz": []})
                 text = json.dumps({"message": "The public answer.", "edits": [], "quiz": []})
@@ -480,4 +545,21 @@ private func fixture(in root: URL, mode: String) throws -> URL {
     try Data(source.utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
     return executable
+}
+
+private func makeSourcePDF(at url: URL, text: String) throws {
+    var mediaBox = CGRect(x: 0, y: 0, width: 480, height: 300)
+    guard let context = CGContext(url as CFURL, mediaBox: &mediaBox, nil) else {
+        throw AIError.slideRead("Could not create the Codex source fixture PDF.")
+    }
+    context.beginPDFPage(nil)
+    let font = CTFontCreateWithName("Helvetica" as CFString, 18, nil)
+    let attributed = NSAttributedString(string: text,
+        attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+    let line = CTLineCreateWithAttributedString(attributed)
+    context.textPosition = CGPoint(x: 20, y: 140)
+    context.textMatrix = .identity
+    CTLineDraw(line, context)
+    context.endPDFPage()
+    context.closePDF()
 }

@@ -17,6 +17,11 @@ struct ProviderTests {
         #expect(environment["CLAUDE_CODE_OAUTH_TOKEN"] == nil)
         #expect(environment["HOME"] == "/test/home")
         #expect(environment["CLAUDE_CODE_SAFE_MODE"] == "1")
+        let scopedMCPEnvironment = ClaudeCLIProvider.sanitizedEnvironment(inheriting: [
+            "PATH": "/custom/bin", "CLAUDE_CODE_SAFE_MODE": "1", "ANTHROPIC_API_KEY": "test-only-secret"
+        ], enablingScopedMCP: true)
+        #expect(scopedMCPEnvironment["CLAUDE_CODE_SAFE_MODE"] == nil)
+        #expect(scopedMCPEnvironment["ANTHROPIC_API_KEY"] == nil)
         for path in [nil, "", ":/opt/homebrew/bin:/opt/homebrew/bin:"] as [String?] {
             let result = ClaudeCLIProvider.sanitizedEnvironment(inheriting: path.map { ["PATH": $0] } ?? [:])
             #expect(result["PATH"] == "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
@@ -396,6 +401,91 @@ struct ProviderTests {
         #expect(empty.read.isEmpty)
     }
 
+    @Test func cliLoadsOnlyFrozenSourceMCPAndTracksItsProgress() throws {
+        let root = try temporaryDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        var request = try chatRequest(in: root)
+        let moduleID = UUID(), lectureID = UUID()
+        request.chatSnapshot!.sourceLectures = [ChatSourceLecture(id: lectureID, moduleID: moduleID,
+            moduleName: "Financial Accounting", name: "Consolidation", number: 6,
+            slideCount: 8, approvedCardCount: 2)]
+        let helper = URL(fileURLWithPath: "/Applications/Lectern.app/Contents/MacOS/lectern")
+        let arguments = try ClaudeCLIProvider.arguments(for: request, model: "opus", pdfURL: nil,
+                                                         sourceMCPExecutableURL: helper)
+        #expect(arguments.contains("--restricted"))
+        #expect(!arguments.contains("--safe-mode"))
+        #expect(arguments.contains("--strict-mcp-config"))
+        #expect(arguments.contains("--max-turns"))
+        let turnIndex = try #require(arguments.firstIndex(of: "--max-turns"))
+        #expect(arguments[turnIndex + 1] == "32")
+        #expect(arguments.contains("mcp__lectern__search_sources"))
+        #expect(arguments.contains("mcp__lectern__read_source"))
+        let mcpIndex = try #require(arguments.firstIndex(of: "--mcp-config"))
+        let config = try #require(JSONSerialization.jsonObject(with: Data(arguments[mcpIndex + 1].utf8)) as? [String: Any])
+        let servers = try #require(config["mcpServers"] as? [String: Any])
+        #expect(Set(servers.keys) == ["lectern"])
+        let server = try #require(servers["lectern"] as? [String: Any])
+        #expect(server["command"] as? String == helper.path)
+        let serverArgs = try #require(server["args"] as? [String])
+        #expect(serverArgs == ["mcp-sources", "--job", root.path])
+
+        let recorder = ProviderEventRecorder()
+        let tracker = ChatSourceProgressTracker(onEvent: recorder.append)
+        for name in ["mcp__lectern__search_sources", "mcp__lectern__read_source"] {
+            let event: [String: Any] = ["type": "assistant", "message": ["content": [[
+                "type": "tool_use", "id": UUID().uuidString, "name": name, "input": [:]
+            ]]]]
+            tracker.receive(try JSONSerialization.data(withJSONObject: event))
+        }
+        #expect(recorder.events == [.stage("Searching sources…"), .stage("Reading sources…")])
+
+        let streamEvents: [[String: Any]] = [
+            ["type": "assistant", "message": ["content": [
+                ["type": "tool_use", "id": "source", "name": "mcp__lectern__search_sources", "input": [:]]
+            ]]],
+            ["type": "user", "message": ["content": [
+                ["type": "tool_result", "tool_use_id": "source", "content": [["type": "text", "text": "[]"]]]
+            ]]],
+            ["type": "result", "subtype": "success", "stop_reason": "tool_use",
+             "structured_output": ["message": "I searched the selected source.", "edits": [], "quiz": []]]
+        ]
+        let data = try streamEvents.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }.joined(separator: "\n")
+        let response = try ClaudeCLIProvider.parseChatStream(Data(data.utf8), request: request,
+            snapshot: request.chatSnapshot!, onEvent: { _ in })
+        #expect(response.searchedLecture)
+
+        let fatalEvents: [[String: Any]] = [
+            ["type": "assistant", "message": ["content": [[
+                "type": "tool_use", "id": "fatal", "name": "mcp__lectern__read_source", "input": [:]
+            ]]]],
+            ["type": "user", "message": ["content": [[
+                "type": "tool_result", "tool_use_id": "fatal", "is_error": true,
+                "content": [["type": "text", "text": "LECTERN_FATAL_SOURCE_ERROR: selected source changed"]]
+            ]]]]
+        ]
+        let fatalData = try fatalEvents.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }.joined(separator: "\n")
+        do {
+            _ = try ClaudeCLIProvider.parseChatStream(Data(fatalData.utf8), request: request,
+                snapshot: request.chatSnapshot!, onEvent: { _ in })
+            Issue.record("Expected fatal frozen-source errors to stop the provider.")
+        } catch let error as AIError {
+            #expect(error == .configuration("Lectern's frozen source lookup failed: selected source changed"))
+        }
+    }
+
+    @Test func unbundledClaudeSourceLookupRequiresTheSiblingTool() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("LecternApp")
+        let helper = root.appendingPathComponent("lectern")
+        try Data().write(to: app)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: app.path)
+        #expect(ClaudeCLIProvider.resolveSourceMCPExecutableURL(bundleURL: root, executablePath: app.path) == nil)
+        try Data().write(to: helper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        #expect(ClaudeCLIProvider.resolveSourceMCPExecutableURL(bundleURL: root, executablePath: app.path) == helper.standardizedFileURL)
+        #expect(ClaudeCLIProvider.resolveSourceMCPExecutableURL(bundleURL: root, executablePath: "LecternApp", searchPath: root.path) == helper.standardizedFileURL)
+    }
+
     @Test(arguments: [false, true])
     func cliChatImageEchoesDoNotExhaustResponseLimitOrHideReadErrors(readFails: Bool) async throws {
         let root = try temporaryDirectory()
@@ -561,6 +651,45 @@ struct ProviderTests {
         #expect(payload.contains("\"editable\":true"))
     }
 
+    @Test func messagesSourceReadErrorsAreRecoverableToolResults() async throws {
+        let root = try temporaryDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+        let job = root.appendingPathComponent("job", isDirectory: true)
+        try FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
+        var request = try chatRequest(in: job)
+        request.chatSnapshot!.initialRefs = []
+        let moduleID = UUID(), lectureID = UUID()
+        let lecture = Lecture(id: lectureID, moduleID: moduleID, name: "Empty fixture", pageCount: 0)
+        let index = SourceSearchIndex(rootURL: root.appendingPathComponent("library", isDirectory: true))
+        _ = try index.replaceLecture(moduleName: "Source fixture", lectureNumber: 1, lecture: lecture, slideTexts: [:])
+        let source = ChatSourceLecture(id: lectureID, moduleID: moduleID, moduleName: "Source fixture",
+            name: lecture.name, number: 1, slideCount: 0, approvedCardCount: 0)
+        request.chatSnapshot!.sourceLectures = [source]
+        _ = try SourceSearchService.freeze(index: index, jobDirectory: job, lectures: [source])
+
+        let first = sseChat(blocks: [
+            ["type": "tool_use", "id": "bad-ref", "name": "read_source", "input": ["refs": ["L1 S1"]]]
+        ], stop: "tool_use", input: 10, output: 3)
+        let second = sseChat(blocks: [["type": "text", "text": #"{"message":"I can answer from the other evidence.","edits":[],"quiz":[]}"#]],
+                             stop: "end_turn", input: 20, output: 9)
+        let session = URLSessionStub.makeSession(status: 200, body: first)
+        URLSessionStub.state.enqueue(second)
+        let provider = MessagesAPIProvider(apiKey: { "fixture" }, session: session,
+            endpoint: URL(string: "https://api.example.test/v1/messages")!)
+        let response = try await provider.execute(request, onEvent: { _ in })
+        #expect(response.searchedLecture)
+
+        let bodyData = try #require(URLSessionStub.state.lastRequest()?.httpBody)
+        let body = try #require(JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        #expect(Set(tools.compactMap { $0["name"] as? String }).isSuperset(of: ["search_sources", "read_source"]))
+        let messages = try #require(body["messages"] as? [[String: Any]])
+        let results = try #require(messages.last?["content"] as? [[String: Any]])
+        let errorResult = try #require(results.first { $0["tool_use_id"] as? String == "bad-ref" })
+        #expect(errorResult["is_error"] as? Bool == true)
+        #expect((errorResult["content"] as? [[String: Any]])?.first?["text"] as? String ==
+            "Unknown source reference L1 S1. Search Sources first and use one of its returned refs.")
+    }
+
     @Test func messagesChatCanReadMoreThan100CardsForBulkEdits() async throws {
         let root = try temporaryDirectory(); defer { try? FileManager.default.removeItem(at: root) }
         var request = try chatRequest(in: root)
@@ -635,9 +764,12 @@ private func fakeCLI(in directory: URL, body: String) throws -> URL {
 private final class ProviderEventRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var content = ""
+    private var recorded: [AIEvent] = []
     var text: String { lock.lock(); defer { lock.unlock() }; return content }
+    var events: [AIEvent] { lock.lock(); defer { lock.unlock() }; return recorded }
     func append(_ event: AIEvent) {
         lock.lock(); defer { lock.unlock() }
+        recorded.append(event)
         if case .text(let value) = event { content += value }
     }
 }
