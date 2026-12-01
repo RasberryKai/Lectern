@@ -46,6 +46,8 @@ struct StudyJournalEvent: Codable {
     let source: Source
     let payload: Payload
     var solveResponse: StudySolveResponse? = nil
+    // Older events used the original spread. Preserve their results when rebuilding the snapshot.
+    var reviewDateSpread: StudyScheduler.ReviewDateSpread? = nil
 }
 
 struct StudyJournalState: Codable {
@@ -131,7 +133,8 @@ struct StudyJournalState: Codable {
             let key = ScheduleKey(cardID: cardID, studyScheduleID: event.studyScheduleID)
             let previous = scheduleMemory[key]
             let next = try StudyScheduler.review(previous, rating: rating, at: event.at, configuration: configuration,
-                                                 cardID: cardID, isSolve: event.solveResponse != nil)
+                                                 cardID: cardID, isSolve: event.solveResponse != nil,
+                                                 dateSpread: event.reviewDateSpread ?? .legacy)
             // A grade's undo chain is scoped to its schedule, so an old flip grade remains
             // independently undoable after the card has selected a solve schedule.
             grades[event.id] = Grade(cardID: cardID, studyScheduleID: event.studyScheduleID,
@@ -166,7 +169,8 @@ struct StudyJournalState: Codable {
                     throw LibraryError.invalid("A rescheduled card is missing prior study memory.")
                 }
                 scheduleMemory[key] = StudyScheduler.reschedule(previous, configuration: configuration, cardID: cardID,
-                                                                isSolve: solveIDs?.contains(cardID) == true)
+                                                                isSolve: solveIDs?.contains(cardID) == true,
+                                                                dateSpread: event.reviewDateSpread ?? .legacy)
                 latestChanges[key] = event.id
             }
         default:

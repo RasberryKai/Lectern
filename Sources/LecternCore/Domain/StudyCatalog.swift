@@ -95,10 +95,13 @@ public struct StudyDeck: Identifiable, Equatable, Sendable {
 
     fileprivate func approvedCards(in scope: StudyScope) -> [StudyCard] {
         guard !module.isArchived else { return [] }
-        let reviewScope = if case .lectureSet(_, _, let selection) = scope { selection } else { ReviewCardScope.all }
         return lectures.filter { !$0.isArchived && $0.moduleID == id && scope.includes($0) }.flatMap { lecture in
-            let generationIDs = reviewScope == .all ? [:] : lecture.cardGenerationIDs
-            return lecture.cards.filter { $0.verdict == .good && reviewScope.contains($0, generationID: generationIDs[$0.id]) }.map { card in
+            let reviewScope = if case .lectureSet(_, _, let selection) = scope {
+                selection
+            } else {
+                lecture.selectedReviewCardScope
+            }
+            return lecture.cards(in: reviewScope).filter { $0.verdict == .good }.map { card in
                 StudyCard(moduleID: id, lectureID: lecture.id, lectureName: lecture.name, moduleName: module.name,
                           card: card, memory: memory[card.id], seenSolveCaseIDs: seenSolveCases[card.id, default: []])
             }

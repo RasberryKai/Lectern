@@ -6,6 +6,40 @@ struct StudyCatalogTests {
     private let now = Date(timeIntervalSince1970: 1_767_311_880)
     private let utc = TimeZone(secondsFromGMT: 0)!
 
+    @Test func flashcardsCountsAndQueuesFollowEachLecturesSavedSet() {
+        let module = Module(name: "English")
+        let firstSet = UUID()
+        let secondSet = UUID()
+        let inactive = card("Older set", origin: .generated(jobID: firstSet))
+        let active = card("Selected set", origin: .generated(jobID: secondSet))
+        let manual = card("Other cards")
+        let draft = Card(front: "Draft", back: "Answer", origin: .generated(jobID: secondSet))
+        var vocabulary = Lecture(moduleID: module.id, name: "Vocabulary", cards: [inactive, active, draft, manual])
+        vocabulary.viewPreferences.reviewCardScope = .generation(secondSet)
+        let sessionManual = card("Manual")
+        var session = Lecture(moduleID: module.id, name: "Session",
+                              cards: [card("Generated", origin: .generated(jobID: firstSet)), sessionManual])
+        session.viewPreferences.reviewCardScope = .other
+        let studyDeck = deck(module, lectures: [vocabulary, session], memory: [inactive.id: schedule(dueIn: -60)])
+        let catalog = StudyCatalog(decks: [studyDeck])
+        let expected = [active.id, sessionManual.id]
+
+        #expect(studyDeck.approvedCards.map(\.id) == expected)
+        #expect(studyDeck.seenCount == 0)
+        let scopes: [StudyScope] = [.all, .module(module.id),
+                                    .lectures(moduleID: module.id, lectureIDs: [vocabulary.id, session.id])]
+        for scope in scopes {
+            let plan = catalog.plan(scope: scope, now: now)
+            #expect(plan.cards.map(\.id) == expected)
+            #expect(plan.approvedCount == 2)
+            #expect(plan.dueCount == 0)
+        }
+
+        vocabulary.viewPreferences.reviewCardScope = nil
+        let allCards = deck(module, lectures: [vocabulary, session])
+        #expect(allCards.approvedCards.map(\.id) == [inactive.id, active.id, manual.id, sessionManual.id])
+    }
+
     @Test func legacyApprovedCardsMoveOnceAndPracticeUsesTheSelectedSet() throws {
         let module = Module(name: "Module")
         let first = Job(kind: .generate, pages: [1], state: .succeeded)

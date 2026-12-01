@@ -322,22 +322,47 @@ private struct EnlargedSlideSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Slide \(page)").font(Theme.heading(20))
-                Spacer()
-                Button("Open in Prepare") { dismiss(); model.jumpToPrepare(page: page) }.buttonStyle(SecondaryButtonStyle())
-                Button("Close") { dismiss() }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.cancelAction)
-                Button("") { dismiss() }.keyboardShortcut(.space, modifiers: []).opacity(0).frame(width: 0, height: 0)
+        LecturePreviewSheet(title: "Slide \(page)") {
+            Button("Open in Prepare") {
+                dismiss()
+                model.jumpToPrepare(page: page)
             }
-            ZoomableSlideView(sourceURL: model.app.store.sourceURL(moduleID: model.ref.moduleID, lectureID: model.ref.lectureID),
-                              pageIndex: page - 1)
+            .buttonStyle(SecondaryButtonStyle())
+            Button("Close slide") { dismiss() }
+                .keyboardShortcut(.space, modifiers: [])
+                .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
+                ZoomableSlideView(sourceURL: model.app.store.sourceURL(moduleID: model.ref.moduleID, lectureID: model.ref.lectureID),
+                                  pageIndex: page - 1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                let note = model.noteText(for: page - 1)
+                if !note.isEmpty { Text("Note: \(note)").font(Theme.body).foregroundStyle(Theme.quiet) }
+            }
+        }
+    }
+}
+
+struct LecturePreviewSheet<Actions: View, Content: View>: View {
+    let title: String
+    @ViewBuilder let actions: Actions
+    @ViewBuilder let content: Content
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let screen = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text(title).font(Theme.heading(20))
+                Spacer()
+                actions
+                Button("Close") { dismiss() }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.cancelAction)
+            }
+            content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            let note = model.noteText(for: page - 1)
-            if !note.isEmpty { Text("Note: \(note)").font(Theme.body).foregroundStyle(Theme.quiet) }
         }
         .padding(24)
-        .frame(minWidth: 900, minHeight: 640)
+        .frame(width: (screen?.width ?? 1200) * 0.75, height: (screen?.height ?? 850) * 0.75)
         .background(Theme.surface)
     }
 }

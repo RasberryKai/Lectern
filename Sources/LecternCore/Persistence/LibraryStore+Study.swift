@@ -130,7 +130,7 @@ extension LibraryStore {
                 id: eventID, cardID: entry.id, studyScheduleID: entry.card.studyScheduleID,
                 at: now, studyDay: today, source: .study,
                 payload: .grade(rating: rating, answeringTime: answeringTime, configuration: configuration),
-                solveResponse: solveResponse
+                solveResponse: solveResponse, reviewDateSpread: .tightened
             ))
             // Applying a valid grade always stores the resulting state.
             return journal.state.grades[eventID]!.after
@@ -305,7 +305,8 @@ extension LibraryStore {
                     payload: .reschedule(configuration: batch.configuration,
                                          cardIDs: batch.changes.keys.sorted { $0.uuidString < $1.uuidString },
                                          solveIDs: batch.solveIDs.isEmpty ? nil : batch.solveIDs,
-                                         scheduleIDs: batch.scheduleIDs.isEmpty ? nil : batch.scheduleIDs)
+                                         scheduleIDs: batch.scheduleIDs.isEmpty ? nil : batch.scheduleIDs),
+                    reviewDateSpread: .tightened
                 ))
             }
         }

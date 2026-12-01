@@ -71,6 +71,10 @@ public enum StudyScheduleError: Error, Equatable, Sendable {
 /// FSRS-6 with the Py-FSRS 6.3.2 defaults and Lectern's two ratings.
 /// Parity is measured with one learning step, one relearning step and fuzzing disabled.
 public enum StudyScheduler {
+    enum ReviewDateSpread: String, Codable {
+        case legacy, tightened
+    }
+
     public static let model = "FSRS-6"
     public static let desiredRetention = 0.90
 
@@ -96,6 +100,14 @@ public enum StudyScheduler {
     public static func review(
         _ previous: StudyMemoryState?, rating: StudyRating, at date: Date,
         configuration: StudyConfiguration, cardID: UUID?, isSolve: Bool = false
+    ) throws -> StudyMemoryState {
+        try review(previous, rating: rating, at: date, configuration: configuration,
+                   cardID: cardID, isSolve: isSolve, dateSpread: .tightened)
+    }
+
+    static func review(
+        _ previous: StudyMemoryState?, rating: StudyRating, at date: Date,
+        configuration: StudyConfiguration, cardID: UUID?, isSolve: Bool, dateSpread: ReviewDateSpread
     ) throws -> StudyMemoryState {
         let stability: Double
         let difficulty: Double
@@ -131,7 +143,8 @@ public enum StudyScheduler {
                 awaitingLearningRepeat = true
             } else {
                 phase = .review
-                delay = reviewDelay(stability, configuration: configuration, cardID: cardID, reps: reps)
+                delay = reviewDelay(stability, configuration: configuration, cardID: cardID, reps: reps,
+                                    dateSpread: dateSpread)
             }
         }
 
@@ -148,10 +161,18 @@ public enum StudyScheduler {
     public static func reschedule(
         _ state: StudyMemoryState, configuration: StudyConfiguration, cardID: UUID, isSolve: Bool = false
     ) -> StudyMemoryState {
+        reschedule(state, configuration: configuration, cardID: cardID, isSolve: isSolve, dateSpread: .tightened)
+    }
+
+    static func reschedule(
+        _ state: StudyMemoryState, configuration: StudyConfiguration, cardID: UUID, isSolve: Bool,
+        dateSpread: ReviewDateSpread
+    ) -> StudyMemoryState {
         let delay: TimeInterval
         switch state.phase {
         case .review:
-            delay = reviewDelay(state.stability, configuration: configuration, cardID: cardID, reps: state.reps)
+            delay = reviewDelay(state.stability, configuration: configuration, cardID: cardID, reps: state.reps,
+                                dateSpread: dateSpread)
         case .relearning:
             delay = TimeInterval(configuration.establishedRetryMinutes) * 60
         case .learning:
@@ -159,7 +180,8 @@ public enum StudyScheduler {
                 switch isSolve ? configuration.solveFirstCorrect : configuration.flipFirstCorrect {
                 case .repeatAfter(let minutes): delay = TimeInterval(minutes) * 60
                 case .startSpacedReviews:
-                    delay = reviewDelay(state.stability, configuration: configuration, cardID: cardID, reps: state.reps)
+                    delay = reviewDelay(state.stability, configuration: configuration, cardID: cardID, reps: state.reps,
+                                        dateSpread: dateSpread)
                     return StudyMemoryState(stability: state.stability, difficulty: state.difficulty,
                         due: state.lastReview.addingTimeInterval(delay), lastReview: state.lastReview,
                         reps: state.reps, lapses: state.lapses, phase: .review)
@@ -172,15 +194,22 @@ public enum StudyScheduler {
     }
 
     private static func reviewDelay(_ stability: Double, configuration: StudyConfiguration,
-                                    cardID: UUID?, reps: Int) -> TimeInterval {
+                                    cardID: UUID?, reps: Int, dateSpread: ReviewDateSpread) -> TimeInterval {
         let retention = Double(configuration.desiredRetention) / 100
         let interval = stability / factor * (pow(retention, 1 / decay) - 1)
         let maximum = Double(configuration.maximumInterval.maximumDays)
         let days = min(maximum, max(1, interval.rounded(.toNearestOrEven)))
         guard configuration.spreadReviewDates, let cardID, days >= 3 else { return days * secondsPerDay }
 
-        let spread = 1 + 0.15 * min(days - 2.5, 4.5)
-            + 0.10 * max(0, min(days - 7, 13)) + 0.05 * max(0, days - 20)
+        let spread: Double
+        switch dateSpread {
+        case .tightened where days < 60:
+            // Grow from ±1 day at 7 days to ±2 at 30 and ±5 at 60.
+            spread = 1 + max(0, min(days, 30) - 7) / 23 + max(0, days - 30) / 10
+        case .legacy, .tightened:
+            spread = 1 + 0.15 * min(days - 2.5, 4.5)
+                + 0.10 * max(0, min(days - 7, 13)) + 0.05 * max(0, days - 20)
+        }
         let lower = Int(max(2, (days - spread).rounded(.toNearestOrEven)))
         let upper = Int(min(maximum, (days + spread).rounded(.toNearestOrEven)))
         // A persisted grade replays to the same interval across launches and Swift versions.

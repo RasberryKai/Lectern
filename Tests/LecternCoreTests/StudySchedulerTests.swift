@@ -118,6 +118,25 @@ struct StudySchedulerTests {
         #expect(!FileManager.default.fileExists(atPath: moduleDirectory.appendingPathComponent("reviews.jsonl").path))
     }
 
+    @Test func spreadReviewDatesUsesTighterWindowsForNewSchedules() {
+        var configuration = StudyConfiguration()
+        configuration.spreadReviewDates = true
+        let lastReview = Date(timeIntervalSince1970: 1_767_311_880)
+        let cases = [(2, 2...2), (7, 6...8), (30, 28...32), (60, 55...65)]
+
+        for (interval, expected) in cases {
+            // At 90% retention, stability in days is the base review interval.
+            let state = StudyMemoryState(stability: Double(interval), difficulty: 5, due: lastReview,
+                                         lastReview: lastReview, reps: 1, lapses: 0, phase: .review)
+            let scheduledDays = (UInt8.min...UInt8.max).map { byte in
+                let cardID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, byte))
+                let scheduled = StudyScheduler.reschedule(state, configuration: configuration, cardID: cardID)
+                return Int(scheduled.due.timeIntervalSince(lastReview) / 86_400)
+            }
+            #expect(Set(scheduledDays) == Set(expected))
+        }
+    }
+
     @Test func studyTimingRepeatsFirstCorrectAndRepeatsAgainAfterALearningMiss() throws {
         let cardID = UUID()
         let now = Date(timeIntervalSince1970: 1_767_311_880)

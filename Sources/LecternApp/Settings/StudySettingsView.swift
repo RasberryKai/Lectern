@@ -75,8 +75,8 @@ struct StudySettingsTab: View {
                 studyBlock("Advanced") {
                     studyRow("Maximum review interval") { maximumInterval(preferences.defaults.maximumInterval) }
                     Divider()
-                    studyRow("Spread review dates") {
-                        Toggle("Spread review dates", isOn: preferences.defaults.spreadReviewDates).labelsHidden().toggleStyle(.switch)
+                    studyRow("Spread review dates", help: reviewDateSpreadHelp) {
+                        reviewDateSpreadToggle(preferences.defaults.spreadReviewDates)
                     }
                     Divider()
                     studyRow("FSRS weights", detail: "Standard FSRS-6 weights") {
@@ -171,9 +171,8 @@ struct ModuleStudySettings: View {
             studyBlock("Advanced") {
                 override("Maximum review interval", \.maximumInterval, default: defaults.maximumInterval, describe: \.summary, control: maximumInterval)
                 Divider()
-                override("Spread review dates", \.spreadReviewDates, default: defaults.spreadReviewDates, describe: { $0 ? "On" : "Off" }) {
-                    Toggle("Spread review dates", isOn: $0).labelsHidden().toggleStyle(.switch)
-                }
+                override("Spread review dates", \.spreadReviewDates, default: defaults.spreadReviewDates,
+                         describe: { $0 ? "On" : "Off" }, help: reviewDateSpreadHelp, control: reviewDateSpreadToggle)
                 Divider()
                 StudyRescheduleControls(moduleID: moduleID, recordCount: model.studyCatalog.decks.first { $0.id == moduleID }?.seenCount ?? 0,
                                         settingsChanged: timingChanged || !sameSchedule(effective, saved.applying(to: defaults)),
@@ -474,7 +473,16 @@ private func newCardOrder(_ value: Binding<StudyNewCardOrder>) -> some View {
     }.pickerStyle(.menu).labelsHidden().fixedSize()
 }
 
-private let relatedCardsSpacingHelp = "Tries to put another card between cards from the same slide or split from the same original card. For new cards shuffled within each lecture, spacing stays within that lecture."
+private let reviewDateSpreadHelp = "Varies review intervals of 3 days or longer to keep due dates from bunching up. For example, a 7-day interval can become 6–8 days."
+
+private func reviewDateSpreadToggle(_ value: Binding<Bool>) -> some View {
+    Toggle("Spread review dates", isOn: value)
+        .labelsHidden().toggleStyle(.switch)
+        .help(reviewDateSpreadHelp)
+        .accessibilityHint(reviewDateSpreadHelp)
+}
+
+private let relatedCardsSpacingHelp = "Within a study session, tries to show an unrelated card between cards from the same slide or split from the same original card. When new cards are shuffled within each lecture, spacing stays within that lecture."
 
 private func relatedCardsSpacingToggle(_ value: Binding<Bool>) -> some View {
     Toggle("Space related cards apart", isOn: value)
