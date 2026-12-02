@@ -116,6 +116,8 @@ final class AppModel {
     @ObservationIgnored private var reloadTask: Task<Void, Never>? = nil
     @ObservationIgnored private var studyRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var studyRefreshRevision = 0
+    @ObservationIgnored private var studyRefreshDeadline: Date?
+    @ObservationIgnored private var unsnapshottedStudyDue: Date?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var started = false
     @ObservationIgnored private var librarySessionLock: LibrarySessionLock?
@@ -276,23 +278,35 @@ final class AppModel {
             studyCatalog = catalog
             studyNow = now
             studyError = nil
-            scheduleStudyRefresh()
+            if let due = unsnapshottedStudyDue, due <= now { unsnapshottedStudyDue = nil }
+            let sessionDue = studySession?.admitDueCards(from: catalog, at: now)
+            let tomorrow = Calendar.current.dateInterval(of: .day, for: now)?.end ?? now.addingTimeInterval(3600)
+            let libraryDue = catalog.decks.lazy.flatMap(\.approvedCards)
+                .compactMap(\.memory?.due).filter { $0 > now }.min()
+            scheduleStudyRefresh(at: [libraryDue, sessionDue, unsnapshottedStudyDue].compactMap { $0 }.reduce(tomorrow, min))
             for entry in catalog.decks.lazy.flatMap(\.approvedCards) where entry.card.solve != nil {
                 prepareSolveCases(for: entry)
             }
         } catch {
             guard revision == studyRefreshRevision else { return }
             studyError = error.localizedDescription
+            if studySession?.status == .studying { scheduleStudyRefresh(at: Date().addingTimeInterval(5)) }
         }
     }
 
-    private func scheduleStudyRefresh() {
+    func studyGradeSaved(due: Date) {
+        unsnapshottedStudyDue = min(unsnapshottedStudyDue ?? due, due)
+        watchStudyDue(due)
+    }
+
+    func watchStudyDue(_ due: Date) {
+        if due < (studyRefreshDeadline ?? .distantFuture) { scheduleStudyRefresh(at: due) }
+    }
+
+    private func scheduleStudyRefresh(at deadline: Date) {
         studyRefreshTask?.cancel()
-        let snapshotDate = studyNow
-        let tomorrow = Calendar.current.dateInterval(of: .day, for: snapshotDate)?.end ?? snapshotDate.addingTimeInterval(3600)
-        let nextDue = studyCatalog.decks.lazy.flatMap(\.approvedCards)
-            .compactMap(\.memory?.due).filter { $0 > snapshotDate }.min() ?? tomorrow
-        let delay = max(0.25, min(nextDue, tomorrow).timeIntervalSinceNow)
+        studyRefreshDeadline = deadline
+        let delay = max(0.25, deadline.timeIntervalSinceNow)
         studyRefreshTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
@@ -310,6 +324,7 @@ final class AppModel {
                                      shuffleSeed: studyShuffleSeed, now: studyNow)
         studySession = StudySessionModel(app: self, scope: scope, options: resolved,
                                          includeFuture: includeFuture, extraNewPerModule: extraNewPerModule, plan: plan)
+        if let due = plan.nextDue { watchStudyDue(due) }
         studyShuffleSeed = UInt64.random(in: .min ... .max)
     }
 

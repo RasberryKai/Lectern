@@ -444,7 +444,7 @@ struct StudySessionView: View {
                     Text(deferredSolveDetail).font(Theme.body).foregroundStyle(Theme.quiet)
                 }
                 if session.continuationDueCount == 0, let next = session.nextDue, session.status != .limited {
-                    Text("Next review \(next.formatted(.relative(presentation: .numeric))).")
+                    Text("Next card due \(next.formatted(.relative(presentation: .numeric))).")
                         .font(Theme.body).foregroundStyle(Theme.quiet)
                 }
                 if let error = session.error { ErrorBanner(message: error) { session.error = nil } }

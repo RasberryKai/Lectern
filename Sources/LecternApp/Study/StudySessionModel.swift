@@ -39,9 +39,9 @@ final class StudySessionModel {
     }
 
     private struct Attempt {
-        let id = UUID()
         var entry: StudyCard
         var isRetry = false
+        var isLiveDue = false
         var solvePresentationID: UUID?
     }
 
@@ -66,7 +66,7 @@ final class StudySessionModel {
 
     private struct Undo {
         enum Action {
-            case grade(id: UUID, rating: StudyRating, retryID: UUID?)
+            case grade(id: UUID, rating: StudyRating, state: StudyMemoryState)
             case disable(updated: StudyCard)
         }
         let position: Int
@@ -82,6 +82,7 @@ final class StudySessionModel {
     let extraNewPerModule: Int
     let scopeLabel: String
     private let plan: StudyPlan
+    private let planDate: Date
     private let clock = ContinuousClock()
     private let startedAt: ContinuousClock.Instant
     private var cardStartedAt: ContinuousClock.Instant
@@ -122,6 +123,7 @@ final class StudySessionModel {
         self.includeFuture = includeFuture
         self.extraNewPerModule = extraNewPerModule
         self.plan = plan
+        planDate = app.studyNow
         scopeLabel = Self.scopeLabel(for: scope, in: app)
         let now = ContinuousClock().now
         startedAt = now
@@ -151,8 +153,9 @@ final class StudySessionModel {
     var againCount: Int { queue.dropFirst(position).count(where: \.isRetry) }
     var distinctGradeCount: Int { gradedIDs.count }
     var totalCount: Int {
-        if !limitLifted, case .cards = options.stop { return plan.startingCount }
-        return plan.cards.count
+        let total = plan.cards.count + queue.count(where: \.isLiveDue)
+        if !limitLifted, case .cards(let count) = options.stop { return min(count, total) }
+        return total
     }
     var cardNumber: Int { min(totalCount, position + (status == .studying ? 1 : 0)) }
     var progress: Double { totalCount == 0 ? 0 : min(1, Double(position) / Double(totalCount)) }
@@ -233,6 +236,28 @@ final class StudySessionModel {
     private var refreshedPlan: StudyPlan {
         app.studyCatalog.plan(scope: scope, options: options, includeFuture: includeFuture,
                               extraNewPerModule: extraNewPerModule, now: Date())
+    }
+
+    @discardableResult
+    func admitDueCards(from catalog: StudyCatalog, at now: Date) -> Date? {
+        guard status == .studying else { return nil }
+        let duePlan = catalog.plan(scope: scope, options: options, limitNewInSession: 0, now: now)
+        let queued = Set(queue[position...].map { CardKey($0.entry) })
+        let completed = Dictionary(queue[..<position].map { (CardKey($0.entry), $0.entry) },
+                                   uniquingKeysWith: { _, last in last })
+        let due = duePlan.cards.compactMap { entry -> Attempt? in
+            let key = CardKey(entry)
+            guard let memory = entry.memory, memory.due > planDate, !queued.contains(key) else { return nil }
+            if let previous = completed[key], previous.card.studyScheduleID == entry.card.studyScheduleID,
+               let reviewed = previous.memory, memory.lastReview <= reviewed.lastReview { return nil }
+            return Attempt(entry: entry, isLiveDue: true)
+        }
+        if !due.isEmpty {
+            let upcoming = queue.dropFirst(position + 1)
+            let insertion = upcoming.firstIndex { !$0.isLiveDue } ?? queue.endIndex
+            queue.insert(contentsOf: due, at: insertion)
+        }
+        return duePlan.nextDue
     }
 
     func reveal() {
@@ -470,22 +495,23 @@ final class StudySessionModel {
                 throw error
             }
             pendingGrade = nil
-            var retryID: UUID?
             if rating == .again && request.retryAfterMiss {
                 var next = entry
                 next.memory = state
                 let retry = Attempt(entry: next, isRetry: true)
                 queue.insert(retry, at: retryIndex)
-                retryID = retry.id
             }
-            undo = Undo(position: position, action: .grade(id: eventID, rating: rating, retryID: retryID),
+            undo = Undo(position: position, action: .grade(id: eventID, rating: rating, state: state),
                         solveCase: solveCase, solveResponse: response)
             gradeCount += 1
             gradedIDs[CardKey(entry), default: 0] += 1
             if rating == .again { missCount += 1 }
             toast = nil
+            app.studyGradeSaved(due: state.due)
+            // Give reviews that became due on the final card a chance to join before finishing.
+            if position + 1 == queue.count { await app.refreshStudy() }
             advance()
-            if status != .studying { await app.refreshStudy() }
+            if status == .limited { await app.refreshStudy() }
         }
     }
 
@@ -515,14 +541,16 @@ final class StudySessionModel {
             try await flushChatDraft()
             let original = queue[undo.position].entry
             switch undo.action {
-            case .grade(let eventID, let rating, let retryID):
+            case .grade(let eventID, let rating, let state):
                 try await app.store.undoStudyGrade(moduleID: original.moduleID, eventID: eventID)
-                if let retryID, let index = queue.firstIndex(where: { $0.id == retryID }) {
+                let key = CardKey(original)
+                if let index = queue.dropFirst(undo.position + 1).firstIndex(where: {
+                    CardKey($0.entry) == key && $0.entry.memory == state
+                }) {
                     queue.remove(at: index)
                 }
                 gradeCount -= 1
                 if rating == .again { missCount -= 1 }
-                let key = CardKey(original)
                 if let count = gradedIDs[key], count > 1 { gradedIDs[key] = count - 1 }
                 else { gradedIDs.removeValue(forKey: key) }
             case .disable(let updated):
@@ -599,6 +627,7 @@ final class StudySessionModel {
         status = .studying
         resumeClock()
         resetCard()
+        if let due = admitDueCards(from: app.studyCatalog, at: app.studyNow) { app.watchStudyDue(due) }
     }
 
     func back() async {
