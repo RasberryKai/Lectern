@@ -439,7 +439,7 @@ final class LectureWindowModel {
         }
     }
 
-    private func flushNoteNow() async throws {
+    func flushNoteNow() async throws {
         noteTask?.cancel(); noteTask = nil
         guard let page = noteDraftPage else { return }
         let text = noteDraft

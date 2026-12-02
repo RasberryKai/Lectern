@@ -57,6 +57,37 @@ struct MultiPDFImportTests {
         #expect(lecture.name == "05 Hypothesis Tests")
     }
 
+    @Test func exportsEveryLectureSlideWithOptionalNotes() async throws {
+        let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+        let first = try writePDF("First.pdf", pages: 1, width: 300, in: root)
+        let second = try writePDF("Second.pdf", pages: 1, width: 400, in: root)
+        let store = LibraryStore(rootURL: root.appendingPathComponent("library"))
+        let module = try await store.createModule(name: "Statistics")
+        let lecture = try await store.importPDFs([first, second], name: "Hypothesis tests", moduleID: module.id)
+        let source = store.sourceURL(moduleID: module.id, lectureID: lecture.id)
+        _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
+            $0.slides[1].isSelected = false
+            $0.slides[1].note = "Check the confidence interval."
+        }
+        try await store.setLectureArchived(moduleID: module.id, lectureID: lecture.id, archived: true)
+
+        let plain = root.appendingPathComponent("Slides.pdf")
+        try await store.exportLecturePDF(moduleID: module.id, lectureID: lecture.id, includeNotes: false, to: plain)
+        #expect(try Data(contentsOf: plain) == Data(contentsOf: source))
+
+        let annotated = root.appendingPathComponent("Slides with notes.pdf")
+        try await store.exportLecturePDF(moduleID: module.id, lectureID: lecture.id, includeNotes: true, to: annotated)
+        let output = try #require(PDFDocument(url: annotated))
+        #expect(widths(annotated) == [300, 400])
+        #expect(output.page(at: 0)?.string?.contains("Check the confidence interval.") == false)
+        #expect(output.page(at: 1)?.string?.contains("Check the confidence interval.") == true)
+
+        await #expect(throws: LibraryError.self) {
+            try await store.exportLecturePDF(moduleID: module.id, lectureID: lecture.id, includeNotes: false, to: source)
+        }
+        #expect(try Data(contentsOf: source) == Data(contentsOf: plain))
+    }
+
     @Test func unreadableFileIsNamedAndNothingIsImported() async throws {
         let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
         let good = try writePDF("Good.pdf", pages: 2, width: 100, in: root)

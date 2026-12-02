@@ -151,6 +151,7 @@ extension JobRunner {
 
     For existing solve cards, use caseEdits for changes to any individual case, including the sample, so unrelated variations remain intact. Reserve solve for a request to change the card's overall skill, explanation strategy, or variation strategy; provide the full replacement draft and set caseEdits:null. For display-only changes keep canonical answer keys. When replacing wording or controls generated from variance, set variance:null and provide the complete revised case. Ordinary questions and feedback return edits:[] .
     When the learner should pick from alternatives in a standalone field, use choice. Put each alternative in choice.options with its own reason, and list the exact correct labels in choice.correct. Use input.kind "option" only for grid cells backed by grid.options.
+    Use input.kind "term" for typed word or phrase answers, including conjugated verbs such as "went" or "had fallen". Use "number" only for numeric keys with at least one numeric input format. For multiple inline text blanks, put a short instruction in the case prompt and put one full sentence containing exactly one ____ in each term field's prompt. Keep the answer itself in that field's key.
     \(PromptBuilder.termClozeGuidance)
     """
     private static let chatCardCreationInstructions = """

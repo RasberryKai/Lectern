@@ -168,24 +168,21 @@ private struct FlashcardsDeckView: View {
     var body: some View {
         let module = deck.module
         let plan = model.studyCatalog.plan(scope: .module(module.id), shuffleSeed: model.studyShuffleSeed, now: now)
-        let limit = model.studyCatalog.configuration(moduleID: module.id).newCardLimit
         let currentNew = plan.cards.count { $0.memory == nil }
         VStack(spacing: 0) {
             deckHeader(module, plan: plan, new: currentNew)
             if isExpanded {
                 Divider()
                 if plan.approvedCount > 0 {
-                    paceRow(total: plan.approvedCount, limit: limit)
+                    StudyProgressMeter(value: deck.seenCount, total: plan.approvedCount, unit: "seen", tint: Theme.good)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 22).padding(.vertical, 10)
                     Divider()
                     lectureTable(plan: plan)
                 } else {
-                    HStack {
-                        Text("Approve cards in Review first.").font(Theme.small).foregroundStyle(Theme.quiet)
-                        Spacer()
-                        dailyLimitButton(limit)
-                        openModuleButton
-                    }
-                    .padding(.horizontal, 22).padding(.vertical, 13)
+                    Text("Approve cards in Review first.").font(Theme.small).foregroundStyle(Theme.quiet)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 22).padding(.vertical, 13)
                 }
             }
         }
@@ -226,57 +223,6 @@ private struct FlashcardsDeckView: View {
                 Text("Done today").font(Theme.small).foregroundStyle(Theme.quiet)
             }
         }.padding(.trailing, 19)
-    }
-
-    private func paceRow(total: Int, limit: Int) -> some View {
-        let seen = deck.seenCount
-        return HStack(spacing: 20) {
-            StudyProgressMeter(value: seen, total: total, unit: "seen", tint: Theme.good)
-                .frame(minWidth: 120, maxWidth: .infinity)
-            paceLabel(unseen: total - seen, limit: limit)
-            dailyLimitButton(limit)
-            openModuleButton
-        }
-        .padding(.horizontal, 22).padding(.vertical, 10)
-    }
-
-    private func dailyLimitButton(_ limit: Int) -> some View {
-        Button("\(limit.formatted()) new cards/day") {
-            model.showModuleStudySettingsOnOpen = true
-            model.settingsModuleID = deck.id
-        }
-        .buttonStyle(LinkButtonStyle(color: Theme.quiet))
-        .accessibilityHint("Opens study settings for this module")
-        .fixedSize()
-    }
-
-    private var openModuleButton: some View {
-        Button("Open module") { model.selection = .module(deck.id) }
-            .buttonStyle(LinkButtonStyle(color: Theme.quiet)).fixedSize()
-    }
-
-    @ViewBuilder private func paceLabel(unseen: Int, limit: Int) -> some View {
-        if unseen == 0 {
-            Text("Every card seen").font(Theme.small).foregroundStyle(Theme.good)
-        } else if let exam = deck.module.examDate, let needed = deck.neededPerDay(now: now), needed > 0 {
-            if let date = completionDate(unseen: unseen, limit: limit), Calendar.current.startOfDay(for: date) <= exam.date() {
-                Text("Needs \(needed) a day · every card seen by \(Format.dayMonth(date))")
-                    .font(Theme.small).foregroundStyle(Theme.good)
-            } else {
-                Text("Needs \(needed) a day by \(Format.dayMonth(exam.date()))")
-                    .font(Theme.small.weight(.semibold)).foregroundStyle(Theme.amber)
-            }
-        } else if deck.module.examDate == nil {
-            Text("Set an exam date to see the pace you need").font(Theme.small).foregroundStyle(Theme.quiet)
-        }
-    }
-
-    private func completionDate(unseen: Int, limit: Int) -> Date? {
-        guard limit > 0 else { return nil }
-        let availableToday = max(0, limit - deck.introducedToday)
-        let later = max(0, unseen - availableToday)
-        let (days, remainder) = later.quotientAndRemainder(dividingBy: limit)
-        return Calendar.current.date(byAdding: .day, value: days + (remainder == 0 ? 0 : 1), to: now)
     }
 
     private func studyCounts(due: Int, new: Int) -> String? {

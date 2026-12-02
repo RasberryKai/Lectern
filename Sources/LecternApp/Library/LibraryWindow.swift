@@ -16,9 +16,8 @@ struct LibraryWindow: View {
             } else if model.showNewModule {
                 ModuleCreationForm(onClose: { model.showNewModule = false })
             } else if let moduleID = model.settingsModuleID {
-                ModuleSettingsSheet(moduleID: moduleID, opensToStudy: model.showModuleStudySettingsOnOpen) {
+                ModuleSettingsSheet(moduleID: moduleID) {
                     model.settingsModuleID = nil
-                    model.showModuleStudySettingsOnOpen = false
                 }
                     .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
             } else if let ref = model.activeLecture {

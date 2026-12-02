@@ -98,7 +98,6 @@ final class AppModel {
     }
     var showNewModule = false
     var settingsModuleID: UUID? = nil
-    var showModuleStudySettingsOnOpen = false
     /// A new import or existing lecture open in the PDF sheet.
     var pendingImport: PendingPDFImport? = nil
     /// Lecture windows read and clear this to switch mode when "Review"/"Open" targets an open window.
@@ -435,6 +434,25 @@ final class AppModel {
         try await lectureWindows[ref.lectureID]?.flushAllThrowing()
         _ = try await store.moveLecture(moduleID: ref.moduleID, lectureID: ref.lectureID, toSlot: slot)
         try await reloadNow()
+    }
+
+    func exportLecturePDF(_ lecture: Lecture, includeNotes: Bool) async {
+        let panel = NSSavePanel()
+        let name = lecture.name.replacingOccurrences(of: "/", with: "-")
+        panel.nameFieldStringValue = includeNotes ? "\(name) - with notes.pdf" : "\(name).pdf"
+        panel.allowedContentTypes = [.pdf]
+        let response = if let window = NSApp.keyWindow {
+            await panel.beginSheetModal(for: window)
+        } else {
+            await panel.begin()
+        }
+        guard response == .OK, let url = panel.url else { return }
+
+        await perform {
+            if includeNotes { try await lectureWindows[lecture.id]?.flushNoteNow() }
+            try await store.exportLecturePDF(moduleID: lecture.moduleID, lectureID: lecture.id,
+                                             includeNotes: includeNotes, to: url)
+        }
     }
 
     func saveInstructions(moduleID: UUID, instructions: String) async throws {

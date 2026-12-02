@@ -461,6 +461,7 @@ struct LectureTopBar: View {
             .disabled(model.readOnly)
             .contextMenu {
                 Button("Rename presentation…") { beginRename() }.disabled(model.readOnly)
+                LecturePDFExportMenu(lecture: model.lecture)
             }
         }
     }

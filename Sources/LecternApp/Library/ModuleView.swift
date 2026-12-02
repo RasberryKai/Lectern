@@ -6,11 +6,11 @@ struct ModuleView: View {
     @Environment(AppModel.self) private var model
     let moduleID: UUID
 
-    @State private var allLectures: [Lecture] = []
+    @State private var allLectures: [Lecture]?
     @State private var showArchive = false
 
-    private var lectures: [Lecture] { allLectures.filter { !$0.isArchived } }
-    private var archivedLectures: [Lecture] { allLectures.filter(\.isArchived) }
+    private var lectures: [Lecture] { allLectures?.filter { !$0.isArchived } ?? [] }
+    private var archivedLectures: [Lecture] { allLectures?.filter(\.isArchived) ?? [] }
     @State private var showAll = false
     /// Number of files hovering over the lecture list, 0 when nothing is dragged over it.
     @State private var dropCount = 0
@@ -52,9 +52,11 @@ struct ModuleView: View {
                         Spacer()
                         if !archived { flashcardsLink }
                     }
-                    if !slots.isEmpty { numberedSlots }
-                    table
-                    lectureArchive
+                    if allLectures != nil {
+                        if !slots.isEmpty { numberedSlots }
+                        table
+                        lectureArchive
+                    }
                 }
                 .padding(.horizontal, 40).padding(.vertical, 36)
                 .frame(maxWidth: 1240, alignment: .leading)
@@ -161,6 +163,9 @@ struct ModuleView: View {
                         .buttonStyle(.plain).disabled(archived && slot.lectureID == nil)
                         .help(slotHelp(slot)).accessibilityLabel(slotHelp(slot))
                         .contextMenu {
+                            if let lecture = allLectures?.first(where: { $0.id == slot.lectureID }) {
+                                LecturePDFExportMenu(lecture: lecture)
+                            }
                             if !archived {
                                 LectureStatusOptions(current: slot.statusOverride?.cardMakingStatus) { status in
                                     Task {
@@ -225,12 +230,13 @@ struct ModuleView: View {
                     }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("lectureTable")) } action: { rowFrames[lecture.id] = $0 }
                     .onDisappear { rowFrames[lecture.id] = nil }
-                } else {
+                    Divider().overlay(Theme.border)
+                } else if slot.lectureID == nil {
                     emptySlotRow(slot)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("lectureTable")) } action: { emptyRowFrames[slot.id.index] = $0 }
                         .onDisappear { emptyRowFrames[slot.id.index] = nil }
+                    Divider().overlay(Theme.border)
                 }
-                Divider().overlay(Theme.border)
             }
             if dropCount > 0 && dropLectureID == nil && dropSlot == nil {
                 dropTarget
@@ -272,6 +278,8 @@ struct ModuleView: View {
                             .disabled(archived)
                     }
                     .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                    .contextMenu { LecturePDFExportMenu(lecture: lecture) }
                 }
             } label: {
                 Text("Archived lectures (\(archivedLectures.count))")
@@ -428,6 +436,7 @@ private struct LectureRow: View {
                 }
             }
             Divider()
+            LecturePDFExportMenu(lecture: lecture)
             Button("Export Lecture Backup…") { exportBackup() }
             Divider()
             Button("Archive Lecture", action: archive).disabled(archived)
@@ -489,6 +498,19 @@ private struct LectureRow: View {
             do { try await model.store.exportBackup(moduleID: lecture.moduleID, lectureID: lecture.id, to: url) }
             catch { model.errorMessage = error.localizedDescription }
         }
+    }
+}
+
+struct LecturePDFExportMenu: View {
+    @Environment(AppModel.self) private var model
+    let lecture: Lecture
+
+    var body: some View {
+        Menu("Export as PDF") {
+            Button("Without Notes…") { Task { await model.exportLecturePDF(lecture, includeNotes: false) } }
+            Button("With Notes…") { Task { await model.exportLecturePDF(lecture, includeNotes: true) } }
+        }
+        .disabled(lecture.pageCount == 0)
     }
 }
 
