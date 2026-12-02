@@ -78,6 +78,14 @@ struct CardSourceEditor: NSViewRepresentable {
     final class SourceTextView: NSTextView {
         var onBlur: (() -> Void)?
 
+        override func keyDown(with event: NSEvent) {
+            if Key.isReturn(event), Key.modifiers(event) == .shift, !hasMarkedText() {
+                window?.makeFirstResponder(nil)
+                return
+            }
+            super.keyDown(with: event)
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }

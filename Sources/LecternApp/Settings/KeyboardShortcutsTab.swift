@@ -15,6 +15,7 @@ struct KeyboardShortcutsTab: View {
                         section("Lecture workspace", [
                             ("Prepare / Coverage / Review", "⌘1  ⌘2  ⌘3"),
                             ("Generate cards", "⌘ G"),
+                            ("Submit Generate dialog", "⇧ ↩"),
                             ("Toggle AI chat", "⌘ ⇧ A"),
                             ("Toggle right pane", "⌘ ⌥ B"),
                             ("New chat", "⌘ N")
@@ -39,7 +40,8 @@ struct KeyboardShortcutsTab: View {
                             ("Toggle source slides", "⌘ ⇧ S"),
                             ("Browse / Test", "T"),
                             ("Show answer (Test)", "Space"),
-                            ("Edit card front", "E")
+                            ("Edit card front", "E"),
+                            ("Save card edit", "⇧ ↩")
                         ])
                         section("Chat", [
                             ("Send", "↩"),
@@ -52,6 +54,7 @@ struct KeyboardShortcutsTab: View {
                             ("Got it / Missed", "1  2"),
                             ("Jump to slide in Prepare", "G"),
                             ("Edit card / Disable / Undo", "E  D  U"),
+                            ("Save card edit", "⇧ ↩"),
                             ("End session", "Esc"),
                             ("Toggle AI chat / source", "⌘ ⇧ A  /  ⌘ ⇧ S"),
                             ("Toggle right pane", "⌘ ⌥ B")

@@ -304,6 +304,7 @@ struct StudySessionView: View {
                 Task { await session.saveEdit() }
             }
                 .buttonStyle(PrimaryButtonStyle())
+                .help("Save card edit · ⇧↩")
                 .disabled(session.editDraft?.canSave != true)
             Button("Cancel") { cancelEdit() }.buttonStyle(SecondaryButtonStyle())
         }
@@ -728,6 +729,11 @@ struct StudySessionView: View {
         }
         if session.editDraft != nil {
             if mods.isEmpty, event.keyCode == Key.escape, !session.isBusy { cancelEdit(); return true }
+            if mods == .shift, Key.isReturn(event),
+               (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true {
+                if !event.isARepeat { Task { await session.saveEdit() } }
+                return true
+            }
             return false
         }
         if session.current != nil, !session.isBusy {
