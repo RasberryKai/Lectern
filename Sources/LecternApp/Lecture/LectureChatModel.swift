@@ -339,6 +339,10 @@ extension LectureWindowModel {
         if mode == .prepare { focus(page - 1) } else { enlargedPage = page }
     }
     func openChatCard(_ id: UUID) {
+        if isStudyChat {
+            Task { await app.studySession?.openChatCard(id, from: self) }
+            return
+        }
         showReviewCard(id)
         showAsk()
     }

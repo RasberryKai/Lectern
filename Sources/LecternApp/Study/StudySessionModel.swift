@@ -87,6 +87,7 @@ final class StudySessionModel {
     private let startedAt: ContinuousClock.Instant
     private var cardStartedAt: ContinuousClock.Instant
     private var finishedAt: ContinuousClock.Instant?
+    private var chatReviewStartedAt: ContinuousClock.Instant?
     private var pausedSeconds = 0.0
     private var queue: [Attempt]
     private var position = 0
@@ -611,6 +612,34 @@ final class StudySessionModel {
         }
     }
 
+    func openChatCard(_ id: UUID, from model: LectureWindowModel) async {
+        guard chatModel === model, pane == .ask, app.activeLecture == nil,
+              editDraft == nil, !hasPendingGrade else { return }
+        await perform {
+            try await flushChatDraft()
+            await app.openLectureSource(model.ref, page: nil, cardID: id)
+            if app.activeLecture == model.ref { chatReviewStartedAt = clock.now }
+        }
+    }
+
+    func resumeAfterChatReview() async {
+        guard let started = chatReviewStartedAt else { return }
+        // Review can update the same chat and its draft while the Study pane is out of view.
+        if let model = chatModel {
+            do {
+                try await model.session.refresh()
+                model.chatDraft = model.lecture.currentChat.draft
+                model.chatDraftAttachments = model.lecture.currentChat.draftAttachments
+            } catch {
+                chatModel = nil // Let the Study pane reload from disk instead of keeping a stale draft.
+            }
+        }
+        let now = clock.now
+        pausedSeconds += seconds(from: started, to: now)
+        cardStartedAt = cardStartedAt.advanced(by: started.duration(to: now))
+        chatReviewStartedAt = nil
+    }
+
     func stop() async {
         guard status == .studying, editDraft == nil, !hasPendingGrade else { return }
         await perform {
@@ -708,7 +737,7 @@ final class StudySessionModel {
     }
 
     private var activeSeconds: Double {
-        max(0, seconds(from: startedAt, to: finishedAt ?? clock.now) - pausedSeconds)
+        max(0, seconds(from: startedAt, to: finishedAt ?? chatReviewStartedAt ?? clock.now) - pausedSeconds)
     }
 
     private func resumeClock() {
