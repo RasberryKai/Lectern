@@ -115,6 +115,7 @@ private struct Sidebar: View {
                            isSelected: flashcardsSelected, icon: "rectangle.on.rectangle") {
                     model.selection = .flashcards
                 }
+                upcomingStudyRow("Practice", icon: "square.and.pencil")
                 upcomingStudyRow("Mock exams", icon: "checkmark.square")
             }
             .padding(.top, 22).launchEntrance(row: 1)
