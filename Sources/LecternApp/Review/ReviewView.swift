@@ -594,7 +594,7 @@ private struct CardDetail: View {
             } else {
                 Text("← → move").font(Theme.caption)
                 Button("U undo") { Task { await model.undo() } }.buttonStyle(.plain).disabled(!model.session.canUndo || model.readOnly)
-                Text(model.testMode ? "Rate the card, not your memory" : "Click text to edit").font(Theme.caption)
+                if model.testMode { Text("Rate the card, not your memory").font(Theme.caption) }
             }
         }.font(Theme.small).foregroundStyle(Theme.faint).frame(maxWidth: .infinity)
     }
@@ -602,14 +602,19 @@ private struct CardDetail: View {
     private func side(_ title: String, text: Binding<String>, field: EditorField, size: CGFloat) -> some View {
         let editing = editingSide == field && !model.readOnly
         let emphasized = field == .front
-        let content = RenderedCardText(text: text.wrappedValue, size: size, emphasized: emphasized)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title).eyebrow()
-                if editing {
+                if !model.readOnly {
                     Spacer()
-                    Button("Done") { editingSide = nil }
-                        .buttonStyle(LinkButtonStyle())
+                    if editing {
+                        Button("Done") { editingSide = nil }
+                            .buttonStyle(LinkButtonStyle())
+                    } else {
+                        Button("Edit") { editingSide = field }
+                            .buttonStyle(LinkButtonStyle())
+                            .accessibilityLabel(Text("Edit \(title.lowercased())"))
+                    }
                 }
             }
             if editing {
@@ -623,16 +628,8 @@ private struct CardDetail: View {
                 ) {
                     if editingSide == field { editingSide = nil }
                 }
-            } else if model.readOnly {
-                content
             } else {
-                Button { editingSide = field } label: {
-                    content
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Edit \(title.lowercased())"))
-                .accessibilityValue(Text(verbatim: text.wrappedValue))
+                RenderedCardText(text: text.wrappedValue, size: size, emphasized: emphasized)
             }
         }
         .padding(.horizontal, 26).padding(.vertical, 20)

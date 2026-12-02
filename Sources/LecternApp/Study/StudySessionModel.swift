@@ -39,8 +39,10 @@ final class StudySessionModel {
     }
 
     private struct Attempt {
+        let id = UUID()
         var entry: StudyCard
         var isRetry = false
+        var solvePresentationID: UUID?
     }
 
     private nonisolated struct CardKey: Hashable {
@@ -64,7 +66,7 @@ final class StudySessionModel {
 
     private struct Undo {
         enum Action {
-            case grade(id: UUID, rating: StudyRating, appendedRetry: Bool)
+            case grade(id: UUID, rating: StudyRating, retryID: UUID?)
             case disable(updated: StudyCard)
         }
         let position: Int
@@ -87,6 +89,7 @@ final class StudySessionModel {
     private var pausedSeconds = 0.0
     private var queue: [Attempt]
     private var position = 0
+    private let maxCardsBeforeRetry = 15
     private var undo: Undo?
     private var limitLifted = false
     private var gradedIDs: [CardKey: Int] = [:]
@@ -136,6 +139,9 @@ final class StudySessionModel {
         return pages[sourceIndex]
     }
     var hasPendingGrade: Bool { pendingGrade != nil }
+    var canSkip: Bool {
+        current != nil && position + 1 < queue.count && !isBusy && editDraft == nil && !hasPendingGrade
+    }
     var canSyncChatCards: Bool { !isBusy && !hasPendingGrade && editDraft == nil }
     var canUndo: Bool { undo != nil && !isBusy && editDraft == nil && !hasPendingGrade }
     var canUndoDisable: Bool {
@@ -420,7 +426,10 @@ final class StudySessionModel {
     func intervalLabel(_ rating: StudyRating) -> String {
         guard let entry = current else { return "" }
         let configuration = app.studyCatalog.configuration(moduleID: entry.moduleID)
-        if rating == .again, configuration.retryAfterMiss { return "end of session" }
+        if rating == .again, configuration.retryAfterMiss {
+            let cardsBeforeRetry = retryIndex - position - 1
+            return cardsBeforeRetry == 0 ? "next" : "after \(Format.count(cardsBeforeRetry, "card"))"
+        }
         let now = max(Date(), entry.memory?.lastReview ?? .distantPast)
         guard let state = try? StudyScheduler.review(entry.memory, rating: rating, at: now,
                                                       configuration: configuration, cardID: entry.id,
@@ -461,18 +470,20 @@ final class StudySessionModel {
                 throw error
             }
             pendingGrade = nil
-            let retry = rating == .again && request.retryAfterMiss
-            undo = Undo(position: position, action: .grade(id: eventID, rating: rating, appendedRetry: retry),
+            var retryID: UUID?
+            if rating == .again && request.retryAfterMiss {
+                var next = entry
+                next.memory = state
+                let retry = Attempt(entry: next, isRetry: true)
+                queue.insert(retry, at: retryIndex)
+                retryID = retry.id
+            }
+            undo = Undo(position: position, action: .grade(id: eventID, rating: rating, retryID: retryID),
                         solveCase: solveCase, solveResponse: response)
             gradeCount += 1
             gradedIDs[CardKey(entry), default: 0] += 1
             if rating == .again { missCount += 1 }
             toast = nil
-            if retry {
-                var next = entry
-                next.memory = state
-                queue.append(Attempt(entry: next, isRetry: true))
-            }
             advance()
             if status != .studying { await app.refreshStudy() }
         }
@@ -504,9 +515,11 @@ final class StudySessionModel {
             try await flushChatDraft()
             let original = queue[undo.position].entry
             switch undo.action {
-            case .grade(let eventID, let rating, let appendedRetry):
+            case .grade(let eventID, let rating, let retryID):
                 try await app.store.undoStudyGrade(moduleID: original.moduleID, eventID: eventID)
-                if appendedRetry { queue.removeLast() }
+                if let retryID, let index = queue.firstIndex(where: { $0.id == retryID }) {
+                    queue.remove(at: index)
+                }
                 gradeCount -= 1
                 if rating == .again { missCount -= 1 }
                 let key = CardKey(original)
@@ -625,9 +638,28 @@ final class StudySessionModel {
         await app.refreshStudy()
     }
 
+    func skip() async {
+        guard canSkip else { return }
+        await perform {
+            try await flushChatDraft()
+            let destination = retryIndex - 1
+            var attempt = queue.remove(at: position)
+            if currentSolveCase != nil { attempt.solvePresentationID = solvePresentationID }
+            queue.insert(attempt, at: destination)
+            toast = nil
+            transition(from: attempt.entry)
+        }
+    }
+
+    private var retryIndex: Int { min(queue.count, position + 1 + maxCardsBeforeRetry) }
+
     private func advance() {
         let previous = queue[position].entry
         position += 1
+        transition(from: previous)
+    }
+
+    private func transition(from previous: StudyCard) {
         resetCard()
         if !queue.indices.contains(position) {
             finish(.done)
@@ -658,7 +690,7 @@ final class StudySessionModel {
     private func resetCard() {
         cardStartedAt = clock.now
         attemptID = UUID()
-        solvePresentationID = UUID()
+        solvePresentationID = current == nil ? UUID() : queue[position].solvePresentationID ?? UUID()
         currentSolveCase = nil
         currentSolveAnswers = nil
         revealed = false

@@ -145,7 +145,7 @@ struct ModuleStudySettings: View {
                 }
                 Divider()
                 override("Retry after a miss", \.retryAfterMiss, default: defaults.retryAfterMiss,
-                         describe: { $0 ? "At end of session" : "Wait until due" }, control: retryControl)
+                         describe: { $0 ? "Within 15 cards" : "Wait until due" }, control: retryControl)
                 Divider()
                 override("Retry delay, new card", \.newRetryMinutes, default: defaults.newRetryMinutes, describe: { "\($0) min" }) {
                     StudyNumber(value: $0, range: 1...60, unit: "min", label: "Retry delay, new card")
@@ -446,7 +446,7 @@ private func retryPicker(_ retry: Binding<Bool>) -> some View {
 
 private func retryControl(_ retry: Binding<Bool>) -> some View {
     Picker("Retry after a miss", selection: retry) {
-        Text("At end of session").tag(true)
+        Text("Within 15 cards").tag(true)
         Text("Wait until due").tag(false)
     }.labelsHidden().fixedSize()
 }
@@ -549,7 +549,7 @@ private func timingFlow(_ configuration: StudyConfiguration) -> some View {
     case .startSpacedReviews: correct = "Got it → FSRS schedules"
     case .repeatAfter(let minutes): correct = "Got it → Back in \(minutes) min → Got it → FSRS schedules"
     }
-    let retry = configuration.retryAfterMiss ? "End of session" : "Back in \(configuration.newRetryMinutes) min"
+    let retry = configuration.retryAfterMiss ? "After up to 15 cards" : "Back in \(configuration.newRetryMinutes) min"
     return VStack(alignment: .leading, spacing: 3) {
         Text(correct)
         Text("Missed → " + retry + " → " + correct)

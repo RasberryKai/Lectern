@@ -158,7 +158,7 @@ struct StudySessionView: View {
                                     Button("Retry loading case") { Task { await session.prepareCurrentSolveCase() } }
                                         .buttonStyle(SecondaryButtonStyle())
                                 }
-                                Button("Skip card") { Task { await session.skipUnavailableCard() } }
+                                Button("Remove from session") { Task { await session.skipUnavailableCard() } }
                                     .buttonStyle(LinkButtonStyle(color: Theme.quiet))
                             }
                             .disabled(session.isBusy)
@@ -175,6 +175,9 @@ struct StudySessionView: View {
                     .frame(maxWidth: 640)
                 HStack(spacing: 14) {
                     shortcuts
+                    toolButton("Skip", key: "S") { Task { await session.skip() } }
+                        .disabled(!session.canSkip)
+                        .help("Move this card back up to 15 places")
                     if session.canUndoDisable {
                         toolButton("Undo disable", key: "U") { Task { await session.undoLast() } }
                     }
@@ -722,7 +725,7 @@ struct StudySessionView: View {
         if event.keyCode == Key.escape, mods.isEmpty, SolveOrderingDragCancellation.cancel(in: event.window) {
             return true
         }
-        if event.isARepeat, event.keyCode == Key.space || ["1", "2", "d", "u"].contains(letter), !editing {
+        if event.isARepeat, event.keyCode == Key.space || ["1", "2", "d", "s", "u"].contains(letter), !editing {
             return true
         }
         if session.editDraft != nil {
@@ -765,6 +768,10 @@ struct StudySessionView: View {
         switch letter {
         case "1": Task { await session.grade(.good) }; return true
         case "2": Task { await session.grade(.again) }; return true
+        case "s":
+            guard session.canSkip else { return false }
+            Task { await session.skip() }
+            return true
         case "g":
             if session.revealed, let page = session.sourcePage { Task { await session.openPrepare(page: page) } }
             return true
@@ -791,28 +798,23 @@ private struct StudySourceSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Slide \(source.page)").font(Theme.heading(20))
-                Spacer()
-                Button("Open in Prepare") {
-                    dismiss()
-                    openPrepare(source.page)
-                }
-                .buttonStyle(SecondaryButtonStyle())
-                Button("Close") { dismiss() }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.cancelAction)
-                Button("Close slide") { dismiss() }
-                    .keyboardShortcut(.space, modifiers: [])
-                    .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+        LecturePreviewSheet(title: "Slide \(source.page)") {
+            Button("Open in Prepare") {
+                dismiss()
+                openPrepare(source.page)
             }
-            ZoomableSlideView(sourceURL: source.url, pageIndex: source.page - 1)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let note = source.note, !note.isEmpty {
-                Text(note).font(Theme.body).foregroundStyle(Theme.quiet).textSelection(.enabled)
+            .buttonStyle(SecondaryButtonStyle())
+            Button("Close slide") { dismiss() }
+                .keyboardShortcut(.space, modifiers: [])
+                .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
+                ZoomableSlideView(sourceURL: source.url, pageIndex: source.page - 1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let note = source.note, !note.isEmpty {
+                    Text(note).font(Theme.body).foregroundStyle(Theme.quiet).textSelection(.enabled)
+                }
             }
         }
-        .padding(24)
-        .frame(minWidth: 730, minHeight: 500)
-        .background(Theme.surface)
     }
 }

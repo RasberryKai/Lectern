@@ -51,7 +51,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(context.coordinator, name: "chat")
-        let view = ChatResponseWebView(frame: .zero, configuration: configuration)
+        let view = ScrollForwardingWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.setValue(false, forKey: "drawsBackground")
         view.underPageBackgroundColor = .clear
@@ -132,8 +132,8 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
     }
 }
 
-/// WebKit renders each response at its full height; the transcript owns scrolling.
-private final class ChatResponseWebView: WKWebView {
+/// Content rendered at full height delegates scrolling to its enclosing scroll view.
+final class ScrollForwardingWebView: WKWebView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         if NSApp.currentEvent?.type == .scrollWheel { return self }
         return super.hitTest(point)

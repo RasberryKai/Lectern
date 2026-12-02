@@ -45,7 +45,6 @@ struct RenderedCardText: View {
                         contentHeight: $contentHeight
                     )
                     .frame(height: max(contentHeight, ceil(size * 1.2)))
-                    .allowsHitTesting(false)
 
                     if let warning = analysis.warning {
                         Text(warning)
@@ -59,6 +58,7 @@ struct RenderedCardText: View {
                     .font(.system(size: size, weight: emphasized ? .semibold : .regular))
                     .foregroundStyle(Theme.ink)
                     .lineSpacing(5)
+                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -84,7 +84,7 @@ private struct MathPreviewWebView: NSViewRepresentable {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.add(context.coordinator, name: "contentHeight")
 
-        let webView = CardMathWebView(frame: .zero, configuration: configuration)
+        let webView = ScrollForwardingWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.underPageBackgroundColor = .clear
         webView.setValue(false, forKey: "drawsBackground")
@@ -257,10 +257,6 @@ private struct MathPreviewWebView: NSViewRepresentable {
             """
         }
     }
-}
-
-private final class CardMathWebView: WKWebView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 private struct MathPreviewAnalysis {
