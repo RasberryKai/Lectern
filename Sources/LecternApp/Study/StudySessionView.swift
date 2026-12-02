@@ -666,9 +666,7 @@ struct StudySessionView: View {
                 Text("Check your answer to see its variations.").foregroundStyle(Theme.quiet)
             } else if let solve = entry.card.solve {
                 let seen = session.currentSolveCase.map { entry.seenSolveCaseIDs.union([$0.id]) } ?? entry.seenSolveCaseIDs
-                SolveVariationsList(solve: solve, seen: seen) { _ in
-                    EmptyView()
-                }
+                SolveVariationsList(solve: solve, seen: seen)
             }
         }
     }
