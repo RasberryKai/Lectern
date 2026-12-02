@@ -795,6 +795,7 @@ final class AppModel {
                 requestedSourcePages.removeValue(forKey: ref.lectureID)
                 requestedSourceCards.removeValue(forKey: ref.lectureID)
             }
+            if destination == nil { await studySession?.resumeAfterChatReview() }
             activeLecture = nil
             if let destination {
                 if let studySession, !(await studySession.prepareForWindowClose()) { return }

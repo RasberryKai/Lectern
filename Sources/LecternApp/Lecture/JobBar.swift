@@ -1,3 +1,4 @@
+import AppKit
 import LecternCore
 import SwiftUI
 
@@ -109,6 +110,7 @@ struct GenerateSheet: View {
     let model: LectureWindowModel
 
     @State private var additionalInstructions = ""
+    @FocusState private var instructionsFocused: Bool
     @State private var rulesTitle = "Global rules"
     @State private var moduleCardCount = 0
     @State private var starting = false
@@ -116,6 +118,7 @@ struct GenerateSheet: View {
     private var lecture: Lecture { model.lecture }
     private var selected: [Int] { lecture.slides.filter(\.isSelected).map { $0.pageIndex + 1 } }
     private var scope: [Int] { selected }
+    private var canGenerate: Bool { !scope.isEmpty && scope.count <= 100 && !starting && !model.readOnly }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -130,10 +133,24 @@ struct GenerateSheet: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Additional instructions (optional)").font(.system(size: 13, weight: .semibold))
-                TextField("What should these cards cover or do differently?", text: $additionalInstructions, axis: .vertical)
-                    .lineLimit(3...6)
-                    .textFieldStyle(.roundedBorder)
+                TextEditor(text: $additionalInstructions)
                     .font(Theme.body)
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 86)
+                    .padding(4)
+                    .background(Theme.inset, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.border))
+                    .overlay(alignment: .topLeading) {
+                        if additionalInstructions.isEmpty {
+                            Text("What should these cards cover or do differently?")
+                                .font(Theme.body).foregroundStyle(Theme.faint)
+                                .padding(.leading, 9).padding(.top, 8)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .focused($instructionsFocused)
+                    .accessibilityLabel("Additional instructions")
                     .accessibilityIdentifier("generationInstructions")
             }
 
@@ -172,16 +189,24 @@ struct GenerateSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
-                Button("Generate ⌘↩") { Task { await run() } }
+                Button("Generate ⇧↩") { Task { await run() } }
                     .buttonStyle(PrimaryButtonStyle())
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(scope.isEmpty || scope.count > 100 || starting || model.readOnly)
+                    .disabled(!canGenerate)
             }
         }
         .padding(28)
         .frame(width: 540)
         .background(Theme.surface)
-        .task { await loadContext() }
+        .background(KeyMonitor { event, _ in
+            guard Key.isReturn(event), [.shift, .command].contains(Key.modifiers(event)),
+                  (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+            if !event.isARepeat { Task { await run() } }
+            return true
+        })
+        .task {
+            instructionsFocused = true
+            await loadContext()
+        }
     }
 
     private var chatDrafts: [PromptBuilder.ChatCardDraft] { PromptBuilder.chatCardDrafts(lecture: lecture, pages: scope, includeLinkedDrafts: true) }
@@ -249,6 +274,7 @@ struct GenerateSheet: View {
     }
 
     private func run() async {
+        guard canGenerate else { return }
         let previousJobIDs = Set(model.lecture.jobs.map(\.id))
         starting = true
         await model.generate(additionalInstructions: additionalInstructions)

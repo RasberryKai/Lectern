@@ -489,6 +489,7 @@ private struct CardDetail: View {
                     if editing {
                         Button("Done") { editingSide = nil }
                             .buttonStyle(LinkButtonStyle())
+                            .help("Save card edit · ⇧↩")
                     } else {
                         Button("Edit") { editingSide = field }
                             .buttonStyle(LinkButtonStyle())
