@@ -73,7 +73,10 @@ final class LectureWindowModel {
         titleDraft = nil
     }
 
-    var errorMessage: String? = nil
+    var errorMessage: String? = nil {
+        didSet { chatEditErrorJob = nil }
+    }
+    var chatEditErrorJob: Job? = nil
     var dismissedSessionError: String? = nil
     var showGenerateSheet = false
     var enlargedPage: Int? = nil

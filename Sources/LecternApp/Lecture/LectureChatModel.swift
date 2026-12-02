@@ -342,21 +342,20 @@ extension LectureWindowModel {
         showReviewCard(id)
         showAsk()
     }
-    func resolveChatDeletions(chatID: UUID, messageID: UUID, cardIDs: Set<UUID>, delete: Bool) async {
+    func resolveChatDeletionSelection(chatID: UUID, messageID: UUID, pendingCardIDs: Set<UUID>, deleteCardIDs: Set<UUID>) async {
         guard !readOnly else { return }
         await run {
             try await session.flushEdits()
             do {
-                try await session.dispatch(.resolveChatDeletions(chatID: chatID, messageID: messageID, cardIDs: cardIDs, delete: delete))
+                try await session.dispatch(.resolveChatDeletionSelection(chatID: chatID, messageID: messageID,
+                                                                         pendingCardIDs: pendingCardIDs, deleteCardIDs: deleteCardIDs))
             } catch {
                 try? await session.refresh()
                 throw error
             }
-            if delete {
-                chatContext.pins.removeAll { ref in
-                    if case .card(let id) = ref { return cardIDs.contains(id) }
-                    return false
-                }
+            chatContext.pins.removeAll { ref in
+                if case .card(let id) = ref { return deleteCardIDs.contains(id) }
+                return false
             }
         }
         syncEditor()
@@ -398,196 +397,71 @@ extension LectureWindowModel {
             return !activeCards.contains(where: { version.matches($0) })
         }
     }
-    func chatEditTitle(_ job: Job) -> String {
-        if job.chatEditsUndoneAt != nil { return "Changes undone" }
-        if job.chatEditDisposition == .dismissed { return "Suggestions dismissed" }
-        let edits = job.chatEdits ?? []
-        let replacementCount = edits.filter(\.replacesFlipCard).count
-        let caseCount = edits.reduce(0) { $0 + ($1.caseEdits?.count ?? 0) }
-        let cardCount = edits.filter { $0.caseEdits?.isEmpty != false }.count
-        if chatEditPending(job) {
-            if chatEditConflicted(job) {
-                return chatEditHasFlipReplacement(job)
-                    ? "Replacement needs a fresh proposal"
-                    : "Cards or cases changed meanwhile · not applied"
-            }
-            if replacementCount > 0 {
-                return "Approval needed to replace \(Format.count(replacementCount, "flip card"))"
-            }
-            if caseCount > 0 && cardCount > 0 { return "Suggested changes to \(Format.count(caseCount, "solve case")) and \(Format.count(cardCount, "card"))" }
-            if caseCount > 0 { return "Suggested changes to \(Format.count(caseCount, "solve case"))" }
-            return "Suggested changes to \(Format.count(cardCount, "card"))"
-        }
-        if replacementCount > 0, job.chatEditDisposition == .applied {
-            let solveNoun = replacementCount == 1 ? "a solve card" : "solve cards"
-            let status = "Replaced \(Format.count(replacementCount, "flip card")) with \(solveNoun) · Approved"
-            let otherCardCount = cardCount - replacementCount
-            return otherCardCount > 0 ? "\(status). Other card edits need review." : status
-        }
-        if caseCount > 0 && cardCount == 0 { return "Updated \(Format.count(caseCount, "solve case"))" }
-        if caseCount > 0 { return "Updated \(Format.count(caseCount, "solve case")) and \(Format.count(cardCount, "card")) · To review" }
-        return "Updated \(Format.count(cardCount, "card")) · To review"
+    func chatEditTargetChanged(_ job: Job, cardID: UUID) -> Bool {
+        guard let edit = job.chatEdits?.first(where: { $0.cardID == cardID }),
+              let card = activeCards.first(where: { $0.id == cardID }),
+              card.currentRevisionID == edit.baseRevisionID else { return true }
+        return job.chatCardVersions?.first(where: { $0.cardID == cardID })?.matches(card) == false
     }
+
     func chatEditDiffs(_ job: Job) -> [ChatEditDiff] {
-        (job.chatEdits ?? []).compactMap { edit -> ChatEditDiff? in
-            guard let card = lecture.cards.first(where: { $0.id == edit.cardID }) else { return nil }
-            let undo = job.chatEditUndo?.first(where: { $0.cardID == edit.cardID })
-            let base = card.history.first(where: { $0.id == edit.baseRevisionID })
-            let oldSolve = edit.solve == nil ? nil : undo?.solve?.draft ?? base?.solve ?? card.solve?.draft
-            let caseSource = undo?.solve ?? card.solve
-            let caseDiffs = (edit.caseEdits ?? []).map { change in
-                let original = caseSource?.cases.first(where: { $0.id == change.caseID })
-                let ordinal = caseSource?.cases.firstIndex(where: { $0.id == change.caseID }).map { $0 + 1 }
-                let controlChanges = Self.solveCaseControlChanges(from: original?.content, to: change.content)
-                return ChatSolveCaseChangeDiff(
-                    caseID: change.caseID, ordinal: ordinal,
-                    oldQuestion: original?.content.staticQuestion,
-                    oldAnswer: original?.content.staticAnswer,
-                    newQuestion: change.content.staticQuestion,
-                    newAnswer: change.content.staticAnswer,
-                    controlsChanged: original?.content != change.content,
-                    controlChanges: controlChanges
-                )
+        let cards = Dictionary(uniqueKeysWithValues: lecture.cards.map { ($0.id, $0) })
+        let numbers = cardNumbers
+        let frozenIDs = job.chatCitationCardIDs ?? job.chatCardVersions?.map(\.cardID) ?? []
+        let originals = job.chatEditUndo ?? []
+        let edits = job.chatEdits ?? []
+
+        return (edits.isEmpty ? originals.map(\.cardID) : edits.map(\.cardID)).map { id in
+            let edit = edits.first { $0.cardID == id }
+            let card = cards[id]
+            let undo = originals.first { $0.cardID == id }
+            let base = card?.history.first { $0.id == edit?.baseRevisionID }
+            let applied = card?.history.first { $0.id == undo?.appliedRevisionID }
+            let replacement = edit?.replacesFlipCard == true ? edit?.solve : nil
+            let oldSolve = edit?.solve == nil || replacement != nil ? nil : undo?.solve?.draft ?? base?.solve ?? card?.solve?.draft
+            let cases = (undo?.solve ?? card?.solve)?.cases ?? []
+            let activeCases = cases.filter { !$0.retired }
+            let caseDiffs = (edit?.caseEdits ?? []).map { change in
+                let original = cases.first { $0.id == change.caseID }
+                let ordinal = activeCases.count > 1 ? activeCases.firstIndex { $0.id == change.caseID }.map { $0 + 1 } : nil
+                return ChatSolveCaseChangeDiff(caseID: change.caseID, ordinal: ordinal,
+                                               oldContent: original?.content, newContent: change.content)
             }
             return ChatEditDiff(
-                cardID: card.id, number: cardNumbers[card.id] ?? 0,
-                oldFront: oldSolve?.sample.staticQuestion ?? undo?.front ?? base?.front ?? card.front,
-                oldBack: oldSolve?.sample.staticAnswer ?? undo?.back ?? base?.back ?? card.back,
-                newFront: edit.solve?.sample.staticQuestion ?? edit.front,
-                newBack: edit.solve?.sample.staticAnswer ?? edit.back,
-                solveChanged: oldSolve != edit.solve, caseEdits: caseDiffs
+                cardID: id, number: frozenIDs.firstIndex(of: id).map { $0 + 1 } ?? numbers[id],
+                isAvailable: numbers[id] != nil,
+                oldFront: oldSolve?.sample.staticQuestion ?? undo?.front ?? base?.front ?? card?.front ?? edit?.front ?? "",
+                oldBack: oldSolve?.sample.staticAnswer ?? undo?.back ?? base?.back ?? card?.back ?? edit?.back ?? "",
+                newFront: edit?.solve?.sample.staticQuestion ?? edit?.front ?? applied?.front ?? card?.front ?? "",
+                newBack: edit?.solve?.sample.staticAnswer ?? edit?.back ?? applied?.back ?? card?.back ?? "",
+                solveChanged: oldSolve != edit?.solve, caseEdits: caseDiffs, replacement: replacement
             )
         }
     }
 
-    private static func solveCaseControlChanges(from old: SolveCaseContent?, to new: SolveCaseContent) -> [String] {
-        guard let old else { return [] }
-        var changes: [String] = []
-        func change(_ label: String, _ before: String, _ after: String) {
-            if before != after { changes.append("\(label): \(before) → \(after)") }
-        }
-        func yesNo(_ value: Bool) -> String { value ? "On" : "Off" }
-        func inputChanges(_ oldInput: SolveInput, _ newInput: SolveInput, name: String) {
-            change("\(name) answer type", oldInput.kind.rawValue, newInput.kind.rawValue)
-            change("\(name) accepted formats", oldInput.acceptedFormats.map(\.label).joined(separator: ", "), newInput.acceptedFormats.map(\.label).joined(separator: ", "))
-            change("\(name) tolerance", oldInput.tolerance.map { String(format: "%.4g", $0) } ?? "0", newInput.tolerance.map { String(format: "%.4g", $0) } ?? "0")
-            change("\(name) unit", oldInput.unit ?? "none", newInput.unit ?? "none")
-            change("\(name) decimal places", oldInput.decimalPlaces.map(String.init) ?? "none", newInput.decimalPlaces.map(String.init) ?? "none")
-            change("\(name) language", oldInput.language ?? "en_US_POSIX (default)", newInput.language ?? "en_US_POSIX (default)")
-            change("\(name) case sensitive", yesNo(oldInput.ignoreCase == false), yesNo(newInput.ignoreCase == false))
-            change("\(name) ignored articles", oldInput.articles?.joined(separator: ", ") ?? "none", newInput.articles?.joined(separator: ", ") ?? "none")
-            change("\(name) allow typos", yesNo(oldInput.allowTypo == true), yesNo(newInput.allowTypo == true))
-            change("\(name) tone marks required", yesNo(oldInput.tonesMatter ?? true), yesNo(newInput.tonesMatter ?? true))
-        }
-        func inputSummary(_ input: SolveInput) -> String {
-            [
-                "type: \(input.kind.rawValue)",
-                "formats: \(input.acceptedFormats.map(\.label).joined(separator: ", "))",
-                "tolerance: \(input.tolerance.map(String.init(describing:)) ?? "0")",
-                "unit: \(input.unit ?? "none")",
-                "decimal places: \(input.decimalPlaces.map(String.init) ?? "none")",
-                "language: \(input.language ?? "default")",
-                "case sensitive: \(yesNo(input.ignoreCase == false))",
-                "ignored articles: \(input.articles?.joined(separator: ", ") ?? "none")",
-                "allow typos: \(yesNo(input.allowTypo == true))",
-                "tone marks required: \(yesNo(input.tonesMatter ?? true))"
-            ].joined(separator: " · ")
-        }
-        func fieldName(_ field: SolveField, _ index: Int) -> String {
-            let prompt = field.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-            return prompt.isEmpty ? "Part \(index + 1)" : prompt
-        }
-        func controlType(_ field: SolveField?) -> String {
-            guard let field else { return "none" }
-            if let input = field.input { return "\(input.kind.rawValue) input" }
-            if field.choice != nil { return "choice" }
-            if field.order != nil { return "order" }
-            if field.grid != nil { return "grid" }
-            return "none"
-        }
-        func controlSummary(_ field: SolveField) -> String {
-            if let input = field.input { return inputSummary(input) }
-            if let choice = field.choice {
-                return "multiple answers: \(yesNo(choice.multiple)) · shuffle options: \(yesNo(choice.shuffle))"
-            }
-            if let grid = field.grid {
-                var settings = ["shuffle options: \(yesNo(grid.shuffle))", "row order matters: \(yesNo(grid.rowOrderMatters))"]
-                for (row, cells) in grid.rows.enumerated() {
-                    for (column, input) in cells.enumerated() {
-                        settings.append("row \(row + 1), column \(column + 1): \(inputSummary(input))")
-                    }
-                }
-                return settings.joined(separator: " · ")
-            }
-            return "ordering"
-        }
-        for index in 0..<max(old.fields.count, new.fields.count) {
-            let before = old.fields.indices.contains(index) ? old.fields[index] : nil
-            let after = new.fields.indices.contains(index) ? new.fields[index] : nil
-            let name = (after ?? before).map { fieldName($0, index) } ?? "Part \(index + 1)"
-            change("\(name) control", controlType(before), controlType(after))
-            if controlType(before) != controlType(after) {
-                change("\(name) settings", before.map(controlSummary) ?? "none", after.map(controlSummary) ?? "none")
-            }
-            guard let before, let after else {
-                continue
-            }
-            switch (before.input, after.input) {
-            case (.some(let oldInput), .some(let newInput)):
-                inputChanges(oldInput, newInput, name: name)
-            case (.some(let input), nil): change("\(name) input settings", inputSummary(input), "none")
-            case (nil, .some(let input)): change("\(name) input settings", "none", inputSummary(input))
-            case (nil, nil): break
-            }
-            if let oldChoice = before.choice, let newChoice = after.choice {
-                change("\(name) multiple answers", yesNo(oldChoice.multiple), yesNo(newChoice.multiple))
-                change("\(name) shuffle options", yesNo(oldChoice.shuffle), yesNo(newChoice.shuffle))
-            }
-            if let oldGrid = before.grid, let newGrid = after.grid {
-                change("\(name) shuffle options", yesNo(oldGrid.shuffle), yesNo(newGrid.shuffle))
-                change("\(name) row order matters", yesNo(oldGrid.rowOrderMatters), yesNo(newGrid.rowOrderMatters))
-                for rowIndex in 0..<max(oldGrid.rows.count, newGrid.rows.count) {
-                    let oldRow = oldGrid.rows.indices.contains(rowIndex) ? oldGrid.rows[rowIndex] : []
-                    let newRow = newGrid.rows.indices.contains(rowIndex) ? newGrid.rows[rowIndex] : []
-                    let oldRowLabel = oldGrid.rowLabels.flatMap { $0.indices.contains(rowIndex) ? $0[rowIndex] : nil }
-                    let newRowLabel = newGrid.rowLabels.flatMap { $0.indices.contains(rowIndex) ? $0[rowIndex] : nil }
-                    let rowName = newRowLabel ?? oldRowLabel ?? "row \(rowIndex + 1)"
-                    for columnIndex in 0..<max(oldRow.count, newRow.count) {
-                        let oldInput = oldRow.indices.contains(columnIndex) ? oldRow[columnIndex] : nil
-                        let newInput = newRow.indices.contains(columnIndex) ? newRow[columnIndex] : nil
-                        let columnName = newGrid.columns.indices.contains(columnIndex) ? newGrid.columns[columnIndex]
-                            : oldGrid.columns.indices.contains(columnIndex) ? oldGrid.columns[columnIndex]
-                            : "column \(columnIndex + 1)"
-                        let cellName = "\(name), \(rowName), \(columnName)"
-                        switch (oldInput, newInput) {
-                        case (.some(let oldInput), .some(let newInput)):
-                            inputChanges(oldInput, newInput, name: cellName)
-                        case (.some(let input), nil): change("\(cellName) input settings", inputSummary(input), "none")
-                        case (nil, .some(let input)): change("\(cellName) input settings", "none", inputSummary(input))
-                        case (nil, nil): break
-                        }
-                    }
-                }
-            }
-        }
-        return changes
-    }
-
-    func resolveChatEdits(_ job: Job, apply: Bool) async {
+    func resolveChatEdits(_ job: Job, apply: Bool, force: Bool = false) async {
         guard !readOnly,
               let message = chatMessages.first(where: { $0.role == .assistant && $0.editJobID == job.id }) else { return }
         if apply, chatEditHasFlipReplacement(job), chatEditConflicted(job) {
             errorMessage = job.pdfLayoutRevision != lecture.pdfLayoutRevision
                 ? "The slide order changed. Dismiss this proposal and ask again."
                 : "A card changed. Dismiss this proposal and ask again."
+            chatEditErrorJob = job
             return
         }
-        let force = !chatEditHasFlipReplacement(job) && chatEditConflicted(job)
-        await run {
+        do {
             try await session.flushEdits()
-            try await session.resolveChatEdits(messageID: message.id, apply: apply, force: force,
-                                               preservesCardApproval: isStudyChat)
-            try await session.refresh()
+            do {
+                try await session.resolveChatEdits(messageID: message.id, apply: apply, force: force,
+                                                   preservesCardApproval: isStudyChat)
+            } catch {
+                try? await session.refresh()
+                throw error
+            }
+        } catch is CancellationError {
+        } catch {
+            errorMessage = Self.describe(error)
+            if apply { chatEditErrorJob = job }
         }
         syncEditor(); app.scheduleReload()
     }

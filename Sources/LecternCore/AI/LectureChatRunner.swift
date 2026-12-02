@@ -379,6 +379,7 @@ extension JobRunner {
             message.context = lecture.currentChat.messages.last(where: { $0.role == .user && $0.editJobID == work.job.id })?.context ?? []
             if !deletionRequests.isEmpty { message.deletionRequests = deletionRequests }
             lecture.jobs[j].chatEdits = edits
+            lecture.jobs[j].chatDiagnosticAttemptID = trace.directory.lastPathComponent
             let conflicts = edits.filter { edit in
                 if edit.replacesFlipCard, work.job.pdfLayoutRevision != lecture.pdfLayoutRevision { return true }
                 guard let version = work.job.chatCardVersions?.first(where: { $0.cardID == edit.cardID && $0.revisionID == edit.baseRevisionID }),
@@ -479,6 +480,7 @@ extension JobRunner {
             latest.jobs[j].chatEditUndo = nil
             latest.jobs[j].chatEditsUndoneAt = nil
             latest.jobs[j].chatCitationCardIDs = chatSnapshot.citationCardIDs
+            latest.jobs[j].chatDiagnosticAttemptID = nil
             latest.currentChat.messages.removeAll { $0.role == .assistant && $0.editJobID == jobID }
             return latest.jobs[j]
         }

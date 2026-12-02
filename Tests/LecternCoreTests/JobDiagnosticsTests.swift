@@ -79,6 +79,11 @@ private actor DiagnosticsFixtureProvider: AIProvider {
 
         let jobID = try await runner.chat(moduleID: module.id, lectureID: lecture.id, question: "Explain this", contextRefs: [])
         await runner.waitUntilIdle()
+        let beforeRetry = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        let original = try #require(beforeRetry.jobs.first { $0.id == jobID })
+        let errorMessage = "Chat returned an invalid card edit or solve-case answer key."
+        let originalReport = await store.chatEditDiagnosticReport(moduleID: module.id, lectureID: lecture.id, job: original, errorMessage: errorMessage)
+        #expect(originalReport.contains("not JSON"))
         try await runner.retry(moduleID: module.id, lectureID: lecture.id, jobID: jobID)
         await runner.waitUntilIdle()
 
@@ -88,7 +93,19 @@ private actor DiagnosticsFixtureProvider: AIProvider {
         #expect(statuses == ["failed", "succeeded"])
         #expect(logs[0].0 != logs[1].0)
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(saved.jobs.first(where: { $0.id == jobID })?.state == .succeeded)
+        let retried = try #require(saved.jobs.first { $0.id == jobID })
+        #expect(retried.state == .succeeded)
+
+        let report = await store.chatEditDiagnosticReport(moduleID: module.id, lectureID: lecture.id, job: retried, errorMessage: errorMessage)
+        #expect(report.hasPrefix("Error: " + errorMessage))
+        let succeeded = try #require(logs.first { $0.1["status"] as? String == "succeeded" }?.0)
+        #expect(retried.chatDiagnosticAttemptID == succeeded.lastPathComponent)
+        let response = try String(contentsOf: succeeded.appendingPathComponent("runner-response.json"), encoding: .utf8)
+        #expect(report.contains("--- runner-response.json ---\n" + response))
+        #expect(report.contains("--- events.jsonl ---"))
+        #expect(!report.contains("not JSON"))
+
+        #expect(!originalReport.contains(response))
     }
 
     @Test func backgroundLectureChatDistilFailureHasItsOwnTraceAndParentLink() async throws {

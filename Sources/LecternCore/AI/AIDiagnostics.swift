@@ -6,6 +6,52 @@ import CryptoKit
 enum AIDiagnostics {
     @TaskLocal static var current: AIInteractionTrace?
 
+    static func report(jobID: UUID, attemptID: String?, completedAt: Date?, workingDirectory: URL, errorMessage: String) -> String {
+        let header = "Error: \(errorMessage)\nJob: \(jobID)"
+        let manager = FileManager.default
+        let roots = [workingDirectory.appendingPathComponent("ai-logs", isDirectory: true), fallbackRoot(jobID: jobID)]
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let attempts = roots.flatMap { root in
+            (try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                                              options: .skipsHiddenFiles)) ?? []
+        }.compactMap { directory -> (URL, Date)? in
+            guard attemptID == nil || directory.lastPathComponent == attemptID,
+                  let resources = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  resources.isDirectory == true, resources.isSymbolicLink != true,
+                  let data = try? Data(contentsOf: directory.appendingPathComponent("summary.json")),
+                  let summary = try? JSONDecoder().decode(AttemptIdentity.self, from: data),
+                  summary.jobID == jobID, let startedAt = formatter.date(from: summary.startedAt) else { return nil }
+            // Older jobs lack an attempt ID, and the library stores their dates to whole seconds.
+            if attemptID == nil, let completedAt, startedAt >= completedAt.addingTimeInterval(1) { return nil }
+            return (directory, startedAt)
+        }
+        guard let (directory, _) = attempts.max(by: { $0.1 < $1.1 }),
+              let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+                                                           options: .skipsHiddenFiles) else {
+            return header + "\n\nNo saved AI trace was found for this proposal."
+        }
+        var report = header + "\nTrace: \(directory.path)\n"
+        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard let resources = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  resources.isRegularFile == true, resources.isSymbolicLink != true else { continue }
+            report += "\n--- \(file.lastPathComponent) ---\n"
+            do { report += String(decoding: try Data(contentsOf: file), as: UTF8.self) }
+            catch { report += "Could not read: \(error.localizedDescription)" }
+            report += "\n"
+        }
+        return report
+    }
+
+    static func fallbackRoot(jobID: UUID) -> URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Lectern/AI/\(jobID)", isDirectory: true)
+    }
+
+    private struct AttemptIdentity: Decodable {
+        let jobID: UUID
+        let startedAt: String
+    }
+
     static func recordSkipped(jobID: UUID, backend: AIBackend, kind: JobKind, model: String,
                               workingDirectory: URL, context: [String: String], reason: String) {
         let now = Date()
@@ -75,7 +121,7 @@ final class AIInteractionTrace: @unchecked Sendable {
         if FileManager.default.fileExists(atPath: request.workingDirectory.path) {
             root = request.workingDirectory.appendingPathComponent("ai-logs", isDirectory: true)
         } else {
-            root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Lectern/AI/\(request.jobID)", isDirectory: true)
+            root = AIDiagnostics.fallbackRoot(jobID: request.jobID)
         }
         let stamp = ISO8601DateFormatter().string(from: startedAt).replacingOccurrences(of: ":", with: "-")
         directory = root.appendingPathComponent("\(stamp)-\(UUID().uuidString)", isDirectory: true)
@@ -433,6 +479,14 @@ final class AIInteractionTrace: @unchecked Sendable {
     private static func timestamp(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.string(from: date)
+    }
+}
+
+public extension LibraryStore {
+    func chatEditDiagnosticReport(moduleID: UUID, lectureID: UUID, job: Job, errorMessage: String) -> String {
+        AIDiagnostics.report(jobID: job.id, attemptID: job.chatDiagnosticAttemptID, completedAt: job.finishedAt,
+                             workingDirectory: jobDirectory(moduleID: moduleID, lectureID: lectureID, jobID: job.id),
+                             errorMessage: errorMessage)
     }
 }
 

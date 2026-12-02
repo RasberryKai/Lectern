@@ -95,11 +95,15 @@ struct AskPanel: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
+                    let messages = visibleMessages
+                    let latestUserIndex = messages.lastIndex { $0.role == .user }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 22) {
                             if model.chatMessages.isEmpty && model.runningChat == nil { emptyState }
-                            ForEach(visibleMessages) { message in
-                                ChatMessageView(model: model, message: message).id(message.id)
+                            ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                                ChatMessageView(model: model, message: message,
+                                                hasLaterUserMessage: latestUserIndex.map { $0 > index } == true)
+                                    .id(message.id)
                                 let ended = model.pointsEnding(at: message.id)
                                 if !ended.isEmpty { ConceptEndLine(points: ended) }
                                 if let review = waitingFlashcard, review.questionID == message.id {

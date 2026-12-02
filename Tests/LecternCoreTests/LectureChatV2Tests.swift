@@ -519,6 +519,49 @@ private actor V2Gate: AIProvider {
         #expect(!session.lecture.cards[1].isSuperseded)
     }
 
+    @Test(arguments: [true, false]) @MainActor
+    func deletionSelectionResolvesAllPendingRowsAtomically(deleteSelected: Bool) async throws {
+        let (store, module, lecture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let targets = Array(lecture.cards.prefix(3))
+        let reply = ChatReply(message: "Review the proposed deletions.", deletions: targets.map {
+            ChatCardDeletion(cardID: $0.id, baseRevisionID: $0.currentRevisionID!)
+        })
+        let provider = FakeAIProvider(responses: [AIResponse(content: String(decoding: try JSONEncoder().encode(reply), as: UTF8.self))])
+        let runner = JobRunner(store: store, providers: [provider])
+        let session = LectureSession(lecture: lecture, store: store, runner: runner)
+        _ = try await session.chat(question: "Delete three cards", contextRefs: [.allCards])
+        await runner.waitUntilIdle()
+        try await session.refresh()
+        let answer = try #require(session.lecture.currentChat.messages.last)
+        let chatID = session.lecture.currentChat.id
+        let pendingIDs = Set(targets.map(\.id))
+        try await session.dispatch(.commitEdit(cardID: targets[1].id, front: "Changed", back: targets[1].back, sourcePages: []))
+
+        await #expect(throws: LectureError.self) {
+            try await session.dispatch(.resolveChatDeletionSelection(
+                chatID: chatID, messageID: answer.id, pendingCardIDs: pendingIDs,
+                deleteCardIDs: [targets[0].id, targets[1].id]
+            ))
+        }
+        await #expect(throws: LectureError.self) {
+            try await session.dispatch(.resolveChatDeletionSelection(
+                chatID: chatID, messageID: answer.id, pendingCardIDs: [targets[0].id], deleteCardIDs: [targets[0].id]
+            ))
+        }
+        #expect(session.lecture.cards.allSatisfy { !$0.isSuperseded })
+        #expect(session.lecture.currentChat.messages.last?.deletionRequests?.map(\.state) == [.pending, .pending, .pending])
+
+        try await session.dispatch(.resolveChatDeletionSelection(
+            chatID: chatID, messageID: answer.id, pendingCardIDs: pendingIDs,
+            deleteCardIDs: deleteSelected ? [targets[0].id] : []
+        ))
+        let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        #expect(saved.currentChat.messages.last?.deletionRequests?.map(\.state) == [deleteSelected ? .deleted : .kept, .kept, .kept])
+        #expect(saved.cards.filter(\.isSuperseded).map(\.id) == (deleteSelected ? [targets[0].id] : []))
+        #expect(saved.cards.first { $0.id == targets[1].id }?.front == "Changed")
+    }
+
     @Test @MainActor func deletionProposalRejectsCardOutsideFrozenSnapshot() async throws {
         let (store, _, lecture, root) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }

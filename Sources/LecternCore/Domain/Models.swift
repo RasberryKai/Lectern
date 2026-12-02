@@ -459,6 +459,7 @@ public struct Job: Codable, Equatable, Identifiable, Sendable {
     public var chatCardVersions: [ChatCardVersion]? = nil
     /// One-based card numbering in the original chat request.
     public var chatCitationCardIDs: [UUID]? = nil
+    public var chatDiagnosticAttemptID: String? = nil
     public var chatEditUndo: [ChatEditUndo]? = nil
     public var chatEditsUndoneAt: Date? = nil
     /// Page numbering used by the immutable request snapshot.

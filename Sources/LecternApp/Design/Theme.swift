@@ -314,12 +314,18 @@ struct LectureStatusOptions: View {
 
 struct ErrorBanner: View {
     let message: String
+    var copyTrace: (() -> Void)? = nil
     var dismiss: (() -> Void)?
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.bad)
             Text(message).font(Theme.small).foregroundStyle(Theme.ink).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let copyTrace {
+                Button("Copy trace", action: copyTrace)
+                    .buttonStyle(LinkButtonStyle(color: Theme.quiet))
+                    .fixedSize()
+            }
             if let dismiss {
                 Button("Dismiss", action: dismiss).buttonStyle(LinkButtonStyle(color: Theme.quiet))
             }

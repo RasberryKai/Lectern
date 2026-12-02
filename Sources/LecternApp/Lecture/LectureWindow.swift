@@ -73,7 +73,7 @@ struct LectureWorkspace: View {
             LectureTopBar(model: model, focus: $focus)
             if model.readOnly && !model.isClosing { ReadOnlyBanner() }
             if let message = model.errorMessage ?? (model.session.lastError != model.dismissedSessionError ? model.session.lastError : nil) {
-                ErrorBanner(message: message) {
+                ErrorBanner(message: message, copyTrace: copyTraceAction(for: message)) {
                     model.errorMessage = nil
                     model.dismissedSessionError = model.session.lastError
                 }
@@ -133,6 +133,19 @@ struct LectureWorkspace: View {
     }
 
     // MARK: Keyboard
+
+    private func copyTraceAction(for message: String) -> (() -> Void)? {
+        guard let job = model.chatEditErrorJob else { return nil }
+        return {
+            Task {
+                let report = await model.app.store.chatEditDiagnosticReport(
+                    moduleID: model.ref.moduleID, lectureID: model.ref.lectureID, job: job, errorMessage: message
+                )
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(report, forType: .string)
+            }
+        }
+    }
 
     private var generationOverlayVisible: Bool { model.mode == .review && model.runningGenerate != nil }
 

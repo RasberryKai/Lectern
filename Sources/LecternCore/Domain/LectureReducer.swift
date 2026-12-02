@@ -195,6 +195,7 @@ public enum LectureAction: Equatable, Sendable {
     case skipLearningPoint(pointID: UUID)
     case resolveCardSuggestion(chatID: UUID, messageID: UUID, apply: Bool, preservesCardApproval: Bool = false)
     case resolveChatDeletions(chatID: UUID, messageID: UUID, cardIDs: Set<UUID>, delete: Bool)
+    case resolveChatDeletionSelection(chatID: UUID, messageID: UUID, pendingCardIDs: Set<UUID>, deleteCardIDs: Set<UUID>)
 }
 public enum LectureReducer {
     /// Reduces a copy first: failed validation never leaves partial mutations behind.
@@ -575,30 +576,11 @@ public enum LectureReducer {
             else if let c = lecture.archivedChats.firstIndex(where: { $0.id == chatID }) { var chat = lecture.archivedChats[c]; try resolve(&chat); lecture.archivedChats[c] = chat }
             else { throw LectureError.invalidMetadata("This chat no longer exists.") }
         case .resolveChatDeletions(let chatID, let messageID, let cardIDs, let delete):
-            guard lecture.currentChat.id == chatID,
-                  let m = lecture.currentChat.messages.firstIndex(where: { $0.id == messageID && $0.role == .assistant }),
-                  var requests = lecture.currentChat.messages[m].deletionRequests else {
-                throw LectureError.invalidMetadata("This deletion request is no longer available.")
-            }
-            let selected = requests.indices.filter { cardIDs.contains(requests[$0].id) }
-            guard !cardIDs.isEmpty, selected.count == cardIDs.count,
-                  selected.allSatisfy({ requests[$0].state == .pending }) else {
-                throw LectureError.invalidMetadata("The deletion request has changed. Review the remaining cards.")
-            }
-            if delete {
-                let cardIndices = try selected.map { requestIndex in
-                    let request = requests[requestIndex]
-                    guard let i = lecture.cards.firstIndex(where: { $0.id == request.id }),
-                          request.version.matches(lecture.cards[i]) else {
-                        throw LectureError.invalidMetadata("A requested flashcard has changed or is gone. Keep it or ask again.")
-                    }
-                    return i
-                }
-                deleteCards(at: cardIndices, ids: cardIDs, in: &lecture)
-            }
-            for i in selected { requests[i].state = delete ? .deleted : .kept }
-            lecture.currentChat.messages[m].deletionRequests = requests
-            lecture.currentChat.updatedAt = now
+            try resolveChatDeletions(in: &lecture, chatID: chatID, messageID: messageID, cardIDs: cardIDs,
+                                     deleteCardIDs: delete ? cardIDs : [], now: now)
+        case .resolveChatDeletionSelection(let chatID, let messageID, let pendingCardIDs, let deleteCardIDs):
+            try resolveChatDeletions(in: &lecture, chatID: chatID, messageID: messageID, cardIDs: pendingCardIDs,
+                                     deleteCardIDs: deleteCardIDs, requiresAllPending: true, now: now)
         case .markExported(let ids):
             for id in ids {
                 let i = try index(id, in: lecture)
@@ -606,6 +588,39 @@ public enum LectureReducer {
                 lecture.cards[i].exported = ExportMark(revisionID: revision, date: now)
             }
         }
+    }
+
+    private static func resolveChatDeletions(in lecture: inout Lecture, chatID: UUID, messageID: UUID,
+                                             cardIDs: Set<UUID>, deleteCardIDs: Set<UUID>,
+                                             requiresAllPending: Bool = false, now: Date) throws {
+        guard lecture.currentChat.id == chatID,
+              let messageIndex = lecture.currentChat.messages.firstIndex(where: { $0.id == messageID && $0.role == .assistant }),
+              var requests = lecture.currentChat.messages[messageIndex].deletionRequests else {
+            throw LectureError.invalidMetadata("This deletion request is no longer available.")
+        }
+        let pending = requests.indices.filter { requests[$0].state == .pending }
+        let resolved = pending.filter { cardIDs.contains(requests[$0].id) }
+        guard !cardIDs.isEmpty, resolved.count == cardIDs.count, deleteCardIDs.isSubset(of: cardIDs),
+              !requiresAllPending || resolved.count == pending.count else {
+            throw LectureError.invalidMetadata("The deletion request has changed. Review the remaining cards.")
+        }
+        if !deleteCardIDs.isEmpty {
+            let cardIndices = try resolved.compactMap { requestIndex -> Int? in
+                let request = requests[requestIndex]
+                guard deleteCardIDs.contains(request.id) else { return nil }
+                guard let cardIndex = lecture.cards.firstIndex(where: { $0.id == request.id }),
+                      request.version.matches(lecture.cards[cardIndex]) else {
+                    throw LectureError.invalidMetadata("A requested flashcard has changed or is gone. Keep it or ask again.")
+                }
+                return cardIndex
+            }
+            deleteCards(at: cardIndices, ids: deleteCardIDs, in: &lecture)
+        }
+        for i in resolved {
+            requests[i].state = deleteCardIDs.contains(requests[i].id) ? .deleted : .kept
+        }
+        lecture.currentChat.messages[messageIndex].deletionRequests = requests
+        lecture.currentChat.updatedAt = now
     }
 
     private static func retainCurrentMathChoices(in card: inout Card) {
@@ -675,7 +690,8 @@ public struct LectureController: Sendable {
         try LectureReducer.reduce(&lecture, action: action, now: now)
         switch action {
         case .startJob, .updateJob, .landGeneration, .landProposal, .applyChatEdits, .undoChatEdits, .upsertThread, .markExported, .markExportEntries,
-             .acceptLearningPointDraft, .skipLearningPoint, .resolveCardSuggestion, .resolveChatDeletions, .setReviewCardScope: return
+             .acceptLearningPointDraft, .skipLearningPoint, .resolveCardSuggestion, .resolveChatDeletions,
+             .resolveChatDeletionSelection, .setReviewCardScope: return
         default: break
         }
         if before != lecture { undoStack.append(UndoEntry(before: before, after: lecture)); if undoStack.count > 50 { undoStack.removeFirst() } }
