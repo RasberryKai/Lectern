@@ -341,100 +341,7 @@ private struct SolveCardDetail: View {
     }
 }
 
-struct ReviewVariationsPane: View {
-    let model: LectureWindowModel
-    let card: Card
-    let solve: SolveCard
-    @State private var showRequest = false
-    @State private var caseToRemove: UUID?
-
-    var body: some View {
-        let seen = model.app.studyCatalog.decks.first { $0.id == model.ref.moduleID }?.seenSolveCases[card.id] ?? []
-        SidebarScrollContent {
-            if model.answerHidden {
-                Text("Show the answer to see its variations.").foregroundStyle(Theme.quiet)
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    if card.verdict == .good {
-                        SolveVariationsList(solve: solve, seen: seen, remove: model.readOnly ? nil : { caseToRemove = $0 }) { readyCount in
-                            refillControls(readyCount: readyCount)
-                        }
-                    } else {
-                        Text("Mark this card Good to prepare variations.").foregroundStyle(Theme.quiet)
-                    }
-                    Button("Request solve card change…") { showRequest = true }
-                        .buttonStyle(LinkButtonStyle(color: Theme.ai))
-                        .disabled(model.readOnly || card.proposal?.state == .pending)
-                }
-            }
-        }
-        .sheet(isPresented: $showRequest) {
-            SolveRevisionRequest(addsCard: false) { feedback in
-                Task { await model.requestSolveRevision(feedback) }
-            }
-        }
-        .alert("Remove this case?", isPresented: Binding(
-            get: { caseToRemove != nil }, set: { if !$0 { caseToRemove = nil } }
-        ), presenting: caseToRemove) { id in
-            Button("Remove case", role: .destructive) { Task { await model.retireSolveCase(id) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("The card and its review history stay in Study.")
-        }
-    }
-
-    @ViewBuilder private func refillControls(readyCount: Int) -> some View {
-        if let error = model.solveRefillError {
-            Text(error).font(Theme.small).foregroundStyle(Theme.bad)
-        }
-        if model.isRefillingSolveCases {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Preparing more cases…").font(Theme.small).foregroundStyle(Theme.quiet)
-            }
-        } else if readyCount < SolveCard.poolTarget && !model.readOnly {
-            Button(model.solveRefillError == nil ? "Prepare more cases" : "Retry preparing cases") {
-                model.refillSolveCases()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-        }
-    }
-}
-
-struct SolveVariationsList<Actions: View>: View {
-    let solve: SolveCard
-    let seen: Set<UUID>
-    var remove: ((UUID) -> Void)?
-    @ViewBuilder let actions: (Int) -> Actions
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if solve.draft.reusesSample {
-                Text("This card reuses its sample case.").foregroundStyle(Theme.quiet)
-            } else {
-                let readyCount = solve.activeCases.count { !seen.contains($0.id) && $0.content.checkedContent != nil }
-                HStack(spacing: 8) {
-                    Text("Verified cases").font(Theme.body.weight(.semibold))
-                    Text("\(readyCount) ready").font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
-                }
-                .accessibilityAddTraits(.isHeader)
-                if solve.activeCases.isEmpty {
-                    Text("No verified cases yet.").foregroundStyle(Theme.quiet)
-                }
-                ForEach(Array(solve.cases.enumerated()), id: \.element.id) { index, exercise in
-                    if !exercise.retired {
-                        SolvePoolCase(exercise: exercise, number: index + 1, seen: seen.contains(exercise.id),
-                                      remove: remove.map { action in { action(exercise.id) } })
-                            .panel(padding: 10)
-                    }
-                }
-                actions(readyCount)
-            }
-        }
-    }
-}
-
-private struct SolveRevisionRequest: View {
+struct SolveRevisionRequest: View {
     let addsCard: Bool
     let submit: (String) -> Void
     @State private var request = ""
@@ -466,34 +373,6 @@ private struct SolveRevisionRequest: View {
         .padding(22)
         .frame(width: 420)
         .onAppear { focused = true }
-    }
-}
-
-private struct SolvePoolCase: View {
-    let exercise: SolveCase
-    let number: Int
-    let seen: Bool
-    let remove: (() -> Void)?
-    @State private var expanded = false
-
-    var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
-            if expanded {
-                VStack(alignment: .leading, spacing: 12) {
-                    SolveExerciseView(content: exercise.content, canReveal: true, canRetry: true, usesKeyboardShortcuts: false)
-                        .id(exercise.content)
-                    if let remove {
-                        Button("Remove case", action: remove).buttonStyle(LinkButtonStyle(color: Theme.bad))
-                    }
-                }
-                .padding(.top, 8)
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text("Case \(number)").font(Theme.body)
-                if seen { Text("Seen").font(Theme.caption).foregroundStyle(Theme.quiet) }
-            }
-        }
     }
 }
 

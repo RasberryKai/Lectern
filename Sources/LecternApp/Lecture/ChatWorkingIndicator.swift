@@ -33,7 +33,7 @@ struct ChatWorkingIndicator: View {
 }
 
 /// The mark traces its outline, fills, then wipes away, on a 2.2 s loop.
-private struct DrawingLogoMark: View {
+struct DrawingLogoMark: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { context in
             let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.2) / 2.2
