@@ -1,6 +1,7 @@
 import AppKit
 import LecternCore
 import Observation
+import os
 import SwiftUI
 
 nonisolated struct LectureRef: Codable, Hashable, Sendable, Identifiable {
@@ -58,11 +59,16 @@ final class AppModel {
     let keychain: KeychainStore
     let settingsStore = AISettingsStore()
     private let providerConfiguration: ProviderConfiguration
+    private let isPerformanceFixture: Bool
+    private let invalidPerformanceFixture: Bool
 
     private(set) var phase: Phase = .loading
     private(set) var dashboard: DashboardSnapshot? = nil
+    private var lectureRowsByModule: [UUID: [LectureRowSummary]] = [:]
     private(set) var studyCatalog = StudyCatalog()
     private(set) var studyNow = Date()
+    private(set) var studyPlan = StudyCatalog().plan()
+    private(set) var studyLoading = true
     private(set) var studyShuffleSeed = UInt64.random(in: .min ... .max)
     private(set) var studySession: StudySessionModel?
     private(set) var studyError: String?
@@ -104,7 +110,6 @@ final class AppModel {
     var requestedModes: [UUID: LectureMode] = [:]
     var requestedSourcePages: [UUID: Int] = [:]
     var requestedSourceCards: [UUID: UUID] = [:]
-    private var lectureJobVersions: [UUID: Int] = [:]
     private(set) var unpersistedJobFailures = Set<UUID>()
 
     @ObservationIgnored private(set) lazy var aiSettingsAutosave = makeAISettingsAutosave()
@@ -114,6 +119,9 @@ final class AppModel {
     @ObservationIgnored private var lectureWindows: [UUID: LectureWindowModel] = [:]
     @ObservationIgnored private var eventTask: Task<Void, Never>? = nil
     @ObservationIgnored private var reloadTask: Task<Void, Never>? = nil
+    @ObservationIgnored private var libraryReloadRevision = 0
+    @ObservationIgnored private var apiKeyRefreshRevision = 0
+    private static let performance = OSSignposter(subsystem: "com.lectern.mac", category: "Responsiveness")
     @ObservationIgnored private var studyRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var studyRefreshRevision = 0
     @ObservationIgnored private var studyRefreshDeadline: Date?
@@ -148,15 +156,30 @@ final class AppModel {
         }
         let configuration = ProviderConfiguration(.default)
         providerConfiguration = configuration
-        let keychain = QAFixture.isQA
-            ? KeychainStore(service: Bundle.main.bundleIdentifier ?? "com.lectern.qa")
-            : KeychainStore()
+        let fixtureMode = environment["LECTERN_PERFORMANCE_PROVIDER"]
+        let isFixture = !QAFixture.isQA && (fixtureMode == "stream" || fixtureMode == "offline")
+            && environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
+            && environment["LECTERN_LIBRARY_ROOT"] != nil
+            && FileManager.default.fileExists(atPath: store.rootURL.appendingPathComponent("lectern-performance-fixture.json").path)
+        isPerformanceFixture = isFixture
+        invalidPerformanceFixture = !QAFixture.isQA && fixtureMode != nil && !isFixture
+        let keychain: KeychainStore
+        if QAFixture.isQA {
+            keychain = KeychainStore(service: Bundle.main.bundleIdentifier ?? "com.lectern.qa")
+        } else if isFixture {
+            keychain = KeychainStore(service: "com.lectern.fixture.ai")
+        } else {
+            keychain = KeychainStore()
+        }
         self.keychain = keychain
-        runner = JobRunner(store: store, providers: QAFixture.isQA ? [] : [
+        let providers: [any AIProvider] = isFixture ? AIBackend.allCases.map {
+            PerformanceFixtureProvider(backend: $0, offline: fixtureMode == "offline")
+        } : [
             ConfigurableProvider(backend: .claudeCLI, configuration: configuration, keychain: keychain),
             ConfigurableProvider(backend: .codexCLI, configuration: configuration, keychain: keychain),
             ConfigurableProvider(backend: .messagesAPI, configuration: configuration, keychain: keychain)
-        ])
+        ]
+        runner = JobRunner(store: store, providers: QAFixture.isQA ? [] : providers, waitsForStartupRecovery: true)
         library = LibraryService(store: store, runner: runner)
     }
 
@@ -165,11 +188,16 @@ final class AppModel {
     func start() async {
         guard !started else { return }
         started = true
+        guard !invalidPerformanceFixture else {
+            phase = .failed("Choose a generated fixture library and set LECTERN_SKIP_LEGACY_IMPORT=1.")
+            return
+        }
         do {
             librarySessionLock = try LibrarySessionLock(rootURL: store.rootURL)
         } catch {
             phase = .failed(error.localizedDescription)
             await loadAISettings()
+            await refreshInitialAPIKeyState()
             return
         }
         await finishStartup()
@@ -182,6 +210,7 @@ final class AppModel {
     }
 
     private func finishStartup() async {
+        let startup = Self.performance.beginInterval("Prepare library rows", id: Self.performance.makeSignpostID())
         let restoredBackup: Bool
         do {
             restoredBackup = try await applyPendingBackup()
@@ -189,31 +218,74 @@ final class AppModel {
             backupRestoreNeedsRetry = true
             backupImportStatus = .failed(error.localizedDescription)
             phase = .failed(error.localizedDescription)
+            Self.performance.endInterval("Prepare library rows", startup)
             return
         }
         backupRestoreNeedsRetry = false
-        await loadAISettings()
+        let skipLegacy = QAFixture.isQA || restoredBackup || ProcessInfo.processInfo.environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
+        // Settings select the provider but reading Keychain status can wait.
+        async let configuration: Void = loadAISettings()
+        let reports: [MigrationReport]
+        var warnings: [String]
         do {
-            let skipLegacy = QAFixture.isQA || restoredBackup || ProcessInfo.processInfo.environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
-            let report = try await library.bootstrap(importLegacy: !skipLegacy)
-            bootstrapReport = report
-            showBootstrapReport = report.interruptedJobs > 0 || !report.warnings.isEmpty
-                || report.migrations.contains { !$0.failures.isEmpty || !$0.imported.isEmpty }
-            try await reloadNow()
+            try await library.prepareForLibraryAccess()
+            (reports, warnings) = await library.importLegacyLibrary(enabled: !skipLegacy)
+            try await reloadLibraryRows()
             phase = .ready
         } catch {
             phase = .failed(error.localizedDescription)
+            Self.performance.endInterval("Prepare library rows", startup)
             return
         }
+        Self.performance.endInterval("Prepare library rows", startup)
         observeJobs()
         observeEnvironment()
+
+        // Let the visible library proceed while AI recovery is gated at the runner.
+        let recovery = Self.performance.beginInterval("Recover interrupted jobs", id: Self.performance.makeSignpostID())
+        var interrupted = 0
+        var recoveredJobs = false
+        do {
+            interrupted = try await runner.recoverInterruptedJobs()
+            recoveredJobs = true
+            if interrupted > 0 {
+                try await reloadLibraryRows()
+                for window in Array(lectureWindows.values) {
+                    try await window.session.refresh()
+                }
+            }
+        } catch {
+            warnings.append("Couldn't finish recovering interrupted AI jobs. Restart Lectern to retry. \(error.localizedDescription)")
+        }
+        Self.performance.endInterval("Recover interrupted jobs", recovery)
+        do {
+            try await runner.cleanSnapshots()
+        } catch {
+            warnings.append("Couldn't remove expired AI snapshots. \(error.localizedDescription)")
+        }
+        await configuration
+        // New jobs take the configured backend and can only start after recovery.
+        if recoveredJobs { await runner.finishStartupRecovery() }
+        bootstrapReport = BootstrapReport(interruptedJobs: interrupted, migrations: reports, warnings: warnings)
+        showBootstrapReport = interrupted > 0 || !warnings.isEmpty
+            || reports.contains { !$0.failures.isEmpty || !$0.imported.isEmpty }
+        async let keyStatus: Void = refreshInitialAPIKeyState()
+        await refreshStudy()
+        await keyStatus
     }
 
     private func loadAISettings() async {
         settings = await settingsStore.load()
         providerConfiguration.update(settings)
         settingsLoaded = true
-        refreshAPIKeyState()
+    }
+
+    private func refreshInitialAPIKeyState() async {
+        guard !QAFixture.isQA, !isPerformanceFixture else { return }
+        let revision = apiKeyRefreshRevision
+        let keychain = self.keychain
+        let exists = await Task.detached(priority: .utility) { ((try? keychain.loadAPIKey()) ?? nil) != nil }.value
+        if apiKeyRefreshRevision == revision { apiKeySaved = exists }
     }
 
     private func observeJobs() {
@@ -222,7 +294,6 @@ final class AppModel {
             for await event in events {
                 guard let self else { return }
                 if ["Succeeded", "Failed", "Cancelled", "Persistence failed", "Queued"].contains(event.stage) {
-                    self.lectureJobVersions[event.moduleID, default: 0] += 1
                     if event.stage == "Persistence failed" {
                         self.unpersistedJobFailures.insert(event.jobID)
                     } else {
@@ -233,8 +304,6 @@ final class AppModel {
             }
         }
     }
-
-    func lectureJobVersion(for moduleID: UUID) -> Int { lectureJobVersions[moduleID, default: 0] }
 
     private func observeEnvironment() {
         let center = NotificationCenter.default
@@ -260,15 +329,25 @@ final class AppModel {
     }
 
     func reloadNow() async throws {
-        let snapshot = try await store.dashboard(now: Date(), timeZone: .current)
-        let list = try await store.modules()
-        dashboard = snapshot
-        modules = list
+        try await reloadLibraryRows()
+        await refreshStudy()
+    }
+
+    private func reloadLibraryRows() async throws {
+        libraryReloadRevision += 1
+        let revision = libraryReloadRevision
+        let snapshot = try await store.libraryRows(now: Date(), timeZone: .current)
+        guard revision == libraryReloadRevision, !Task.isCancelled else { return }
+        let list = snapshot.modules
+        if dashboard != snapshot.dashboard { dashboard = snapshot.dashboard }
+        if modules != list { modules = list }
+        if lectureRowsByModule != snapshot.rowsByModule { lectureRowsByModule = snapshot.rowsByModule }
         if case .module(let id) = selection, !list.contains(where: { $0.id == id }) { selection = .overview }
         if case .export(let id, _) = selection, !list.contains(where: { $0.id == id }) { selection = .overview }
         if case .flashcardExport(let id) = selection, !list.contains(where: { $0.id == id }) { selection = .flashcards }
-        await refreshStudy()
     }
+
+    func lectureRows(in moduleID: UUID) -> [LectureRowSummary] { lectureRowsByModule[moduleID] ?? [] }
 
     // MARK: Study
 
@@ -278,8 +357,12 @@ final class AppModel {
         do {
             let now = Date()
             let catalog = try await store.studyCatalog(now: now)
-            guard revision == studyRefreshRevision else { return }
+            let seed = studyShuffleSeed
+            let plan = await Task.detached(priority: .utility) { catalog.plan(shuffleSeed: seed, now: now) }.value
+            guard revision == studyRefreshRevision, !Task.isCancelled else { return }
             studyCatalog = catalog
+            studyPlan = plan
+            studyLoading = false
             studyNow = now
             studyError = nil
             if let due = unsnapshottedStudyDue, due <= now { unsnapshottedStudyDue = nil }
@@ -292,7 +375,8 @@ final class AppModel {
                 prepareSolveCases(for: entry)
             }
         } catch {
-            guard revision == studyRefreshRevision else { return }
+            guard revision == studyRefreshRevision, !Task.isCancelled else { return }
+            studyLoading = false
             studyError = error.localizedDescription
             if studySession?.status == .studying { scheduleStudyRefresh(at: Date().addingTimeInterval(5)) }
         }
@@ -455,9 +539,9 @@ final class AppModel {
         try await reloadNow()
     }
 
-    func exportLecturePDF(_ lecture: Lecture, includeNotes: Bool) async {
+    func exportLecturePDF(_ ref: LectureRef, named lectureName: String, includeNotes: Bool) async {
         let panel = NSSavePanel()
-        let name = lecture.name.replacingOccurrences(of: "/", with: "-")
+        let name = lectureName.replacingOccurrences(of: "/", with: "-")
         panel.nameFieldStringValue = includeNotes ? "\(name) - with notes.pdf" : "\(name).pdf"
         panel.allowedContentTypes = [.pdf]
         let response = if let window = NSApp.keyWindow {
@@ -468,8 +552,8 @@ final class AppModel {
         guard response == .OK, let url = panel.url else { return }
 
         await perform {
-            if includeNotes { try await lectureWindows[lecture.id]?.flushNoteNow() }
-            try await store.exportLecturePDF(moduleID: lecture.moduleID, lectureID: lecture.id,
+            if includeNotes { try await lectureWindows[ref.lectureID]?.flushNoteNow() }
+            try await store.exportLecturePDF(moduleID: ref.moduleID, lectureID: ref.lectureID,
                                              includeNotes: includeNotes, to: url)
         }
     }
@@ -730,7 +814,8 @@ final class AppModel {
     }
 
     func refreshAPIKeyState() {
-        guard !QAFixture.isQA else { return }
+        guard !QAFixture.isQA, !isPerformanceFixture else { return }
+        apiKeyRefreshRevision += 1
         apiKeySaved = ((try? keychain.loadAPIKey()) ?? nil) != nil
     }
 

@@ -7,17 +7,52 @@ private actor V2Gate: AIProvider {
     nonisolated let backend = AIBackend.claudeCLI
     var started = false
     var released = false
+    var startedJobIDs: [UUID] = []
     let reply: AIResponse
     init(_ reply: AIResponse) { self.reply = reply }
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         if request.kind == .distil { return AIResponse(content: "{\"learningPoints\":[],\"summary\":\"\"}") }
-        started = true; onEvent(.text("Partial explanation"))
-        while !released { try await Task.sleep(for: .milliseconds(5)) }
+        started = true
+        startedJobIDs.append(request.jobID)
+        onEvent(.text("Partial explanation"))
+        do {
+            while !released { try await Task.sleep(for: .milliseconds(5)) }
+        } catch is CancellationError {
+            // A transport may still have buffered events or a final response when Stop wins.
+            onEvent(.text("Late text"))
+        }
         return reply
     }
     func release() { released = true }
 }
+private struct PartialThenOfflineProvider: AIProvider {
+    let backend = AIBackend.claudeCLI
+
+    func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        onEvent(.text("Useful partial answer"))
+        throw AIError.transport("Fixture went offline")
+    }
+}
+
 @Suite struct LectureChatV2Tests {
+    @Test func partialAnswerSurvivesTransportFailureAndReopen() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-partial-\(UUID())")
+        let store = LibraryStore(rootURL: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let module = try await store.createModule(name: "Fixture")
+        let lecture = try await store.createLecture(Lecture(moduleID: module.id, name: "Fixture"))
+        let runner = JobRunner(store: store, providers: [PartialThenOfflineProvider()])
+        let jobID = try await runner.chat(moduleID: module.id, lectureID: lecture.id,
+                                          question: "Keep the partial answer", contextRefs: [])
+        await runner.waitUntilIdle()
+        let reopened = try await LibraryStore(rootURL: root).loadLecture(moduleID: module.id, lectureID: lecture.id)
+        #expect(reopened.jobs.first { $0.id == jobID }?.state == .failed)
+        let messages = reopened.currentChat.messages
+        #expect(messages.map(\.role) == [.user, .assistant])
+        #expect(messages.last?.text == "Useful partial answer")
+        #expect(messages.last?.editJobID == jobID)
+    }
+
     @Test(arguments: 0..<8)
     func learningPointsAreLimitedToSlideConversations(scenario: Int) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-point-scope-\(UUID())")
@@ -129,6 +164,79 @@ private actor V2Gate: AIProvider {
         try await session.setChatDraft("Unsent"); let original = session.lecture.currentChat.id
         try await session.newChat(); #expect(session.lecture.archivedChats.first?.draft == "Unsent")
         try await session.openChat(id: original); #expect(session.lecture.currentChat.draft == "Unsent"); #expect(session.lecture.learningPoints.count == 1)
+    }
+    @Test @MainActor func newChatSavesDirtyOutgoingDraftAndRetriesTheSameTransition() async throws {
+        let (store, module, lecture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runner = JobRunner(store: store, providers: [])
+        let session = LectureSession(lecture: lecture, store: store, runner: runner)
+        let leavingID = lecture.currentChat.id
+        let nextID = UUID()
+        let attachment = try await store.importChatAttachment(moduleID: module.id, lectureID: lecture.id,
+            data: Data("A saved attachment".utf8), filename: "Notes.txt", mediaType: "text/plain")
+        try await store.setModuleArchived(moduleID: module.id, archived: true)
+        await #expect(throws: LibraryError.self) {
+            try await session.commitNewChat(leavingChatID: leavingID, nextChatID: nextID, draft: "Dirty draft", attachments: [attachment])
+        }
+        #expect(session.lecture.currentChat.id == leavingID)
+        #expect(session.lecture.archivedChats.isEmpty)
+        try await store.setModuleArchived(moduleID: module.id, archived: false)
+        try await session.commitNewChat(leavingChatID: leavingID, nextChatID: nextID, draft: "Dirty draft", attachments: [attachment])
+        try await session.setChatDraft("Already typing", attachments: [], chatID: nextID)
+        try await session.commitNewChat(leavingChatID: leavingID, nextChatID: nextID, draft: "Dirty draft", attachments: [attachment])
+        let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        #expect(saved.currentChat.id == nextID)
+        #expect(saved.currentChat.draft == "Already typing")
+        #expect(saved.archivedChats.map(\.id) == [leavingID])
+        #expect(saved.archivedChats.first?.draft == "Dirty draft")
+        #expect(saved.archivedChats.first?.draftAttachments == [attachment])
+    }
+
+    @Test @MainActor func sendRefusesASubmittedChatIDAfterItChanges() async throws {
+        let (store, _, lecture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let provider = V2Gate(try response(lecture.cards, count: 0))
+        let runner = JobRunner(store: store, providers: [provider])
+        let session = LectureSession(lecture: lecture, store: store, runner: runner)
+        try await session.newChat()
+        await #expect(throws: AIError.self) {
+            try await session.chat(question: "In the old chat", contextRefs: [], expectedChatID: lecture.currentChat.id)
+        }
+        #expect(await provider.startedJobIDs.isEmpty)
+        #expect(session.lecture.currentChat.messages.isEmpty)
+        #expect(session.lecture.archivedChats.isEmpty)
+    }
+    @Test(arguments: [false, true]) @MainActor
+    func chatSubmissionConsumesOnlyTheCapturedDraft(newerDraftSaved: Bool) async throws {
+        let (store, module, lecture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let provider = V2Gate(try response(lecture.cards, count: 0))
+        let runner = JobRunner(store: store, providers: [provider])
+        let session = LectureSession(lecture: lecture, store: store, runner: runner)
+        let first = try await store.importChatAttachment(moduleID: module.id, lectureID: lecture.id,
+            data: Data("First attachment".utf8), filename: "First.txt", mediaType: "text/plain")
+        let next = try await store.importChatAttachment(moduleID: module.id, lectureID: lecture.id,
+            data: Data("Next attachment".utf8), filename: "Next.txt", mediaType: "text/plain")
+        try await session.setChatDraft("Last autosave", attachments: [first])
+        let chat = session.lecture.currentChat
+        let submission = ChatDraftSubmission(persisted: chat, editorText: "Question", editorAttachments: [first],
+                                             remainingText: "", remainingAttachments: [])
+        if newerDraftSaved { try await session.setChatDraft("Next question", attachments: [next]) }
+        let messageID = UUID()
+        if newerDraftSaved {
+            let restored = try await session.restoreUnsentQuestion("Question", attachments: [first], chatID: chat.id,
+                                                                   messageID: messageID, submission: submission)
+            #expect(!restored)
+        }
+        _ = try await session.chat(question: "Question", contextRefs: [], attachments: [first], messageID: messageID,
+                                   expectedChatID: chat.id, draftSubmission: submission)
+        let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id).currentChat
+        #expect(saved.draft == (newerDraftSaved ? "Next question" : ""))
+        #expect(saved.draftAttachments == (newerDraftSaved ? [next] : []))
+        #expect(saved.messages.first?.text == "Question")
+        #expect(saved.messages.first?.attachments == [first])
+        await provider.release()
+        await runner.waitUntilIdle()
     }
     @Test @MainActor func optimisticMessageIdentitySurvivesCommitAndRepeatedSubmission() async throws {
         let (store, _, lecture, root) = try await fixture(); defer { try? FileManager.default.removeItem(at: root) }
@@ -591,15 +699,45 @@ private actor V2Gate: AIProvider {
     }
     @Test @MainActor func stopKeepsPartialAndRetryUsesFrozenContextAndReplacesAnswer() async throws {
         let (store, _, lecture, root) = try await fixture(); defer { try? FileManager.default.removeItem(at: root) }
-        let gate = V2Gate(try response(lecture.cards, count: 0)); let runner = JobRunner(store: store, providers: [gate]); let session = LectureSession(lecture: lecture, store: store, runner: runner)
-        _ = try await session.chat(question: "Explain", contextRefs: [.card(lecture.cards[0].id)])
-        while !(await gate.started) { try await Task.sleep(for: .milliseconds(5)) }
-        try await Task.sleep(for: .milliseconds(20)); try await session.stopChat(); await runner.waitUntilIdle(); try await session.refresh()
+        let gate = V2Gate(try response(lecture.cards, count: 1)); let runner = JobRunner(store: store, providers: [gate]); let session = LectureSession(lecture: lecture, store: store, runner: runner)
+        let jobID = try await session.chat(question: "Explain", contextRefs: [.card(lecture.cards[0].id)])
+        let events = await runner.events()
+        for await event in events where event.jobID == jobID && !event.streamedText.isEmpty { break }
+        try await session.stopChat(); await runner.waitUntilIdle(); try await session.refresh()
         #expect(session.lecture.currentChat.messages.last?.stopped == true); #expect(session.lecture.currentChat.messages.last?.text == "Partial explanation")
+        #expect(session.lecture.cards.first?.back == "Answer 1")
+        #expect(await runner.currentProgress().first(where: { $0.jobID == jobID })?.streamedText == "Partial explanation")
         let answer = session.lecture.currentChat.messages.last!; await gate.release()
         try await session.retryChat(messageID: answer.id); await runner.waitUntilIdle(); try await session.refresh()
         #expect(session.lecture.currentChat.messages.count == 2); #expect(session.lecture.currentChat.messages.last?.text == "Edited.")
         #expect(session.lecture.currentChat.messages.last?.context == [.card(lecture.cards[0].id)])
+        #expect(session.lecture.cards.first?.back == "Revised")
+    }
+
+    @Test func stoppingAQueuedChatNeverCallsTheProvider() async throws {
+        let (store, module, lecture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let provider = V2Gate(try response(lecture.cards, count: 0))
+        let runner = JobRunner(store: store, providers: [provider])
+        var occupyingJobs = Set<UUID>()
+        let unrelated = try await store.createLecture(Lecture(moduleID: module.id, name: "Unrelated"))
+        for index in 1...3 {
+            let active = try await store.createLecture(Lecture(moduleID: module.id, name: "Occupier \(index)"))
+            occupyingJobs.insert(try await runner.chat(moduleID: module.id, lectureID: active.id, question: "Occupy a slot", contextRefs: []))
+        }
+        let jobID = try await runner.chat(moduleID: module.id, lectureID: lecture.id, question: "Queued", contextRefs: [])
+        #expect(await runner.currentProgress().first(where: { $0.jobID == jobID })?.stage == "Queued")
+        await #expect(throws: LectureError.missingJob(jobID)) {
+            try await runner.stopLectureChat(moduleID: module.id, lectureID: unrelated.id, jobID: jobID)
+        }
+        #expect(await runner.currentProgress().first(where: { $0.jobID == jobID })?.stage == "Queued")
+        try await runner.stopLectureChat(moduleID: module.id, lectureID: lecture.id, jobID: jobID)
+        await provider.release()
+        await runner.waitUntilIdle()
+        #expect(Set(await provider.startedJobIDs) == occupyingJobs)
+        let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        #expect(saved.jobs.first(where: { $0.id == jobID })?.state == .cancelled)
+        #expect(saved.currentChat.messages.last?.stopped == true)
     }
     @Test func promptIncludesOnlyCurrentLastTenTurnsAndSummary() throws {
         var lecture = Lecture(moduleID: UUID(), name: "History")

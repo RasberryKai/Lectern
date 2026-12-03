@@ -79,3 +79,21 @@ extension AIBackend {
         }
     }
 }
+
+/// Available only with an explicitly selected synthetic fixture library.
+nonisolated struct PerformanceFixtureProvider: AIProvider {
+    let backend: AIBackend
+    let offline: Bool
+
+    func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        guard !offline else { throw AIError.transport("The fixture provider is offline.") }
+        guard request.kind == .chat, request.chatSnapshot != nil else {
+            throw AIError.configuration("This fixture provider only answers lecture chat.")
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        onEvent(.text("The fixture slide compares"))
+        try await Task.sleep(for: .milliseconds(900))
+        onEvent(.text(" relative values in the sample."))
+        return AIResponse(content: #"{"message":"The fixture slide compares relative values in the sample.","edits":[]}"#)
+    }
+}

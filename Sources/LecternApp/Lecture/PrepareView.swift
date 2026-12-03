@@ -81,7 +81,8 @@ struct PrepareView: View {
                     Label("AI skipped this slide: \(skipped.reason)", systemImage: "arrow.uturn.right")
                         .font(Theme.small).foregroundStyle(Theme.amber)
                 }
-                ZoomableSlideView(sourceURL: sourceURL, pageIndex: index)
+                ZoomableSlideView(sourceURL: sourceURL, pageIndex: index,
+                                  layoutRevision: model.lecture.pdfLayoutRevision, sourcePageCount: model.lecture.pageCount)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .layoutPriority(1)
                 if model.notesVisible { notes(index: index, page: page) }
@@ -138,7 +139,8 @@ private struct SlideCell: View {
                 .fontWeight(focused ? .bold : .regular)
                 .frame(minWidth: 15, alignment: .trailing)
             VStack(alignment: .trailing, spacing: 4) {
-                SlideImage(sourceURL: sourceURL, pageIndex: slide.pageIndex, width: width, cornerRadius: 6)
+                SlideImage(sourceURL: sourceURL, pageIndex: slide.pageIndex, width: width, cornerRadius: 6,
+                           layoutRevision: model.lecture.pdfLayoutRevision, sourcePageCount: model.lecture.pageCount)
                     .overlay {
                         RoundedRectangle(cornerRadius: 6)
                             .strokeBorder(focused ? Theme.ai : Theme.border, lineWidth: focused ? 2.5 : 1)

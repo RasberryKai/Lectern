@@ -27,20 +27,10 @@ extension LibraryStore {
 
     func chatSlideTexts(for lecture: Lecture) throws -> [Int: String] {
         guard lecture.pageCount > 0 else { return [:] }
-        return try locked {
-            let latest = try readLecture(lecture.moduleID, lecture.id)
-            guard latest.pdfLayoutRevision == lecture.pdfLayoutRevision, latest.pageCount == lecture.pageCount else {
-                throw LectureError.staleSnapshot
-            }
+        // A cache miss is handled by the same PDFKit pass that freezes the images.
+        return try locked(openRecords: false) {
             let index = SourceSearchIndex(rootURL: rootURL)
-            if let texts = try index.cachedSlideTexts(moduleID: lecture.moduleID, lectureID: lecture.id,
-                                                      pdfLayoutRevision: lecture.pdfLayoutRevision, pageCount: lecture.pageCount) {
-                return texts
-            }
-            let module = try moduleUnlocked(lecture.moduleID)
-            _ = try index.warmLecture(moduleName: module.name, lectureNumber: module.lectureSlots[lecture.id] ?? 1,
-                                      lecture: latest, pdfURL: sourceURL(moduleID: module.id, lectureID: lecture.id))
-            return try index.cachedSlideTexts(moduleID: module.id, lectureID: lecture.id,
+            return try index.cachedSlideTexts(moduleID: lecture.moduleID, lectureID: lecture.id,
                                               pdfLayoutRevision: lecture.pdfLayoutRevision, pageCount: lecture.pageCount) ?? [:]
         }
     }

@@ -15,7 +15,7 @@ struct FlashcardsView: View {
         ScrollView {
             let catalog = model.studyCatalog
             let now = model.studyNow
-            let plan = catalog.plan(shuffleSeed: model.studyShuffleSeed, now: now)
+            let plan = model.studyPlan
             let expanded = expandedModules
             VStack(alignment: .leading, spacing: 16) {
                 header(catalog, plan: plan)
@@ -26,7 +26,9 @@ struct FlashcardsView: View {
                         toggleExpansion(deck.id)
                     }
                 }
-                if catalog.decks.isEmpty {
+                if model.studyLoading {
+                    ProgressView("Loading flashcards…").frame(maxWidth: .infinity).panel()
+                } else if catalog.decks.isEmpty {
                     Text("Approve cards in Review first.")
                         .font(Theme.body).foregroundStyle(Theme.quiet)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -70,7 +72,7 @@ struct FlashcardsView: View {
                     Task { await model.startStudy(scope: .all) }
                 } label: {
                     StudyStartLabel(title: "Study all", count: plan.startingCount)
-                }.buttonStyle(PrimaryButtonStyle())
+                }.buttonStyle(PrimaryButtonStyle()).disabled(model.studyLoading)
             }.padding(.bottom, 5)
         }
         .frame(minHeight: 104, alignment: .bottomLeading)

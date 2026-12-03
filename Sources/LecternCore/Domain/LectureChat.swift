@@ -71,6 +71,43 @@ public struct LectureChat: Codable, Equatable, Identifiable, Sendable {
     public static func title(for question: String) -> String { question.split(whereSeparator: \.isWhitespace).prefix(6).joined(separator: " ") }
 }
 
+/// Draft state captured when a window submits a question. Only matching draft fields may be consumed.
+public struct ChatDraftSubmission: Sendable {
+    let persistedText: String
+    let persistedAttachments: [ChatAttachment]
+    let editorText: String
+    let editorAttachments: [ChatAttachment]
+    let remainingText: String
+    let remainingAttachments: [ChatAttachment]
+    let consumesDraft: Bool
+
+    public init(persisted: LectureChat, editorText: String, editorAttachments: [ChatAttachment],
+                remainingText: String, remainingAttachments: [ChatAttachment], consumesDraft: Bool = true) {
+        persistedText = persisted.draft
+        persistedAttachments = persisted.draftAttachments
+        self.editorText = editorText
+        self.editorAttachments = editorAttachments
+        self.remainingText = remainingText
+        self.remainingAttachments = remainingAttachments
+        self.consumesDraft = consumesDraft
+    }
+
+    func consume(from chat: inout LectureChat) {
+        guard consumesDraft else { return }
+        if chat.draft == persistedText || chat.draft == editorText {
+            chat.draft = remainingText
+        }
+        if chat.draftAttachments == persistedAttachments || chat.draftAttachments == editorAttachments {
+            chat.draftAttachments = remainingAttachments
+        }
+    }
+
+    func matches(_ chat: LectureChat) -> Bool {
+        (chat.draft == persistedText || chat.draft == editorText) &&
+            (chat.draftAttachments == persistedAttachments || chat.draftAttachments == editorAttachments)
+    }
+}
+
 
 
 

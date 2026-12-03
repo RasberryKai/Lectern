@@ -169,9 +169,17 @@ struct SQLiteMigrationTests {
         #expect(try LibraryMCPSettings.load(root: root).enabled == false)
 
         let second = LibraryStore(rootURL: root)
+        let before = try await first.libraryRows(now: time, timeZone: utc)
+        #expect(before.rowsByModule[module.id]?.map(\.name) == ["Lecture"])
+        #expect(try await first.libraryRows(now: time, timeZone: utc) == before)
         async let rename = first.updateModuleSettings(moduleID: module.id, name: "New name", plannedLectureCount: 4, examDate: nil)
         async let edit = second.updateLecture(moduleID: module.id, lectureID: lecture.id) { $0.name = "Edited lecture" }
         _ = try await (rename, edit)
+        let after = try await first.libraryRows(now: time, timeZone: utc)
+        #expect(after.modules.first?.name == "New name")
+        #expect(after.rowsByModule[module.id]?.map(\.name) == ["Edited lecture"])
+        #expect(try await first.libraryRows(now: time, timeZone: utc) == after)
+        #expect(try await second.libraryRows(now: time, timeZone: utc) == after)
         let current = try await first.studyCatalog(now: time, timeZone: utc)
         let entry = try #require(current.decks.first?.approvedCards.first)
         let eventID = UUID()

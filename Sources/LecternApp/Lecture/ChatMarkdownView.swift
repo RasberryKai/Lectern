@@ -29,19 +29,28 @@ struct ChatMarkdownView: View {
     let onCitation: (ChatCitation) -> Void
     @State private var height: CGFloat = 28
     var body: some View {
-        ChatMarkdownWeb(html: ChatMarkdown.html(streaming ? ChatMarkdown.finishedBlocks(text) : text, sourceReferences: sourceReferences), streaming: streaming,
-                        sourceReferences: sourceReferences,
-                        textSize: textSize, height: $height,
-                        onCitation: onCitation)
-            .frame(height: max(28, height))
-            .accessibilityLabel(text)
+        let parts = streaming ? ChatMarkdown.streamParts(text) : (markdown: text, plain: "")
+        VStack(alignment: .leading, spacing: 0) {
+            if !parts.markdown.isEmpty {
+                ChatMarkdownWeb(markdown: parts.markdown, sourceReferences: sourceReferences,
+                                textSize: textSize, height: $height, onCitation: onCitation)
+                    .frame(height: max(28, height))
+                    .accessibilityLabel(parts.markdown)
+            }
+            if !parts.plain.isEmpty {
+                Text(verbatim: parts.plain)
+                    .font(.system(size: textSize))
+                    .lineSpacing(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+        }
     }
 }
 
 private struct ChatMarkdownWeb: NSViewRepresentable {
     @Environment(\.colorScheme) private var scheme
-    let html: String
-    var streaming = false
+    let markdown: String
     var sourceReferences: Set<String> = []
     let textSize: Double
     @Binding var height: CGFloat
@@ -59,7 +68,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
     }
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.parent = self
-        let key = "\(scheme)\(streaming)\(textSize)\(sourceReferences.sorted())\(html)"
+        let key = RenderKey(scheme: scheme, textSize: textSize, sourceReferences: sourceReferences, markdown: markdown)
         guard context.coordinator.key != key else { return }
         context.coordinator.key = key
         #if SWIFT_PACKAGE
@@ -67,14 +76,22 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
         #else
         let bundle = Bundle.main
         #endif
-        view.loadHTMLString(document, baseURL: bundle.resourceURL?.appendingPathComponent("MathJax", isDirectory: true))
+        let html = ChatMarkdown.html(markdown, sourceReferences: sourceReferences)
+        view.loadHTMLString(document(html: html), baseURL: bundle.resourceURL?.appendingPathComponent("MathJax", isDirectory: true))
     }
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "chat")
     }
+    nonisolated struct RenderKey: Equatable {
+        let scheme: ColorScheme
+        let textSize: Double
+        let sourceReferences: Set<String>
+        let markdown: String
+    }
+
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var parent: ChatMarkdownWeb
-        var key = ""
+        var key: RenderKey?
         init(_ parent: ChatMarkdownWeb) { self.parent = parent }
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any] else { return }
@@ -99,7 +116,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
             return url.isFileURL || url.scheme == "about" ? .allow : .cancel
         }
     }
-    private var document: String {
+    private func document(html: String) -> String {
         """
         <!doctype html><html><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self' file:; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'">
@@ -113,13 +130,11 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
         code{font:12px ui-monospace,monospace;background:\(scheme == .dark ? "#34312b" : "#eeece6");padding:2px 4px;border-radius:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:\(scheme == .dark ? "#292722" : "#f0eee8");border-radius:7px}pre code{padding:0;background:none}
         .table{border:1px solid \(scheme == .dark ? "#49443a" : "#dedacf");border-radius:8px;margin:10px 0}table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12.5px;overflow-wrap:anywhere;word-break:normal}th{background:\(scheme == .dark ? "#33342f" : "#e9ede7");font-weight:600}td,th{padding:7px 9px;text-align:left;border-bottom:1px solid \(scheme == .dark ? "#423e36" : "#e5e1d7")}
         a{color:\(scheme == .dark ? "#9dc3eb" : "#2f5d8c")}button.cite{font:11px -apple-system;cursor:pointer;color:\(scheme == .dark ? "#bbd4eb" : "#2f5d8c");background:\(scheme == .dark ? "#293847" : "#e7eef5");border:0;border-radius:4px;padding:2px 5px;vertical-align:baseline;margin:0 2px}
-        main.streaming>:is(p,h4):last-child::after,main.streaming>blockquote:last-child>p:last-child::after,main.streaming>:is(ul,ol):last-child>li:last-child:not(:has(>ul,>ol))::after,main.streaming>:is(ul,ol):last-child>li:last-child>:is(ul,ol):last-child>li:last-child::after{content:'';display:inline-block;width:7px;height:14px;margin-left:3px;border-radius:2px;background:\(scheme == .dark ? "#8db4dd" : "#2f5d8c");vertical-align:-2px;animation:caret 1s ease-in-out infinite}
-        @keyframes caret{0%,100%{opacity:.25}50%{opacity:1}}@media (prefers-reduced-motion: reduce){main.streaming *::after{animation:none!important;opacity:.7}}
         mjx-container{max-width:100%}mjx-container[display=true] svg{max-width:100%;height:auto}#status{color:#9b722f;font-size:11px}
         </style><script>
         function post(o){window.webkit.messageHandlers.chat.postMessage(o)}
         window.MathJax={loader:{paths:{tex:'[mathjax]/input/tex/extensions',fonts:'[mathjax]/fonts','@mathjax':'[mathjax]/fonts'}},tex:{inlineMath:{'[+]':[['$','$']]},processEscapes:true,processEnvironments:false},svg:{fontPath:'[mathjax]/fonts/%%FONT%%-font',fontCache:'local'},startup:{typeset:false}};
-        </script><script src="./tex-svg.js"></script></head><body><div id="content"><main\(streaming ? " class='streaming'" : "")>\(html)</main><div id="status"></div></div><script>
+        </script><script src="./tex-svg.js"></script></head><body><div id="content"><main>\(html)</main><div id="status"></div></div><script>
         const content=document.getElementById('content');
         function resize(){post({height:Math.ceil(content.getBoundingClientRect().height)+1})}
         new ResizeObserver(resize).observe(content);requestAnimationFrame(resize);
@@ -153,10 +168,16 @@ final class ScrollForwardingWebView: WKWebView {
 }
 
 nonisolated enum ChatMarkdown {
-    static func finishedBlocks(_ text: String) -> String {
-        guard let range = text.range(of: "\n\n", options: .backwards) else { return "" }
-        let prefix = String(text[..<range.lowerBound])
-        return prefix.components(separatedBy: "```").count.isMultiple(of: 2) ? String(prefix.prefix(upTo: prefix.range(of: "```", options: .backwards)!.lowerBound)) : prefix
+    // Keep an unfinished paragraph (including any open code fence) in native text.
+    // WebKit only receives a new document when the completed prefix changes.
+    static func streamParts(_ text: String) -> (markdown: String, plain: String) {
+        guard let range = text.range(of: "\n\n", options: .backwards) else { return ("", text) }
+        let prefix = text[..<range.lowerBound]
+        let fences = prefix.split(separator: "\n").filter { $0.drop(while: { $0.isWhitespace }).hasPrefix("```") }
+        if !fences.count.isMultiple(of: 2), let openFence = fences.last {
+            return (String(prefix[..<openFence.startIndex]), String(text[openFence.startIndex...]))
+        }
+        return (String(prefix), String(text[range.upperBound...]))
     }
     static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")

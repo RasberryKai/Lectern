@@ -246,15 +246,15 @@ struct ChatSourcesPicker: View {
     }
 
     private func saveSelection() {
-        guard !loading, !saving else { return }
+        guard !loading, !saving, model.pendingNewChat == nil else { return }
         saving = true
         error = nil
+        let chatID = model.displayedChat.id
         Task {
             do {
                 let selected = selection.selectedLectures(in: catalog, excluding: model.ref.lectureID)
                 try await model.app.store.prepareChatSources(selected)
-                try await model.session.setChatSources(selection, chatID: model.lecture.currentChat.id)
-                try await model.session.refresh()
+                try await model.session.setChatSources(selection, chatID: chatID)
                 model.app.scheduleReload()
                 onSaved()
                 isPresented = false

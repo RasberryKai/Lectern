@@ -38,6 +38,7 @@ struct CoverageView: View {
                             slide: slide, cards: cardsByPage[page] ?? [], numbers: numbers,
                             skipReason: skipReasons[page], showsBacks: model.coverageShowsBacks,
                             isEntrySlide: page == entryPage, sourceURL: sourceURL,
+                            layoutRevision: model.lecture.pdfLayoutRevision, sourcePageCount: model.lecture.pageCount,
                             enlargeSlide: { model.enlargedPage = page },
                             previewCard: { card, number in
                                 cardPreview = CoverageCardPreview(card: card, number: number)
@@ -71,6 +72,8 @@ private struct CoverageRow: View {
     let showsBacks: Bool
     let isEntrySlide: Bool
     let sourceURL: URL
+    let layoutRevision: UUID?
+    let sourcePageCount: Int
     let enlargeSlide: () -> Void
     let previewCard: (Card, Int) -> Void
 
@@ -119,7 +122,7 @@ private struct CoverageRow: View {
             Text("Slide \(page)").eyebrow()
             Button(action: enlargeSlide) {
                 SlideImage(sourceURL: sourceURL, pageIndex: slide.pageIndex,
-                           width: Self.slideWidth, cornerRadius: 6)
+                           width: Self.slideWidth, cornerRadius: 6, layoutRevision: layoutRevision, sourcePageCount: sourcePageCount)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.black.opacity(0.08)))
                     .shadow(color: .black.opacity(0.12), radius: 1.5, y: 1)
                     .overlay {
