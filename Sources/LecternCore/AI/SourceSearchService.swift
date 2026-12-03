@@ -139,17 +139,12 @@ public final class SourceSearchService: @unchecked Sendable {
                 throw AIError.configuration("A selected lecture is not ready in the local source index. Refresh Sources and try again.")
             }
             let versions = try mapIndexError { try index.approvedCardVersions(lectureID: source.id) }
-            let identity: String?
-            if LibraryLayout.usesSQLite(index.rootURL) {
-                guard try index.livePDFIdentity(moduleID: source.moduleID, lectureID: source.id) == metadata.pdfIdentity else {
-                    throw AIError.configuration("A selected source changed while its scope was being frozen.")
-                }
-                identity = try index.frozenPDFIdentity(moduleID: source.moduleID, lectureID: source.id)
-                guard try index.livePDFIdentity(moduleID: source.moduleID, lectureID: source.id) == metadata.pdfIdentity else {
-                    throw AIError.configuration("A selected source changed while its scope was being frozen.")
-                }
-            } else {
-                identity = metadata.pdfIdentity
+            guard try index.livePDFIdentity(moduleID: source.moduleID, lectureID: source.id) == metadata.pdfIdentity else {
+                throw AIError.configuration("A selected source changed while its scope was being frozen.")
+            }
+            let identity = try index.frozenPDFIdentity(moduleID: source.moduleID, lectureID: source.id)
+            guard try index.livePDFIdentity(moduleID: source.moduleID, lectureID: source.id) == metadata.pdfIdentity else {
+                throw AIError.configuration("A selected source changed while its scope was being frozen.")
             }
             let catalog = ChatSourceLecture(id: source.id, moduleID: metadata.moduleID, moduleName: metadata.moduleName,
                                             name: metadata.lectureName, number: metadata.lectureNumber,

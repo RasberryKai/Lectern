@@ -33,6 +33,32 @@ struct SourceSearchServiceTests {
         #expect(throws: AIError.self) { try service.read(refs: ["L8 S1"]) }
     }
 
+    @Test func ignoresIndexedTextAfterSameSizePDFChangeWithRestoredModificationDate() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-source-version-\(UUID())")
+        let moduleID = UUID()
+        let lecture = Lecture(moduleID: moduleID, name: "Accounting", pageCount: 1)
+        let pdf = LibraryLayout.source(in: root, moduleID: moduleID, lectureID: lecture.id)
+        let files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        try files.createDirectory(at: pdf.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: pdf)
+        let modification = Date(timeIntervalSince1970: 1_767_225_600)
+        try files.setAttributes([.modificationDate: modification], ofItemAtPath: pdf.path)
+        let legacyIdentity = try SourceSearchIndex.pdfIdentity(pdf)
+        let index = SourceSearchIndex(rootURL: root)
+        _ = try index.replaceLecture(moduleName: "Accounting", lectureNumber: 1, lecture: lecture, slideTexts: [1: "Old text"])
+        #expect(try index.cachedSlideTexts(moduleID: moduleID, lectureID: lecture.id,
+                                           pdfLayoutRevision: lecture.pdfLayoutRevision, pageCount: 1) == [1: "Old text"])
+
+        let file = try FileHandle(forWritingTo: pdf)
+        try file.write(contentsOf: Data("new".utf8))
+        try file.close()
+        try files.setAttributes([.modificationDate: modification], ofItemAtPath: pdf.path)
+        #expect(try SourceSearchIndex.pdfIdentity(pdf) == legacyIdentity)
+        #expect(try index.cachedSlideTexts(moduleID: moduleID, lectureID: lecture.id,
+                                           pdfLayoutRevision: lecture.pdfLayoutRevision, pageCount: 1) == nil)
+    }
+
     @Test func warmsCardOnlyLectureWithoutPDF() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-source-card-only-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
