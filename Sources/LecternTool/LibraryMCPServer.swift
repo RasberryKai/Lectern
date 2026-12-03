@@ -5,8 +5,8 @@ import PDFKit
 
 final class LibraryMCPServer {
     let reader: LibraryMCPReader
-    /// `clientInfo.name` from `initialize`, used only for the "Last read" stamp in Settings.
-    private var clientName: String?
+    /// The client reports its own name. This is display metadata only.
+    private var client: LibraryMCPClient?
 
     init(reader: LibraryMCPReader) { self.reader = reader }
 
@@ -76,9 +76,8 @@ final class LibraryMCPServer {
             let params = request["params"] as? [String: Any] ?? [:]
             switch method {
             case "initialize":
-                if let info = params["clientInfo"] as? [String: Any], let name = info["name"] as? String {
-                    clientName = String(name.prefix(80))
-                }
+                let info = params["clientInfo"] as? [String: Any]
+                client = (info?["name"] as? String).flatMap(LibraryMCPClient.matching(clientName:))
                 let supported = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
                 let requested = params["protocolVersion"] as? String ?? supported[0]
                 response["result"] = [
@@ -91,17 +90,20 @@ final class LibraryMCPServer {
             case "tools/list":
                 response["result"] = ["tools": Tool.allCases.map(\.definition)]
             case "tools/call":
-                LibraryMCPActivity.record(clientName: clientName ?? "unknown", root: reader.root)
                 do {
                     guard let name = params["name"] as? String, let tool = Tool(rawValue: name) else {
                         throw LibraryError.invalid("Unknown Lectern tool.")
                     }
-                    let result = try call(tool, args: params["arguments"] as? [String: Any] ?? [:])
+                    guard let arguments = (params["arguments"] ?? [:]) as? [String: Any] else {
+                        throw LibraryError.invalid("Tool arguments must be an object.")
+                    }
+                    let result = try call(tool, args: arguments)
                     let json = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .withoutEscapingSlashes])
                     response["result"] = [
                         "structuredContent": result,
                         "content": [["type": "text", "text": String(decoding: json, as: UTF8.self)]]
                     ]
+                    LibraryMCPActivity.recordSuccess(client: client, root: reader.root)
                 } catch {
                     let message = (error as? LibraryError)?.localizedDescription ?? "The library could not be read. Check Lectern Settings."
                     response["result"] = ["isError": true, "content": [["type": "text", "text": message]]]

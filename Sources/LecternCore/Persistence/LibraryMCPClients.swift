@@ -12,6 +12,63 @@ public struct LibraryMCPLaunch: Equatable, Sendable {
 
     public var arguments: [String] { ["mcp-library", "--root", root] }
 
+    fileprivate func registration(command: String?, args: [String]?) -> LibraryMCPRegistration {
+        guard let command, let args, args.count == 3,
+              args[0] == "mcp-library", args[1] == "--root", args[2].hasPrefix("/") else {
+            return .unreadable("The lectern entry needs an executable and mcp-library --root <absolute library path>.")
+        }
+        let configuredRoot = LibraryMCPReader(root: URL(fileURLWithPath: args[2], isDirectory: true)).root
+        let currentRoot = LibraryMCPReader(root: URL(fileURLWithPath: root, isDirectory: true)).root
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: args[2], isDirectory: &isDirectory), isDirectory.boolValue,
+              Self.sameDirectory(configuredRoot, currentRoot) else { return .outdated }
+        guard Self.isExecutableFile(command) else { return .outdated }
+
+        let target = URL(fileURLWithPath: command).resolvingSymlinksInPath()
+        let macOS = target.deletingLastPathComponent()
+        let contents = macOS.deletingLastPathComponent()
+        let bundle = contents.deletingLastPathComponent()
+        let currentTarget = URL(fileURLWithPath: executable).resolvingSymlinksInPath()
+        guard target.lastPathComponent == "lectern", macOS.lastPathComponent == "MacOS",
+              contents.lastPathComponent == "Contents" else {
+            return target.path == currentTarget.path ? .added : .outdated
+        }
+        switch Bundle(url: bundle)?.bundleIdentifier {
+        case "com.lectern.mac":
+            let helper = contents.appendingPathComponent("Helpers/LecternMCP.app", isDirectory: true)
+            if Self.isHelper(helper) { return .added }
+            // Some releases bundled a standalone CLI here before library MCP
+            // existed. Only the CLI that supports this subcommand has this usage string.
+            guard let binary = try? Data(contentsOf: target, options: .mappedIfSafe),
+                  binary.range(of: Data("mcp-library --root PATH".utf8)) != nil else {
+                return .outdated
+            }
+            return .added
+        case "com.lectern.mac.mcp":
+            return Self.isHelper(bundle) ? .added : .outdated
+        default:
+            return .outdated
+        }
+    }
+
+    private static func isHelper(_ bundle: URL) -> Bool {
+        Bundle(url: bundle)?.bundleIdentifier == "com.lectern.mac.mcp"
+            && isExecutableFile(bundle.appendingPathComponent("Contents/MacOS/lectern").path)
+    }
+
+    private static func isExecutableFile(_ path: String) -> Bool {
+        guard path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else { return false }
+        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        return (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+
+    private static func sameDirectory(_ lhs: URL, _ rhs: URL) -> Bool {
+        if lhs.path == rhs.path { return true }
+        guard let left = try? lhs.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
+              let right = try? rhs.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier else { return false }
+        return left.isEqual(right)
+    }
+
     /// A single shell line for clients configured by hand.
     public var shellCommand: String { ([executable] + arguments).map(Self.shellQuote).joined(separator: " ") }
 
@@ -26,9 +83,10 @@ public enum LibraryMCPRegistration: Equatable, Sendable {
     case clientMissing
     case notAdded
     case added
-    /// A `lectern` entry exists but launches another executable or library.
+    /// The entry points to an unavailable Lectern host or a different library.
     case outdated
-    /// The configuration file exists but could not be read.
+    case disabled
+    /// The configuration file or entry could not be read.
     case unreadable(String)
 }
 
@@ -44,10 +102,11 @@ public enum LibraryMCPClient: String, CaseIterable, Sendable {
 
     /// Matches the `clientInfo.name` an MCP client sends in `initialize`.
     public static func matching(clientName: String) -> Self? {
-        let name = clientName.lowercased()
-        if name.contains("codex") { return .codex }
-        if name == "claude-ai" || name.contains("claude desktop") || name == "claude_desktop" { return .claudeDesktop }
-        return nil
+        switch clientName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "codex", "codex-mcp-client": .codex
+        case "claude-ai", "claude desktop", "claude-desktop", "claude_desktop": .claudeDesktop
+        default: nil
+        }
     }
 }
 
@@ -71,47 +130,83 @@ public enum CodexMCPConfig {
         return registration(toml: text, launch: launch)
     }
 
-    /// Reads only the `[mcp_servers.lectern]` table. Anything it cannot parse counts as outdated, so Update rewrites it.
+    /// Reads the local stdio registration in the `[mcp_servers.lectern]` table.
     public static func registration(toml: String, launch: LibraryMCPLaunch) -> LibraryMCPRegistration {
         var inTable = false, found = false
         var command: String?, args: [String]?
         var pendingArray: String?
+        var enabled = true
+        var fields: Set<String> = []
+        let invalid = LibraryMCPRegistration.unreadable("Codex's lectern entry has an invalid launch configuration.")
         for rawLine in toml.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
             if var pending = pendingArray {
                 pending += "\n" + line
-                if line.contains("]") { args = parseStringArray(pending); pendingArray = nil } else { pendingArray = pending }
+                if let parsed = parseStringArray(pending) {
+                    args = parsed
+                    pendingArray = nil
+                } else {
+                    pendingArray = pending
+                }
                 continue
             }
             if line.hasPrefix("[") {
-                let header = line.replacingOccurrences(of: " ", with: "")
-                inTable = ["[mcp_servers.lectern]", "[mcp_servers.\"lectern\"]", "[mcp_servers.'lectern']"].contains(header)
+                inTable = line.range(
+                    of: #"^\[\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\.\s*(?:lectern|"lectern"|'lectern')\s*\]\s*(?:#.*)?$"#,
+                    options: .regularExpression
+                ) != nil
+                if inTable, found { return invalid }
                 found = found || inTable
                 continue
             }
-            guard inTable, let equals = line.firstIndex(of: "=") else { continue }
-            let key = line[..<equals].trimmingCharacters(in: .whitespaces)
+            guard inTable else { continue }
+            guard let equals = line.firstIndex(of: "=") else { return invalid }
+            let rawKey = line[..<equals].trimmingCharacters(in: .whitespaces)
+            let key = parseString(rawKey) ?? rawKey
             let value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
-            if key == "command" { command = parseString(value) }
-            if key == "args" {
-                if value.contains("]") { args = parseStringArray(value) } else { pendingArray = value }
+            guard fields.insert(key).inserted else { return invalid }
+            switch key {
+            case "command":
+                guard let parsed = parseString(value) else { return invalid }
+                command = parsed
+            case "args":
+                guard value.hasPrefix("[") else { return invalid }
+                args = parseStringArray(value)
+                if args == nil { pendingArray = value }
+            case "enabled":
+                switch value.prefix(while: { $0 != "#" }).trimmingCharacters(in: .whitespaces) {
+                case "true": enabled = true
+                case "false": enabled = false
+                default: return invalid
+                }
+            case "url": return invalid
+            default: break
             }
         }
         guard found else { return .notAdded }
-        return command == launch.executable && args == launch.arguments ? .added : .outdated
+        guard pendingArray == nil else { return invalid }
+        let registration = launch.registration(command: command, args: args)
+        return registration == .added && !enabled ? .disabled : registration
     }
 
     static func parseString(_ value: String) -> String? {
         let scanner = TOMLStringScanner(value)
-        return scanner.next()
+        guard let value = scanner.string(), scanner.atEnd else { return nil }
+        return value
     }
 
     static func parseStringArray(_ value: String) -> [String]? {
-        guard let open = value.firstIndex(of: "["), let close = value.lastIndex(of: "]"), open < close else { return nil }
-        let scanner = TOMLStringScanner(String(value[value.index(after: open)..<close]))
+        let scanner = TOMLStringScanner(value)
+        guard scanner.consume("[") else { return nil }
         var result: [String] = []
-        while let item = scanner.next() { result.append(item) }
-        return result
+        while !scanner.consume("]") {
+            guard let item = scanner.string() else { return nil }
+            result.append(item)
+            if scanner.consume("]") { return scanner.atEnd ? result : nil }
+            guard scanner.consume(",") else { return nil }
+        }
+        return scanner.atEnd ? result : nil
     }
 
     public static func addArguments(launch: LibraryMCPLaunch) -> [String] {
@@ -141,35 +236,58 @@ public enum CodexMCPConfig {
     }
 }
 
-/// Scans TOML basic ("…") and literal ('…') strings in order, skipping everything between them.
+/// Scans the strings, punctuation and comments used by Lectern's stdio launch line.
 private final class TOMLStringScanner {
     private let characters: [Character]
     private var index = 0
 
     init(_ text: String) { characters = Array(text) }
 
-    func next() -> String? {
-        while index < characters.count, characters[index] != "\"", characters[index] != "'" {
-            if characters[index] == "#" {
+    private func skipTrivia() {
+        while index < characters.count {
+            if characters[index].isWhitespace {
+                index += 1
+            } else if characters[index] == "#" {
                 while index < characters.count, characters[index] != "\n" { index += 1 }
-                continue
+            } else {
+                break
             }
-            index += 1
         }
+    }
+
+    var atEnd: Bool {
+        skipTrivia()
+        return index == characters.count
+    }
+
+    func consume(_ character: Character) -> Bool {
+        skipTrivia()
+        guard index < characters.count, characters[index] == character else { return false }
+        index += 1
+        return true
+    }
+
+    func string() -> String? {
+        skipTrivia()
         guard index < characters.count else { return nil }
         let quote = characters[index]
+        guard quote == "\"" || quote == "'" else { return nil }
         index += 1
         var result = ""
         while index < characters.count {
             let character = characters[index]
             index += 1
             if character == quote { return result }
+            guard !character.isNewline else { return nil }
             if quote == "\"", character == "\\", index < characters.count {
                 let escaped = characters[index]
                 index += 1
                 switch escaped {
                 case "n": result.append("\n")
                 case "t": result.append("\t")
+                case "b": result.append("\u{08}")
+                case "f": result.append("\u{0c}")
+                case "r": result.append("\r")
                 case "\\": result.append("\\")
                 case "\"": result.append("\"")
                 case "u", "U":
@@ -179,7 +297,7 @@ private final class TOMLStringScanner {
                           let scalar = Unicode.Scalar(code) else { return nil }
                     result.unicodeScalars.append(scalar)
                     index += length
-                default: result.append(escaped)
+                default: return nil
                 }
             } else {
                 result.append(character)
@@ -224,12 +342,17 @@ public enum ClaudeDesktopMCPConfig {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .unreadable("Claude Desktop's config is not valid JSON. Fix it in Claude Desktop, or copy the JSON instead.")
         }
-        guard let servers = object["mcpServers"] as? [String: Any], let entry = servers[serverName] as? [String: Any] else {
-            return .notAdded
+        guard let rawServers = object["mcpServers"] else { return .notAdded }
+        guard let servers = rawServers as? [String: Any] else {
+            return .unreadable("Claude Desktop's mcpServers must be a JSON object.")
+        }
+        guard let rawEntry = servers[serverName] else { return .notAdded }
+        guard let entry = rawEntry as? [String: Any] else {
+            return .unreadable("Claude Desktop's lectern entry must be a JSON object.")
         }
         let command = entry["command"] as? String
         let args = entry["args"] as? [String]
-        return command == launch.executable && args == launch.arguments ? .added : .outdated
+        return launch.registration(command: command, args: args)
     }
 
     /// The `mcpServers` snippet for configuring by hand.
@@ -291,53 +414,68 @@ public enum ClaudeDesktopMCPConfig {
 
 // MARK: - Last request per client
 
-/// One small stamp file per client, written by `mcp-library` when it handles a tool call.
+/// On-disk activity shared by the read-only helper and Settings.
 public enum LibraryMCPActivity {
     public static let directoryName = ".mcp-activity"
-    private static let minimumInterval: TimeInterval = 20
 
-    public static func record(clientName: String, root: URL, now: Date = Date()) {
-        let slug = slug(clientName)
-        guard !slug.isEmpty else { return }
+    public struct History: Equatable, Sendable {
+        public fileprivate(set) var lastReads: [LibraryMCPClient: Date] = [:]
+        public fileprivate(set) var lastUnattributedRead: Date?
+        public fileprivate(set) var lastLegacyCall: Date?
+
+        public init() {}
+    }
+
+    private struct Receipt: Codable {
+        let client: String
+        let at: Date
+    }
+
+    public static func recordSuccess(client: LibraryMCPClient?, root: URL, now: Date = Date()) {
+        let source = client?.rawValue ?? "unattributed"
         let directory = root.appendingPathComponent(directoryName, isDirectory: true)
-        let url = directory.appendingPathComponent(slug)
-        if let previous = date(at: url), now.timeIntervalSince(previous) < minimumInterval, previous <= now { return }
+        let url = directory.appendingPathComponent("success-\(source).json")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                 attributes: [.posixPermissions: 0o700])
+        guard isActivityDirectory(directory) else { return }
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            let payload = ["client": clientName, "at": ISO8601DateFormatter().string(from: now)]
-            let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+            let data = try JSONEncoder().encode(Receipt(client: source, at: now))
             try data.write(to: url, options: .atomic)
         } catch {
             // A missing stamp only hides "Last read"; it must never fail a request.
         }
     }
 
-    /// The newest request per known client.
-    public static func lastRequests(root: URL) -> [LibraryMCPClient: Date] {
+    public static func history(root: URL) -> History {
         let directory = root.appendingPathComponent(directoryName, isDirectory: true)
-        let entries = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        var result: [LibraryMCPClient: Date] = [:]
+        guard isActivityDirectory(directory) else { return History() }
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+        let entries = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? []
+        var result = History()
         for url in entries {
-            guard let data = try? Data(contentsOf: url),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: String],
-                  let name = object["client"], let client = LibraryMCPClient.matching(clientName: name),
-                  let raw = object["at"], let date = ISO8601DateFormatter().date(from: raw) else { continue }
-            if result[client].map({ date > $0 }) ?? true { result[client] = date }
+            guard let values = try? url.resourceValues(forKeys: keys),
+                  values.isRegularFile == true, values.isSymbolicLink == false,
+                  let data = try? Data(contentsOf: url) else { continue }
+            if let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
+               url.lastPathComponent == "success-\(receipt.client).json" {
+                if let client = LibraryMCPClient(rawValue: receipt.client) {
+                    result.lastReads[client] = receipt.at
+                } else if receipt.client == "unattributed" {
+                    result.lastUnattributedRead = receipt.at
+                }
+            } else if let legacy = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+                      legacy["client"] != nil, let raw = legacy["at"],
+                      let date = ISO8601DateFormatter().date(from: raw),
+                      result.lastLegacyCall.map({ date > $0 }) ?? true {
+                // Older helpers stamped attempts before checking permission or success.
+                result.lastLegacyCall = date
+            }
         }
         return result
     }
 
-    static func slug(_ name: String) -> String {
-        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-_")
-        let lowered = name.lowercased().map { allowed.contains($0) ? $0 : "-" }
-        return String(String(lowered).trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(48))
-    }
-
-    private static func date(at url: URL) -> Date? {
-        guard let data = try? Data(contentsOf: url),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: String],
-              let raw = object["at"] else { return nil }
-        return ISO8601DateFormatter().date(from: raw)
+    private static func isActivityDirectory(_ directory: URL) -> Bool {
+        guard let values = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
+        return values.isDirectory == true && values.isSymbolicLink == false
     }
 }
