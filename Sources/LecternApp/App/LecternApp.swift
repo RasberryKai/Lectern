@@ -3,6 +3,13 @@ import LecternCore
 import SwiftUI
 
 @main
+enum LecternEntryPoint {
+    static func main() {
+        _ = QAFixture.root
+        LecternApp.main()
+    }
+}
+
 struct LecternApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel.shared
