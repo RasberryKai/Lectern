@@ -3,13 +3,15 @@
 #include <mach-o/dyld.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 int main(int argc, char **argv) {
+    char launch_path[PATH_MAX];
     char executable[PATH_MAX];
-    uint32_t size = sizeof executable;
-    if (argc < 1 || _NSGetExecutablePath(executable, &size) != 0) {
+    uint32_t size = sizeof launch_path;
+    if (argc < 1 || _NSGetExecutablePath(launch_path, &size) != 0 || !realpath(launch_path, executable)) {
         fputs("Lectern: cannot locate the MCP launcher.\n", stderr);
         return 1;
     }

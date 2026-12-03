@@ -7,16 +7,18 @@ extension LibraryStore {
         try locked {
             let lecture = try readLecture(reference.moduleID, reference.lectureID)
             let index = SourceSearchIndex(rootURL: rootURL)
+            if sqlite != nil {
+                let module = try moduleUnlocked(lecture.moduleID)
+                guard !module.isArchived, !lecture.isArchived else { return false }
+                _ = try index.warmLecture(moduleName: module.name, lectureNumber: module.lectureSlots[lecture.id] ?? 1,
+                                          lecture: lecture, pdfURL: sourceURL(moduleID: lecture.moduleID, lectureID: lecture.id))
+            }
             guard let metadata = try index.metadata(for: lecture.id),
                   metadata.moduleID == reference.moduleID,
                   metadata.pageCount == lecture.pageCount,
                   metadata.pdfLayoutRevision == reference.pdfLayoutRevision else { return false }
 
-            if lecture.pageCount > 0 {
-                guard let expectedIdentity = reference.pdfIdentity,
-                      metadata.pdfIdentity == expectedIdentity,
-                      try index.livePDFIdentity(moduleID: lecture.moduleID, lectureID: lecture.id) == expectedIdentity else { return false }
-            } else if reference.pdfIdentity != nil {
+            guard try index.matchesFrozenPDF(reference.pdfIdentity, moduleID: lecture.moduleID, lectureID: lecture.id) else {
                 return false
             }
 

@@ -17,35 +17,15 @@ extension LibraryStore {
         try files.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? files.removeItem(at: work) }
 
-        let archive = work.appendingPathComponent("Backup.zip")
-        let extracted = work.appendingPathComponent("Extracted", isDirectory: true)
-        guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-            throw LibraryError.invalid("Choose a ZIP from Lectern’s Download Backup.")
+        let (payload, replacement, preferences) = try Self.extractLibraryBackup(from: url, in: work)
+        // Preserve the destination's SQLite format when restoring an older ZIP.
+        if LibraryLayout.usesSQLite(rootURL), !LibraryLayout.usesSQLite(replacement) {
+            let converted = work.appendingPathComponent("Converted")
+            _ = try await LibraryMigrationRehearsal.run(from: replacement, to: converted)
+            try files.removeItem(at: replacement)
+            try files.moveItem(at: converted.appendingPathComponent("Library"), to: replacement)
         }
-        try files.copyItem(at: url, to: archive)
-        try files.createDirectory(at: extracted, withIntermediateDirectories: false)
-
-        // bsdtar accepts several formats. Check the ZIP directory separately before extracting.
-        try Self.runBackupArchiveTool("/usr/bin/unzip", ["-Z", "-t", archive.path])
-        // Keep bsdtar's default path and symlink protections. Ignore archived permissions and metadata.
-        try Self.runBackupArchiveTool("/usr/bin/tar", [
-            "-x", "-k", "-f", archive.path, "-C", extracted.path,
-            "--no-same-owner", "--no-same-permissions", "--no-acls", "--no-fflags",
-            "--no-mac-metadata", "--no-xattrs"
-        ])
-
-        try Self.secureBackupTree(at: extracted)
-        try Self.requireBackupChildren(["Lectern"], in: extracted)
-        let payload = extracted.appendingPathComponent("Lectern", isDirectory: true)
-        try Self.requireBackupChildren(["Library", "Preferences.plist"], in: payload)
-        let replacement = payload.appendingPathComponent("Library", isDirectory: true)
-        let preferences = payload.appendingPathComponent("Preferences.plist")
-        _ = try Self.readBackupPreferences(at: preferences)
         let replacementInfo = try Self.backupItemInfo(at: replacement)
-        guard replacementInfo.st_mode & S_IFMT == S_IFDIR,
-              try Self.backupLockNames.allSatisfy({ try !Self.backupItemExists(at: replacement.appendingPathComponent($0)) }) else {
-            throw LibraryError.invalid("The ZIP does not contain a valid Lectern library.")
-        }
 
         // External access requires a fresh local opt-in after replacing the library.
         let restoredMCPSettings = replacement.appendingPathComponent(LibraryMCPSettings.filename)
@@ -64,6 +44,41 @@ extension LibraryStore {
         try Self.renameBackupItem(from: payload, to: pendingBackupImport, flags: UInt32(RENAME_EXCL))
     }
 
+    nonisolated static func extractLibraryBackup(from url: URL, in work: URL) throws -> (URL, URL, URL) {
+        let files = FileManager.default
+        let archive = work.appendingPathComponent("Backup.zip")
+        let extracted = work.appendingPathComponent("Extracted", isDirectory: true)
+        guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw LibraryError.invalid("Choose a ZIP from Lectern’s Download Backup.")
+        }
+        try files.copyItem(at: url, to: archive)
+        try files.createDirectory(at: extracted, withIntermediateDirectories: false)
+
+        // bsdtar accepts several formats. Check the ZIP directory separately before extracting.
+        try runBackupArchiveTool("/usr/bin/unzip", ["-Z", "-t", archive.path])
+        // Keep bsdtar's default path and symlink protections. Ignore archived permissions and metadata.
+        try runBackupArchiveTool("/usr/bin/tar", [
+            "-x", "-k", "-f", archive.path, "-C", extracted.path,
+            "--no-same-owner", "--no-same-permissions", "--no-acls", "--no-fflags",
+            "--no-mac-metadata", "--no-xattrs"
+        ])
+
+        try secureBackupTree(at: extracted)
+        try requireBackupChildren(["Lectern"], in: extracted)
+        let payload = extracted.appendingPathComponent("Lectern", isDirectory: true)
+        try requireBackupChildren(["Library", "Preferences.plist"], in: payload)
+        let replacement = payload.appendingPathComponent("Library", isDirectory: true)
+        let preferences = payload.appendingPathComponent("Preferences.plist")
+        _ = try readBackupPreferences(at: preferences)
+        let replacementInfo = try backupItemInfo(at: replacement)
+        guard replacementInfo.st_mode & S_IFMT == S_IFDIR,
+              try backupLockNames.allSatisfy({ try !backupItemExists(at: replacement.appendingPathComponent($0)) }) else {
+            throw LibraryError.invalid("The ZIP does not contain a valid Lectern library.")
+        }
+
+        return (payload, replacement, preferences)
+    }
+
     func assertNoPendingBackupImport() throws {
         if try Self.backupItemExists(at: pendingBackupImport) {
             throw LibraryError.unavailable("Finish restoring the pending backup before opening the library.")
@@ -75,7 +90,7 @@ extension LibraryStore {
     public func restorePendingLibraryBackup(previousPreferences: Data) throws -> LibraryBackupRestore? {
         let pending = pendingBackupImport
         guard try Self.backupItemExists(at: pending) else { return nil }
-        return try locked {
+        return try locked(openRecords: false) {
             let receipt = try LibraryBackupImportReceipt.load(from: pending)
             let preferences = try Self.readBackupPreferences(at: pending.appendingPathComponent(".imported-preferences.plist"))
             let root = backupImportRoot
@@ -101,7 +116,7 @@ extension LibraryStore {
     public func finishPendingLibraryBackupImport() throws {
         let pending = pendingBackupImport
         guard try Self.backupItemExists(at: pending) else { return }
-        try locked {
+        try locked(openRecords: false) {
             let receipt = try LibraryBackupImportReceipt.load(from: pending)
             guard try Self.backupItemInfo(at: backupImportRoot).st_ino == receipt.replacementInode else {
                 throw LibraryError.invalid("The staged library must be restored before finishing the import.")
@@ -132,28 +147,39 @@ extension LibraryStore {
     private static let backupLockNames = [".session.lock", ".library.lock"]
 
     // This store is rooted in the private extraction directory and cannot have other clients.
-    private func validateBackupLibrary() throws {
-        try Self.validateCardRulesStorage(at: rootURL)
-        let preferences = try studyPreferences()
-        for module in try modulesUnlocked() {
-            let directory = moduleDirectory(module.id)
-            let journalURL = directory.appendingPathComponent(StudyJournal.journalName)
-            if FileManager.default.fileExists(atPath: journalURL.path) {
-                let journal = try Data(contentsOf: journalURL)
-                if let end = journal.lastIndex(of: 0x0a) {
-                    _ = try StudyJournal.replay(journal.prefix(through: end))
-                }
-            }
-            let overrides: StudyOverrides? = try readStudyPreferences(studyOverridesURL(in: directory))
-            try overrides?.applying(to: preferences.defaults).validated()
-            for lecture in try lectureListUnlocked(in: module) {
-                let source = sourceURL(moduleID: module.id, lectureID: lecture.id)
-                if lecture.pageCount > 0 || FileManager.default.fileExists(atPath: source.path) {
-                    guard let pdf = PDFDocument(url: source), !pdf.isLocked, pdf.pageCount == lecture.pageCount else {
-                        throw LibraryError.invalid("The backup PDF for “\(lecture.name)” is missing or invalid.")
+    func validateBackupLibrary() throws {
+        try locked {
+            try Self.validateCardRulesStorage(at: rootURL)
+            try sqlite?.validateIntegrity()
+            let preferences = try studyPreferencesUnlocked()
+            for module in try modulesUnlocked() {
+                let journal = try studyJournal(moduleID: module.id)
+                let committed = try journal.committedHistory()
+                let rebuilt = try StudyJournal.replay(committed)
+                if let sqlite {
+                    guard try Set(sqlite.lectureIDs(moduleID: module.id)) == Set(module.lectureIDs),
+                          rebuilt == journal.state else {
+                        throw LibraryError.invalid("The backup has inconsistent lecture membership or study state.")
                     }
                 }
-                try validateAttachmentFiles(for: lecture)
+                let overrides = try studyOverridesUnlocked(in: module.id)
+                try overrides.applying(to: preferences.defaults).validated()
+                for lecture in try lectureListUnlocked(in: module) {
+                    let source = sourceURL(moduleID: module.id, lectureID: lecture.id)
+                    if lecture.pageCount > 0 || FileManager.default.fileExists(atPath: source.path) {
+                        guard let pdf = PDFDocument(url: source), !pdf.isLocked, pdf.pageCount == lecture.pageCount else {
+                            throw LibraryError.invalid("The backup PDF for “\(lecture.name)” is missing or invalid.")
+                        }
+                    }
+                    try validateAttachmentFiles(for: lecture)
+                    for job in lecture.jobs where job.state == .running && !job.inputHash.isEmpty {
+                        let directory = jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: job.id)
+                        let snapshot = directory.appendingPathComponent("snapshot.json")
+                        guard try snapshot.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                            throw LibraryError.invalid("A running job is missing its frozen input snapshot.")
+                        }
+                    }
+                }
             }
         }
     }

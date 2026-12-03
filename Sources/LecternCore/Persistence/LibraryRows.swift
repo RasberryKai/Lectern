@@ -135,7 +135,7 @@ extension LibraryStore {
             var rowsByModule: [UUID: [LectureRowSummary]] = [:]
             for id in try moduleIDsUnlocked() {
                 let rows = try lectureFiles(id).map { try libraryRowUnlocked(moduleID: id, lectureID: $0) }
-                let module = try reconcileModule(id, rows: rows)
+                let module = try sqlite?.module(id) ?? reconcileModule(id, rows: rows)
                 let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
                 rowsByModule[id] = module.lectureIDs.compactMap { byID[$0] }
                 modules.append(module)
@@ -150,15 +150,20 @@ extension LibraryStore {
 
     func libraryRowUnlocked(moduleID: UUID, lectureID: UUID) throws -> LectureRowSummary {
         let directory = lectureDirectory(moduleID, lectureID)
-        let url = directory.appendingPathComponent("lecture.json")
+        let key = directory.appendingPathComponent("lecture.json")
         try finishPDFEdit(in: directory)
-        let before = LibraryRowCache.FileVersion(url)
-        if let before, let cached = libraryRowCache.get(url, version: before) { return cached }
+        // The SQLite adapter requires a rollback journal and opens the database under the
+        // advisory lock. In this mode, commits and restore replacements change the main file.
+        let versionURL = sqlite == nil ? key : LibraryLayout.database(in: rootURL)
+        // Recovery can change this lecture inside the transaction before the main file changes.
+        let canCache = completedPDFEdits.isEmpty
+        let version = canCache ? LibraryRowCache.FileVersion(versionURL) : nil
+        if let version, let cached = libraryRowCache.get(key, version: version) { return cached }
         libraryRowCache.recordDecode()
-        let lecture: Lecture = try read(url)
+        let lecture = try readLecture(moduleID, lectureID)
         let row = LectureRowSummary(lecture)
-        if let before, LibraryRowCache.FileVersion(url) == before {
-            libraryRowCache.put(row, at: url, version: before)
+        if let version, LibraryRowCache.FileVersion(versionURL) == version {
+            libraryRowCache.put(row, at: key, version: version)
         }
         return row
     }

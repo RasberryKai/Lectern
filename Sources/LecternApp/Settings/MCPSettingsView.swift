@@ -9,7 +9,7 @@ struct MCPConnectionsTab: View {
     @State private var loaded = false
     @State private var error: String?
     @State private var registrations: [LibraryMCPClient: LibraryMCPRegistration] = [:]
-    @State private var lastRead: [LibraryMCPClient: Date] = [:]
+    @State private var activity = LibraryMCPActivity.History()
     @State private var busy: LibraryMCPClient?
     @State private var copied: String?
 
@@ -165,6 +165,16 @@ struct MCPConnectionsTab: View {
                 }
             }
             .block()
+            VStack(alignment: .leading, spacing: 4) {
+                if let date = activity.lastUnattributedRead {
+                    Text("Last read from an unidentified client \(relativeTime(date))")
+                }
+                if let date = activity.lastLegacyCall {
+                    Text("Older helper reported a call \(relativeTime(date)). Outcome unknown.")
+                }
+            }
+            .font(Theme.small).foregroundStyle(Theme.quiet)
+            .padding(.horizontal, 2)
             HStack(spacing: 4) {
                 if canLaunch {
                     Text("Another client?").foregroundStyle(Theme.faint)
@@ -179,24 +189,9 @@ struct MCPConnectionsTab: View {
         .disabled(!settings.enabled || !loaded)
     }
 
-    private enum ClientStatus {
-        case missing, notAdded, waiting, read(Date), outdated, unreadable(String), paused
-    }
-
-    private func status(_ client: LibraryMCPClient) -> ClientStatus {
-        let registration = registrations[client] ?? .notAdded
-        if !settings.enabled, registration == .added || registration == .outdated { return .paused }
-        switch registration {
-        case .clientMissing: return .missing
-        case .notAdded: return .notAdded
-        case .outdated: return .outdated
-        case .unreadable(let message): return .unreadable(message)
-        case .added: return lastRead[client].map(ClientStatus.read) ?? .waiting
-        }
-    }
-
     private func clientRow(_ client: LibraryMCPClient) -> some View {
-        let status = status(client)
+        let registration = registrations[client]
+        let lastRead = activity.lastReads[client]
         let manual = client == .codex
             ? (key: "command-\(client.rawValue)", value: "\(LibraryMCPLaunch.shellQuote(codexExecutable.path)) \(CodexMCPConfig.addArguments(launch: launch).map(LibraryMCPLaunch.shellQuote).joined(separator: " "))", noun: "command")
             : (key: "json-\(client.rawValue)", value: ClaudeDesktopMCPConfig.snippet(launch: launch), noun: "JSON")
@@ -211,32 +206,37 @@ struct MCPConnectionsTab: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(client.displayName).font(.system(size: 13, weight: .semibold))
                     HStack(spacing: 7) {
-                        if let dot = dotColor(status) { Circle().fill(dot).frame(width: 7, height: 7) }
-                        Text(statusText(status)).font(Theme.small).foregroundStyle(Theme.quiet)
+                        if let dot = dotColor(registration) { Circle().fill(dot).frame(width: 7, height: 7) }
+                        Text(statusText(registration)).font(Theme.small).foregroundStyle(Theme.quiet)
+                    }
+                    if let lastRead {
+                        Text("Last read \(relativeTime(lastRead))").font(Theme.small).foregroundStyle(Theme.quiet)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                action(client, status)
+                action(client, registration)
             }
             Group {
-                switch status {
+                switch registration {
                 case .notAdded:
                     copyLink(key: manual.key, label: "Copy \(manual.noun) instead", value: manual.value)
-                case .missing:
+                case .clientMissing:
                     copyLink(key: manual.key, label: "Copy \(manual.noun)", value: manual.value)
-                case .waiting:
+                case .added where lastRead == nil:
                     hint(client == .codex
-                         ? "Start a new Codex session and ask it something about your lectures."
-                         : "Added to its config, the old file is kept as a backup. Quit and reopen Claude Desktop, then ask it something about your lectures.")
+                         ? "To test it, start a new Codex session and ask about your lectures."
+                         : "To test it, quit and reopen Claude Desktop, then ask about your lectures.")
                     copyLink(key: "prompt-\(client.rawValue)", label: "Copy a test prompt", value: Self.testPrompt,
                              copiedLabel: "Copied. Paste it into \(client.displayName).")
                 case .outdated:
-                    hint("Lectern or its library moved since you added it. Update rewrites only the lectern entry"
+                    hint("The configured Lectern host is unavailable or uses a different library. Update points this client here"
                          + (client == .claudeDesktop ? ", then reopen Claude Desktop." : "."), amber: true)
+                case .disabled:
+                    hint("Enable the lectern entry in Codex to allow requests.", amber: true)
                 case .unreadable(let message):
                     hint(message, amber: true)
                     copyLink(key: manual.key, label: "Copy \(manual.noun) instead", value: manual.value)
-                case .read, .paused:
+                case .added, nil:
                     EmptyView()
                 }
             }
@@ -245,31 +245,32 @@ struct MCPConnectionsTab: View {
         .padding(.horizontal, 16).padding(.vertical, 14)
     }
 
-    private func statusText(_ status: ClientStatus) -> String {
+    private func statusText(_ status: LibraryMCPRegistration?) -> String {
         switch status {
-        case .missing: "Not found on this Mac"
+        case .clientMissing: "Not found on this Mac"
         case .notAdded: "Not added"
-        case .waiting: "Added · waiting for its first request"
-        case .read(let date): date > Date().addingTimeInterval(-60)
-            ? "Last read just now"
-            : "Last read \(date.formatted(.relative(presentation: .named)))"
-        case .outdated: "Points to an older Lectern"
-        case .unreadable: "Config can't be read"
-        case .paused: "Paused while MCP is off"
+        case .added: "Added to config"
+        case .outdated: "Check Lectern path"
+        case .unreadable: "Check client config"
+        case .disabled: "Disabled in client config"
+        case nil: "Checking config"
         }
     }
 
-    private func dotColor(_ status: ClientStatus) -> Color? {
+    private func relativeTime(_ date: Date) -> String {
+        date > Date().addingTimeInterval(-60) ? "just now" : date.formatted(.relative(presentation: .named))
+    }
+
+    private func dotColor(_ status: LibraryMCPRegistration?) -> Color? {
         switch status {
-        case .missing: nil
-        case .read: Theme.good
-        case .outdated, .unreadable: Theme.amber
-        case .notAdded, .waiting, .paused: Theme.borderStrong
+        case .clientMissing, nil: nil
+        case .outdated, .unreadable, .disabled: Theme.amber
+        case .notAdded, .added: Theme.borderStrong
         }
     }
 
     @ViewBuilder
-    private func action(_ client: LibraryMCPClient, _ status: ClientStatus) -> some View {
+    private func action(_ client: LibraryMCPClient, _ status: LibraryMCPRegistration?) -> some View {
         let working = busy == client
         let isUpdate = registrations[client] == .outdated
         switch status {
@@ -284,11 +285,11 @@ struct MCPConnectionsTab: View {
             }
             .buttonStyle(CompactButtonStyle(primary: true))
             .disabled(working || !canLaunch || (client == .codex && !FileManager.default.isExecutableFile(atPath: codexExecutable.path)))
-        case .waiting, .read:
+        case .added, .disabled:
             Button("Remove") { perform(client, remove: true) }
                 .buttonStyle(CompactButtonStyle(primary: false))
                 .disabled(working)
-        case .missing, .unreadable, .paused:
+        case .clientMissing, .unreadable, nil:
             EmptyView()
         }
     }
@@ -344,8 +345,8 @@ struct MCPConnectionsTab: View {
             ? .clientMissing : codexState
         next[.claudeDesktop] = ClaudeDesktopMCPConfig.registration(launch: launch)
         if next != registrations { registrations = next }
-        let reads = LibraryMCPActivity.lastRequests(root: model.store.rootURL)
-        if reads != lastRead { lastRead = reads }
+        let history = LibraryMCPActivity.history(root: model.store.rootURL)
+        if history != activity { activity = history }
     }
 
     private func copy(_ value: String, key: String) {

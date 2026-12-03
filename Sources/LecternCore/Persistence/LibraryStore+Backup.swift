@@ -42,10 +42,17 @@ extension LibraryStore {
     }
 
     private func copyLibraryForBackup(to destination: URL) throws {
-        try locked {
+        try locked(openRecords: false) {
+            // Complete PDF publications before copying, and close the writer before taking the snapshot.
+            try withSQLiteRecords {
+                if sqlite != nil {
+                    for module in try modulesUnlocked() { _ = try lectureListUnlocked(in: module) }
+                }
+            }
             let files = FileManager.default
             let entries = try files.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: nil)
-            let localOnly = [".library.lock", ".session.lock", LibraryMCPSettings.filename, LibraryMCPActivity.directoryName]
+            var localOnly = [".library.lock", ".session.lock", LibraryMCPSettings.filename, LibraryMCPActivity.directoryName]
+            if LibraryLayout.usesSQLite(rootURL) { localOnly.append("index") }
             for entry in entries where !localOnly.contains(entry.lastPathComponent) {
                 try files.copyItem(at: entry, to: destination.appendingPathComponent(entry.lastPathComponent))
             }

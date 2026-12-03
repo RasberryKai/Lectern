@@ -23,19 +23,43 @@ public actor LibraryStore {
     public nonisolated let rootURL: URL
     var libraryRowCache = LibraryRowCache()
     var studyCatalogCache = StudyCatalogCache()
+    // Scoped to the advisory library lock. Clients cannot retain a database handle across a restore.
+    var sqlite: LibrarySQLite?
+    var completedPDFEdits: Set<URL> = []
     public init(rootURL: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Lectern/Library", isDirectory: true)) { self.rootURL = rootURL }
     public nonisolated func sourceURL(moduleID: UUID, lectureID: UUID) -> URL { lectureDirectory(moduleID, lectureID).appendingPathComponent("source.pdf") }
     public nonisolated func jobDirectory(moduleID: UUID, lectureID: UUID, jobID: UUID) -> URL { lectureDirectory(moduleID, lectureID).appendingPathComponent("jobs/\(jobID.uuidString)", isDirectory: true) }
-    nonisolated func moduleDirectory(_ id: UUID) -> URL { rootURL.appendingPathComponent("Modules/\(id.uuidString)", isDirectory: true) }
+    nonisolated func moduleDirectory(_ id: UUID) -> URL { LibraryLayout.moduleAssets(in: rootURL).appendingPathComponent(id.uuidString, isDirectory: true) }
     nonisolated func lectureDirectory(_ module: UUID, _ lecture: UUID) -> URL { moduleDirectory(module).appendingPathComponent("Lectures/\(lecture.uuidString)", isDirectory: true) }
-    func locked<T>(_ body: () throws -> T) throws -> T {
+    func locked<T>(openRecords: Bool = true, _ body: () throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
-        let fd = open(rootURL.appendingPathComponent(".library.lock").path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        let fd = open(rootURL.appendingPathComponent(".library.lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw LibraryError.unavailable("Cannot open library lock.") }
         defer { close(fd) }
         guard flock(fd, LOCK_EX) == 0 else { throw LibraryError.unavailable("Cannot lock library.") }
         defer { flock(fd, LOCK_UN) }
-        return try body()
+        return try openRecords ? withSQLiteRecords(body) : body()
+    }
+
+    /// The caller holds the library lock for both the SQLite transaction and any asset publication.
+    func withSQLiteRecords<T>(_ body: () throws -> T) throws -> T {
+        guard LibraryLayout.usesSQLite(rootURL) else { return try body() }
+        let db = try LibrarySQLite(url: LibraryLayout.database(in: rootURL), access: .readWrite)
+        sqlite = db
+        defer {
+            sqlite = nil
+            completedPDFEdits.removeAll()
+        }
+        try db.execute("BEGIN IMMEDIATE")
+        do {
+            let result = try body()
+            try db.execute("COMMIT")
+            for pending in completedPDFEdits { try? FileManager.default.removeItem(at: pending) }
+            return result
+        } catch {
+            try? db.execute("ROLLBACK")
+            throw error
+        }
     }
     public func modules() throws -> [Module] { try locked { try modulesUnlocked() } }
     func modulesUnlocked() throws -> [Module] {
@@ -43,7 +67,8 @@ public actor LibraryStore {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     func moduleIDsUnlocked() throws -> [UUID] {
-        try directories(rootURL.appendingPathComponent("Modules")).map { directory in
+        if let sqlite { return try sqlite.moduleIDs() }
+        return try directories(LibraryLayout.moduleAssets(in: rootURL)).map { directory in
             guard let id = UUID(uuidString: directory.lastPathComponent) else { throw LibraryError.invalid("Invalid module directory identity.") }
             return id
         }
@@ -54,10 +79,12 @@ public actor LibraryStore {
     public func loadModule(moduleID: UUID) throws -> Module { try locked { try moduleUnlocked(moduleID) } }
 
     func readModule(_ id: UUID) throws -> Module {
-        try read(moduleDirectory(id).appendingPathComponent("module.json"))
+        if let sqlite { return try sqlite.module(id) }
+        return try read(moduleDirectory(id).appendingPathComponent("module.json"))
     }
 
     func moduleUnlocked(_ id: UUID) throws -> Module {
+        if let sqlite { return try sqlite.module(id) }
         let rows = try lectureFiles(id).map { try libraryRowUnlocked(moduleID: id, lectureID: $0) }
         return try reconcileModule(id, rows: rows)
     }
@@ -101,14 +128,12 @@ public actor LibraryStore {
     }
     public func createModule(name: String, instructions: String = "") throws -> Module { try createModule(Module(name: name, instructions: instructions)) }
     public func createModule(_ module: Module) throws -> Module { try locked {
-        let url = moduleDirectory(module.id).appendingPathComponent("module.json")
-        if FileManager.default.fileExists(atPath: url.path) { return try moduleUnlocked(module.id) }
+        if try hasModule(module.id) { return try moduleUnlocked(module.id) }
         try validateModule(module)
         guard module.lectureIDs.isEmpty else { throw LibraryError.invalid("Create an empty module, then import its lectures.") }
-        try write(module, to: url); return module
+        try saveModule(module); return module
     } }
     public func updateModule(_ module: Module) throws { try locked {
-        let url = moduleDirectory(module.id).appendingPathComponent("module.json")
         let current = try moduleUnlocked(module.id)
         try requireEditable(current)
         guard module.archivedAt == current.archivedAt else { throw LibraryError.invalid("Use setModuleArchived to archive or unarchive a module.") }
@@ -125,7 +150,7 @@ public actor LibraryStore {
         let activeOrder = updated.lectureIDs.filter { current.lectureSlots[$0] != nil }
         updated.lectureSlots = Dictionary(uniqueKeysWithValues: zip(activeOrder, positions))
         try validateModule(updated)
-        try write(updated, to: url)
+        try saveModule(updated)
     } }
     /// Module settings are saved together. A stale instruction draft must not erase rules from Review.
     @discardableResult public func updateModuleSettings(moduleID: UUID, name: String, plannedLectureCount: Int, examDate: ExamDate?, instructions: String? = nil, expectedInstructions: String? = nil) throws -> Module { try locked {
@@ -141,7 +166,7 @@ public actor LibraryStore {
         module.name = name; module.plannedLectureCount = plannedLectureCount; module.examDate = examDate
         module.slotStatusOverrides = module.slotStatusOverrides.filter { $0.key <= plannedLectureCount }
         try validateModule(module, activeLectureCount: lectureListUnlocked(in: module).filter { !$0.isArchived }.count)
-        try write(module, to: moduleDirectory(moduleID).appendingPathComponent("module.json")); return module
+        try saveModule(module); return module
     } }
     /// Changes a planned slot without creating a lecture or requiring a source PDF.
     public func setEmptySlotStatus(_ status: LectureProgressStatus?, slotID: LectureSlot.ID) throws { try locked {
@@ -150,7 +175,7 @@ public actor LibraryStore {
             throw LibraryError.invalid("This empty lecture slot changed. Refresh and try again.")
         }
         module.slotStatusOverrides[slotID.index] = status
-        try write(module, to: moduleDirectory(module.id).appendingPathComponent("module.json"))
+        try saveModule(module)
     } }
     /// Renumber a lecture without changing its identity, content or file paths. Only
     /// module metadata changes, atomically, so active sessions and jobs stay valid.
@@ -174,7 +199,7 @@ public actor LibraryStore {
         let insertion = module.lectureIDs.firstIndex { (module.lectureSlots[$0] ?? 0) > slot } ?? module.lectureIDs.endIndex
         module.lectureIDs.insert(lectureID, at: insertion)
         try validateModule(module)
-        try write(module, to: moduleDirectory(moduleID).appendingPathComponent("module.json"))
+        try saveModule(module)
         return module
     } }
     /// Archiving does not cancel or discard paid work. Wait/cancel and retry when idle.
@@ -186,13 +211,12 @@ public actor LibraryStore {
             guard !hasJobs else { throw LibraryError.invalid("Wait for this module's running jobs, or cancel them before archiving.") }
         }
         module.archivedAt = archived ? at : nil
-        try write(module, to: moduleDirectory(moduleID).appendingPathComponent("module.json")); return module
+        try saveModule(module); return module
     } }
     public func appendModuleInstruction(moduleID: UUID, text: String) throws { try locked {
-        let url = moduleDirectory(moduleID).appendingPathComponent("module.json")
         var module = try moduleUnlocked(moduleID); try requireEditable(module)
         module.instructions += (module.instructions.isEmpty ? "" : "\n") + text
-        try write(module, to: url)
+        try saveModule(module)
     } }
     public func lectures(in moduleID: UUID, includingArchived: Bool = false) throws -> [Lecture] { try locked {
         try lectureListUnlocked(in: moduleUnlocked(moduleID)).filter { includingArchived || !$0.isArchived }
@@ -225,8 +249,8 @@ public actor LibraryStore {
         module.plannedLectureCount = max(module.plannedLectureCount, module.slotStatusOverrides.keys.max() ?? 0)
         module.plannedLectureCount = max(module.plannedLectureCount, module.lectureSlots.values.max() ?? 0)
         try validateModule(module)
-        try write(lecture, to: lectureDirectory(moduleID, lectureID).appendingPathComponent("lecture.json"))
-        try write(module, to: moduleDirectory(moduleID).appendingPathComponent("module.json"))
+        try saveLecture(lecture)
+        try saveModule(module)
     } }
     public func loadLecture(moduleID: UUID, lectureID: UUID) throws -> Lecture { try locked { try readLecture(moduleID, lectureID) } }
     func loadEditableLecture(moduleID: UUID, lectureID: UUID) throws -> Lecture {
@@ -271,7 +295,15 @@ public actor LibraryStore {
         reconcileCardMakingCompletion(from: previous, to: &lecture, at: now)
         lecture.updatedAt = now
         try validate(lecture)
-        try write(lecture, to: lectureDirectory(moduleID, lectureID).appendingPathComponent("lecture.json"))
+        if sqlite != nil {
+            let alreadyRunning = Set(previous.jobs.filter { $0.state == .running }.map(\.id))
+            for job in lecture.jobs where job.state == .running && !job.inputHash.isEmpty && !alreadyRunning.contains(job.id) {
+                let directory = jobDirectory(moduleID: moduleID, lectureID: lectureID, jobID: job.id)
+                try LibraryLayout.synchronizeTree(directory)
+                try synchronizeAssetAncestors(from: directory)
+            }
+        }
+        try saveLecture(lecture)
         return (lecture, result)
     }
 
@@ -322,7 +354,6 @@ public actor LibraryStore {
     private func createLectureUnlocked(_ lecture: Lecture, sourceURL: URL?, slot: Int? = nil) throws -> Lecture {
         var lecture = lecture
         try validate(lecture)
-        let moduleURL = moduleDirectory(lecture.moduleID).appendingPathComponent("module.json")
         var module = try moduleUnlocked(lecture.moduleID)
         try requireEditable(module)
         if !lecture.isArchived {
@@ -337,7 +368,7 @@ public actor LibraryStore {
             }
         }
         let directory = lectureDirectory(lecture.moduleID, lecture.id)
-        guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent("lecture.json").path) else { throw LibraryError.alreadyExists(lecture.id) }
+        guard try !hasLecture(moduleID: lecture.moduleID, id: lecture.id) else { throw LibraryError.alreadyExists(lecture.id) }
         guard module.lectureIDs.count < Module.maximumPlannedLectureCount else { throw LibraryError.invalid("This module has reached its lecture limit.") }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if let sourceURL {
@@ -347,7 +378,11 @@ public actor LibraryStore {
         } else if lecture.pageCount > 0 && !FileManager.default.fileExists(atPath: self.sourceURL(moduleID: lecture.moduleID, lectureID: lecture.id).path) {
             throw LibraryError.invalid("A lecture with slides requires a source PDF.")
         }
-        try write(lecture, to: directory.appendingPathComponent("lecture.json"))
+        if sqlite != nil {
+            try LibraryLayout.synchronizeTree(directory)
+            try synchronizeAssetAncestors(from: directory)
+        }
+        try saveLecture(lecture)
         if !module.lectureIDs.contains(lecture.id) {
             if let slot = module.lectureSlots[lecture.id],
                let index = module.lectureIDs.firstIndex(where: { (module.lectureSlots[$0] ?? 0) > slot }) {
@@ -357,7 +392,7 @@ public actor LibraryStore {
             }
         }
         module.plannedLectureCount = max(module.plannedLectureCount, module.lectureSlots.values.max() ?? 0)
-        try write(module, to: moduleURL); return lecture
+        try saveModule(module); return lecture
     }
     public func importPDF(from url: URL, moduleID: UUID, slot: Int? = nil) throws -> Lecture {
         let scoped = url.startAccessingSecurityScopedResource(); defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -419,7 +454,7 @@ public actor LibraryStore {
         let lecture = try readLecture(moduleID, lectureID)
         let source = sourceURL(moduleID: moduleID, lectureID: lectureID)
         let provenance = lectureDirectory(moduleID, lectureID).appendingPathComponent("legacy-provenance.json")
-        var backup = Backup(module: try read(moduleDirectory(moduleID).appendingPathComponent("module.json")), lecture: lecture, sourcePDF: FileManager.default.fileExists(atPath: source.path) ? try Data(contentsOf: source) : nil, provenance: FileManager.default.fileExists(atPath: provenance.path) ? try Data(contentsOf: provenance) : nil)
+        var backup = Backup(module: try moduleUnlocked(moduleID), lecture: lecture, sourcePDF: FileManager.default.fileExists(atPath: source.path) ? try Data(contentsOf: source) : nil, provenance: FileManager.default.fileExists(atPath: provenance.path) ? try Data(contentsOf: provenance) : nil)
         backup.chatAttachments = try attachmentBlobs(for: lecture)
         if lecture.pageCount > 0 && backup.sourcePDF == nil { throw LibraryError.invalid("Source PDF is missing; backup would be incomplete.") }
         try Self.encoder().encode(backup).write(to: url, options: .atomic)
@@ -432,10 +467,8 @@ public actor LibraryStore {
         try validateAttachmentBlobs(backup.chatAttachments ?? [:], lecture: backup.lecture)
         guard backup.lecture.moduleID == backup.module.id else { throw LibraryError.invalid("Backup module identity mismatch.") }
         guard !backup.module.isArchived || !backup.lecture.jobs.contains(where: { $0.state == .running }) else { throw LibraryError.invalid("An archived backup cannot contain running jobs.") }
-        let existing = lectureDirectory(backup.module.id, backup.lecture.id).appendingPathComponent("lecture.json")
-        guard !FileManager.default.fileExists(atPath: existing.path) else { throw LibraryError.alreadyExists(backup.lecture.id) }
-        let moduleURL = moduleDirectory(backup.module.id).appendingPathComponent("module.json")
-        let createsModule = !FileManager.default.fileExists(atPath: moduleURL.path)
+        guard try !hasLecture(moduleID: backup.module.id, id: backup.lecture.id) else { throw LibraryError.alreadyExists(backup.lecture.id) }
+        let createsModule = try !hasModule(backup.module.id)
         if !createsModule { try requireEditable(moduleUnlocked(backup.module.id)) }
         if let data = backup.sourcePDF {
             guard let pdf = PDFDocument(data: data), !pdf.isLocked, pdf.pageCount == backup.lecture.pageCount else { throw LibraryError.invalid("Backup source PDF is invalid or has the wrong page count.") }
@@ -446,9 +479,15 @@ public actor LibraryStore {
             var module = backup.module
             module.lectureIDs = [backup.lecture.id]
             module.lectureSlots = module.lectureSlots.filter { $0.key == backup.lecture.id && !backup.lecture.isArchived }
+            if sqlite != nil, !backup.lecture.isArchived {
+                module.lectureSlots = module.resolvedLectureSlots(for: module.lectureIDs)
+                let slot = module.lectureSlots[backup.lecture.id] ?? 1
+                module.slotStatusOverrides.removeValue(forKey: slot)
+                module.plannedLectureCount = max(module.plannedLectureCount, slot)
+            }
             try validateModule(module, activeLectureCount: backup.lecture.isArchived ? 0 : 1)
             let target = moduleDirectory(module.id)
-            guard !FileManager.default.fileExists(atPath: target.path) else { throw LibraryError.alreadyExists(module.id) }
+            if sqlite == nil, FileManager.default.fileExists(atPath: target.path) { throw LibraryError.alreadyExists(module.id) }
             let staging = rootURL.appendingPathComponent(".restore-lecture-module-\(UUID())")
             defer { try? FileManager.default.removeItem(at: staging) }
             let directory = staging.appendingPathComponent("Lectures/\(backup.lecture.id)")
@@ -456,10 +495,17 @@ public actor LibraryStore {
             if let data = backup.sourcePDF { try data.write(to: directory.appendingPathComponent("source.pdf"), options: .atomic) }
             if let provenance = backup.provenance { try provenance.write(to: directory.appendingPathComponent("legacy-provenance.json"), options: .atomic) }
             try writeAttachmentBlobs(backup.chatAttachments ?? [:], lecture: backup.lecture, directory: directory)
-            try write(backup.lecture, to: directory.appendingPathComponent("lecture.json"))
-            try write(module, to: staging.appendingPathComponent("module.json"))
-            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try FileManager.default.moveItem(at: staging, to: target)
+            if let sqlite {
+                try publishRestoredAssets(staged: staging, target: target)
+                try sqlite.saveModuleSettings(module)
+                try sqlite.saveLecture(backup.lecture)
+                try sqlite.saveModuleOrder(module)
+            } else {
+                try write(backup.lecture, to: directory.appendingPathComponent("lecture.json"))
+                try write(module, to: staging.appendingPathComponent("module.json"))
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: staging, to: target)
+            }
             return backup.lecture
         }
         let temporary = rootURL.appendingPathComponent(".restore-\(UUID()).pdf")
@@ -496,9 +542,13 @@ public actor LibraryStore {
                     provenance: FileManager.default.fileExists(atPath: provenance.path) ? try Data(contentsOf: provenance) : nil,
                     chatAttachments: try attachmentBlobs(for: lecture))
             }
-            let directory = moduleDirectory(moduleID)
-            let journal = try StudyJournal(directory: directory).committed
-            let overrides: StudyOverrides? = try readStudyPreferences(studyOverridesURL(in: directory))
+            let journal = try studyJournal(moduleID: moduleID).committedHistory()
+            let overrides: StudyOverrides?
+            if let sqlite {
+                overrides = try sqlite.overridesRecord(moduleID: moduleID)
+            } else {
+                overrides = try readStudyPreferences(studyOverridesURL(in: moduleDirectory(moduleID)))
+            }
             let backup = ModuleBackup(module: module, lectures: backups,
                                       studyJournal: journal.isEmpty ? nil : journal, studyOverrides: overrides)
             try Self.encoder().encode(backup).write(to: url, options: .atomic)
@@ -509,13 +559,21 @@ public actor LibraryStore {
     public func restoreModuleBackup(from url: URL) throws -> Module { try locked {
         let backup = try Self.decoder().decode(ModuleBackup.self, from: Data(contentsOf: url))
         guard backup.schemaVersion == 1 else { throw LibraryError.unsupportedSchema(backup.schemaVersion) }
-        let module = backup.module
-        try validateModule(module, activeLectureCount: backup.lectures.filter { !$0.lecture.isArchived }.count)
+        let activeIDs = Set(backup.lectures.filter { !$0.lecture.isArchived }.map { $0.lecture.id })
+        var module = backup.module
+        if sqlite != nil {
+            module.lectureSlots = module.resolvedLectureSlots(for: module.lectureIDs.filter { activeIDs.contains($0) })
+            module.plannedLectureCount = max(module.plannedLectureCount, module.lectureSlots.values.max() ?? 0)
+            let occupied = Set(module.lectureSlots.values)
+            module.slotStatusOverrides = module.slotStatusOverrides.filter { !occupied.contains($0.key) }
+        }
+        try validateModule(module, activeLectureCount: activeIDs.count)
         guard Set(module.lectureIDs).count == module.lectureIDs.count,
               Set(backup.lectures.map { $0.lecture.id }) == Set(module.lectureIDs),
               backup.lectures.count == module.lectureIDs.count else { throw LibraryError.invalid("Module backup lecture identities do not match its order.") }
         let target = moduleDirectory(module.id)
-        guard !FileManager.default.fileExists(atPath: target.path) else { throw LibraryError.alreadyExists(module.id) }
+        if try hasModule(module.id) { throw LibraryError.alreadyExists(module.id) }
+        if sqlite == nil, FileManager.default.fileExists(atPath: target.path) { throw LibraryError.alreadyExists(module.id) }
         let staging = rootURL.appendingPathComponent(".restore-module-\(UUID())")
         defer { try? FileManager.default.removeItem(at: staging) }
         if let journal = backup.studyJournal { _ = try StudyJournal.replay(journal) }
@@ -534,13 +592,22 @@ public actor LibraryStore {
             if let pdf = entry.sourcePDF { try pdf.write(to: directory.appendingPathComponent("source.pdf"), options: .atomic) }
             if let provenance = entry.provenance { try provenance.write(to: directory.appendingPathComponent("legacy-provenance.json"), options: .atomic) }
             try writeAttachmentBlobs(entry.chatAttachments ?? [:], lecture: entry.lecture, directory: directory)
-            try write(entry.lecture, to: directory.appendingPathComponent("lecture.json"))
+            if sqlite == nil { try write(entry.lecture, to: directory.appendingPathComponent("lecture.json")) }
         }
-        try write(module, to: staging.appendingPathComponent("module.json"))
-        if let journal = backup.studyJournal { try journal.write(to: staging.appendingPathComponent(StudyJournal.journalName), options: .atomic) }
-        if let overrides = backup.studyOverrides { try write(overrides, to: studyOverridesURL(in: staging)) }
-        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.moveItem(at: staging, to: target)
+        if let sqlite {
+            try publishRestoredAssets(staged: staging, target: target)
+            try sqlite.saveModuleSettings(module)
+            for entry in backup.lectures { try sqlite.saveLecture(entry.lecture) }
+            try sqlite.saveModuleOrder(module)
+            if let journal = backup.studyJournal { try sqlite.populateReviewHistory(journal, moduleID: module.id) }
+            if let overrides = backup.studyOverrides { try sqlite.saveOverrides(overrides, moduleID: module.id) }
+        } else {
+            try write(module, to: staging.appendingPathComponent("module.json"))
+            if let journal = backup.studyJournal { try journal.write(to: staging.appendingPathComponent(StudyJournal.journalName), options: .atomic) }
+            if let overrides = backup.studyOverrides { try write(overrides, to: studyOverridesURL(in: staging)) }
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: staging, to: target)
+        }
         return module
     } }
     private struct ExportJournal: Codable {
@@ -552,12 +619,14 @@ public actor LibraryStore {
     /// A write-ahead record makes multi-lecture export marking replayable after a crash.
     public func commitExport(moduleID: UUID, entries: [ExportEntry]) throws { try locked {
         let journal = ExportJournal(moduleID: moduleID, entries: entries, at: Date())
+        if sqlite != nil { try applyExport(journal); return }
         let url = rootURL.appendingPathComponent("Exports/\(UUID()).json")
         try write(journal, to: url)
         try applyExport(journal)
         try FileManager.default.removeItem(at: url)
     } }
     public func recoverPendingExports() throws { try locked {
+        if sqlite != nil { return }
         let directory = rootURL.appendingPathComponent("Exports")
         guard FileManager.default.fileExists(atPath: directory.path) else { return }
         for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter({ $0.pathExtension == "json" }) {
@@ -573,7 +642,7 @@ public actor LibraryStore {
             let previousUpdatedAt = lecture.updatedAt
             try LectureReducer.reduce(&lecture, action: .markExportEntries(journal.entries), now: journal.at)
             lecture.updatedAt = max(previousUpdatedAt, journal.at)
-            try write(lecture, to: lectureDirectory(journal.moduleID, id).appendingPathComponent("lecture.json"))
+            try saveLecture(lecture)
         }
     }
     private func directories(_ url: URL) throws -> [URL] {
@@ -581,7 +650,8 @@ public actor LibraryStore {
         return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]).filter { try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true }
     }
     func lectureFiles(_ moduleID: UUID) throws -> [UUID] {
-        try directories(moduleDirectory(moduleID).appendingPathComponent("Lectures")).compactMap { directory in
+        if let sqlite { return try sqlite.lectureIDs(moduleID: moduleID) }
+        return try directories(moduleDirectory(moduleID).appendingPathComponent("Lectures")).compactMap { directory in
             let url = directory.appendingPathComponent("lecture.json")
             guard FileManager.default.fileExists(atPath: url.path) || FileManager.default.fileExists(atPath: url.appendingPathExtension("bak").path) else { return nil } // unpublished partial copy
             guard let id = UUID(uuidString: directory.lastPathComponent) else { throw LibraryError.invalid("Invalid lecture directory: \(directory.lastPathComponent)") }
@@ -589,10 +659,69 @@ public actor LibraryStore {
         }
     }
     func readLecture(_ module: UUID, _ id: UUID) throws -> Lecture {
-        try finishPDFEdit(in: lectureDirectory(module, id))
-        let lecture: Lecture = try read(lectureDirectory(module, id).appendingPathComponent("lecture.json"))
+        let directory = lectureDirectory(module, id)
+        try finishPDFEdit(in: directory)
+        let lecture: Lecture
+        if let sqlite {
+            lecture = try sqlite.lecture(moduleID: module, id: id)
+        } else {
+            lecture = try read(directory.appendingPathComponent("lecture.json"))
+        }
+        try validate(lecture)
+        guard lecture.id == id, lecture.moduleID == module else { throw LibraryError.invalid("Lecture identity does not match its directory.") }
         return lecture
     }
+    func hasModule(_ id: UUID) throws -> Bool {
+        if let sqlite { return try sqlite.moduleIDs().contains(id) }
+        return FileManager.default.fileExists(atPath: moduleDirectory(id).appendingPathComponent("module.json").path)
+    }
+
+    func hasLecture(moduleID: UUID, id: UUID) throws -> Bool {
+        if let sqlite { return try sqlite.hasLecture(moduleID: moduleID, id: id) }
+        return FileManager.default.fileExists(atPath: lectureDirectory(moduleID, id).appendingPathComponent("lecture.json").path)
+    }
+
+    func saveModule(_ module: Module) throws {
+        if let sqlite {
+            try sqlite.saveModuleSettings(module)
+            try sqlite.saveModuleOrder(module)
+        } else {
+            try write(module, to: moduleDirectory(module.id).appendingPathComponent("module.json"))
+        }
+    }
+
+    func saveLecture(_ lecture: Lecture) throws {
+        if let sqlite {
+            try sqlite.saveLecture(lecture)
+        } else {
+            try write(lecture, to: lectureDirectory(lecture.moduleID, lecture.id).appendingPathComponent("lecture.json"))
+        }
+    }
+
+    func synchronizeAssetAncestors(from directory: URL) throws {
+        let root = rootURL.standardizedFileURL.resolvingSymlinksInPath().path
+        var parent = directory.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent()
+        while parent.path.hasPrefix(root + "/") {
+            try LibraryLayout.synchronize(parent)
+            parent.deleteLastPathComponent()
+        }
+    }
+
+    private func publishRestoredAssets(staged: URL, target: URL) throws {
+        let files = FileManager.default
+        try LibraryLayout.synchronizeTree(staged)
+        try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if files.fileExists(atPath: target.path) {
+            // The caller has verified the module has no committed record. Replace only orphaned assets.
+            guard renamex_np(staged.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } else {
+            try files.moveItem(at: staged, to: target)
+        }
+        try synchronizeAssetAncestors(from: target)
+    }
+
     func validate(_ lecture: Lecture) throws {
         guard lecture.schemaVersion == Lecture.currentSchemaVersion else { throw LibraryError.unsupportedSchema(lecture.schemaVersion) }
         guard !lecture.isArchived || !lecture.jobs.contains(where: { $0.state == .running }) else {
@@ -663,6 +792,10 @@ extension LibraryStore {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: destination.deletingLastPathComponent().path)
         try data.write(to: destination, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+        if sqlite != nil {
+            try LibraryLayout.synchronize(destination)
+            try synchronizeAssetAncestors(from: destination)
+        }
         return attachment
     } }
     public func loadChatAttachment(moduleID: UUID, lectureID: UUID, attachment: ChatAttachment) throws -> Data { try locked {

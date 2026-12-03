@@ -50,22 +50,32 @@ struct ChatSlideAssetCache {
         let hash: String
     }
     struct SnapshotAssets: Sendable {
-        struct Image: Sendable {
+        struct FileDigest: Sendable {
             let hash: String
             let bytes: Int
         }
 
         let source: SourceKey
         let directory: URL
-        var images: [String: Image] = [:]
+        var images: [String: FileDigest] = [:]
+        var texts: [String: FileDigest] = [:]
 
         func read(at path: String) -> Asset? {
-            guard let image = images[path],
-                  let file = try? FileHandle(forReadingFrom: directory.appendingPathComponent(path)) else { return nil }
-            defer { try? file.close() }
-            guard let bytes = try? file.read(upToCount: image.bytes + 1),
-                  bytes.count == image.bytes, PromptBuilder.hash(bytes) == image.hash else { return nil }
+            guard let image = images[path], let bytes = verifiedBytes(at: path, asset: image) else { return nil }
             return Asset(png: bytes, hash: image.hash)
+        }
+
+        func readText(at path: String) -> String? {
+            guard let text = texts[path], let bytes = verifiedBytes(at: path, asset: text) else { return nil }
+            return String(data: bytes, encoding: .utf8)
+        }
+
+        private func verifiedBytes(at path: String, asset: FileDigest) -> Data? {
+            guard let file = try? FileHandle(forReadingFrom: directory.appendingPathComponent(path)) else { return nil }
+            defer { try? file.close() }
+            guard let bytes = try? file.read(upToCount: asset.bytes + 1),
+                  bytes.count == asset.bytes, PromptBuilder.hash(bytes) == asset.hash else { return nil }
+            return bytes
         }
     }
 
@@ -99,7 +109,7 @@ struct ChatSlideAssetCache {
         let sourceKey = SourceKey(url: source, version: version, layoutRevision: lecture.pdfLayoutRevision)
         let previousSnapshot = snapshots.first { $0.source == sourceKey }
         var currentSnapshot = SnapshotAssets(source: sourceKey, directory: directory)
-        // A warm send with indexed text can reuse every page without reopening PDFKit.
+        // A warm send can reuse validated frozen text and images without reopening PDFKit.
         var document: PDFDocument?
         func pdfPage(_ index: Int) throws -> PDFPage {
             if document == nil {
@@ -134,8 +144,9 @@ struct ChatSlideAssetCache {
                 // pages under the old identity, even when preparation is interrupted.
                 try Self.verifySource(source, version: version)
                 let image = try pdfPage(index).thumbnail(of: NSSize(width: 1400, height: 1400), for: .cropBox)
-                guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
-                      let png = bitmap.representation(using: .png, properties: [:]) else {
+                let bitmap = (image.representations.first as? NSBitmapImageRep)
+                    ?? image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }
+                guard let png = bitmap?.representation(using: .png, properties: [:]) else {
                     throw AIError.slideRead("Slide \(page) could not be rendered.")
                 }
                 metrics.renders += 1
@@ -143,17 +154,19 @@ struct ChatSlideAssetCache {
                 asset = Asset(png: png, hash: PromptBuilder.hash(png))
                 remember(asset, key: key)
             }
-            let text = try slideTexts[page] ?? pdfPage(index).string ?? ""
             let textPath = String(format: "slides/%03d.txt", page)
+            let text = try slideTexts[page] ?? previousSnapshot?.readText(at: textPath) ?? pdfPage(index).string ?? ""
             let textBytes = Data(text.utf8)
+            let textHash = PromptBuilder.hash(textBytes)
 
             // Each job owns its immutable copy. Cache eviction or source replacement
             // cannot change the image a provider or retained retry reads.
             try asset.png.write(to: directory.appendingPathComponent(path), options: .atomic)
             try textBytes.write(to: directory.appendingPathComponent(textPath), options: .atomic)
-            currentSnapshot.images[path] = SnapshotAssets.Image(hash: asset.hash, bytes: asset.png.count)
+            currentSnapshot.images[path] = SnapshotAssets.FileDigest(hash: asset.hash, bytes: asset.png.count)
             result.hashes[path] = asset.hash
-            result.hashes[textPath] = PromptBuilder.hash(textBytes)
+            currentSnapshot.texts[textPath] = SnapshotAssets.FileDigest(hash: textHash, bytes: textBytes.count)
+            result.hashes[textPath] = textHash
             result.slides.append(ChatSlide(page: page, text: text, note: lecture.slides[index].note, imagePath: path))
         }
         try Self.verifySource(source, version: version)

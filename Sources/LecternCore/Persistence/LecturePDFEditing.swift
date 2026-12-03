@@ -186,13 +186,21 @@ extension LibraryStore {
         reconcileCardMakingCompletion(from: previous, to: &lecture, at: now)
         try validate(lecture)
         if rewritesSource {
-            let metadata = try Self.encoder().encode(lecture)
-            try metadata.write(to: staging.appendingPathComponent("lecture.json"))
-            try metadata.write(to: staging.appendingPathComponent("lecture.json.bak"))
-            try FileManager.default.moveItem(at: staging, to: directory.appendingPathComponent(".pending-pdf-edit"))
+            let pending = directory.appendingPathComponent(".pending-pdf-edit")
+            if sqlite != nil {
+                let edit = SQLitePDFEdit(id: UUID(), lecture: lecture)
+                try JSONEncoder().encode(edit).write(to: staging.appendingPathComponent("edit.json"))
+                try LibraryLayout.synchronizeTree(staging)
+            } else {
+                let metadata = try Self.encoder().encode(lecture)
+                try metadata.write(to: staging.appendingPathComponent("lecture.json"))
+                try metadata.write(to: staging.appendingPathComponent("lecture.json.bak"))
+            }
+            try FileManager.default.moveItem(at: staging, to: pending)
+            if sqlite != nil { try LibraryLayout.synchronize(directory) }
             try finishPDFEdit(in: directory)
         } else {
-            try write(lecture, to: directory.appendingPathComponent("lecture.json"))
+            try saveLecture(lecture)
         }
         return lecture
     }
@@ -202,6 +210,10 @@ extension LibraryStore {
     func finishPDFEdit(in directory: URL) throws {
         let pending = directory.appendingPathComponent(".pending-pdf-edit")
         guard FileManager.default.fileExists(atPath: pending.path) else { return }
+        if let sqlite {
+            try finishSQLitePDFEdit(in: directory, pending: pending, database: sqlite)
+            return
+        }
         if FileManager.default.fileExists(atPath: pending.appendingPathComponent("remove-source").path) {
             let source = directory.appendingPathComponent("source.pdf")
             if unlink(source.path) != 0, errno != ENOENT {
@@ -218,4 +230,48 @@ extension LibraryStore {
         }
         try? FileManager.default.removeItem(at: pending)
     }
+
+    private struct SQLitePDFEdit: Codable {
+        let id: UUID
+        let lecture: Lecture
+    }
+
+    private func finishSQLitePDFEdit(in directory: URL, pending: URL, database: LibrarySQLite) throws {
+        let edit = try JSONDecoder().decode(SQLitePDFEdit.self, from: Data(contentsOf: pending.appendingPathComponent("edit.json")))
+        let lecture = edit.lecture
+        guard directory == lectureDirectory(lecture.moduleID, lecture.id),
+              try database.hasLecture(moduleID: lecture.moduleID, id: lecture.id) else {
+            throw LibraryError.invalid("The pending PDF edit does not match a lecture.")
+        }
+        try validate(lecture)
+        if try database.appliedPDFEdit(moduleID: lecture.moduleID, lectureID: lecture.id) != edit.id {
+            let source = directory.appendingPathComponent("source.pdf")
+            if lecture.pageCount == 0 {
+                guard FileManager.default.fileExists(atPath: pending.appendingPathComponent("remove-source").path) else {
+                    throw LibraryError.invalid("The pending PDF removal is incomplete.")
+                }
+                if unlink(source.path) != 0, errno != ENOENT {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            } else {
+                let staged = pending.appendingPathComponent("source.pdf")
+                guard try PDFMerge.pageCount(of: staged) == lecture.pageCount else {
+                    throw LibraryError.invalid("The pending PDF edit has an invalid source.")
+                }
+                let temporary = directory.appendingPathComponent(".pdf-edit-\(edit.id)")
+                if FileManager.default.fileExists(atPath: temporary.path) { try FileManager.default.removeItem(at: temporary) }
+                defer { try? FileManager.default.removeItem(at: temporary) }
+                try FileManager.default.copyItem(at: staged, to: temporary)
+                try LibraryLayout.synchronize(temporary)
+                guard rename(temporary.path, source.path) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+            try LibraryLayout.synchronize(directory)
+            try database.saveLecture(lecture)
+            try database.markPDFEdit(edit.id, moduleID: lecture.moduleID, lectureID: lecture.id)
+        }
+        completedPDFEdits.insert(pending)
+    }
+
 }
