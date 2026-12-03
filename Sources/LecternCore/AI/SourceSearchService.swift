@@ -392,11 +392,15 @@ public final class SourceSearchService: @unchecked Sendable {
                 _ = try index.warmLecture(moduleName: module.name, lectureNumber: module.lectureSlots[lectureID] ?? 1,
                                           lecture: lecture, pdfURL: pdf)
             }
+            let liveIdentity = try index.livePDFIdentity(moduleID: moduleID, lectureID: lectureID)
             guard let metadata = try Self.mapIndexError({ try index.metadata(for: lectureID) }),
                   metadata.moduleID == moduleID,
                   metadata.pageCount == source.pageCount,
                   metadata.pdfLayoutRevision == source.pdfLayoutRevision,
-                  try index.livePDFIdentity(moduleID: moduleID, lectureID: lectureID) == metadata.pdfIdentity else {
+                  // Older JSON jobs and their index rows stored the same legacy identity.
+                  // The frozen version check below still verifies it against the live PDF.
+                  metadata.pdfIdentity == liveIdentity
+                    || (database == nil && metadata.pdfIdentity == source.pdfIdentity) else {
                 throw AIError.configuration("A selected source's slide layout or PDF changed after this chat started. Start a new chat to refresh sources.")
             }
             try Self.requireLivePDFVersion(source, index: index)
