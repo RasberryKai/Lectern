@@ -149,3 +149,120 @@ private func makePDF(at url: URL, text: String) throws {
     context.endPDFPage()
     context.closePDF()
 }
+
+@Suite(.serialized)
+struct LibraryMCPProcessTests {
+    @Test func sharedModuleCanBeReadAndRevokedWithinOneConnection() async throws {
+        guard let executable = ProcessInfo.processInfo.environment["LECTERN_MCP_EXECUTABLE"] else { return }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-library-mcp-\(UUID())")
+        let fixture = root.appendingPathComponent("Fixture.pdf")
+        let library = root.appendingPathComponent("Library")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try makePDF(at: fixture, text: "Synthetic evidence for ledger reconciliation")
+        let store = LibraryStore(rootURL: library)
+        let module = try await store.createModule(name: "Accounting")
+        let privateModule = try await store.createModule(name: "Unshared")
+        let lesson = try await store.importPDF(from: fixture, moduleID: module.id)
+        let secondLesson = try await store.importPDF(from: fixture, moduleID: module.id)
+        _ = try await store.updateModuleSettings(moduleID: module.id, name: module.name, plannedLectureCount: 3, examDate: nil)
+        _ = try await store.updateLecture(moduleID: module.id, lectureID: lesson.id) {
+            $0.slides[0].note = "PRIVATE-NOTE-FIXTURE"
+        }
+
+        let child = Process()
+        let input = Pipe(), output = Pipe()
+        child.executableURL = URL(fileURLWithPath: executable)
+        child.arguments = ["mcp-library", "--root", library.path]
+        child.standardInput = input
+        child.standardOutput = output
+        try child.run()
+        defer {
+            try? input.fileHandleForWriting.close()
+            if child.isRunning { child.terminate() }
+            child.waitUntilExit()
+        }
+        let responses = output.fileHandleForReading
+        func request(_ method: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
+            let frame = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": method, "params": params])
+            try input.fileHandleForWriting.write(contentsOf: frame + Data([10]))
+            var reply = Data()
+            // Read until one JSON-RPC response line, without waiting for the server to exit.
+            while let byte = try responses.read(upToCount: 1), !byte.isEmpty, byte.first != 10 { reply.append(byte) }
+            #expect(!String(decoding: reply, as: UTF8.self).contains("PRIVATE-NOTE-FIXTURE"))
+            let response = try #require(JSONSerialization.jsonObject(with: reply) as? [String: Any])
+            return try #require(response["result"] as? [String: Any])
+        }
+        func tool(_ name: String, _ args: [String: Any] = [:]) async throws -> [String: Any] {
+            try await request("tools/call", ["name": name, "arguments": args])
+        }
+        func payload(_ response: [String: Any]) throws -> [String: Any] {
+            try #require(response["structuredContent"] as? [String: Any])
+        }
+
+        let initReply = try await request("initialize", ["protocolVersion": "2025-11-25"])
+        #expect(initReply["protocolVersion"] as? String == "2025-11-25")
+        let catalog = try await request("tools/list")
+        let tools = try #require(catalog["tools"] as? [[String: Any]])
+        #expect(Set(tools.compactMap { $0["name"] as? String }) == ["list_modules", "get_module", "search_module", "read_lecture", "lecture_pdfs"])
+        let disabled = try await tool("list_modules")
+        #expect(disabled["isError"] as? Bool == true)
+
+        var settings = LibraryMCPSettings()
+        settings.enabled = true
+        settings.moduleIDs = [module.id]
+        try settings.save(root: library)
+        let moduleArgs = ["module_id": module.id.uuidString]
+        let lectureArgs = moduleArgs.merging(["lecture_id": lesson.id.uuidString]) { _, new in new }
+        let listing = try payload(await tool("list_modules"))
+        #expect(listing["total"] as? Int == 1)
+        let denied = try await tool("get_module", ["module_id": privateModule.id.uuidString])
+        #expect(denied["isError"] as? Bool == true)
+
+        let detail = try payload(await tool("get_module", moduleArgs))
+        #expect(detail["planned_slots"] as? Int == 3)
+        #expect(detail["imported_lectures"] as? Int == 2)
+        let slots = try #require(detail["slots"] as? [[String: Any]])
+        #expect(slots[0]["preview_citation"] as? String == "\(lesson.name), p. 1")
+        #expect(slots[2]["status"] as? String == "notImported")
+        let search = try payload(await tool("search_module", ["module_id": module.id.uuidString, "query": "Ledger reconciliation"]))
+        let hits = try #require(search["hits"] as? [[String: Any]])
+        #expect(Set(hits.compactMap { $0["lecture_id"] as? String }) == [lesson.id.uuidString, secondLesson.id.uuidString])
+        let pageResult = try payload(await tool("read_lecture", lectureArgs))
+        let pages = try #require(pageResult["pages"] as? [[String: Any]])
+        #expect((pages.first?["text"] as? String)?.contains("Synthetic evidence") == true)
+        let tooMany = try await tool("read_lecture", ["module_id": module.id.uuidString, "lecture_id": lesson.id.uuidString, "page_count": 9])
+        #expect(tooMany["isError"] as? Bool == true)
+        let pdfDenied = try await tool("lecture_pdfs", moduleArgs)
+        #expect(pdfDenied["isError"] as? Bool == true)
+        settings.pdfAccess = true
+        try settings.save(root: library)
+        let manifest = try payload(await tool("lecture_pdfs", moduleArgs))
+        let files = try #require(manifest["files"] as? [[String: Any]])
+        #expect(files.count == 2)
+        let original = store.sourceURL(moduleID: module.id, lectureID: lesson.id)
+        #expect(files.first?["local_path"] as? String == original.resolvingSymlinksInPath().path)
+        let lectureFolder = original.deletingLastPathComponent()
+        let marker = lectureFolder.appendingPathComponent(".pending-pdf-edit", isDirectory: true)
+        try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
+        let pending = try await tool("read_lecture", lectureArgs)
+        #expect(pending["isError"] as? Bool == true)
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+        try FileManager.default.removeItem(at: marker)
+        try FileManager.default.removeItem(at: original)
+        try FileManager.default.createSymbolicLink(at: original, withDestinationURL: fixture)
+        let linked = try payload(await tool("lecture_pdfs", lectureArgs))
+        let linkedFiles = try #require(linked["files"] as? [[String: Any]])
+        #expect(linkedFiles.first?["local_path"] == nil)
+
+        settings.moduleIDs = []
+        try settings.save(root: library)
+        let revoked = try await tool("read_lecture", lectureArgs)
+        #expect(revoked["isError"] as? Bool == true)
+        settings.enabled = false
+        try settings.save(root: library)
+        let disabledAgain = try await tool("list_modules")
+        #expect(disabledAgain["isError"] as? Bool == true)
+        #expect(!FileManager.default.fileExists(atPath: library.appendingPathComponent("index/sources.sqlite").path))
+    }
+}

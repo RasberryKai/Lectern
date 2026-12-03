@@ -12,6 +12,14 @@ import LecternCore
     }
     static func run() async throws {
         var arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.first == "mcp-library" {
+            guard arguments.count == 3, arguments[1] == "--root", arguments[2].hasPrefix("/") else {
+                throw LibraryError.invalid("mcp-library requires exactly --root <absolute-library-directory>.")
+            }
+            let reader = LibraryMCPReader(root: URL(fileURLWithPath: arguments[2], isDirectory: true))
+            try LibraryMCPServer(reader: reader).run()
+            return
+        }
         if arguments.first == "mcp-sources" {
             guard arguments.count == 3, arguments[1] == "--job" else {
                 throw LibraryError.invalid("mcp-sources requires exactly --job <frozen-job-directory>.")
@@ -226,6 +234,7 @@ import LecternCore
     job-logs MODULE_ID LECTURE_ID JOB_ID       Trace paths and summaries for every execution attempt
     list                                     Modules and lectures
     overview                                 Active module progress and totals
+    mcp-library --root PATH                  Read-only stdio for clients enabled in Lectern Settings
     create-module NAME
     module-settings MODULE_ID NAME PLANNED YYYY-MM-DD|none
     archive MODULE_ID                        Read-only; wait/cancel jobs first

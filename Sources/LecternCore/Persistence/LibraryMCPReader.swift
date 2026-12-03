@@ -1,0 +1,192 @@
+import Foundation
+import Darwin
+
+/// Explicit opt-in and scope for the local MCP reader. Missing or invalid settings fail closed.
+public struct LibraryMCPSettings: Codable, Sendable {
+    static let filename = ".mcp-connections.json"
+
+    public var enabled: Bool
+    public var moduleIDs: Set<UUID>
+    public var pdfAccess: Bool
+
+    public init() {
+        enabled = false
+        moduleIDs = []
+        pdfAccess = false
+    }
+
+    private enum CodingKeys: String, CodingKey { case enabled, moduleIDs, pdfAccess }
+
+    public static func load(root: URL) throws -> Self {
+        let url = root.appendingPathComponent(Self.filename)
+        guard FileManager.default.fileExists(atPath: url.path) else { return Self() }
+        try requireRegularNonSymlink(url)
+        do {
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            let decoded = try JSONDecoder().decode(Self.self, from: data)
+            return decoded
+        } catch {
+            // Corrupt consent must never widen access.
+            return Self()
+        }
+    }
+
+    public func save(root: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
+        let target = root.appendingPathComponent(Self.filename)
+        if fm.fileExists(atPath: target.path) { try Self.requireRegularNonSymlink(target) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(self)
+        try data.write(to: target, options: .atomic)
+        _ = chmod(target.path, S_IRUSR | S_IWUSR)
+    }
+
+    private static func requireRegularNonSymlink(_ url: URL) throws {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            throw LibraryError.unavailable("MCP settings are not a regular file.")
+        }
+    }
+}
+
+/// Reads committed library JSON without invoking LibraryStore recovery or repair paths.
+public struct LibraryMCPReader {
+    public let root: URL
+
+    public init(root: URL) { self.root = root.standardizedFileURL.resolvingSymlinksInPath() }
+
+    public func withSnapshot<T>(moduleID: UUID? = nil,
+        _ body: (LibraryMCPSettings, [Module], [Lecture], (UUID, UUID) throws -> URL?) throws -> T) throws -> T {
+        let descriptor = try acquireReadLock()
+        defer { if descriptor >= 0 { _ = flock(descriptor, LOCK_UN); close(descriptor) } }
+        try rejectPendingRecovery()
+
+        let settings = try LibraryMCPSettings.load(root: root)
+        guard settings.enabled else { return try body(settings, [], [], { _, _ in nil }) }
+        let scope = settings.moduleIDs
+        let moduleFolders = try directoryEntries(root.appendingPathComponent("Modules", isDirectory: true))
+        var modules: [Module] = []
+        var lectures: [Lecture] = []
+        var identities = Set<String>()
+        var seenModuleIDs = Set<UUID>()
+        var seenLectureIDs = Set<String>()
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        for folder in moduleFolders {
+            guard let id = UUID(uuidString: folder.lastPathComponent), scope.contains(id), moduleID == nil || moduleID == id else { continue }
+            guard seenModuleIDs.insert(id).inserted else { throw LibraryError.invalid("Duplicate module directory identity.") }
+            let metadata = try readRegularJSON(folder.appendingPathComponent("module.json"), as: Module.self, decoder: decoder)
+            guard metadata.id == id else { throw LibraryError.invalid("Module identity does not match its directory.") }
+            guard !metadata.isArchived else { continue }
+            var module = metadata
+            let lectureRoot = folder.appendingPathComponent("Lectures", isDirectory: true)
+            let lectureFolders = try directoryEntries(lectureRoot)
+            var loaded: [Lecture] = []
+            for lectureFolder in lectureFolders {
+                guard let lectureID = UUID(uuidString: lectureFolder.lastPathComponent) else { continue }
+                guard seenLectureIDs.insert("\(id.uuidString)/\(lectureID.uuidString)").inserted else {
+                    throw LibraryError.invalid("Duplicate lecture directory identity.")
+                }
+                let pendingEdit = lectureFolder.appendingPathComponent(".pending-pdf-edit", isDirectory: true)
+                var pendingInfo = stat()
+                if lstat(pendingEdit.path, &pendingInfo) == 0 {
+                    throw LibraryError.unavailable("A lecture PDF edit is being recovered in Lectern. Reopen Lectern before MCP reads are available.")
+                }
+                let file = lectureFolder.appendingPathComponent("lecture.json")
+                guard FileManager.default.fileExists(atPath: file.path) else { continue }
+                let lecture = try readRegularJSON(file, as: Lecture.self, decoder: decoder)
+                guard lecture.id == lectureID, lecture.moduleID == id else {
+                    throw LibraryError.invalid("Lecture identity does not match its directory.")
+                }
+                guard lecture.schemaVersion == Lecture.currentSchemaVersion else { throw LibraryError.unsupportedSchema(lecture.schemaVersion) }
+                if !lecture.isArchived { identities.insert("\(id.uuidString)/\(lecture.id.uuidString)") }
+                loaded.append(lecture)
+            }
+            let ids = loaded.map(\.id)
+            guard Set(metadata.lectureIDs).count == metadata.lectureIDs.count,
+                  Set(metadata.lectureIDs).isSubset(of: Set(ids)) else {
+                throw LibraryError.invalid("A module references duplicate or missing lecture metadata.")
+            }
+            module.lectureIDs += ids.filter { !module.lectureIDs.contains($0) }.sorted { $0.uuidString < $1.uuidString }
+            let activeIDs = module.lectureIDs.filter { id in loaded.contains { $0.id == id && !$0.isArchived } }
+            module.lectureSlots = module.resolvedLectureSlots(for: activeIDs)
+            module.plannedLectureCount = max(module.plannedLectureCount, module.lectureSlots.values.max() ?? 0)
+            let occupied = Set(module.lectureSlots.values)
+            module.slotStatusOverrides = module.slotStatusOverrides.filter { !occupied.contains($0.key) }
+            modules.append(module)
+            lectures.append(contentsOf: loaded)
+        }
+        modules.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let pdf: (UUID, UUID) throws -> URL? = { requestedModule, requestedLecture in
+            guard identities.contains("\(requestedModule.uuidString)/\(requestedLecture.uuidString)") else { return nil }
+            let candidate = root.appendingPathComponent("Modules/\(requestedModule.uuidString)/Lectures/\(requestedLecture.uuidString)/source.pdf")
+            guard Self.containedRegularFile(candidate, in: root) else { return nil }
+            return candidate
+        }
+        return try body(settings, modules, lectures, pdf)
+    }
+
+    private func acquireReadLock() throws -> Int32 {
+        let lockURL = root.appendingPathComponent(".library.lock")
+        var info = stat()
+        guard lstat(lockURL.path, &info) == 0 else { return -1 } // fixture or not-yet-initialized library
+        guard (info.st_mode & S_IFMT) == S_IFREG else { throw LibraryError.unavailable("Library lock is not a regular file.") }
+        let fd = open(lockURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { throw LibraryError.unavailable("Cannot open library lock for reading.") }
+        guard flock(fd, LOCK_SH) == 0 else { close(fd); throw LibraryError.unavailable("Cannot lock library for reading.") }
+        return fd
+    }
+
+    private func rejectPendingRecovery() throws {
+        let sibling = root.deletingLastPathComponent().appendingPathComponent(".\(root.lastPathComponent)-backup-import", isDirectory: true)
+        var info = stat()
+        if lstat(sibling.path, &info) == 0 {
+            throw LibraryError.unavailable("A pending library restore must be completed in Lectern before MCP reads are available.")
+        }
+    }
+
+    private func directoryEntries(_ url: URL) throws -> [URL] {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return [] }
+        guard (info.st_mode & S_IFMT) == S_IFDIR else { throw LibraryError.invalid("Library directory is not a real directory.") }
+        return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+            .filter { entry in var child = stat(); return lstat(entry.path, &child) == 0 && (child.st_mode & S_IFMT) == S_IFDIR }
+    }
+
+    private func readRegularJSON<T: Decodable>(_ url: URL, as: T.Type, decoder: JSONDecoder) throws -> T {
+        try Self.requireRegularNonSymlink(url)
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        if let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let version = object["schemaVersion"] as? Int, version != 1 {
+            throw LibraryError.unsupportedSchema(version)
+        }
+        return try decoder.decode(T.self, from: data)
+    }
+
+    private static func requireRegularNonSymlink(_ url: URL) throws {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            throw LibraryError.invalid("Library metadata is not a regular file.")
+        }
+    }
+
+    private static func containedRegularFile(_ candidate: URL, in root: URL) -> Bool {
+        let base = root.standardizedFileURL
+        guard base.resolvingSymlinksInPath() == base else { return false }
+        let target = candidate.standardizedFileURL
+        guard target.path.hasPrefix(base.path + "/") else { return false }
+        // Check every component to reject symlinks even when their target stays inside the root.
+        var current = base
+        for component in target.path.dropFirst(base.path.count + 1).split(separator: "/") {
+            current.appendPathComponent(String(component))
+            var info = stat()
+            guard lstat(current.path, &info) == 0, (info.st_mode & S_IFMT) != S_IFLNK else { return false }
+        }
+        var info = stat()
+        return lstat(target.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+    }
+}

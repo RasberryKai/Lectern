@@ -24,6 +24,14 @@ Start with [the frontend handoff](Docs/FRONTEND_HANDOFF.md). The original design
 
 The updated [Overview](Docs/Design/overview.png) and [Module settings](Docs/Design/module-settings.png) are included. The backend now supports planned lecture slots, date-only exam settings, derived progress/pace/Next up actions, and reversible read-only archives. The frontend handoff documents the new APIs and refresh/archiving rules.
 
+## Local MCP connections
+
+Open **Settings → MCP Connections**, enable the connection, and select the modules to share. For Codex, run **Copy Codex command** in Terminal, then open a new local session. For Claude Desktop, use **Settings → Developer → Edit Config**, back up the file, and merge the copied `lectern` entry into `mcpServers`. Quit and reopen Claude Desktop. Use **Copy test prompt** to check either connection.
+
+A shared module exposes lecture slots, card-making status, and bounded previews, search results, and page text from its PDFs. Text extraction needs a selectable text layer. Personal notes, flashcards, and in-app chat are excluded. Your client can send tool results to its AI service.
+
+Enable PDF access separately to get a manifest of local file paths for one lecture or an entire module. Open a file yourself from Finder, or share it through the client if you choose. Lectures imported as one combined PDF have one managed source file. Turning off access or deselecting a module takes effect on the next request, including in an existing connection. Results already returned stay with the client.
+
 ## Build and exercise
 
 ```sh

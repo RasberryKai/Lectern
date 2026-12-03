@@ -45,7 +45,8 @@ extension LibraryStore {
         try locked {
             let files = FileManager.default
             let entries = try files.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: nil)
-            for entry in entries where entry.lastPathComponent != ".library.lock" && entry.lastPathComponent != ".session.lock" {
+            let localOnly = [".library.lock", ".session.lock", LibraryMCPSettings.filename]
+            for entry in entries where !localOnly.contains(entry.lastPathComponent) {
                 try files.copyItem(at: entry, to: destination.appendingPathComponent(entry.lastPathComponent))
             }
         }

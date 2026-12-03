@@ -47,6 +47,10 @@ extension LibraryStore {
             throw LibraryError.invalid("The ZIP does not contain a valid Lectern library.")
         }
 
+        // External access requires a fresh local opt-in after replacing the library.
+        let restoredMCPSettings = replacement.appendingPathComponent(LibraryMCPSettings.filename)
+        if try Self.backupItemExists(at: restoredMCPSettings) { try files.removeItem(at: restoredMCPSettings) }
+
         let candidate = LibraryStore(rootURL: replacement)
         try await candidate.recoverPendingExports()
         try await candidate.validateBackupLibrary()

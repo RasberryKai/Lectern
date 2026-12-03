@@ -3,7 +3,7 @@ import LecternCore
 import SwiftUI
 
 private enum SettingsSection: String, CaseIterable {
-    case ai = "AI", rules = "Card rules", study = "Study", usage = "AI usage", library = "Library", shortcuts = "Shortcuts"
+    case ai = "AI", rules = "Card rules", study = "Study", usage = "AI usage", library = "Library", mcp = "MCP", shortcuts = "Shortcuts"
 
     var icon: String {
         switch self {
@@ -12,6 +12,7 @@ private enum SettingsSection: String, CaseIterable {
         case .study: "rectangle.on.rectangle"
         case .usage: "chart.bar"
         case .library: "books.vertical"
+        case .mcp: "point.3.connected.trianglepath.dotted"
         case .shortcuts: "keyboard"
         }
     }
@@ -129,6 +130,7 @@ struct SettingsView: View {
         case .study: StudySettingsTab()
         case .usage: UsageTab()
         case .library: LibraryTab()
+        case .mcp: MCPConnectionsTab()
         case .shortcuts: KeyboardShortcutsTab()
         }
     }
@@ -630,6 +632,153 @@ private struct UsageTab: View {
             }
             jobs = allJobs; records = allRecords
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+// MARK: - MCP connections
+
+private struct MCPConnectionsTab: View {
+    @Environment(AppModel.self) private var model
+    @State private var settings = LibraryMCPSettings()
+    @State private var loaded = false
+    @State private var error: String?
+    @State private var notice: String?
+
+    private var executablePath: String {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/lectern").path
+    }
+
+    private var activeModules: [Module] {
+        model.modules.filter { !$0.isArchived }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private var hasSelectedModule: Bool {
+        activeModules.contains { settings.moduleIDs.contains($0.id) }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("MCP Connections").settingsHeading()
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("Allow local MCP clients to read this library", isOn: binding(\.enabled))
+                        .font(.headline)
+                        .disabled(!loaded)
+                    Text("Share lecture material with Codex or Claude Desktop through a read-only connection on this Mac.")
+                        .font(Theme.small).foregroundStyle(Theme.quiet)
+                    Text("Only the selected modules and the PDF access setting below are exposed. A client may send returned lecture text or PDF paths to its own AI service.")
+                        .font(Theme.small).foregroundStyle(Theme.quiet)
+                }.panel()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Available modules").font(.headline)
+                    if activeModules.isEmpty {
+                        Text("No modules are available in this library yet.")
+                            .font(Theme.small).foregroundStyle(Theme.quiet)
+                    } else {
+                        ForEach(activeModules) { module in
+                            Toggle(module.name, isOn: moduleBinding(module.id))
+                            .disabled(!settings.enabled || !loaded)
+                        }
+                    }
+                    Text("A selected module grants access to its lecture text, compact previews, and search results.")
+                        .font(Theme.caption).foregroundStyle(Theme.quiet)
+                }.panel()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle("Allow access to original lecture PDFs", isOn: binding(\.pdfAccess))
+                        .font(.headline)
+                        .disabled(!settings.enabled || !loaded)
+                    Text("Clients can list PDFs for selected modules and receive their local paths. The MCP connection does not upload or attach the PDFs automatically; choose whether to open or share one in the client.")
+                        .font(Theme.small).foregroundStyle(Theme.quiet)
+                }.panel()
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Connect a client").font(.headline)
+                    Text("For Codex, run the copied command in Terminal. For Claude Desktop, go to Settings → Developer → Edit Config. Back up the file, then add the copied lectern entry under mcpServers alongside existing entries. If you already have an entry named lectern, review it first.")
+                        .font(Theme.small).foregroundStyle(Theme.quiet)
+                    HStack {
+                        Button("Copy Codex command") { copy(codexCommand, label: "Codex command copied") }
+                        Button("Copy Claude Desktop JSON") { copy(claudeConfiguration, label: "Claude Desktop JSON copied") }
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(!settings.enabled || !hasSelectedModule || !loaded || !FileManager.default.isExecutableFile(atPath: executablePath))
+                    Text("After adding the configuration, quit and reopen the client, then start a local chat. Changes to the module and PDF permissions take effect when the server next handles a request.")
+                        .font(Theme.caption).foregroundStyle(Theme.quiet)
+                    Button("Copy test prompt") {
+                        copy("Use the Lectern MCP server to list available modules, then summarize the planned and imported lecture slots for one selected module. Include source citations.", label: "Test prompt copied")
+                    }
+                    .buttonStyle(LinkButtonStyle())
+                    if let notice { Label(notice, systemImage: "checkmark.circle").font(Theme.small).foregroundStyle(Theme.good) }
+                }.panel()
+
+                if let error { ErrorBanner(message: error) }
+            }
+            .frame(maxWidth: 620, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 40).padding(.vertical, 32)
+        }
+        .task { loadSettings() }
+    }
+
+    private var codexCommand: String {
+        let cli = CodexCLIProvider.resolveExecutable(configuredPath: nil)
+        let command = FileManager.default.isExecutableFile(atPath: cli.path) ? shellQuote(cli.path) : "codex"
+        return "\(command) mcp add lectern -- \(shellQuote(executablePath)) mcp-library --root \(shellQuote(model.store.rootURL.path))"
+    }
+
+    private var claudeConfiguration: String {
+        let config: [String: Any] = ["mcpServers": ["lectern": [
+            "command": executablePath,
+            "args": ["mcp-library", "--root", model.store.rootURL.path]
+        ]]]
+        guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys]),
+              let string = String(data: data, encoding: .utf8) else { return "{}" }
+        return string
+    }
+
+    private func binding(_ keyPath: WritableKeyPath<LibraryMCPSettings, Bool>) -> Binding<Bool> {
+        Binding(get: { settings[keyPath: keyPath] }, set: { value in
+            var updated = settings
+            updated[keyPath: keyPath] = value
+            persist(updated)
+        })
+    }
+
+    private func moduleBinding(_ id: UUID) -> Binding<Bool> {
+        Binding(get: { settings.moduleIDs.contains(id) }, set: { selected in
+            var updated = settings
+            if selected { updated.moduleIDs.insert(id) } else { updated.moduleIDs.remove(id) }
+            persist(updated)
+        })
+    }
+
+    private func loadSettings() {
+        guard !loaded else { return }
+        do {
+            settings = try LibraryMCPSettings.load(root: model.store.rootURL)
+            loaded = true
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func persist(_ updated: LibraryMCPSettings) {
+        notice = nil
+        do {
+            try updated.save(root: model.store.rootURL)
+            settings = updated
+            error = nil
+            notice = "Connection permissions saved."
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func copy(_ value: String, label: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        notice = label
+    }
+
+    private func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }
 
