@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import LecternCore
 import SwiftUI
@@ -17,10 +18,10 @@ struct AskPanel: View {
     @State private var sourcePickerPresented = false
     @State private var sourceCatalog: [ChatSourceModule] = []
     @State private var sourceCatalogLoaded = false
-    @State private var preparingSourceSelectionForSend = false
     @State private var dismissedSourceSuggestionDraft: String?
     @State private var pickerInitialSelection: ChatSources?
     @State private var pickerSuggestedDraft: String?
+    @State private var followsTranscript = true
 
     private var mentionQuery: String? {
         guard dismissedMentionDraft != model.chatDraft,
@@ -33,6 +34,7 @@ struct AskPanel: View {
     private var waitingJobID: UUID? { waitingFlashcard == nil ? nil : model.askFlashcardJobID }
     private var answerReady: Bool {
         guard let waitingJobID else { return false }
+        guard model.lecture.jobs.contains(where: { $0.id == waitingJobID && $0.state == .succeeded }) else { return false }
         return model.chatMessages.contains { $0.role == .assistant && $0.editJobID == waitingJobID && !$0.stopped }
     }
     private var visibleMessages: [ChatMessage] {
@@ -42,6 +44,9 @@ struct AskPanel: View {
     private var parsedSourceRange: ChatSourceRange? {
         guard dismissedSourceSuggestionDraft != model.chatDraft else { return nil }
         return ChatSourceRange.parse(model.chatDraft, catalog: sourceCatalog)
+    }
+    private var needsSourceCatalog: Bool {
+        model.displayedChat.sources?.isEmpty == false || parsedSourceRange != nil
     }
     private var sourceSuggestion: ChatSources? {
         guard case let .resolved(sources, _)? = parsedSourceRange else { return nil }
@@ -67,12 +72,30 @@ struct AskPanel: View {
         return currentSourceLabel
     }
 
+    private var announcedChatStage: String? {
+        if model.isStoppingChat { return "Stopping" }
+        if let job = model.runningChat {
+            let progress = model.progress(job.id)
+            if progress?.stage == "Persistence failed" { return "Couldn’t save the answer" }
+            if progress?.streamedText.contains(where: { !$0.isWhitespace }) == true { return "Answering" }
+            if progress?.stage == "Queued" || progress == nil { return "Waiting for a free slot" }
+            return "Contacting your AI provider"
+        }
+        if model.isStartingChat { return "Preparing your question" }
+        if let failure = model.chatPreparationFailure { return failure.wasStopped ? "Stopped" : "Couldn’t prepare your question" }
+        if !model.chatFailures.isEmpty { return "AI couldn’t finish" }
+        return nil
+    }
+
     var body: some View {
         Group {
             if let tower = model.currentWaitTower {
                 let status = model.waitTowerStatus(tower)
                 WaitTowerView(round: tower.round, status: status.text, answerReady: status.ready)
                     .accessibilityAction(.escape) { model.leaveWaitTower() }
+                    .overlay(alignment: .topTrailing) {
+                        if model.runningChat != nil || model.chatPreparationTask != nil { stopButton.padding(12) }
+                    }
             } else {
                 transcript
             }
@@ -82,6 +105,10 @@ struct AskPanel: View {
                   !(model.mode == .review && model.runningGenerate != nil) else { return }
             focus.wrappedValue = .ask
         }
+        .onChange(of: announcedChatStage) { _, stage in
+            if let stage { AccessibilityNotification.Announcement(stage).post() }
+        }
+        .onChange(of: model.displayedChat.id) { _, _ in sourcePickerPresented = false }
         .onChange(of: model.currentWaitTower != nil) { _, showing in
             if showing {
                 if focus.wrappedValue == .ask { focus.wrappedValue = nil }
@@ -119,15 +146,32 @@ struct AskPanel: View {
                             Color.clear.frame(height: 1).id("chat-end")
                         }.padding(.horizontal, 18).padding(.vertical, 18)
                     }
-                    .onChange(of: visibleMessages.count) { _, _ in proxy.scrollTo("chat-end", anchor: .bottom) }
-                    .onChange(of: waitingFlashcard == nil ? model.runningChat.flatMap { model.progress($0.id)?.streamedText.count } : nil) { _, _ in
+                    .defaultScrollAnchor(.bottom, for: .initialOffset)
+                    .defaultScrollAnchor(followsTranscript ? .bottom : nil, for: .sizeChanges)
+                    .onScrollPhaseChange { old, new, context in
+                        switch new {
+                        case .interacting, .decelerating:
+                            followsTranscript = false
+                        case .idle where old != .animating:
+                            followsTranscript = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - 28
+                        default: break
+                        }
+                    }
+                    .onChange(of: model.pendingChatMessage?.message.id) { _, id in
+                        guard id != nil else { return }
+                        followsTranscript = true
                         proxy.scrollTo("chat-end", anchor: .bottom)
                     }
-                    .onChange(of: waitingFlashcard?.questionID) { _, _ in proxy.scrollTo("chat-end", anchor: .bottom) }
                     .onChange(of: model.chatScrollTarget, initial: true) { _, target in
-                        if let target { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(target, anchor: .top) } }
+                        if let target {
+                            followsTranscript = false
+                            withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(target, anchor: .top) }
+                        }
                     }
-                    .onChange(of: model.displayedChat.id) { _, _ in proxy.scrollTo("chat-end", anchor: .bottom) }
+                    .onChange(of: model.displayedChat.id) { _, _ in
+                        followsTranscript = true
+                        proxy.scrollTo("chat-end", anchor: .bottom)
+                    }
                 }
                 composer(maximumHeight: max(100, geometry.size.height * 0.45))
             }
@@ -183,34 +227,38 @@ struct AskPanel: View {
         if let job = model.runningChat {
             let progress = model.progress(job.id)
             let text = progress?.streamedText ?? ""
-            // Hints stay until a whole paragraph can be shown; then the line becomes the saved message's "Read …" receipt.
-            let answering = !ChatMarkdown.finishedBlocks(text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let answering = text.contains { !$0.isWhitespace }
             VStack(alignment: .leading, spacing: 10) {
                 if progress?.stage == "Persistence failed" {
                     VStack(alignment: .leading, spacing: 6) {
                         Label("Couldn’t save the answer", systemImage: "exclamationmark.triangle").font(.system(size: 12.5, weight: .semibold))
                         if let warning = progress?.warning { Text(warning).font(Theme.small).textSelection(.enabled) }
                     }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.badWash, in: RoundedRectangle(cornerRadius: 9))
+                } else if model.isStoppingChat {
+                    ChatWorkingIndicator(doing: "Stopping", done: nil)
                 } else if answering {
-                    if let read = progress?.read, !read.isEmpty {
-                        Label("Read " + model.chatContextLabel(read), systemImage: "sparkle").font(.system(size: 10.5)).foregroundStyle(Theme.faint)
-                    }
-                    ChatCitedMarkdownView(model: model, text: text, jobID: job.id, streaming: true)
+                    Text("Answering…").font(Theme.caption).foregroundStyle(Theme.quiet)
                 } else {
                     let hint = model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: job.id))
                     ChatWorkingIndicator(doing: hint.doing, done: hint.done)
                 }
+                if answering {
+                    if let read = progress?.read, !read.isEmpty {
+                        Label("Read " + model.chatContextLabel(read), systemImage: "sparkle").font(.system(size: 10.5)).foregroundStyle(Theme.faint)
+                    }
+                    ChatCitedMarkdownView(model: model, text: text, jobID: job.id, streaming: true)
+                }
             }
-            .transition(.opacity)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: answering)
         } else if model.isStartingChat {
-            ChatWorkingIndicator(doing: "Preparing your question", done: nil)
+            ChatWorkingIndicator(doing: model.isStoppingChat ? "Stopping" : "Preparing your question", done: nil)
         }
     }
     @ViewBuilder private var errors: some View {
         if let failure = model.chatPreparationFailure, failure.chatID == model.displayedChat.id {
             VStack(alignment: .leading, spacing: 9) {
-                Label("Couldn’t prepare your question", systemImage: "exclamationmark.triangle").font(.system(size: 12.5, weight: .semibold))
+                Label(failure.wasStopped ? "Stopped" : "Couldn’t prepare your question",
+                      systemImage: failure.wasStopped ? "stop.fill" : "exclamationmark.triangle")
+                    .font(.system(size: 12.5, weight: .semibold))
                 Text(failure.message).font(Theme.small).textSelection(.enabled)
                 HStack {
                     Button("Try again") { Task { await model.sendChat(retrying: failure) } }.buttonStyle(SecondaryButtonStyle())
@@ -253,20 +301,23 @@ struct AskPanel: View {
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: model.newChatLearningPoints.map(\.id))
             .clipped()
-            if hasUnresolvedSourceRange {
+            if sourceCatalogLoaded, hasUnresolvedSourceRange {
                 HStack(spacing: 4) {
                     Text("Couldn’t match that lecture range.").foregroundStyle(Theme.quiet)
                     Button("Pick sources") { openSourcePicker(preferSuggestion: true) }.buttonStyle(.plain).foregroundStyle(Theme.ai)
                 }.font(.system(size: 11)).padding(.top, 1)
             }
             attachmentError
+            if model.pendingNewChat != nil { newChatStatus }
         }.padding(.horizontal, 12).padding(.bottom, 12).padding(.top, 8)
             .onChange(of: model.chatDraft) { _, draft in
                 if draft != dismissedMentionDraft { dismissedMentionDraft = nil }
                 if draft != dismissedSourceSuggestionDraft { dismissedSourceSuggestionDraft = nil }
             }
             .onChange(of: mentionQuery) { _, _ in mentionSelection = 0 }
-            .task(id: model.displayedChat.id) { await loadSourceCatalog() }
+            .task(id: needsSourceCatalog ? model.displayedChat.id : nil) {
+                if needsSourceCatalog { await loadSourceCatalog() }
+            }
     }
     private func composerBox(maximumHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -306,7 +357,7 @@ struct AskPanel: View {
                     .buttonStyle(.plain).help("Attach context").disabled(model.readOnly)
                 Button { model.chooseChatImages() } label: { Image(systemName: "paperclip").frame(width: 24, height: 24).contentShape(Rectangle()) }
                     .buttonStyle(.plain).help("Attach images · paste or drop anywhere in this pane")
-                    .accessibilityLabel("Attach images").disabled(model.readOnly || model.isImportingChatImages || model.isStartingChat)
+                    .accessibilityLabel("Attach images").disabled(!model.canAttachChatImages)
                 Button { openSourcePicker(preferSuggestion: true) } label: {
                     Label("Sources", systemImage: "books.vertical").font(.system(size: 11.5, weight: .medium))
                         .padding(.horizontal, 8).padding(.vertical, 5)
@@ -315,7 +366,7 @@ struct AskPanel: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(model.displayedChat.sources?.isEmpty == false ? Theme.ai : Theme.quiet)
                 .help("Choose read-only lecture sources")
-                .disabled(model.readOnly || model.isStartingChat || model.runningChat != nil)
+                .disabled(model.readOnly || model.pendingNewChat != nil || model.isStartingChat || model.runningChat != nil)
                 .popover(isPresented: $sourcePickerPresented, arrowEdge: .bottom) {
                     ChatSourcesPicker(model: model, isPresented: $sourcePickerPresented, catalog: $sourceCatalog,
                                       initialSelection: pickerInitialSelection ?? model.displayedChat.sources,
@@ -326,22 +377,39 @@ struct AskPanel: View {
                 }
                 if model.isImportingChatImages { ProgressView().controlSize(.mini).accessibilityLabel("Preparing attachment") }
                 Spacer()
-                if let job = model.runningChat {
-                    Button { Task { await model.cancel(job.id) } } label: { Label("Stop", systemImage: "stop.fill") }
-                        .buttonStyle(.plain).foregroundStyle(Theme.ai).help("Stop and keep the partial answer")
+                if model.runningChat != nil || model.chatPreparationTask != nil {
+                    stopButton
                 } else {
                     Button(action: send) {
-                        Group {
-                            if preparingSourceSelectionForSend { ProgressView().controlSize(.small).tint(.white) }
-                            else { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
-                        }.frame(width: 27, height: 27).background(Theme.ai, in: Circle()).foregroundStyle(.white)
+                        Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold))
+                            .frame(width: 27, height: 27).background(Theme.ai, in: Circle()).foregroundStyle(.white)
                     }
-                    .buttonStyle(.plain).disabled((model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.chatDraftAttachments.isEmpty) || model.readOnly || model.isStartingChat || model.isImportingChatImages || waitingFlashcard != nil || preparingSourceSelectionForSend).help("Send")
+                    .buttonStyle(.plain).disabled((model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.chatDraftAttachments.isEmpty) || model.readOnly || model.pendingNewChat != nil || model.isStartingChat || model.isImportingChatImages || waitingFlashcard != nil).help("Send")
                 }
             }.padding(.horizontal, 12).padding(.bottom, 9)
         }
         .background { RoundedRectangle(cornerRadius: 13).fill(Theme.surface) }
         .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(focus.wrappedValue == .ask ? Theme.ai : Theme.borderStrong))
+    }
+    private var stopButton: some View {
+        Button { Task { await model.stopCurrentChat() } } label: {
+            Label(model.isStoppingChat ? "Stopping…" : "Stop", systemImage: "stop.fill")
+        }
+        .disabled(model.isStoppingChat)
+        .buttonStyle(.plain).foregroundStyle(Theme.ai).help("Stop and keep the partial answer")
+    }
+
+    @ViewBuilder private var newChatStatus: some View {
+        if let message = model.newChatSaveError {
+            HStack(alignment: .top) {
+                Text(message).font(Theme.caption).foregroundStyle(Theme.bad).textSelection(.enabled)
+                Spacer(minLength: 4)
+                Button("Retry saving chat") { Task { await model.retryNewChat() } }
+                    .buttonStyle(.plain).foregroundStyle(Theme.ai).disabled(model.readOnly)
+            }
+        } else {
+            Label("Saving conversation", systemImage: "clock").font(Theme.caption).foregroundStyle(Theme.quiet)
+        }
     }
     @ViewBuilder private var attachmentError: some View {
         if let error = model.chatAttachmentError {
@@ -424,8 +492,11 @@ struct AskPanel: View {
     }
     private func loadSourceCatalog() async {
         do {
-            sourceCatalog = try await model.app.store.chatSourceCatalog()
+            let catalog = try await model.app.store.chatSourceCatalog()
+            try Task.checkCancellation()
+            sourceCatalog = catalog
             sourceCatalogLoaded = true
+        } catch is CancellationError {
         } catch {
             sourceCatalogLoaded = false
             model.errorMessage = LectureWindowModel.describe(error)
@@ -458,15 +529,11 @@ struct AskPanel: View {
         focus.wrappedValue = .ask
     }
     private func send() {
-        guard model.runningChat == nil, waitingFlashcard == nil, !preparingSourceSelectionForSend else { return }
-        preparingSourceSelectionForSend = true
+        guard model.pendingNewChat == nil, model.runningChat == nil, waitingFlashcard == nil else { return }
+        let selection = sourceSuggestion
+        let resolveSources = !sourceCatalogLoaded && parsedSourceRange != nil
         Task {
-            defer { preparingSourceSelectionForSend = false }
-            if !sourceCatalogLoaded, ChatSourceRange.parse(model.chatDraft, catalog: []) != nil {
-                await loadSourceCatalog()
-                guard sourceCatalogLoaded else { return }
-            }
-            await model.sendChat(sources: sourceSuggestion, offersAskActivity: offersAskActivity)
+            await model.sendChat(sources: selection, resolveSources: resolveSources, offersAskActivity: offersAskActivity)
         }
     }
 }
@@ -503,7 +570,7 @@ struct ChatHistoryControls: View {
                 .help("Earlier chats").popover(isPresented: $history, arrowEdge: .bottom) { historyList }
             Button { Task { await model.newChat() } } label: { Image(systemName: "square.and.pencil") }
                 .help("New chat · ⌘N").accessibilityLabel("New chat")
-                .disabled(model.readOnly || model.runningChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
+                .disabled(model.readOnly || model.pendingNewChat != nil || model.runningChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
         }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.quiet)
     }
     private var historyList: some View {
@@ -520,8 +587,8 @@ struct ChatHistoryControls: View {
                                         Text(chat.title.isEmpty ? "Untitled chat" : chat.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
                                         Text("\(chat.updatedAt.formatted(date: .abbreviated, time: .omitted)) · \(chat.messages.count) messages").font(Theme.caption).foregroundStyle(Theme.faint)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                }.buttonStyle(.plain).disabled(model.runningChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
-                                Button { deleting = chat.id } label: { Image(systemName: "trash").foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("Delete chat").disabled(model.readOnly)
+                                }.buttonStyle(.plain).disabled(model.pendingNewChat != nil || model.runningChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
+                                Button { deleting = chat.id } label: { Image(systemName: "trash").foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("Delete chat").disabled(model.readOnly || model.pendingNewChat != nil)
                             }
                             if deleting == chat.id {
                                 HStack { Text("Delete this chat?").font(Theme.small); Spacer(); Button("Cancel") { deleting = nil }; Button("Delete", role: .destructive) { Task { await model.deleteChat(chat.id); deleting = nil } } }.font(Theme.small)

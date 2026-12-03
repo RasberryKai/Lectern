@@ -70,9 +70,9 @@ nonisolated enum ChatImageInput: Sendable {
 }
 
 extension LectureWindowModel {
-    var canAttachChatImages: Bool { !readOnly && !isImportingChatImages && !isStartingChat && !isClosing }
+    var canAttachChatImages: Bool { !readOnly && !isImportingChatImages && !isStartingChat && pendingNewChat == nil }
     func chooseChatImages() {
-        guard !readOnly, !isImportingChatImages, !isStartingChat else { return }
+        guard canAttachChatImages else { return }
         let panel = NSOpenPanel()
         panel.title = "Attach images"
         panel.message = "Any number of images, up to 5 MiB each and 10 MiB total after resizing."

@@ -6,11 +6,11 @@ struct ModuleView: View {
     @Environment(AppModel.self) private var model
     let moduleID: UUID
 
-    @State private var allLectures: [Lecture]?
+    private var allLectures: [LectureRowSummary] { model.lectureRows(in: moduleID) }
     @State private var showArchive = false
 
-    private var lectures: [Lecture] { allLectures?.filter { !$0.isArchived } ?? [] }
-    private var archivedLectures: [Lecture] { allLectures?.filter(\.isArchived) ?? [] }
+    private var lectures: [LectureRowSummary] { allLectures.filter { !$0.isArchived } }
+    private var archivedLectures: [LectureRowSummary] { allLectures.filter(\.isArchived) }
     @State private var showAll = false
     /// Number of files hovering over the lecture list, 0 when nothing is dragged over it.
     @State private var dropCount = 0
@@ -20,11 +20,6 @@ struct ModuleView: View {
     @State private var emptyRowFrames: [Int: CGRect] = [:]
     @State private var dropSlot: Int?
     @State private var importing = false
-
-    private struct LectureListVersion: Equatable {
-        let dashboard: DashboardSnapshot?
-        let jobs: Int
-    }
 
     private var module: Module? { model.module(moduleID) }
     private var progress: ModuleProgress? { model.progress(moduleID) }
@@ -50,30 +45,15 @@ struct ModuleView: View {
                     HStack {
                         Text(summaryLine).font(Theme.body).foregroundStyle(Theme.quiet)
                         Spacer()
-                        if !archived { flashcardsLink }
+                        if !archived && !model.studyLoading { flashcardsLink }
                     }
-                    if allLectures != nil {
-                        if !slots.isEmpty { numberedSlots }
-                        table
-                        lectureArchive
-                    }
+                    if !slots.isEmpty { numberedSlots }
+                    table
+                    lectureArchive
                 }
                 .padding(.horizontal, 40).padding(.vertical, 36)
                 .frame(maxWidth: 1240, alignment: .leading)
             }
-        }
-        .task(id: LectureListVersion(dashboard: model.dashboard, jobs: model.lectureJobVersion(for: moduleID))) {
-            await load()
-        }
-    }
-
-    private func load() async {
-        do {
-            let lectures = try await model.store.lectures(in: moduleID, includingArchived: true)
-            guard !Task.isCancelled else { return }
-            allLectures = lectures
-        } catch {
-            if !Task.isCancelled { model.errorMessage = error.localizedDescription }
         }
     }
 
@@ -163,7 +143,7 @@ struct ModuleView: View {
                         .buttonStyle(.plain).disabled(archived && slot.lectureID == nil)
                         .help(slotHelp(slot)).accessibilityLabel(slotHelp(slot))
                         .contextMenu {
-                            if let lecture = allLectures?.first(where: { $0.id == slot.lectureID }) {
+                            if let lecture = allLectures.first(where: { $0.id == slot.lectureID }) {
                                 LecturePDFExportMenu(lecture: lecture)
                             }
                             if !archived {
@@ -287,11 +267,10 @@ struct ModuleView: View {
         }
     }
 
-    private func setArchived(_ archived: Bool, lecture: Lecture) {
+    private func setArchived(_ archived: Bool, lecture: LectureRowSummary) {
         Task {
             await model.perform {
                 try await model.store.setLectureArchived(moduleID: moduleID, lectureID: lecture.id, archived: archived)
-                await load()
                 try await model.reloadNow()
             }
         }
@@ -390,7 +369,7 @@ private struct PDFDropDelegate: DropDelegate {
 private struct LectureRow: View {
     @Environment(AppModel.self) private var model
     let slotNumber: Int
-    let lecture: Lecture
+    let lecture: LectureRowSummary
     let progress: LectureProgress?
     let archived: Bool
     /// Files hovering over this row, 0 when none.
@@ -409,7 +388,7 @@ private struct LectureRow: View {
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(lecture.pageCount > 0 ? "\(lecture.slides.filter(\.isSelected).count) / \(lecture.pageCount)" : "No slides")
+            Text(lecture.pageCount > 0 ? "\(lecture.progress.selectedPageCount) / \(lecture.pageCount)" : "No slides")
                 .foregroundStyle(Theme.quiet).frame(width: 75, alignment: .leading)
             Text(cardsText).frame(width: 150, alignment: .leading)
             status.frame(width: 170, alignment: .leading)
@@ -460,7 +439,7 @@ private struct LectureRow: View {
     }
 
     private var cardsText: String {
-        let count = lecture.cards(in: lecture.selectedReviewCardScope).count
+        let count = lecture.scopedCardCount
         if count == 0 { return "No cards yet" }
         let total = Format.count(count, "card")
         guard let progress else { return total }
@@ -480,7 +459,7 @@ private struct LectureRow: View {
     }
 
     @ViewBuilder private var status: some View {
-        if lecture.jobs.contains(where: { $0.kind == .generate && $0.state == .running && !model.unpersistedJobFailures.contains($0.id) }) {
+        if lecture.runningGenerationIDs.contains(where: { !model.unpersistedJobFailures.contains($0) }) {
             LectureGenerationProgress()
         } else if let progress {
             let label = Format.statusLabel(progress.status.cardMakingStatus)
@@ -503,14 +482,30 @@ private struct LectureRow: View {
 
 struct LecturePDFExportMenu: View {
     @Environment(AppModel.self) private var model
-    let lecture: Lecture
+    let ref: LectureRef
+    let name: String
+    let pageCount: Int
+
+    init(lecture: Lecture) {
+        self.init(moduleID: lecture.moduleID, lectureID: lecture.id, name: lecture.name, pageCount: lecture.pageCount)
+    }
+
+    init(lecture: LectureRowSummary) {
+        self.init(moduleID: lecture.moduleID, lectureID: lecture.id, name: lecture.name, pageCount: lecture.pageCount)
+    }
+
+    private init(moduleID: UUID, lectureID: UUID, name: String, pageCount: Int) {
+        ref = LectureRef(moduleID: moduleID, lectureID: lectureID)
+        self.name = name
+        self.pageCount = pageCount
+    }
 
     var body: some View {
         Menu("Export as PDF") {
-            Button("Without Notes…") { Task { await model.exportLecturePDF(lecture, includeNotes: false) } }
-            Button("With Notes…") { Task { await model.exportLecturePDF(lecture, includeNotes: true) } }
+            Button("Without Notes…") { Task { await model.exportLecturePDF(ref, named: name, includeNotes: false) } }
+            Button("With Notes…") { Task { await model.exportLecturePDF(ref, named: name, includeNotes: true) } }
         }
-        .disabled(lecture.pageCount == 0)
+        .disabled(pageCount == 0)
     }
 }
 

@@ -1,6 +1,7 @@
 import AppKit
 import LecternCore
 import Observation
+import os
 import SwiftUI
 
 nonisolated enum PrepareFilter: Hashable { case all, selected, noCards }
@@ -17,6 +18,7 @@ final class LectureWindowModel {
     let session: LectureSession
     let app: AppModel
     let openedAt = Date()
+    private static let reviewPerformance = OSSignposter(subsystem: "com.lectern.mac", category: "Responsiveness")
 
     var mode: LectureMode
     var focusedPageIndex: Int?
@@ -26,7 +28,29 @@ final class LectureWindowModel {
     private(set) var reviewCardScope: ReviewCardScope
     @ObservationIgnored private var reviewScopeSaveTask: Task<Void, Never>?
     @ObservationIgnored private var reviewSelections: [ReviewCardScope: UUID] = [:]
-    var selectedCardID: UUID?
+    var selectedCardID: UUID? {
+        didSet { if oldValue != selectedCardID { reviewSelectionVersion += 1 } }
+    }
+    @ObservationIgnored private var reviewSelectionVersion = 0
+    private var pendingReview: [PendingReview] = []
+    private var isUndoingReview = false
+    @ObservationIgnored private var reviewUndoHistory: [PendingReview] = []
+    private var reviewFailures: [ReviewFailure] = []
+    var reviewFailure: ReviewFailure? { reviewFailures.first }
+
+    private struct PendingReview {
+        let id: UUID
+        let cardID: UUID
+        let verdict: CardVerdict
+        let scope: ReviewCardScope
+    }
+
+    struct ReviewFailure {
+        let cardID: UUID
+        let verdict: CardVerdict
+        let message: String
+        let conflictsWithSavedEdit: Bool
+    }
     var thumbnailSize: ThumbnailSize
     var notesVisible = false
     var thumbnailsVisible: Bool
@@ -50,12 +74,18 @@ final class LectureWindowModel {
     var chatPreparationFailure: ChatPreparationFailure?
     var pendingChatMessage: PendingChatMessage?
     var isStartingChat = false
+    var isStoppingChat = false
+    var chatPreparationTask: Task<Void, Error>?
+    var pendingNewChat: PendingNewChat?
+    var newChatSaveError: String?
+    @ObservationIgnored var newChatSaveTask: Task<Void, Error>?
     var askFlashcard: AskFlashcardReview?
     var askFlashcardReceipts: [UUID: AskFlashcardReceipt] = [:]
     var waitTower: AskWaitTower?
     var waitTowerReceipts: [UUID: String] = [:]
     @ObservationIgnored var waitTowerTask: Task<Void, Never>?
     @ObservationIgnored var chatDraftSaveTask: Task<Void, Never>?
+    @ObservationIgnored var chatDraftEditID = UUID()
     var titleDraft: String?
     private(set) var isSavingTitle = false
     @ObservationIgnored private var titleSaveTask: Task<Void, Error>?
@@ -195,7 +225,19 @@ final class LectureWindowModel {
         return scopes
     }
 
-    var scopedCards: [Card] { lecture.cards(in: reviewCardScope) }
+    var scopedCards: [Card] {
+        let cards = lecture.cards(in: reviewCardScope)
+        guard !pendingReview.isEmpty else { return cards }
+        let verdicts = Dictionary(uniqueKeysWithValues: pendingReview.map { ($0.cardID, $0.verdict) })
+        return cards.map { card in
+            guard let verdict = verdicts[card.id] else { return card }
+            var preview = card
+            preview.verdict = verdict
+            return preview
+        }
+    }
+
+    var canUndoReview: Bool { !readOnly && !isUndoingReview && (!pendingReview.isEmpty || session.canUndo) }
 
     var visibleCards: [Card] {
         var copy = lecture
@@ -519,12 +561,75 @@ final class LectureWindowModel {
 
     func setVerdict(_ verdict: CardVerdict) async {
         guard let card = selectedCard else { return }
-        let scope = reviewCardScope
-        let before = visibleCards
-        await run { try await session.flushEdits() }
-        await dispatch(.setVerdict(cardID: card.id, verdict))
-        guard errorMessage == nil, reviewCardScope == scope, selectedCardID == card.id else { return }
-        advance(from: card.id, previous: before)
+        await submitVerdict(verdict, for: card.id, advanceSelection: true)
+    }
+
+    func retryReviewVerdict() async {
+        guard let failure = reviewFailure else { return }
+        await submitVerdict(failure.verdict, for: failure.cardID, advanceSelection: false)
+    }
+
+    func dismissReviewFailure() {
+        if !reviewFailures.isEmpty { reviewFailures.removeFirst() }
+    }
+
+    func useSavedReviewCard() {
+        guard let failure = reviewFailure, failure.conflictsWithSavedEdit else { return }
+        session.discardPendingCardEdit(cardID: failure.cardID)
+        if selectedCardID == failure.cardID { loadEditor() }
+        dismissReviewFailure()
+    }
+
+    private func recordReviewFailure(_ error: Error, cardID: UUID, verdict: CardVerdict) {
+        let number = cardNumbers[cardID].map { "Card \($0)" } ?? "Card"
+        let stale = error as? LectureError == .staleSnapshot
+        let conflict = stale && session.pendingCardEdit(cardID: cardID) != nil
+        let detail = stale ? "The saved card changed before this verdict could be applied." : Self.describe(error)
+        let failure = ReviewFailure(cardID: cardID, verdict: verdict, message: "\(number) was not saved. \(detail)",
+                                    conflictsWithSavedEdit: conflict)
+        if let index = reviewFailures.firstIndex(where: { $0.cardID == cardID }) { reviewFailures[index] = failure }
+        else { reviewFailures.append(failure) }
+    }
+
+
+    private func submitVerdict(_ verdict: CardVerdict, for cardID: UUID, advanceSelection: Bool) async {
+        guard !readOnly, !pendingReview.contains(where: { $0.cardID == cardID }) else { return }
+        let command: LectureSession.ReviewVerdictCommand
+        do {
+            guard let prepared = try session.prepareReviewVerdict(cardID: cardID, verdict: verdict) else { return }
+            command = prepared
+        } catch {
+            if error as? LectureError == .staleSnapshot {
+                recordReviewFailure(error, cardID: cardID, verdict: verdict)
+                try? await session.refresh()
+            } else {
+                errorMessage = Self.describe(error)
+            }
+            return
+        }
+        let intent = PendingReview(id: command.id, cardID: cardID, verdict: verdict, scope: reviewCardScope)
+        let before = advanceSelection ? visibleCards : []
+        pendingReview.append(intent)
+        errorMessage = nil
+        if advanceSelection { advance(from: cardID, previous: before) }
+
+        let signposter = Self.reviewPerformance
+        let commit = signposter.beginInterval("Commit review verdict", id: signposter.makeSignpostID())
+        defer {
+            signposter.endInterval("Commit review verdict", commit)
+            pendingReview.removeAll { $0.id == command.id }
+        }
+        do {
+            try await session.commitReviewVerdict(command)
+            reviewFailures.removeAll { $0.cardID == cardID }
+            reviewUndoHistory.append(intent)
+            if reviewUndoHistory.count > 50 { reviewUndoHistory.removeFirst() }
+            app.scheduleReload()
+        } catch {
+            pendingReview.removeAll { $0.id == command.id }
+            recordReviewFailure(error, cardID: cardID, verdict: verdict)
+            try? await session.refresh()
+        }
     }
 
     /// After a verdict, move to the next card in the list as it was before the change.
@@ -568,11 +673,29 @@ final class LectureWindowModel {
     }
 
     func undo() async {
-        guard !readOnly, session.canUndo else { return }
-        await run { try await session.undo() }
-        reviewFilter = .all
-        syncEditor()
-        app.scheduleReload()
+        guard canUndoReview else { return }
+        let review = pendingReview.last ?? reviewUndoHistory.last { $0.id == session.nextReviewUndoID }
+        let selectionVersion = reviewSelectionVersion
+        let scope = reviewCardScope
+        isUndoingReview = true
+        defer { isUndoingReview = false }
+        do {
+            try await session.undo(reviewOperationID: review?.id)
+            if let review {
+                reviewUndoHistory.removeAll { $0.id == review.id }
+                if selectionVersion == reviewSelectionVersion, scope == reviewCardScope, scope == review.scope,
+                   visibleCards.contains(where: { $0.id == review.cardID }) {
+                    selectCard(review.cardID)
+                }
+            } else {
+                reviewFilter = .all
+            }
+            syncEditor()
+            app.scheduleReload()
+        } catch {
+            errorMessage = Self.describe(error)
+            try? await session.refresh()
+        }
     }
 
     // MARK: AI
@@ -727,7 +850,7 @@ final class LectureWindowModel {
 
     func cancel(_ jobID: UUID) async {
         await run {
-            if runningChat?.id == jobID { try await session.stopChat() }
+            if let chat = runningChat, chat.id == jobID, chat.isLectureChat == true { try await session.stopChat() }
             else { try await app.runner.cancel(moduleID: ref.moduleID, lectureID: ref.lectureID, jobID: jobID) }
             try await session.refresh()
         }
@@ -778,8 +901,9 @@ final class LectureWindowModel {
     /// Saves notes, card edits and view state. Throws so the window can stay open on failure.
     func closeAndFlush() async throws {
         await reviewScopeSaveTask?.value
-        chatDraftSaveTask?.cancel()
-        if !readOnly { try await session.setChatDraft(chatDraft, attachments: chatDraftAttachments) }
+        try await session.flushEdits()
+        if let failure = reviewFailure { throw LibraryError.invalid(failure.message) }
+        try await flushChatDraft()
         try await commitTitle()
         try await flushNoteNow()
         if !app.isArchived(ref.moduleID) && currentPreferences != lecture.viewPreferences {

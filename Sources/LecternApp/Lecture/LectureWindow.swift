@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import LecternCore
 import SwiftUI
@@ -79,6 +80,19 @@ struct LectureWorkspace: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
             }
+            if let failure = model.reviewFailure {
+                HStack {
+                    ErrorBanner(message: failure.message) { model.dismissReviewFailure() }
+                    if failure.conflictsWithSavedEdit {
+                        Button("Use saved card") { model.useSavedReviewCard() }
+                            .buttonStyle(SecondaryButtonStyle()).disabled(model.readOnly)
+                    } else {
+                        Button("Retry verdict") { Task { await model.retryReviewVerdict() } }
+                            .buttonStyle(SecondaryButtonStyle()).disabled(model.readOnly)
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+            }
             Group {
                 switch model.mode {
                 case .prepare: PrepareView(model: model, focus: $focus)
@@ -112,6 +126,14 @@ struct LectureWorkspace: View {
         .background(KeyMonitor { event, editing in handleKey(event, editing: editing) })
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { workspaceWidth = $0 }
         .onChange(of: model.session.lecture) { _, _ in model.syncEditor() }
+        .onChange(of: model.selectedCardID) { _, selected in
+            if model.mode == .review, let selected, let number = model.cardNumbers[selected] {
+                AccessibilityNotification.Announcement("Card \(number)").post()
+            }
+        }
+        .onChange(of: model.reviewFailure?.message) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
+        }
         .onChange(of: model.runningGenerate?.id) { old, new in
             if let old, new == nil { model.revealGenerated(old) }
         }
@@ -347,7 +369,8 @@ private struct EnlargedSlideSheet: View {
         } content: {
             VStack(alignment: .leading, spacing: 12) {
                 ZoomableSlideView(sourceURL: model.app.store.sourceURL(moduleID: model.ref.moduleID, lectureID: model.ref.lectureID),
-                                  pageIndex: page - 1)
+                                  pageIndex: page - 1, layoutRevision: model.lecture.pdfLayoutRevision,
+                                  sourcePageCount: model.lecture.pageCount)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 let note = model.noteText(for: page - 1)
                 if !note.isEmpty { Text("Note: \(note)").font(Theme.body).foregroundStyle(Theme.quiet) }

@@ -62,9 +62,8 @@ extension LectureWindowModel {
     private func isStillWaiting(for turn: AskTurn) -> Bool {
         if let job = askJob(for: turn) {
             let progress = progress(job.id)
-            let visibleAnswer = ChatMarkdown.finishedBlocks(progress?.streamedText ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return job.state == .running && !hasEndedAsk(progress) && visibleAnswer.isEmpty
+            let hasAnswer = progress?.streamedText.contains { !$0.isWhitespace } == true
+            return job.state == .running && !hasEndedAsk(progress) && !hasAnswer
         }
         return pendingChatMessage?.message.id == turn.questionID && chatPreparationFailure == nil
     }

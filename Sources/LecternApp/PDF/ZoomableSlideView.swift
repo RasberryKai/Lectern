@@ -1,4 +1,5 @@
 import AppKit
+import LecternCore
 import Observation
 import PDFKit
 import SwiftUI
@@ -7,16 +8,27 @@ import SwiftUI
 struct ZoomableSlideView: View {
     let sourceURL: URL
     let pageIndex: Int
+    var layoutRevision: UUID? = nil
+    var sourcePageCount: Int? = nil
     @State private var zoom = SlideZoomController()
 
     var body: some View {
+        let request = ZoomableSlideRequest(sourceURL: sourceURL, pageIndex: pageIndex,
+                                           layoutRevision: layoutRevision, sourcePageCount: sourcePageCount)
+        let state = zoom.state?.request == request ? zoom.state : nil
+        let factor = state?.factor ?? 1
+        let percent = Int((factor * 100).rounded())
         VStack(spacing: 8) {
-            SlidePDFView(sourceURL: sourceURL, pageIndex: pageIndex, controller: zoom)
+            SlidePDFView(request: request, controller: zoom)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 3))
                 .overlay {
-                    if zoom.failed {
+                    if state?.failed == true {
                         Label("Slide \(pageIndex + 1) unavailable", systemImage: "exclamationmark.triangle")
+                            .font(Theme.caption).foregroundStyle(Theme.quiet)
+                    } else if state?.visible != true {
+                        ProgressView("Loading slide \(pageIndex + 1)")
+                            .controlSize(.small)
                             .font(Theme.caption).foregroundStyle(Theme.quiet)
                     }
                 }
@@ -25,19 +37,19 @@ struct ZoomableSlideView: View {
                     Image(systemName: "minus.magnifyingglass")
                 }
                 .accessibilityLabel("Zoom out")
-                .disabled(!zoom.available || zoom.factor <= 1.001)
-                Text("\(Int((zoom.factor * 100).rounded()))%")
+                .disabled(state?.available != true || factor <= 1.001)
+                Text("\(percent)%")
                     .monospacedDigit().frame(minWidth: 42)
-                    .accessibilityLabel("Zoom: \(Int((zoom.factor * 100).rounded())) percent of fitted slide")
+                    .accessibilityLabel("Zoom: \(percent) percent of fitted slide")
                 Button { zoom.view?.zoom(by: 1.25) } label: {
                     Image(systemName: "plus.magnifyingglass")
                 }
                 .accessibilityLabel("Zoom in")
-                .disabled(!zoom.available || zoom.factor >= 5.999)
+                .disabled(state?.available != true || factor >= 5.999)
                 Divider().frame(height: 14)
                 Button("Fit") { zoom.view?.fit() }
                     .accessibilityLabel("Fit slide to view")
-                    .disabled(!zoom.available)
+                    .disabled(state?.available != true)
             }
             .buttonStyle(.plain)
             .font(Theme.small).foregroundStyle(Theme.quiet)
@@ -48,49 +60,59 @@ struct ZoomableSlideView: View {
     }
 }
 
-@Observable @MainActor final class SlideZoomController {
-    var factor: CGFloat = 1
-    var available = false
-    var failed = false
+private nonisolated struct ZoomableSlideRequest: Equatable, Sendable {
+    let sourceURL: URL
+    let pageIndex: Int
+    let layoutRevision: UUID?
+    let sourcePageCount: Int?
+}
+
+private struct SlidePresentation {
+    let request: ZoomableSlideRequest
+    let factor: CGFloat
+    let visible: Bool
+    let available: Bool
+    let failed: Bool
+}
+
+@Observable @MainActor private final class SlideZoomController {
+    var state: SlidePresentation?
     @ObservationIgnored weak var view: ZoomablePDFView?
 }
 
 private struct SlidePDFView: NSViewRepresentable {
-    let sourceURL: URL
-    let pageIndex: Int
+    let request: ZoomableSlideRequest
     let controller: SlideZoomController
 
     func makeNSView(context: Context) -> ZoomablePDFView {
         let view = ZoomablePDFView()
         controller.view = view
-        view.onZoomChange = { [weak controller] factor, available, failed in
+        view.onZoomChange = { [weak controller, weak view] in
             // PDFKit can notify during SwiftUI layout/update; publish after that pass.
             Task { @MainActor in
-                controller?.factor = factor
-                controller?.available = available
-                controller?.failed = failed
+                controller?.state = view?.presentation
             }
         }
         return view
     }
 
     func updateNSView(_ view: ZoomablePDFView, context: Context) {
-        view.load(sourceURL: sourceURL, pageIndex: pageIndex)
+        view.load(request)
     }
+
+    static func dismantleNSView(_ view: ZoomablePDFView, coordinator: ()) { view.cancelLoad() }
 }
 
-@MainActor final class ZoomablePDFView: PDFView {
-    var onZoomChange: ((CGFloat, Bool, Bool) -> Void)?
-    private var sourceURL: URL?
-    private var sourceDocument: PDFDocument?
-    private var pageIndex: Int?
+@MainActor private final class ZoomablePDFView: PDFView {
+    var onZoomChange: (() -> Void)?
+    private var request: ZoomableSlideRequest?
+    private var loadTask: Task<Void, Never>?
+    private var failed = false
     private var fittedScale: CGFloat = 0
     private var relativeZoom: CGFloat = 1
     private var viewportSize: CGSize = .zero
     private var adjustingScale = false
     private let fittedPreview = SlidePreviewImageView()
-    private var previews: [Int: NSImage] = [:]
-    private var prefetchTask: Task<Void, Never>?
     private weak var observedScrollView: NSScrollView?
     private var magnificationObservation: NSKeyValueObservation?
 
@@ -110,38 +132,79 @@ private struct SlidePDFView: NSViewRepresentable {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func load(sourceURL: URL, pageIndex: Int) {
-        guard self.sourceURL != sourceURL || self.pageIndex != pageIndex else { return }
-        prefetchTask?.cancel()
-        if self.sourceURL != sourceURL {
-            self.sourceURL = sourceURL
-            sourceDocument = PDFDocument(url: sourceURL)
-            previews.removeAll()
-        }
-        self.pageIndex = pageIndex
+    func load(_ request: ZoomableSlideRequest) {
+        guard self.request != request else { return }
+        cancelLoad()
+        self.request = request
         fittedScale = 0
         relativeZoom = 1
         viewportSize = .zero
-        // Isolate the page: scrolling while zoomed must never navigate to another slide.
-        if pageIndex >= 0, let page = sourceDocument?.page(at: pageIndex)?.copy() as? PDFPage {
-            let singlePage = PDFDocument()
-            singlePage.insert(page, at: 0)
-            document = singlePage
-            // PDFKit tiles arrive asynchronously after replacing the document. Keep an
-            // already rendered image above them at Fit, including on the very first frame.
-            let image = previews[pageIndex] ?? page.thumbnail(of: CGSize(width: 2240, height: 2240), for: .cropBox)
-            previews[pageIndex] = image
-            fittedPreview.image = image
-            prefetchNeighbors(sourceURL: sourceURL, pageIndex: pageIndex)
-        } else {
-            document = nil
-            fittedPreview.image = nil
+        failed = false
+        fittedPreview.image = nil
+        document = nil
+        setAccessibilityLabel("Slide \(request.pageIndex + 1)")
+        reportZoom()
+
+        loadTask = Task { [weak self] in
+            let version = await Task.detached(priority: .userInitiated) {
+                try? PDFSourceVersion(at: request.sourceURL)
+            }.value
+            guard !Task.isCancelled, self?.request == request else { return }
+            guard let version else {
+                self?.failed = true
+                self?.reportZoom()
+                return
+            }
+
+            let detailTask = Task.detached(priority: .userInitiated) {
+                try IsolatedPDFPage.load(request, version: version)
+            }
+            defer { detailTask.cancel() }
+            let preview = try? await PDFThumbnailProvider.shared.thumbnail(
+                sourceURL: request.sourceURL, pageIndex: request.pageIndex, width: 1120,
+                layoutRevision: request.layoutRevision, expectedVersion: version, priority: .userInitiated)
+            guard !Task.isCancelled, self?.request == request else { return }
+            if let preview { self?.show(preview.image) }
+
+            let detail = try? await detailTask.value
+            let latestVersion = await Task.detached(priority: .userInitiated) {
+                try? PDFSourceVersion(at: request.sourceURL)
+            }.value
+            guard !Task.isCancelled, let self, self.request == request else { return }
+            guard latestVersion == version else {
+                self.fittedPreview.image = nil
+                self.failed = true
+                self.reportZoom()
+                return
+            }
+            self.document = detail?.document
+            self.failed = detail == nil && preview == nil
+            self.addSubview(self.fittedPreview, positioned: .above, relativeTo: nil)
+            self.needsLayout = true
+            self.reportZoom()
+
+            // Prefetch a single neighbor only after the visible request is ready.
+            if let detail {
+                let neighbor = request.pageIndex + 1 < detail.sourcePageCount ? request.pageIndex + 1 : request.pageIndex - 1
+                if neighbor >= 0 {
+                    _ = try? await PDFThumbnailProvider.shared.thumbnail(
+                        sourceURL: request.sourceURL, pageIndex: neighbor, width: 1120,
+                        layoutRevision: request.layoutRevision, expectedVersion: version)
+                }
+            }
         }
-        addSubview(fittedPreview, positioned: .above, relativeTo: nil)
-        fittedPreview.isHidden = false
+    }
+
+    func cancelLoad() {
+        loadTask?.cancel()
+        loadTask = nil
+    }
+
+    private func show(_ image: NSImage) {
+        fittedPreview.image = image
         fittedPreview.frame = bounds
-        setAccessibilityLabel("Slide \(pageIndex + 1)")
-        needsLayout = true
+        fittedPreview.isHidden = false
+        addSubview(fittedPreview, positioned: .above, relativeTo: nil)
         reportZoom()
     }
 
@@ -206,27 +269,36 @@ private struct SlidePDFView: NSViewRepresentable {
         }
     }
 
-    private func prefetchNeighbors(sourceURL: URL, pageIndex: Int) {
-        let neighbors = [pageIndex + 1, pageIndex - 1, pageIndex + 2, pageIndex - 2]
-            .filter { $0 >= 0 && $0 < (sourceDocument?.pageCount ?? 0) }
-        let retained = Set(neighbors + [pageIndex])
-        previews = previews.filter { retained.contains($0.key) }
-        prefetchTask = Task { [weak self] in
-            for index in neighbors {
-                guard let self, !Task.isCancelled else { return }
-                guard self.previews[index] == nil else { continue }
-                do {
-                    let preview = try await PDFThumbnailProvider.shared.thumbnail(
-                        sourceURL: sourceURL, pageIndex: index, width: 1120)
-                    guard !Task.isCancelled else { return }
-                    self.previews[index] = preview.image
-                } catch { }
-            }
+    var presentation: SlidePresentation? {
+        request.map {
+            SlidePresentation(request: $0, factor: relativeZoom, visible: fittedPreview.image != nil || document != nil,
+                              available: document != nil && fittedScale > 0, failed: failed)
         }
     }
 
-    private func reportZoom() {
-        onZoomChange?(relativeZoom, document != nil && fittedScale > 0, document == nil)
+    private func reportZoom() { onZoomChange?() }
+}
+
+/// PDFKit objects stay on the worker until their single handoff to the PDFView.
+/// The worker never retains or accesses the returned document after that handoff.
+private nonisolated struct IsolatedPDFPage: @unchecked Sendable {
+    let document: PDFDocument
+    let sourcePageCount: Int
+
+    static func load(_ request: ZoomableSlideRequest, version: PDFSourceVersion) throws -> Self {
+        try Task.checkCancellation()
+        guard request.pageIndex >= 0, let source = PDFDocument(url: request.sourceURL),
+              request.sourcePageCount == nil || request.sourcePageCount == source.pageCount,
+              let page = source.page(at: request.pageIndex)?.copy() as? PDFPage else {
+            throw PDFThumbnailError.unreadableSource
+        }
+        let document = PDFDocument()
+        // Scrolling while zoomed must never navigate to another slide.
+        document.insert(page, at: 0)
+        guard (try? PDFSourceVersion(at: request.sourceURL)) == version else {
+            throw PDFThumbnailError.unreadableSource
+        }
+        return Self(document: document, sourcePageCount: source.pageCount)
     }
 }
 

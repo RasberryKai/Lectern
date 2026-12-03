@@ -5,8 +5,6 @@ struct LibraryWindow: View {
     static let sidebarWidth: CGFloat = 212
     @Environment(AppModel.self) private var model
 
-    @Environment(\.launchPhase) private var launchPhase
-
     var body: some View {
         @Bindable var model = model
         Group {
@@ -35,7 +33,7 @@ struct LibraryWindow: View {
                     Rectangle().fill(Theme.border).frame(width: 1).ignoresSafeArea(edges: .top)
                     detail
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .launchEntrance()
+
                         .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
                 }
             }
@@ -51,8 +49,7 @@ struct LibraryWindow: View {
         .foregroundStyle(Theme.ink)
         .sheet(item: $model.renamingLecture) { ref in RenameLectureSheet(ref: ref) }
         .sheet(item: $model.movingLecture) { ref in MoveLectureSheet(ref: ref) }
-        .sheet(isPresented: Binding(get: { launchPhase != .covered && model.showBootstrapReport },
-                                    set: { model.showBootstrapReport = $0 })) { BootstrapReportSheet() }
+        .sheet(isPresented: $model.showBootstrapReport) { BootstrapReportSheet() }
         .sheet(item: $model.pendingImport) { pending in ImportPDFsSheet(pending: pending) }
         .alert("Something went wrong", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK", role: .cancel) { model.errorMessage = nil }
@@ -96,41 +93,35 @@ struct LibraryWindow: View {
 
 private struct Sidebar: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.launchPhase) private var phase
-    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var archivedExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Wordmark(size: 23)
-                .anchorPreference(key: LaunchDestination.self, value: .bounds) { $0 }
-                .opacity(phase == .finished || reduced ? 1 : 0)
                 .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 20)
             SidebarRow(title: "Overview", detail: nil, isSelected: model.selection == .overview) { model.selection = .overview }
-                .launchEntrance(row: 0)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Study").eyebrow()
                     .padding(.horizontal, 22).padding(.bottom, 6)
-                SidebarRow(title: "Flashcards", detail: model.studyCatalog.plan(now: model.studyNow).cards.count.formatted(),
+                SidebarRow(title: "Flashcards", detail: model.studyLoading ? nil : model.studyPlan.cards.count.formatted(),
                            isSelected: flashcardsSelected, icon: "rectangle.on.rectangle") {
                     model.selection = .flashcards
                 }
                 upcomingStudyRow("Practice", icon: "square.and.pencil")
                 upcomingStudyRow("Mock exams", icon: "checkmark.square")
             }
-            .padding(.top, 22).launchEntrance(row: 1)
+            .padding(.top, 22)
             Text("Modules").eyebrow()
-                .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 6).launchEntrance(row: 2)
+                .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 6)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     let active = (model.dashboard?.modules ?? []).filter { !examHasPassed($0.module) }
-                    ForEach(Array(active.enumerated()), id: \.element.id) { index, progress in
+                    ForEach(active) { progress in
                         SidebarRow(title: progress.module.name,
                                    detail: "\(progress.cardMakingDoneCount) / \(progress.totals.plannedLectureCount)",
                                    isSelected: isSelected(progress.module.id)) {
                             model.selection = .module(progress.module.id)
                         }
-                        .launchEntrance(row: 3 + index)
                     }
                     Button { model.showNewModule = true } label: {
                         Text("+ New module").font(Theme.body).foregroundStyle(Theme.accentText)
@@ -141,8 +132,8 @@ private struct Sidebar: View {
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, 12).padding(.top, 10)
-                    .launchEntrance(row: 5)
-                    archived.padding(.top, 18).launchEntrance(row: 6)
+
+                    archived.padding(.top, 18)
                 }
             }
             Spacer(minLength: 12)
@@ -151,14 +142,13 @@ private struct Sidebar: View {
                 Circle().fill(status.ready ? Theme.good : Theme.amber).frame(width: 7, height: 7)
                 Text(status.text).font(Theme.small).foregroundStyle(Theme.quiet)
             }
-            .launchEntrance(row: 6)
             .help(backendHelp)
             .padding(.horizontal, 22).padding(.bottom, 12)
             Button { model.showSettings = true } label: {
                 HStack { Label("Settings", systemImage: "gearshape"); Spacer(); Text("⌘ ,").foregroundStyle(Theme.quiet) }.font(Theme.body).foregroundStyle(Theme.ink)
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 22).padding(.bottom, 20).launchEntrance(row: 7)
+            .padding(.horizontal, 22).padding(.bottom, 20)
         }
     }
 
