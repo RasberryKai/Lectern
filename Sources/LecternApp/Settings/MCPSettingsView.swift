@@ -1,0 +1,385 @@
+import AppKit
+import LecternCore
+import SwiftUI
+
+/// Settings › MCP: what local clients can read, and which clients are connected.
+struct MCPConnectionsTab: View {
+    @Environment(AppModel.self) private var model
+    @State private var settings = LibraryMCPSettings()
+    @State private var loaded = false
+    @State private var error: String?
+    @State private var registrations: [LibraryMCPClient: LibraryMCPRegistration] = [:]
+    @State private var lastRead: [LibraryMCPClient: Date] = [:]
+    @State private var busy: LibraryMCPClient?
+    @State private var copied: String?
+
+    private static let testPrompt = "Use the Lectern MCP server to list my modules, then summarize the lecture slots of one module with source citations."
+
+    private var executablePath: String {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/lectern").path
+    }
+
+    private var launch: LibraryMCPLaunch {
+        LibraryMCPLaunch(executable: executablePath, root: model.store.rootURL.path)
+    }
+
+    private var canLaunch: Bool { FileManager.default.isExecutableFile(atPath: executablePath) }
+
+    private var codexExecutable: URL { CodexCLIProvider.resolveExecutable(configuredPath: nil) }
+
+    private var activeModules: [Module] {
+        model.modules.filter { !$0.isArchived }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                header
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 28) {
+                        accessColumn.frame(minWidth: 360, maxWidth: .infinity, alignment: .topLeading)
+                        clientsColumn.frame(minWidth: 360, maxWidth: .infinity, alignment: .topLeading)
+                    }
+                    VStack(alignment: .leading, spacing: 28) {
+                        accessColumn
+                        clientsColumn
+                    }
+                }
+                if let error { ErrorBanner(message: error, dismiss: { self.error = nil }) }
+            }
+            .frame(maxWidth: 940, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 40).padding(.vertical, 32)
+        }
+        .task {
+            loadSettings()
+            while !Task.isCancelled {
+                refreshClients()
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshClients()
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 24) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("MCP").settingsHeading()
+                Text(settings.enabled
+                     ? "Codex and Claude Desktop can read the modules you share, read-only, on this Mac. What they read can go to their own AI service."
+                     : "Off. No client can read your library. Your choices below are kept.")
+                    .font(.system(size: 13.5)).foregroundStyle(Theme.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 560, alignment: .leading)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                Text(settings.enabled ? "On" : "Off").font(.system(size: 13, weight: .semibold))
+                Toggle("Allow MCP clients", isOn: binding(\.enabled))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.large).tint(Theme.accent)
+                    .disabled(!loaded)
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    // MARK: What they can read
+
+    private var accessColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("What they can read").eyebrow().padding(.horizontal, 2).padding(.bottom, 8)
+            VStack(spacing: 0) {
+                if activeModules.isEmpty {
+                    Text("No modules yet. New modules appear here, switched off.")
+                        .font(Theme.body).foregroundStyle(Theme.quiet)
+                        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading).padding(.horizontal, 16)
+                }
+                ForEach(Array(activeModules.enumerated()), id: \.element.id) { index, module in
+                    if index > 0 { Divider().overlay(Theme.border) }
+                    switchRow(module.name,
+                              detail: module.lectureIDs.count == 1 ? "1 lecture" : "\(module.lectureIDs.count) lectures",
+                              accessibility: "Share \(module.name)", isOn: moduleBinding(module.id))
+                }
+                Rectangle().fill(Theme.borderStrong).frame(height: 1)
+                switchRow("Original PDFs", detail: "File paths for shared modules. Nothing is uploaded.",
+                          accessibility: "Share original PDFs", isOn: binding(\.pdfAccess))
+            }
+            .block()
+            Text(sharedLine).font(Theme.small).foregroundStyle(Theme.faint)
+                .padding(.horizontal, 2).padding(.top, 10)
+        }
+        .opacity(settings.enabled ? 1 : 0.45)
+        .disabled(!settings.enabled || !loaded)
+    }
+
+    private var sharedLine: String {
+        let count = activeModules.filter { settings.moduleIDs.contains($0.id) }.count
+        if count == 0 { return "Nothing shared. Clients only see an empty library." }
+        return "\(count) of \(activeModules.count) modules shared. Changes apply on the next request."
+    }
+
+    private func switchRow(_ title: String, detail: String, accessibility: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                Text(detail).font(Theme.small).foregroundStyle(Theme.faint)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle(accessibility, isOn: isOn).toggleStyle(.switch).labelsHidden().controlSize(.small).tint(Theme.accent)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 9)
+        .frame(minHeight: 46)
+    }
+
+    // MARK: Clients
+
+    private var clientsColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Clients").eyebrow().padding(.horizontal, 2).padding(.bottom, 8)
+            VStack(spacing: 0) {
+                ForEach(Array(LibraryMCPClient.allCases.enumerated()), id: \.element) { index, client in
+                    if index > 0 { Divider().overlay(Theme.border) }
+                    clientRow(client)
+                }
+            }
+            .block()
+            HStack(spacing: 4) {
+                if canLaunch {
+                    Text("Another client?").foregroundStyle(Theme.faint)
+                    copyLink(key: "command", label: "Copy the server command", value: launch.shellCommand)
+                } else {
+                    Text("Open Lectern from Lectern.app to connect clients.").foregroundStyle(Theme.amber)
+                }
+            }
+            .font(Theme.small).padding(.horizontal, 2).padding(.top, 10)
+        }
+        .opacity(settings.enabled ? 1 : 0.45)
+        .disabled(!settings.enabled || !loaded)
+    }
+
+    private enum ClientStatus {
+        case missing, notAdded, waiting, read(Date), outdated, unreadable(String), paused
+    }
+
+    private func status(_ client: LibraryMCPClient) -> ClientStatus {
+        let registration = registrations[client] ?? .notAdded
+        if !settings.enabled, registration == .added || registration == .outdated { return .paused }
+        switch registration {
+        case .clientMissing: return .missing
+        case .notAdded: return .notAdded
+        case .outdated: return .outdated
+        case .unreadable(let message): return .unreadable(message)
+        case .added: return lastRead[client].map(ClientStatus.read) ?? .waiting
+        }
+    }
+
+    private func clientRow(_ client: LibraryMCPClient) -> some View {
+        let status = status(client)
+        let manual = client == .codex
+            ? (key: "command-\(client.rawValue)", value: "\(LibraryMCPLaunch.shellQuote(codexExecutable.path)) \(CodexMCPConfig.addArguments(launch: launch).map(LibraryMCPLaunch.shellQuote).joined(separator: " "))", noun: "command")
+            : (key: "json-\(client.rawValue)", value: ClaudeDesktopMCPConfig.snippet(launch: launch), noun: "JSON")
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: client == .codex ? "terminal" : "macwindow")
+                    .font(.system(size: 14)).foregroundStyle(Theme.ink)
+                    .frame(width: 34, height: 34)
+                    .background(Theme.inset, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(client.displayName).font(.system(size: 13, weight: .semibold))
+                    HStack(spacing: 7) {
+                        if let dot = dotColor(status) { Circle().fill(dot).frame(width: 7, height: 7) }
+                        Text(statusText(status)).font(Theme.small).foregroundStyle(Theme.quiet)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                action(client, status)
+            }
+            Group {
+                switch status {
+                case .notAdded:
+                    copyLink(key: manual.key, label: "Copy \(manual.noun) instead", value: manual.value)
+                case .missing:
+                    copyLink(key: manual.key, label: "Copy \(manual.noun)", value: manual.value)
+                case .waiting:
+                    hint(client == .codex
+                         ? "Start a new Codex session and ask it something about your lectures."
+                         : "Added to its config, the old file is kept as a backup. Quit and reopen Claude Desktop, then ask it something about your lectures.")
+                    copyLink(key: "prompt-\(client.rawValue)", label: "Copy a test prompt", value: Self.testPrompt,
+                             copiedLabel: "Copied. Paste it into \(client.displayName).")
+                case .outdated:
+                    hint("Lectern or its library moved since you added it. Update rewrites only the lectern entry"
+                         + (client == .claudeDesktop ? ", then reopen Claude Desktop." : "."), amber: true)
+                case .unreadable(let message):
+                    hint(message, amber: true)
+                    copyLink(key: manual.key, label: "Copy \(manual.noun) instead", value: manual.value)
+                case .read, .paused:
+                    EmptyView()
+                }
+            }
+            .padding(.leading, 46)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 14)
+    }
+
+    private func statusText(_ status: ClientStatus) -> String {
+        switch status {
+        case .missing: "Not found on this Mac"
+        case .notAdded: "Not added"
+        case .waiting: "Added · waiting for its first request"
+        case .read(let date): date > Date().addingTimeInterval(-60)
+            ? "Last read just now"
+            : "Last read \(date.formatted(.relative(presentation: .named)))"
+        case .outdated: "Points to an older Lectern"
+        case .unreadable: "Config can't be read"
+        case .paused: "Paused while MCP is off"
+        }
+    }
+
+    private func dotColor(_ status: ClientStatus) -> Color? {
+        switch status {
+        case .missing: nil
+        case .read: Theme.good
+        case .outdated, .unreadable: Theme.amber
+        case .notAdded, .waiting, .paused: Theme.borderStrong
+        }
+    }
+
+    @ViewBuilder
+    private func action(_ client: LibraryMCPClient, _ status: ClientStatus) -> some View {
+        let working = busy == client
+        let isUpdate = registrations[client] == .outdated
+        switch status {
+        case .notAdded, .outdated:
+            Button {
+                perform(client, remove: false)
+            } label: {
+                HStack(spacing: 6) {
+                    if working { ProgressView().controlSize(.mini).tint(Theme.onAccent) }
+                    Text(isUpdate ? "Update" : "Add to \(client.displayName)")
+                }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(working || !canLaunch || (client == .codex && !FileManager.default.isExecutableFile(atPath: codexExecutable.path)))
+        case .waiting, .read:
+            Button("Remove") { perform(client, remove: true) }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(working)
+        case .missing, .unreadable, .paused:
+            EmptyView()
+        }
+    }
+
+    private func hint(_ text: String, amber: Bool = false) -> some View {
+        Text(text)
+            .font(Theme.small).foregroundStyle(amber ? Theme.ink : Theme.quiet)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(amber ? Theme.amberWash : Theme.inset, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(amber ? Color.clear : Theme.border))
+    }
+
+    private func copyLink(key: String, label: String, value: String, copiedLabel: String = "Copied") -> some View {
+        let done = copied == key
+        return Button(done ? copiedLabel : label) { copy(value, key: key) }
+            .buttonStyle(LinkButtonStyle(color: done ? Theme.good : Theme.quiet))
+            .font(Theme.small)
+            .fixedSize()
+    }
+
+    // MARK: Actions
+
+    private func perform(_ client: LibraryMCPClient, remove: Bool) {
+        guard busy == nil else { return }
+        busy = client
+        error = nil
+        let launch = launch
+        let codex = codexExecutable
+        Task {
+            defer { busy = nil; refreshClients() }
+            do {
+                switch client {
+                case .codex:
+                    if remove || registrations[client] == .outdated {
+                        try? await CodexMCPConfig.run(executable: codex, arguments: CodexMCPConfig.removeArguments)
+                    }
+                    if !remove { try await CodexMCPConfig.run(executable: codex, arguments: CodexMCPConfig.addArguments(launch: launch)) }
+                case .claudeDesktop:
+                    if remove { try ClaudeDesktopMCPConfig.uninstall() } else { try ClaudeDesktopMCPConfig.install(launch: launch) }
+                }
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func refreshClients() {
+        let launch = launch
+        var next: [LibraryMCPClient: LibraryMCPRegistration] = [:]
+        let codexState = CodexMCPConfig.registration(configURL: CodexMCPConfig.configURL(), launch: launch)
+        next[.codex] = codexState == .notAdded && !FileManager.default.isExecutableFile(atPath: codexExecutable.path)
+            ? .clientMissing : codexState
+        next[.claudeDesktop] = ClaudeDesktopMCPConfig.registration(launch: launch)
+        if next != registrations { registrations = next }
+        let reads = LibraryMCPActivity.lastRequests(root: model.store.rootURL)
+        if reads != lastRead { lastRead = reads }
+    }
+
+    private func copy(_ value: String, key: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        copied = key
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            if copied == key { copied = nil }
+        }
+    }
+
+    // MARK: Settings
+
+    private func binding(_ keyPath: WritableKeyPath<LibraryMCPSettings, Bool>) -> Binding<Bool> {
+        Binding(get: { settings[keyPath: keyPath] }, set: { value in
+            var updated = settings
+            updated[keyPath: keyPath] = value
+            persist(updated)
+        })
+    }
+
+    private func moduleBinding(_ id: UUID) -> Binding<Bool> {
+        Binding(get: { settings.moduleIDs.contains(id) }, set: { selected in
+            var updated = settings
+            if selected { updated.moduleIDs.insert(id) } else { updated.moduleIDs.remove(id) }
+            persist(updated)
+        })
+    }
+
+    private func loadSettings() {
+        guard !loaded else { return }
+        do {
+            settings = try LibraryMCPSettings.load(root: model.store.rootURL)
+            loaded = true
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func persist(_ updated: LibraryMCPSettings) {
+        do {
+            try updated.save(root: model.store.rootURL)
+            settings = updated
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+private extension View {
+    func block() -> some View {
+        background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}

@@ -3,8 +3,12 @@ import Foundation
 import LecternCore
 import PDFKit
 
-struct LibraryMCPServer {
+final class LibraryMCPServer {
     let reader: LibraryMCPReader
+    /// `clientInfo.name` from `initialize`, used only for the "Last read" stamp in Settings.
+    private var clientName: String?
+
+    init(reader: LibraryMCPReader) { self.reader = reader }
 
     private enum Tool: String, CaseIterable {
         case listModules = "list_modules"
@@ -72,6 +76,9 @@ struct LibraryMCPServer {
             let params = request["params"] as? [String: Any] ?? [:]
             switch method {
             case "initialize":
+                if let info = params["clientInfo"] as? [String: Any], let name = info["name"] as? String {
+                    clientName = String(name.prefix(80))
+                }
                 let supported = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
                 let requested = params["protocolVersion"] as? String ?? supported[0]
                 response["result"] = [
@@ -84,6 +91,7 @@ struct LibraryMCPServer {
             case "tools/list":
                 response["result"] = ["tools": Tool.allCases.map(\.definition)]
             case "tools/call":
+                LibraryMCPActivity.record(clientName: clientName ?? "unknown", root: reader.root)
                 do {
                     guard let name = params["name"] as? String, let tool = Tool(rawValue: name) else {
                         throw LibraryError.invalid("Unknown Lectern tool.")

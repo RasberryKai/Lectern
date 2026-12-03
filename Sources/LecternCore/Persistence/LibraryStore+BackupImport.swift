@@ -50,6 +50,8 @@ extension LibraryStore {
         // External access requires a fresh local opt-in after replacing the library.
         let restoredMCPSettings = replacement.appendingPathComponent(LibraryMCPSettings.filename)
         if try Self.backupItemExists(at: restoredMCPSettings) { try files.removeItem(at: restoredMCPSettings) }
+        let restoredMCPActivity = replacement.appendingPathComponent(LibraryMCPActivity.directoryName)
+        if try Self.backupItemExists(at: restoredMCPActivity) { try files.removeItem(at: restoredMCPActivity) }
 
         let candidate = LibraryStore(rootURL: replacement)
         try await candidate.recoverPendingExports()
