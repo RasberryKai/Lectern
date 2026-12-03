@@ -52,7 +52,7 @@ public struct LibraryMCPSettings: Codable, Sendable {
     }
 }
 
-/// Reads committed library JSON without invoking LibraryStore recovery or repair paths.
+/// Reads committed library records without invoking LibraryStore recovery or repair paths.
 public struct LibraryMCPReader {
     public let root: URL
 
@@ -66,6 +66,9 @@ public struct LibraryMCPReader {
 
         let settings = try LibraryMCPSettings.load(root: root)
         guard settings.enabled else { return try body(settings, [], [], { _, _ in nil }) }
+        if LibraryLayout.usesSQLite(root) {
+            return try withSQLiteSnapshot(settings: settings, moduleID: moduleID, body)
+        }
         let scope = settings.moduleIDs
         let moduleFolders = try directoryEntries(root.appendingPathComponent("Modules", isDirectory: true))
         var modules: [Module] = []
@@ -128,6 +131,31 @@ public struct LibraryMCPReader {
             return candidate
         }
         return try body(settings, modules, lectures, pdf)
+    }
+
+    private func withSQLiteSnapshot<T>(settings: LibraryMCPSettings, moduleID: UUID?,
+        _ body: (LibraryMCPSettings, [Module], [Lecture], (UUID, UUID) throws -> URL?) throws -> T) throws -> T {
+        let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .readOnly)
+        let ids = try db.moduleIDs().filter { settings.moduleIDs.contains($0) && (moduleID == nil || moduleID == $0) }
+        let modules = try ids.map { try db.module($0) }.filter { !$0.isArchived }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let lectures = try modules.flatMap { module in
+            try module.lectureIDs.map { id in
+                let source = LibraryLayout.source(in: root, moduleID: module.id, lectureID: id)
+                let pending = source.deletingLastPathComponent().appendingPathComponent(".pending-pdf-edit")
+                var info = stat()
+                if lstat(pending.path, &info) == 0 {
+                    throw LibraryError.unavailable("A lecture PDF edit must be recovered in Lectern before MCP reads are available.")
+                }
+                return try db.lecture(moduleID: module.id, id: id)
+            }
+        }
+        let active = Set(lectures.filter { !$0.isArchived }.map { "\($0.moduleID)/\($0.id)" })
+        return try body(settings, modules, lectures) { requestedModule, requestedLecture in
+            guard active.contains("\(requestedModule)/\(requestedLecture)") else { return nil }
+            let candidate = LibraryLayout.source(in: root, moduleID: requestedModule, lectureID: requestedLecture)
+            return Self.containedRegularFile(candidate, in: root) ? candidate : nil
+        }
     }
 
     private func acquireReadLock() throws -> Int32 {
