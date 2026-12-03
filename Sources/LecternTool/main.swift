@@ -12,6 +12,23 @@ import LecternCore
     }
     static func run() async throws {
         var arguments = Array(CommandLine.arguments.dropFirst())
+        if let command = arguments.first, ["rehearse-sqlite-migration", "cut-over-sqlite"].contains(command) {
+            guard arguments.count == 3 else {
+                throw LibraryError.invalid("\(command) requires explicit input and output paths.")
+            }
+            let input = URL(fileURLWithPath: arguments[1])
+            let output = URL(fileURLWithPath: arguments[2])
+            let report: LibraryMigrationReport
+            if command == "cut-over-sqlite" {
+                report = try await LibraryMigrationRehearsal.cutOver(from: input, retainingAt: output)
+            } else {
+                report = try await LibraryMigrationRehearsal.run(from: input, to: output)
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            print(String(decoding: try encoder.encode(report), as: UTF8.self))
+            return
+        }
         if arguments.first == "mcp-library" {
             guard arguments.count == 3, arguments[1] == "--root", arguments[2].hasPrefix("/") else {
                 throw LibraryError.invalid("mcp-library requires exactly --root <absolute-library-directory>.")
@@ -160,7 +177,7 @@ import LecternCore
             print(String(decoding: try encoder.encode(await store.loadLecture(moduleID: id(1), lectureID: id(2))), as: UTF8.self))
         case "doctor":
             print("Library: \(store.rootURL.path)")
-            print("AI traces: <library>/Modules/<module>/Lectures/<lecture>/jobs/<job>/ai-logs/<attempt>/summary.json")
+            print("AI traces are stored with each job inside the library.")
             print("Find a job's traces: lectern job-logs MODULE_ID LECTURE_ID JOB_ID")
             let executable = ClaudeCLIProvider.resolveExecutable(configuredPath: savedSettings.claudeCLIPath)
             print("CLI executable: \(executable.path) (\(FileManager.default.isExecutableFile(atPath: executable.path) ? "installed" : "configure path"))")
@@ -240,6 +257,8 @@ import LecternCore
     archive MODULE_ID                        Read-only; wait/cancel jobs first
     unarchive MODULE_ID
     import-pdf MODULE_ID FILE.pdf
+    rehearse-sqlite-migration INPUT OUTPUT   Compare a legacy fixture or backup with an offline SQLite candidate
+    cut-over-sqlite LIBRARY RETAINED          Explicitly convert a closed legacy library and retain the original
     migrate-default                          Read-only import of your installed legacy apps
     migrate-slides LEGACY_FOLDER             Also supports a friend's copied Projects folder
     migrate-reviewer SESSIONS_OR_BACKUP.json

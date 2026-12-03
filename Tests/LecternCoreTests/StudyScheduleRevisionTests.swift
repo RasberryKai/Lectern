@@ -76,7 +76,8 @@ struct StudyScheduleRevisionTests {
         #expect(journal.state.memory(for: flip.id, studyScheduleID: solve.card.studyScheduleID) == nil)
     }
 
-    @Test func rescheduleUsesTheActiveSolveScheduleAndReplaysAfterCacheLoss() async throws {
+    @Test(arguments: [false, true])
+    func rescheduleUsesTheActiveSolveScheduleAndReplaysAfterCacheLoss(sqlite: Bool) async throws {
         let fixture = try await makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         var preferences = StudyPreferences()
@@ -95,6 +96,13 @@ struct StudyScheduleRevisionTests {
         #expect(first.awaitingLearningRepeat == true)
         #expect(first.due == start.addingTimeInterval(600))
 
+        let before = try await fixture.store.studyCatalog(now: start, timeZone: utc)
+        if sqlite {
+            _ = try await LibraryMigrationRehearsal.cutOver(from: fixture.store.rootURL,
+                                                              retainingAt: fixture.root.appendingPathComponent("Previous"))
+            #expect(try await fixture.store.studyCatalog(now: start, timeZone: utc) == before)
+        }
+
         var overrides = StudyOverrides()
         overrides.solveFirstCorrect = .repeatAfter(20)
         try await fixture.store.saveStudyOverrides(moduleID: fixture.module.id, overrides)
@@ -105,14 +113,19 @@ struct StudyScheduleRevisionTests {
         let rescheduled = try #require(try await fixture.store.studyCatalog(now: start, timeZone: utc)
             .decks.first?.approvedCards.first?.memory)
         #expect(rescheduled.due == start.addingTimeInterval(1_200))
-        let journalURL = fixture.store.moduleDirectory(fixture.module.id).appendingPathComponent(StudyJournal.journalName)
-        let lines = try Data(contentsOf: journalURL).split(separator: 0x0a)
-        let events = try lines.map { try JSONSerialization.jsonObject(with: Data($0)) as! [String: Any] }
-        #expect(events.contains { ($0["schemaVersion"] as? Int) == 2 })
+        let history: Data
+        if sqlite {
+            let db = try LibrarySQLite(url: LibraryLayout.database(in: fixture.store.rootURL), access: .readWrite)
+            history = try db.committedReviewHistory(moduleID: fixture.module.id)
+            try db.execute("DELETE FROM study_projection")
+        } else {
+            let directory = fixture.store.moduleDirectory(fixture.module.id)
+            history = try Data(contentsOf: directory.appendingPathComponent(StudyJournal.journalName))
+            try FileManager.default.removeItem(at: directory.appendingPathComponent(StudyJournal.snapshotName))
+        }
+        let events = try StudyJournal.records(in: history)
+        #expect(events.contains { $0.event.schemaVersion == 2 })
 
-        // The JSONL journal is authoritative; a reschedule event keeps its card-to-schedule key.
-        try FileManager.default.removeItem(at: fixture.store.moduleDirectory(fixture.module.id)
-            .appendingPathComponent(StudyJournal.snapshotName))
         let reopened = LibraryStore(rootURL: fixture.store.rootURL)
         let restored = try #require(try await reopened.studyCatalog(now: start, timeZone: utc)
             .decks.first?.approvedCards.first?.memory)

@@ -16,7 +16,7 @@ extension LibraryStore {
             var decks: [StudyDeck] = []
             var introducedToday = 0
             for module in try modulesUnlocked() {
-                let journal = try StudyJournal(directory: moduleDirectory(module.id))
+                let journal = try studyJournal(moduleID: module.id)
                 let count = journal.state.introductions[today, default: 0]
                 introducedToday += count
                 guard !module.isArchived else { continue }
@@ -39,7 +39,7 @@ extension LibraryStore {
         try locked {
             let module = try moduleUnlocked(moduleID)
             guard !module.isArchived else { return nil }
-            let journal = try StudyJournal(directory: moduleDirectory(moduleID))
+            let journal = try studyJournal(moduleID: moduleID)
             let preferences = try studyPreferencesUnlocked()
             let overrides = try studyOverridesUnlocked(in: moduleID)
             let configuration = overrides.applying(to: preferences.defaults)
@@ -60,7 +60,11 @@ extension LibraryStore {
     public func saveStudyPreferences(_ preferences: StudyPreferences) throws {
         try locked {
             try preferences.validated()
-            try write(preferences, to: rootURL.appendingPathComponent("study-preferences.json"))
+            if let sqlite {
+                try sqlite.savePreferences(preferences)
+            } else {
+                try write(preferences, to: rootURL.appendingPathComponent("study-preferences.json"))
+            }
         }
     }
 
@@ -86,7 +90,7 @@ extension LibraryStore {
         solveResponse: StudySolveResponse? = nil
     ) throws -> StudyMemoryState {
         try locked {
-            var journal = try StudyJournal(directory: moduleDirectory(entry.moduleID))
+            var journal = try studyJournal(moduleID: entry.moduleID)
             if let saved = journal.state.grades[eventID] {
                 guard saved.cardID == entry.id, saved.studyScheduleID == entry.card.studyScheduleID,
                       saved.rating == rating, saved.solveResponse == solveResponse,
@@ -145,7 +149,7 @@ extension LibraryStore {
             let lecture = try readLecture(entry.moduleID, entry.lectureID)
             let card = lecture.cards[try Self.studyCardIndex(entry, in: lecture, verdict: .good)]
             guard let solve = card.solve else { return nil }
-            var journal = try StudyJournal(directory: moduleDirectory(entry.moduleID))
+            var journal = try studyJournal(moduleID: entry.moduleID)
             if let saved = journal.state.presentations?[presentationID] {
                 guard saved.cardID == entry.id, saved.studyScheduleID == entry.card.studyScheduleID else {
                     throw LibraryError.invalid("This presentation ID belongs to another card or Study schedule.")
@@ -188,7 +192,7 @@ extension LibraryStore {
             guard let index = try? Self.studyCardIndex(entry, in: lecture, verdict: .good) else { return nil }
             let card = lecture.cards[index]
             guard let draft = card.solve?.draft, !draft.reusesSample, draft.validated != nil else { return nil }
-            let journal = try StudyJournal(directory: moduleDirectory(entry.moduleID))
+            let journal = try studyJournal(moduleID: entry.moduleID)
             return StudyCard(moduleID: entry.moduleID, lectureID: entry.lectureID, lectureName: lecture.name,
                              moduleName: module.name, card: card,
                              memory: journal.state.memory(for: entry.id, studyScheduleID: card.studyScheduleID),
@@ -210,7 +214,7 @@ extension LibraryStore {
     public func undoStudyGrade(moduleID: UUID, eventID: UUID) throws {
         try locked {
             try requireEditable(moduleUnlocked(moduleID))
-            var journal = try StudyJournal(directory: moduleDirectory(moduleID))
+            var journal = try studyJournal(moduleID: moduleID)
             if journal.state.undoneGrades.contains(eventID) {
                 try journal.synchronize()
                 return
@@ -298,7 +302,7 @@ extension LibraryStore {
             let now = Date()
             let today = StudyCatalog.studyDay(at: now, timeZone: .current)
             for (moduleID, batch) in preview.batches.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
-                var journal = try StudyJournal(directory: moduleDirectory(moduleID))
+                var journal = try studyJournal(moduleID: moduleID)
                 // All due date changes for a module share one durable record.
                 try journal.append(StudyJournalEvent(
                     id: UUID(), cardID: nil, at: now, studyDay: today, source: .reschedule,
@@ -350,7 +354,7 @@ extension LibraryStore {
         guard remaining > 0 else { return overallLimitMessage }
         for id in try moduleIDsUnlocked() where id != moduleID {
             // Overall usage includes archived modules and only needs their study journals.
-            let journal = try StudyJournal(directory: moduleDirectory(id))
+            let journal = try studyJournal(moduleID: id)
             remaining = StudyCatalog.remainingNewCards(limit: remaining, introduced: journal.state.introductions[today, default: 0], extra: 0)
             if remaining == 0 { return overallLimitMessage }
         }
@@ -369,7 +373,7 @@ extension LibraryStore {
         }
         var batches: [UUID: StudyRescheduleBatch] = [:]
         for module in modules {
-            let journal = try StudyJournal(directory: moduleDirectory(module.id))
+            let journal = try studyJournal(moduleID: module.id)
             let configuration = try studyOverridesUnlocked(in: module.id).applying(to: preferences.defaults)
             try configuration.validated()
             var changes: [UUID: StudyRescheduleChange] = [:]
@@ -395,19 +399,34 @@ extension LibraryStore {
         return StudyReschedulePreview(moduleID: moduleID, batches: batches)
     }
 
-    private func studyPreferencesUnlocked() throws -> StudyPreferences {
-        let preferences: StudyPreferences = try readStudyPreferences(rootURL.appendingPathComponent("study-preferences.json")) ?? StudyPreferences()
+    func studyPreferencesUnlocked() throws -> StudyPreferences {
+        let preferences: StudyPreferences
+        if let sqlite {
+            preferences = try sqlite.preferences()
+        } else {
+            preferences = try readStudyPreferences(rootURL.appendingPathComponent("study-preferences.json")) ?? StudyPreferences()
+        }
         try preferences.validated()
         return preferences
     }
 
-    private func studyOverridesUnlocked(in moduleID: UUID) throws -> StudyOverrides {
-        try readStudyPreferences(studyOverridesURL(in: moduleDirectory(moduleID))) ?? StudyOverrides()
+    func studyOverridesUnlocked(in moduleID: UUID) throws -> StudyOverrides {
+        if let sqlite { return try sqlite.overrides(moduleID: moduleID) }
+        return try readStudyPreferences(studyOverridesURL(in: moduleDirectory(moduleID))) ?? StudyOverrides()
     }
 
     private func saveStudyOverridesUnlocked(moduleID: UUID, _ overrides: StudyOverrides) throws {
         try overrides.applying(to: studyPreferencesUnlocked().defaults).validated()
-        try write(overrides, to: studyOverridesURL(in: moduleDirectory(moduleID)))
+        if let sqlite {
+            try sqlite.saveOverrides(overrides, moduleID: moduleID)
+        } else {
+            try write(overrides, to: studyOverridesURL(in: moduleDirectory(moduleID)))
+        }
+    }
+
+    func studyJournal(moduleID: UUID) throws -> StudyJournal {
+        if let sqlite { return try StudyJournal(database: sqlite, moduleID: moduleID) }
+        return try StudyJournal(directory: moduleDirectory(moduleID))
     }
 
     func studyOverridesURL(in directory: URL) -> URL {

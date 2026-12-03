@@ -7,7 +7,10 @@ import Testing
 
 @Suite(.serialized)
 struct SourceMCPProcessTests {
-    @Test func stdioServerInitializesListsSearchesReadsAndSharesItsReceipt() async throws {
+    enum Storage: CaseIterable { case legacy, migrated, restored }
+
+    @Test(arguments: Storage.allCases)
+    func stdioServerInitializesListsSearchesReadsAndSharesItsReceipt(_ storage: Storage) async throws {
         guard let executable = ProcessInfo.processInfo.environment["LECTERN_MCP_EXECUTABLE"] else {
             // The script `scripts/check-source-mcp.sh` builds the executable and
             // sets this path. Ordinary unit-test runs need not build the tool.
@@ -29,15 +32,33 @@ struct SourceMCPProcessTests {
 
         let index = SourceSearchIndex(rootURL: libraryRoot)
         _ = try index.replaceLecture(moduleName: module.name, lectureNumber: 1, lecture: lecture, slideTexts: [1: pageText])
-        let jobDirectory = root.appendingPathComponent("job", isDirectory: true)
+        let jobID = UUID()
+        let jobDirectory = store.jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: jobID)
         try FileManager.default.createDirectory(at: jobDirectory, withIntermediateDirectories: true)
         let source = ChatSourceLecture(id: lecture.id, moduleID: module.id, moduleName: module.name,
             name: lecture.name, number: 1, slideCount: 1, approvedCardCount: 0)
         _ = try SourceSearchService.freeze(index: index, jobDirectory: jobDirectory, lectures: [source])
+        var readStore = store
+        if storage != .legacy {
+            _ = try await LibraryMigrationRehearsal.cutOver(from: libraryRoot, retainingAt: root.appendingPathComponent("Previous"))
+        }
+        if storage == .restored {
+            let backup = root.appendingPathComponent("SQLite Backup.zip")
+            let preferences = try PropertyListSerialization.data(fromPropertyList: [:], format: .xml, options: 0)
+            try await store.exportLibraryBackup(to: backup, preferences: preferences)
+            readStore = LibraryStore(rootURL: root.appendingPathComponent("Restored"))
+            let lock = try LibrarySessionLock(rootURL: readStore.rootURL)
+            defer { withExtendedLifetime(lock) {} }
+            try await readStore.stageLibraryBackupImport(from: backup)
+            _ = try await readStore.restorePendingLibraryBackup(previousPreferences: preferences)
+            try await readStore.finishPendingLibraryBackupImport()
+        }
+        let readJob = readStore.jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: jobID)
+
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = ["mcp-sources", "--job", jobDirectory.path]
+        process.arguments = ["mcp-sources", "--job", readJob.path]
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         process.standardInput = stdin
         process.standardOutput = stdout
@@ -83,7 +104,7 @@ struct SourceMCPProcessTests {
         #expect((readContent.first?["text"] as? String)?.contains("Unique ledger recognition phrase") == true)
         #expect(readContent.contains { $0["type"] as? String == "image" && $0["mimeType"] as? String == "image/png" && $0["data"] != nil })
 
-        let receipt = try SourceSearchService(jobDirectory: jobDirectory).receipt()
+        let receipt = try SourceSearchService(jobDirectory: readJob).receipt()
         #expect(receipt.searchCount == 1)
         #expect(receipt.readCount == 1)
         #expect(receipt.slideCount == 1)
