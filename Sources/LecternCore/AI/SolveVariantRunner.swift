@@ -9,6 +9,7 @@ extension JobRunner {
                                      moduleID: UUID? = nil, lectureID: UUID? = nil, sourcePages: [Int] = [],
                                      isStillApproved: (@Sendable () async throws -> Bool)? = nil) async throws -> [SolveCaseContent] {
         guard count > 0, !draft.reusesSample, let draft = draft.validated, draft.sample.variance == nil else { return [] }
+        try requireStartupReady()
         guard let provider = providers[backend] else { throw AIError.configuration("Provider unavailable.") }
         try await acquireSolveVariantSlot()
         defer { solveVariantSlotBusy = false; schedule() }
