@@ -472,7 +472,7 @@ private struct CardDetail: View {
                 Text("← → skip").font(Theme.caption)
             } else {
                 Text("← → move").font(Theme.caption)
-                Button("U undo") { Task { await model.undo() } }.buttonStyle(.plain).disabled(!model.session.canUndo || model.readOnly)
+                Button("U undo") { Task { await model.undo() } }.buttonStyle(.plain).disabled(!model.canUndoReview)
                 if model.testMode { Text("Rate the card, not your memory").font(Theme.caption) }
             }
         }.font(Theme.small).foregroundStyle(Theme.faint).frame(maxWidth: .infinity)
@@ -521,7 +521,7 @@ private struct CardDetail: View {
                 Text("\(Format.count(card.history.count - 1, "revision")) since the original").font(Theme.caption).foregroundStyle(Theme.quiet)
                 Button("Restore original") { Task { await model.restoreOriginal() } }
                     .buttonStyle(LinkButtonStyle(color: Theme.quiet)).disabled(model.readOnly)
-                if model.session.canUndo {
+                if model.canUndoReview {
                     Button("Undo  U") { Task { await model.undo() } }.buttonStyle(LinkButtonStyle(color: Theme.quiet)).disabled(model.readOnly)
                 }
             }
@@ -777,7 +777,8 @@ private struct ReviewSourceSection: View {
                 let page = card.sourcePages[index]
                 if page > 0, page <= model.lecture.pageCount {
                     let url = model.app.store.sourceURL(moduleID: model.ref.moduleID, lectureID: model.ref.lectureID)
-                    SidebarSlidePreview(sourceURL: url, page: page, isHidden: hidden, hiddenMessage: hiddenMessage) {
+                    SidebarSlidePreview(sourceURL: url, page: page, isHidden: hidden, hiddenMessage: hiddenMessage,
+                                        layoutRevision: model.lecture.pdfLayoutRevision, sourcePageCount: model.lecture.pageCount) {
                         model.enlargedPage = page
                     }
                     if !hidden {

@@ -804,13 +804,7 @@ final class StudySessionModel {
     }
 
     private func flushChatDraft() async throws {
-        guard let model = chatModel, !model.readOnly else { return }
-        let persisted = model.lecture.currentChat
-        let draft = model.chatDraft
-        let attachments = model.chatDraftAttachments
-        guard draft != persisted.draft || attachments != persisted.draftAttachments else { return }
-        model.chatDraftSaveTask?.cancel()
-        try await model.session.setChatDraft(draft, attachments: attachments, chatID: persisted.id)
+        try await chatModel?.flushChatDraft()
     }
 
     private func seconds(from start: ContinuousClock.Instant, to end: ContinuousClock.Instant) -> Double {

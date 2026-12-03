@@ -206,6 +206,25 @@ public enum LectureReducer {
         _ = try next.validated()
         lecture = next
     }
+    /// Edit and verdict share one validation boundary and one undo entry.
+    static func reduceReviewVerdict(_ lecture: inout Lecture, cardID: UUID, verdict: CardVerdict,
+                                    edit: LectureAction?, now: Date) throws {
+        var next = lecture
+        if let edit { try apply(&next, action: edit, now: now) }
+        let i = try index(cardID, in: next)
+        try setVerdict(verdict, at: i, in: &next)
+        next.updatedAt = now
+        lecture = next
+    }
+
+    static func validateReviewVerdict(_ lecture: Lecture, cardID: UUID, verdict: CardVerdict,
+                                      edit: LectureAction?) throws {
+        var next = lecture
+        if let edit { try apply(&next, action: edit, now: Date()) }
+        let i = try index(cardID, in: next)
+        try setVerdict(verdict, at: i, in: &next)
+    }
+
     private static func index(_ id: UUID, in lecture: Lecture) throws -> Int {
         guard let i = lecture.cards.firstIndex(where: { $0.id == id }) else { throw LectureError.missingCard(id) }; return i
     }
@@ -670,18 +689,28 @@ public enum LectureReducer {
 public struct LectureController: Sendable {
     public private(set) var lecture: Lecture
     private var undoStack: [UndoEntry] = []
-    private struct UndoEntry: Sendable { var before: Lecture; var after: Lecture }
+    private struct UndoEntry: Sendable {
+        var before: Lecture
+        var after: Lecture
+        var review: (operationID: UUID, cardID: UUID)?
+    }
+    var nextReviewUndoID: UUID? { undoStack.last?.review?.operationID }
     public init(lecture: Lecture) { self.lecture = lecture }
     public var canUndo: Bool { !undoStack.isEmpty }
     /// Refresh from persistence without dropping user undo. Older snapshots are rejected atomically.
     public mutating func receive(_ latest: Lecture) throws {
+        _ = try latest.validated()
+        try receiveValidated(latest)
+    }
+
+    mutating func receiveValidated(_ latest: Lecture) throws {
         guard latest.id == lecture.id, latest.moduleID == lecture.moduleID else { throw LectureError.identityMismatch }
         guard latest.updatedAt.timeIntervalSince1970.rounded(.down) >= lecture.updatedAt.timeIntervalSince1970.rounded(.down) else { throw LectureError.staleSnapshot }
+        let incomingByID = Dictionary(uniqueKeysWithValues: latest.cards.map { ($0.id, $0) })
         for current in lecture.cards {
-            guard let incoming = latest.cards.first(where: { $0.id == current.id }) else { throw LectureError.staleSnapshot }
+            guard let incoming = incomingByID[current.id] else { throw LectureError.staleSnapshot }
             guard Set(current.history.map(\.id)).isSubset(of: Set(incoming.history.map(\.id))) else { throw LectureError.staleSnapshot }
         }
-        _ = try latest.validated()
         if latest.pdfLayoutRevision != lecture.pdfLayoutRevision { undoStack.removeAll() }
         lecture = latest
     }
@@ -694,8 +723,32 @@ public struct LectureController: Sendable {
              .resolveChatDeletionSelection, .setReviewCardScope: return
         default: break
         }
-        if before != lecture { undoStack.append(UndoEntry(before: before, after: lecture)); if undoStack.count > 50 { undoStack.removeFirst() } }
+        if before != lecture { recordUndo(UndoEntry(before: before, after: lecture)) }
     }
+
+    mutating func dispatchReview(cardID: UUID, verdict: CardVerdict, edit: LectureAction?, operationID: UUID) throws {
+        let before = lecture
+        try LectureReducer.reduceReviewVerdict(&lecture, cardID: cardID, verdict: verdict, edit: edit, now: Date())
+        recordUndo(UndoEntry(before: before, after: lecture, review: (operationID, cardID)))
+    }
+
+    private mutating func recordUndo(_ entry: UndoEntry) {
+        undoStack.append(entry)
+        if undoStack.count > 50 { undoStack.removeFirst() }
+    }
+
+    mutating func undoChecked(reviewOperationID: UUID?) throws {
+        if let reviewOperationID, nextReviewUndoID != reviewOperationID { throw LectureError.staleSnapshot }
+        if let entry = undoStack.last, let review = entry.review {
+            guard let current = lecture.cards.first(where: { $0.id == review.cardID }), !current.isSuperseded,
+                  let applied = entry.after.cards.first(where: { $0.id == review.cardID }),
+                  current.currentRevisionID == applied.currentRevisionID, current.verdict == applied.verdict else {
+                throw LectureError.staleSnapshot
+            }
+        }
+        undo()
+    }
+
     public mutating func undo(now: Date = Date()) {
         guard let entry = undoStack.popLast() else { return }
         for old in entry.before.cards {
@@ -748,7 +801,7 @@ public struct LectureController: Sendable {
         if let selected = lecture.viewPreferences.selectedCardID, !lecture.cards.contains(where: { $0.id == selected }) {
             lecture.viewPreferences.selectedCardID = nil
         }
-        lecture.viewPreferences.reviewFilter = .all
+        if entry.review == nil { lecture.viewPreferences.reviewFilter = .all }
         lecture.updatedAt = now
     }
 }

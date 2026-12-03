@@ -283,6 +283,8 @@ struct SidebarSlidePreview: View {
     let page: Int
     let isHidden: Bool
     let hiddenMessage: String
+    var layoutRevision: UUID? = nil
+    var sourcePageCount: Int? = nil
     let enlarge: () -> Void
 
     var body: some View {
@@ -309,7 +311,8 @@ struct SidebarSlidePreview: View {
     }
 
     private var image: some View {
-        SlideImage(sourceURL: sourceURL, pageIndex: page - 1, width: 900)
+        SlideImage(sourceURL: sourceURL, pageIndex: page - 1, width: 900,
+                   layoutRevision: layoutRevision, sourcePageCount: sourcePageCount)
             .id("\(sourceURL.path)#\(page)")
     }
 }

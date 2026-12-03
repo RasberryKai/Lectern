@@ -10,6 +10,7 @@ public struct JobProgress: Equatable, Sendable {
     public var read: [ContextRef] = []
     /// What the AI did so far, in order, for the chat's "what is it doing" hints.
     public var activity: [JobActivity] = []
+    var isLectureChat = false
 
     public mutating func apply(_ event: AIEvent) {
         switch event {
@@ -37,7 +38,7 @@ public enum JobActivity: Equatable, Sendable {
     init?(stage: String) {
         switch stage {
         // Bookkeeping stages, and ones the matching `.read` events describe better.
-        case "Queued", "Writing", "Reading slides…", "Succeeded", "Failed", "Cancelled", "Persistence failed": return nil
+        case "Queued", "Stopping", "Writing", "Reading slides…", "Succeeded", "Failed", "Cancelled", "Persistence failed": return nil
         case "Reading uploaded images…": self = .images
         case "Read pasted text": self = .pastedText
         case "Searching sources…": self = .searchingSources
@@ -96,10 +97,16 @@ public actor JobRunner {
         var generationDrafts: [GenerationDraftSnapshot]? = nil
     }
     private let pdfExporter: any PDFSnapshotExporting
+    private var startupReady: Bool
+    var deferredStartupDistillations: [ChatDistillationRequest] = []
+
+    var canStartJobs: Bool { startupReady }
     let store: LibraryStore
+    let chatSlideAssets = ChatSlideAssetWorker()
     let providers: [AIBackend: any AIProvider]
     var pending: [Work] = []
     var active: [UUID: Task<Void, Never>] = [:]
+    var stoppingLectureChats: Set<UUID> = []
     var solveVariantSlotBusy = false
     var solveVariantWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
     var reservations = Set<String>()
@@ -109,9 +116,24 @@ public actor JobRunner {
     /// Background chat distillations run one at a time per chat, so two triggers never save the same point twice.
     var distilChains: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
 
-    public init(store: LibraryStore, providers: [any AIProvider], pdfExporter: any PDFSnapshotExporting = PDFExporter()) {
+    public init(store: LibraryStore, providers: [any AIProvider], pdfExporter: any PDFSnapshotExporting = PDFExporter(),
+                waitsForStartupRecovery: Bool = false) {
         self.store = store; self.pdfExporter = pdfExporter
+        startupReady = !waitsForStartupRecovery
         self.providers = Dictionary(providers.map { ($0.backend, $0) }, uniquingKeysWith: { _, last in last })
+    }
+
+    public func finishStartupRecovery() {
+        startupReady = true
+        let deferred = deferredStartupDistillations
+        deferredStartupDistillations.removeAll()
+        for request in deferred { enqueueChatDistillation(request) }
+    }
+
+    func requireStartupReady() throws {
+        guard startupReady else {
+            throw AIError.configuration("Lectern is checking unfinished AI jobs. Try again once startup checks finish.")
+        }
     }
 
     public func events() -> AsyncStream<JobProgress> {
@@ -124,6 +146,8 @@ public actor JobRunner {
     }
     private func removeSubscriber(_ id: UUID) { subscribers.removeValue(forKey: id) }
     public func currentProgress() -> [JobProgress] { Array(progress.values) }
+
+    public func chatSlideAssetMetrics() async -> ChatSlideAssetMetrics { await chatSlideAssets.metrics }
 
     @discardableResult
     public func generate(moduleID: UUID, lectureID: UUID, backend: AIBackend = .claudeCLI,
@@ -202,6 +226,7 @@ public actor JobRunner {
                          anchorPage: Int? = nil, context: ThreadContext = .neighbours(1), question: String = "",
                          additionalInstructions: String = "", createNewSet: Bool = false,
                          flashcardContext: FlashcardContext? = nil) async throws -> UUID {
+        try requireStartupReady()
         try Task.checkCancellation()
         try await store.assertModuleEditable(moduleID: moduleID)
         guard providers[backend] != nil else { throw AIError.configuration("No provider configured for \(backend.rawValue).") }
@@ -495,18 +520,38 @@ public actor JobRunner {
                     emit(moduleID: work.moduleID, lectureID: work.lectureID, jobID: work.job.id, event: .stage("Succeeded"))
                 } catch {
                     let cancelled = error is CancellationError || Task.isCancelled
+                    if cancelled, work.request.chatSnapshot != nil,
+                       stoppingLectureChats.contains(work.job.id) || progress[work.job.id]?.stage == "Cancelled" || progress[work.job.id]?.stage == "Persistence failed" {
+                        // Explicit Stop owns the terminal write and saves the partial answer.
+                        throw error
+                    }
                     let errorText = error.localizedDescription
                     let logPath = diagnosticLogPath(trace)
                     let diagnosticError = errorText + (logPath.map { "\nAI diagnostics: \($0)" } ?? "")
                     trace.failure(error, event: cancelled ? "job_cancelled" : "job_execution_failed")
                     trace.phase("failure_state_persistence")
+                    let partial = progress[work.job.id]?.streamedText ?? ""
+                    let read = progress[work.job.id]?.read ?? []
                     do {
-                        let updated = try await store.updateLecture(moduleID: work.moduleID, lectureID: work.lectureID) { lecture in
+                        let outcome = try await store.scopedLectureTransaction(moduleID: work.moduleID, lectureID: work.lectureID) { lecture in
                             guard let i = lecture.jobs.firstIndex(where: { $0.id == work.job.id }), lecture.jobs[i].state == .running else { return }
                             lecture.jobs[i].state = cancelled ? .cancelled : .failed
                             lecture.jobs[i].error = cancelled ? nil : diagnosticError
                             lecture.jobs[i].finishedAt = Date()
+                            if work.request.chatSnapshot != nil, lecture.currentChat.id == work.job.threadID,
+                               partial.contains(where: { !$0.isWhitespace }) {
+                                var message = ChatMessage(role: .assistant, text: partial)
+                                message.editJobID = work.job.id
+                                message.stopped = cancelled
+                                message.read = read
+                                let user = lecture.currentChat.messages.last { $0.editJobID == work.job.id && $0.role == .user }
+                                message.context = user?.context ?? []
+                                message.sourceLectures = user?.sourceLectures
+                                lecture.currentChat.messages.append(message)
+                                lecture.currentChat.updatedAt = Date()
+                            }
                         }
+                        let updated = outcome.lecture
                         let state = updated.jobs.first(where: { $0.id == work.job.id })?.state.rawValue ?? "missing"
                         trace.record("job_failure_state_persisted", ["state": state, "intendedState": cancelled ? "cancelled" : "failed"])
                         emit(moduleID: work.moduleID, lectureID: work.lectureID, jobID: work.job.id,
@@ -542,7 +587,7 @@ public actor JobRunner {
     }
     func finishDistil(_ id: UUID) { active.removeValue(forKey: id); schedule() }
     private func receive(work: Work, event: AIEvent) {
-        guard active[work.job.id] != nil else { return }
+        guard active[work.job.id]?.isCancelled == false else { return }
         emit(moduleID: work.moduleID, lectureID: work.lectureID, jobID: work.job.id, event: event)
     }
     func recordRunnerResponse(_ response: AIResponse, trace: AIInteractionTrace) {
@@ -558,10 +603,11 @@ public actor JobRunner {
         guard files.contains(where: { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }) else { return nil }
         return directory.path
     }
-    func emit(moduleID: UUID, lectureID: UUID, jobID: UUID, event: AIEvent, warning: String? = nil) {
+    func emit(moduleID: UUID, lectureID: UUID, jobID: UUID, event: AIEvent, warning: String? = nil, isLectureChat: Bool = false) {
         var value = progress[jobID] ?? JobProgress(moduleID: moduleID, lectureID: lectureID, jobID: jobID, stage: "Queued", streamedText: "")
         value.apply(event)
         if let warning { value.warning = warning }
+        if isLectureChat { value.isLectureChat = true }
         progress[jobID] = value; subscribers.values.forEach { $0.yield(value) }
     }
 
@@ -722,6 +768,7 @@ public actor JobRunner {
     }
 
     public func retry(moduleID: UUID, lectureID: UUID, jobID: UUID) async throws {
+        try requireStartupReady()
         let current = try await store.loadLecture(moduleID: moduleID, lectureID: lectureID)
         if let job = current.jobs.first(where: { $0.id == jobID }), job.kind == .chat, job.isLectureChat == true, job.threadID == current.currentChat.id {
             try await retryLectureChat(moduleID: moduleID, lectureID: lectureID, jobID: jobID); return
@@ -780,15 +827,18 @@ public actor JobRunner {
     public func recoverInterruptedJobs() async throws -> Int {
         guard active.isEmpty && pending.isEmpty && reservations.isEmpty else { throw AIError.configuration("Recovery must run before starting jobs.") }
         var count = 0
-        for module in try await store.modules() {
-            for lecture in try await store.lectures(in: module.id) where lecture.jobs.contains(where: { $0.state == .running }) {
-                count += lecture.jobs.filter { $0.state == .running }.count
-                _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) { latest in
-                    for i in latest.jobs.indices where latest.jobs[i].state == .running {
-                        latest.jobs[i].state = .interrupted; latest.jobs[i].error = "Lectern stopped before this job finished. Retry uses the original snapshot."
-                    }
+        let rows = try await store.libraryRows()
+        for row in rows.rowsByModule.values.joined() where row.hasRunningJobs {
+            let committed = try await store.scopedLectureTransaction(moduleID: row.moduleID, lectureID: row.id) { latest in
+                var recovered = 0
+                for i in latest.jobs.indices where latest.jobs[i].state == .running {
+                    latest.jobs[i].state = .interrupted
+                    latest.jobs[i].error = "Lectern stopped before this job finished. Retry uses the original snapshot."
+                    recovered += 1
                 }
+                return recovered
             }
+            count += committed.result
         }
         return count
     }
@@ -798,22 +848,26 @@ public actor JobRunner {
     }
 
     public func cleanSnapshots(olderThan date: Date = Date().addingTimeInterval(-7 * 86400)) async throws {
-        for module in try await store.modules() {
-            for lecture in try await store.lectures(in: module.id) {
-                let savedChatJobIDs = Set(([lecture.currentChat] + lecture.archivedChats).flatMap(\.messages).compactMap(\.editJobID))
-                for job in lecture.jobs where job.state != .running && !savedChatJobIDs.contains(job.id) && (job.finishedAt ?? job.startedAt) < date {
-                    let directory = store.jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: job.id)
-                    if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
-                }
-                // Also retire snapshots left by a process crash before its job record committed.
-                let jobsDirectory = store.sourceURL(moduleID: module.id, lectureID: lecture.id).deletingLastPathComponent().appendingPathComponent("jobs")
-                if FileManager.default.fileExists(atPath: jobsDirectory.path) {
-                    for directory in try FileManager.default.contentsOfDirectory(at: jobsDirectory, includingPropertiesForKeys: [.contentModificationDateKey]) {
-                        guard let id = UUID(uuidString: directory.lastPathComponent), !lecture.jobs.contains(where: { $0.id == id }),
-                              let modified = try directory.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, modified < date else { continue }
-                        try FileManager.default.removeItem(at: directory)
-                    }
-                }
+        let snapshot = try await store.libraryRows()
+        for row in snapshot.rowsByModule.values.joined() {
+            let jobsDirectory = store.sourceURL(moduleID: row.moduleID, lectureID: row.id)
+                .deletingLastPathComponent().appendingPathComponent("jobs")
+            guard FileManager.default.fileExists(atPath: jobsDirectory.path) else { continue }
+            let candidates = try FileManager.default.contentsOfDirectory(at: jobsDirectory,
+                                                                        includingPropertiesForKeys: [.contentModificationDateKey])
+            guard !candidates.isEmpty else { continue }
+            let lecture = try await store.loadLecture(moduleID: row.moduleID, lectureID: row.id)
+            let savedChatJobIDs = Set(([lecture.currentChat] + lecture.archivedChats).flatMap(\.messages).compactMap(\.editJobID))
+            for job in lecture.jobs where job.state != .running && !savedChatJobIDs.contains(job.id) && (job.finishedAt ?? job.startedAt) < date {
+                let directory = store.jobDirectory(moduleID: row.moduleID, lectureID: row.id, jobID: job.id)
+                if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+            }
+            // Also retire snapshots left by a process crash before its job record committed.
+            for directory in candidates {
+                guard let id = UUID(uuidString: directory.lastPathComponent), !lecture.jobs.contains(where: { $0.id == id }),
+                      let modified = try directory.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                      modified < date else { continue }
+                try FileManager.default.removeItem(at: directory)
             }
         }
     }

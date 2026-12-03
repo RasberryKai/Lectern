@@ -4,6 +4,12 @@ public struct BootstrapReport: Sendable {
     public var interruptedJobs: Int
     public var migrations: [MigrationReport]
     public var warnings: [String]
+
+    public init(interruptedJobs: Int, migrations: [MigrationReport], warnings: [String]) {
+        self.interruptedJobs = interruptedJobs
+        self.migrations = migrations
+        self.warnings = warnings
+    }
 }
 
 public struct LibraryService: Sendable {
@@ -13,12 +19,23 @@ public struct LibraryService: Sendable {
 
     /// Safe to repeat: imports skip existing provenance identities; missing legacy apps are normal.
     public func bootstrap(importLegacy: Bool = true) async throws -> BootstrapReport {
+        try await prepareForLibraryAccess()
+        let interrupted = try await runner.recoverInterruptedJobs()
+        let (reports, warnings) = await importLegacyLibrary(enabled: importLegacy)
+        try await runner.cleanSnapshots()
+        return BootstrapReport(interruptedJobs: interrupted, migrations: reports, warnings: warnings)
+    }
+
+    /// Restore and interrupted export recovery can change the authoritative library.
+    public func prepareForLibraryAccess() async throws {
         try await store.assertNoPendingBackupImport()
         try await store.recoverPendingExports()
-        let interrupted = try await runner.recoverInterruptedJobs()
         _ = try await store.loadRules()
+    }
+
+    public func importLegacyLibrary(enabled: Bool) async -> ([MigrationReport], [String]) {
         var reports: [MigrationReport] = [], warnings: [String] = []
-        if importLegacy {
+        if enabled {
             let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             var slides = support.appendingPathComponent("Slide Learning")
             let bookmark = slides.appendingPathComponent(".shared-library.bookmark")
@@ -42,8 +59,7 @@ public struct LibraryService: Sendable {
             let reviewer = support.appendingPathComponent("FlashcardReviewer/sessions.json")
             if FileManager.default.fileExists(atPath: reviewer.path) { reports.append(await importer.importReviewer(from: reviewer)) }
         }
-        try await runner.cleanSnapshots()
-        return BootstrapReport(interruptedJobs: interrupted, migrations: reports, warnings: warnings)
+        return (reports, warnings)
     }
     public func makeModuleRule(moduleID: UUID, feedback: String) async throws {
         let text = feedback.trimmingCharacters(in: .whitespacesAndNewlines)

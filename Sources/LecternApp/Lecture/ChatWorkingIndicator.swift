@@ -1,7 +1,7 @@
 import LecternCore
 import SwiftUI
 
-/// Shown in the Ask pane until the first answer paragraph lands: the Lectern mark draws itself,
+/// Shown in the Ask pane until answer text arrives. The Lectern mark draws itself,
 /// a bold line says what the AI is doing now and a grey line what it just finished.
 struct ChatWorkingIndicator: View {
     let doing: String
@@ -61,8 +61,14 @@ struct DrawingLogoMark: View {
 extension LectureWindowModel {
     /// Plain-language hints for a running chat: what it is doing now, and the step it just finished.
     func chatWorkingHint(_ progress: JobProgress?, sourceLabel: String = "") -> (doing: String, done: String?) {
-        guard let progress else { return ("Thinking about your question", nil) }
-        if progress.stage == "Queued" { return ("Waiting for a free slot", nil) }
+        guard let progress else { return ("Waiting for a free slot", nil) }
+        switch progress.stage {
+        case "Queued": return ("Waiting for a free slot", nil)
+        case "Sending", "Starting Claude", "Starting Codex": return ("Contacting your AI provider", nil)
+        case "Stopping": return ("Stopping", nil)
+        case "Writing": return ("Putting the answer together", nil)
+        default: break
+        }
         let steps = progress.activity
         guard let current = steps.last else { return ("Thinking about your question", nil) }
         let hasRead = steps.dropLast().contains {

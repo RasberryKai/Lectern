@@ -12,6 +12,10 @@ import LecternCore
     }
     static func run() async throws {
         var arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.first == "benchmark" {
+            try await PerformanceBenchmark.run(Array(arguments.dropFirst()))
+            return
+        }
         if let command = arguments.first, ["rehearse-sqlite-migration", "cut-over-sqlite"].contains(command) {
             guard arguments.count == 3 else {
                 throw LibraryError.invalid("\(command) requires explicit input and output paths.")
@@ -247,6 +251,8 @@ import LecternCore
     --model MODEL overrides the backend's model.
 
     demo                                     Offline end-to-end run in a new temporary library
+    benchmark prepare DIRECTORY small|large  Create an offline synthetic performance fixture
+    benchmark run DIRECTORY [LAUNCHES] [REVIEWS] [CHAT_PAIRS]   Measure core launch, Review and Chat
     usage MODULE_ID LECTURE_ID [--v2]         Usage totals and execution records across all backends
     job-logs MODULE_ID LECTURE_ID JOB_ID       Trace paths and summaries for every execution attempt
     list                                     Modules and lectures

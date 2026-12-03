@@ -643,7 +643,8 @@ struct StudySessionView: View {
                     let source = studySource(entry, page: page)
                     let message = entry.card.solve == nil ? "Show the answer to see its source slides."
                         : "Check your answer to see its source slides."
-                    SidebarSlidePreview(sourceURL: source.url, page: page, isHidden: !session.revealed, hiddenMessage: message) {
+                    SidebarSlidePreview(sourceURL: source.url, page: page, isHidden: !session.revealed, hiddenMessage: message,
+                                        layoutRevision: source.layoutRevision, sourcePageCount: source.pageCount) {
                         enlarge(entry, page: page)
                     }
                     if session.revealed {
@@ -686,7 +687,8 @@ struct StudySessionView: View {
             .lectures.first { $0.id == entry.lectureID }
         let note = lecture?.slides.first { $0.pageIndex == page - 1 }?.note
         let url = session.app.store.sourceURL(moduleID: entry.moduleID, lectureID: entry.lectureID)
-        return StudySource(url: url, page: page, note: note)
+        return StudySource(url: url, page: page, note: note, layoutRevision: lecture?.pdfLayoutRevision,
+                           pageCount: lecture?.pageCount)
     }
 
     private func enlarge(_ entry: StudyCard, page: Int) {
@@ -794,6 +796,8 @@ private nonisolated struct StudySource: Identifiable {
     let url: URL
     let page: Int
     let note: String?
+    let layoutRevision: UUID?
+    let pageCount: Int?
     var id: String { "\(url.path)#\(page)" }
 }
 
@@ -814,7 +818,8 @@ private struct StudySourceSheet: View {
                 .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
         } content: {
             VStack(alignment: .leading, spacing: 12) {
-                ZoomableSlideView(sourceURL: source.url, pageIndex: source.page - 1)
+                ZoomableSlideView(sourceURL: source.url, pageIndex: source.page - 1,
+                                  layoutRevision: source.layoutRevision, sourcePageCount: source.pageCount)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let note = source.note, !note.isEmpty {
                     Text(note).font(Theme.body).foregroundStyle(Theme.quiet).textSelection(.enabled)

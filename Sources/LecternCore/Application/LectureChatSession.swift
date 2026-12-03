@@ -2,35 +2,70 @@ import Foundation
 
 extension LectureSession {
     @discardableResult
-    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, cardScope: ReviewCardScope = .all, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false) async throws -> UUID {
+    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, cardScope: ReviewCardScope = .all, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false) async throws -> UUID {
         try await flushEdits()
-        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, sources: sources, messageID: messageID, backend: backend, model: model, allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyExerciseContext, preservesCardApproval: preservesCardApproval)
+        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, sources: sources, messageID: messageID, expectedChatID: expectedChatID, draftSubmission: draftSubmission, backend: backend, model: model, allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyExerciseContext, preservesCardApproval: preservesCardApproval)
         try await refresh(); return id
     }
     public func setChatDraft(_ text: String, attachments: [ChatAttachment]? = nil, chatID expectedChatID: UUID? = nil) async throws {
         if let attachments { try ChatAttachment.validateSelection(attachments) }
         let chatID = expectedChatID ?? lecture.currentChat.id
-        _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
-            guard latest.currentChat.id == chatID else { return }; latest.currentChat.draft = text
+        try await commitChatChanges { latest in
+            try Task.checkCancellation()
+            guard latest.currentChat.id == chatID else { return }
+            latest.currentChat.draft = text
             if let attachments { latest.currentChat.draftAttachments = attachments }
-        }; try await refresh()
+        }
+    }
+    public func restoreUnsentQuestion(_ text: String, attachments: [ChatAttachment], chatID: UUID, messageID: UUID,
+                                      submission: ChatDraftSubmission) async throws -> Bool {
+        try ChatAttachment.validateSelection(attachments)
+        return try await commitChatChanges { latest in
+            guard latest.currentChat.id == chatID, submission.matches(latest.currentChat),
+                  !latest.currentChat.messages.contains(where: { $0.id == messageID }) else { return false }
+            latest.currentChat.draft = text
+            latest.currentChat.draftAttachments = attachments
+            return true
+        }
     }
     public func setChatSources(_ sources: ChatSources?, chatID expectedChatID: UUID? = nil) async throws {
         let chatID = expectedChatID ?? lecture.currentChat.id
-        _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
+        try await commitChatChanges { latest in
             guard latest.currentChat.id == chatID else { return }
             latest.currentChat.sources = sources?.isEmpty == false ? sources : nil
         }
-        try await refresh()
     }
     public func newChat(backend: AIBackend = .claudeCLI, model: String = "opus") async throws {
         let leaving = lecture.currentChat.id
-        _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
-            guard !latest.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("Stop the answer before starting another chat.") }
-            if !latest.currentChat.messages.isEmpty || !latest.currentChat.draft.isEmpty || !latest.currentChat.draftAttachments.isEmpty || latest.currentChat.sources != nil { latest.archivedChats.insert(latest.currentChat, at: 0) }
-            latest.currentChat = LectureChat()
-        }; try await refresh()
+        _ = try await commitNewChat(leavingChatID: leaving, nextChatID: UUID())
         try? await runner.endChatDiscussions(moduleID: lecture.moduleID, lectureID: lecture.id, chatID: leaving, reason: .newChat, backend: backend, model: model)
+    }
+    /// Commits the outgoing draft and new identity together. Reusing the new ID is an idempotent retry.
+    @discardableResult
+    public func commitNewChat(leavingChatID: UUID, nextChatID: UUID, draft: String? = nil,
+                              attachments: [ChatAttachment]? = nil) async throws -> Bool {
+        if let attachments { try ChatAttachment.validateSelection(attachments) }
+        return try await commitChatChanges { latest in
+            if latest.currentChat.id != nextChatID {
+                guard latest.currentChat.id == leavingChatID,
+                      !latest.archivedChats.contains(where: { $0.id == nextChatID }) else {
+                    throw AIError.configuration("The active chat changed while creating this conversation.")
+                }
+                guard !latest.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else {
+                    throw AIError.configuration("Stop the answer before starting another chat.")
+                }
+                if let draft { latest.currentChat.draft = draft }
+                if let attachments { latest.currentChat.draftAttachments = attachments }
+                let outgoing = latest.currentChat
+                if !outgoing.messages.isEmpty || !outgoing.draft.isEmpty || !outgoing.draftAttachments.isEmpty || outgoing.sources != nil {
+                    latest.archivedChats.insert(outgoing, at: 0)
+                }
+                latest.currentChat = LectureChat(id: nextChatID)
+            }
+            guard let outgoing = latest.archivedChats.first(where: { $0.id == leavingChatID }),
+                  let cursor = outgoing.pointCursor else { return false }
+            return cursor < outgoing.messages.count
+        }
     }
     public func openChat(id: UUID, backend: AIBackend = .claudeCLI, model: String = "opus") async throws {
         let leaving = lecture.currentChat.id
@@ -58,7 +93,11 @@ extension LectureSession {
     }
     public func stopChat() async throws {
         for job in lecture.jobs where job.kind == .chat && job.state == .running {
-            try await runner.stopLectureChat(moduleID: lecture.moduleID, lectureID: lecture.id, jobID: job.id)
+            if job.isLectureChat == true {
+                try await runner.stopLectureChat(moduleID: lecture.moduleID, lectureID: lecture.id, jobID: job.id)
+            } else {
+                try await runner.cancel(moduleID: lecture.moduleID, lectureID: lecture.id, jobID: job.id)
+            }
         }; try await refresh()
     }
     public func retryChat(messageID: UUID, backend: AIBackend = .claudeCLI, model: String = "opus") async throws {

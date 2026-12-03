@@ -33,6 +33,9 @@ struct ChatMessageView: View {
                     ChatCitedMarkdownView(model: model, text: message.text, jobID: message.editJobID,
                                           sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []))
                     if message.stopped { Text("Stopped").font(Theme.caption).foregroundStyle(Theme.faint) }
+                    else if lectureChatJob?.state == .failed {
+                        Text("Partial answer").font(Theme.caption).foregroundStyle(Theme.faint)
+                    }
                     if message.searchedLecture && message.sourceReceipt == nil { Text("Searched the lecture").font(Theme.caption).foregroundStyle(Theme.faint) }
                     if !message.quiz.isEmpty { quiz }
                     if let ids = message.createdCardIDs, !ids.isEmpty {
@@ -49,7 +52,7 @@ struct ChatMessageView: View {
                     HStack(spacing: 14) {
                         action("Copy", "doc.on.doc") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(message.text, forType: .string) }
                             .opacity(hovering ? 1 : 0).accessibilityHidden(!hovering)
-                        if lectureChatJob != nil {
+                        if lectureChatJob?.state == .succeeded {
                             Button { Task { await model.toggleClicked(message) } } label: {
                                 Label("Clicked", systemImage: message.clicked ? "checkmark.circle.fill" : "checkmark.circle").font(.system(size: 10.5, weight: message.clicked ? .semibold : .regular))
                             }

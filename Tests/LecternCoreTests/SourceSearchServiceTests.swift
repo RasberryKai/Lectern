@@ -1,5 +1,6 @@
 import Foundation
 import PDFKit
+import SQLite3
 import Testing
 @testable import LecternCore
 
@@ -31,6 +32,66 @@ struct SourceSearchServiceTests {
         #expect((first.first?.snippet.count ?? 999) <= 242)
         #expect(try service.receipt().references["L6 S1"]?.page == 1)
         #expect(throws: AIError.self) { try service.read(refs: ["L8 S1"]) }
+    }
+
+    @Test func ignoresIndexedTextAfterSameSizePDFChangeWithRestoredModificationDate() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-source-version-\(UUID())")
+        let moduleID = UUID()
+        let lecture = Lecture(moduleID: moduleID, name: "Accounting", pageCount: 1)
+        let pdf = LibraryLayout.source(in: root, moduleID: moduleID, lectureID: lecture.id)
+        let files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        try files.createDirectory(at: pdf.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: pdf)
+        let modification = Date(timeIntervalSince1970: 1_767_225_600)
+        try files.setAttributes([.modificationDate: modification], ofItemAtPath: pdf.path)
+        let legacyIdentity = try SourceSearchIndex.pdfIdentity(pdf)
+        let index = SourceSearchIndex(rootURL: root)
+        _ = try index.replaceLecture(moduleName: "Accounting", lectureNumber: 1, lecture: lecture, slideTexts: [1: "Old text"])
+        #expect(try index.cachedSlideTexts(moduleID: moduleID, lectureID: lecture.id,
+                                           pdfLayoutRevision: lecture.pdfLayoutRevision, pageCount: 1) == [1: "Old text"])
+
+        let file = try FileHandle(forWritingTo: pdf)
+        try file.write(contentsOf: Data("new".utf8))
+        try file.close()
+        try files.setAttributes([.modificationDate: modification], ofItemAtPath: pdf.path)
+        #expect(try SourceSearchIndex.pdfIdentity(pdf) == legacyIdentity)
+        #expect(try index.cachedSlideTexts(moduleID: moduleID, lectureID: lecture.id,
+                                           pdfLayoutRevision: lecture.pdfLayoutRevision, pageCount: 1) == nil)
+    }
+
+    @Test func reopensFrozenJSONSourcesWithLegacyIndexIdentity() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-frozen-source-\(UUID())")
+        let moduleID = UUID()
+        let card = Card(front: "What is a recognition threshold?", back: "A criterion for recording.", verdict: .good)
+        let lecture = Lecture(moduleID: moduleID, name: "Accounting", pageCount: 1, cards: [card])
+        let pdfURL = LibraryLayout.source(in: root, moduleID: moduleID, lectureID: lecture.id)
+        let files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        try files.createDirectory(at: pdfURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        try #require(pdf.write(to: pdfURL))
+
+        let index = SourceSearchIndex(rootURL: root)
+        let source = try indexedSource(index, moduleID: moduleID, moduleName: "Accounting",
+                                       number: 1, lecture: lecture, slideTexts: [1: ""])
+        let job = root.appendingPathComponent("Jobs/\(UUID().uuidString)")
+        _ = try SourceSearchService.freeze(index: index, jobDirectory: job, lectures: [source])
+        let legacy = try SourceSearchIndex.pdfIdentity(pdfURL)
+        var database: OpaquePointer?
+        let opened = sqlite3_open(index.databaseURL.path, &database)
+        defer { sqlite3_close(database) }
+        try #require(opened == SQLITE_OK)
+        try #require(sqlite3_exec(database, "UPDATE source_lectures SET pdf_identity = '\(legacy)'",
+                                 nil, nil, nil) == SQLITE_OK)
+        let reopened = try SourceSearchService(index: index, jobDirectory: job)
+        let query = [ChatSourceSearchGroup(idea: "Recognition", terms: ["recognition threshold"])]
+        let hit = try #require(reopened.search(groups: query).first)
+        #expect(try reopened.read(refs: [hit.ref]).first?.card?.id == card.id)
+
+        try files.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_767_225_600)], ofItemAtPath: pdfURL.path)
+        #expect(throws: AIError.self) { try reopened.search(groups: query) }
     }
 
     @Test func warmsCardOnlyLectureWithoutPDF() throws {

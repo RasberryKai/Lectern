@@ -253,6 +253,12 @@ extension JobRunner {
     }
 
     func enqueueChatDistillation(_ request: ChatDistillationRequest) {
+        guard canStartJobs else {
+            if !deferredStartupDistillations.contains(where: { $0.chatID == request.chatID && $0.trigger == request.trigger }) {
+                deferredStartupDistillations.append(request)
+            }
+            return
+        }
         let id = UUID()
         let previous = distilChains[request.chatID]?.task
         let task = Task {

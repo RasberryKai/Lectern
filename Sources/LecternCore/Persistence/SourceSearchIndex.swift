@@ -142,7 +142,7 @@ public final class SourceSearchIndex: @unchecked Sendable {
 
     func matchesFrozenPDF(_ expected: String?, moduleID: UUID, lectureID: UUID) throws -> Bool {
         let source = LibraryLayout.source(in: rootURL, moduleID: moduleID, lectureID: lectureID)
-        let live = try Self.pdfIdentityIfPresent(source)
+        let live = FileManager.default.fileExists(atPath: source.path) ? try Self.pdfIdentity(source) : nil
         guard let expected else { return live == nil }
         guard live != nil else { return false }
         if expected == live { return true }
@@ -464,12 +464,13 @@ public final class SourceSearchIndex: @unchecked Sendable {
             }
             result[index + 1] = page.string ?? ""
         }
-        guard try pdfIdentity(pdfURL) == expectedIdentity else {
+        guard try pdfIdentityIfPresent(pdfURL) == expectedIdentity else {
             throw SourceSearchIndexError.unavailable("The source PDF changed while its slides were being indexed. Start a new chat to refresh sources.")
         }
         return result
     }
 
+    // The original identity is part of frozen JSON receipts and migration aliases.
     static func pdfIdentity(_ url: URL) throws -> String {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         guard let fileNumber = (attributes[.systemFileNumber] as? NSNumber)?.stringValue,
@@ -482,7 +483,7 @@ public final class SourceSearchIndex: @unchecked Sendable {
 
     private static func pdfIdentityIfPresent(_ url: URL) throws -> String? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return try pdfIdentity(url)
+        return try PDFSourceVersion(at: url).description
     }
 
     private static func approvedCards(in lecture: Lecture) -> [IndexedCard] {
