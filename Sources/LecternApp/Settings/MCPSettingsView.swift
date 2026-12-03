@@ -48,8 +48,8 @@ struct MCPConnectionsTab: View {
                 if let error { ErrorBanner(message: error, dismiss: { self.error = nil }) }
             }
             .frame(maxWidth: 940, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 40).padding(.vertical, 32)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 56).padding(.vertical, 44)
         }
         .task {
             loadSettings()
@@ -68,7 +68,8 @@ struct MCPConnectionsTab: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 24) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("MCP").settingsHeading()
+                Text("MCP").font(.system(size: 34, weight: .bold)).tracking(-1.1)
+                    .accessibilityAddTraits(.isHeader)
                 Text(settings.enabled
                      ? "Codex and Claude Desktop can read the modules you share, read-only, on this Mac. What they read can go to their own AI service."
                      : "Off. No client can read your library. Your choices below are kept.")
@@ -80,7 +81,7 @@ struct MCPConnectionsTab: View {
             HStack(spacing: 10) {
                 Text(settings.enabled ? "On" : "Off").font(.system(size: 13, weight: .semibold))
                 Toggle("Allow MCP clients", isOn: binding(\.enabled))
-                    .toggleStyle(.switch).labelsHidden().controlSize(.large).tint(Theme.accent)
+                    .toggleStyle(LecternSwitchStyle(large: true))
                     .disabled(!loaded)
             }
             .padding(.top, 4)
@@ -129,7 +130,7 @@ struct MCPConnectionsTab: View {
                 Text(detail).font(Theme.small).foregroundStyle(Theme.faint)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Toggle(accessibility, isOn: isOn).toggleStyle(.switch).labelsHidden().controlSize(.small).tint(Theme.accent)
+            Toggle(accessibility, isOn: isOn).toggleStyle(LecternSwitchStyle())
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
         .frame(minHeight: 46)
@@ -264,11 +265,11 @@ struct MCPConnectionsTab: View {
                     Text(isUpdate ? "Update" : "Add to \(client.displayName)")
                 }
             }
-            .buttonStyle(PrimaryButtonStyle())
+            .buttonStyle(CompactButtonStyle(primary: true))
             .disabled(working || !canLaunch || (client == .codex && !FileManager.default.isExecutableFile(atPath: codexExecutable.path)))
         case .waiting, .read:
             Button("Remove") { perform(client, remove: true) }
-                .buttonStyle(SecondaryButtonStyle())
+                .buttonStyle(CompactButtonStyle(primary: false))
                 .disabled(working)
         case .missing, .unreadable, .paused:
             EmptyView()
@@ -288,8 +289,7 @@ struct MCPConnectionsTab: View {
     private func copyLink(key: String, label: String, value: String, copiedLabel: String = "Copied") -> some View {
         let done = copied == key
         return Button(done ? copiedLabel : label) { copy(value, key: key) }
-            .buttonStyle(LinkButtonStyle(color: done ? Theme.good : Theme.quiet))
-            .font(Theme.small)
+            .buttonStyle(QuietLinkStyle(done: done))
             .fixedSize()
     }
 
@@ -381,5 +381,63 @@ private extension View {
         background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border))
             .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// The design's switch: 34 × 20 (44 × 26 large), Lectern green when on.
+private struct LecternSwitchStyle: ToggleStyle {
+    var large = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let width: CGFloat = large ? 44 : 34, height: CGFloat = large ? 26 : 20
+        Button { configuration.isOn.toggle() } label: {
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Capsule().fill(configuration.isOn ? Theme.accent : Theme.borderStrong)
+                Circle().fill(Color.white)
+                    .frame(width: height - 4, height: height - 4)
+                    .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
+                    .padding(2)
+            }
+            .frame(width: width, height: height)
+            .contentShape(Capsule())
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isOn)
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.5)
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+}
+
+/// 30 pt buttons from the design: green primary, hairline secondary.
+private struct CompactButtonStyle: ButtonStyle {
+    var primary: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12.5, weight: primary ? .semibold : .medium))
+            .foregroundStyle(primary ? Theme.onAccent : Theme.ink)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(primary ? Theme.accent : (configuration.isPressed ? Theme.inset : Theme.surface),
+                        in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(primary ? Theme.accent : Theme.borderStrong))
+            .opacity(isEnabled ? (configuration.isPressed && primary ? 0.85 : 1) : 0.45)
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// Small grey link with a faint underline; turns into a green "Copied" for a moment.
+private struct QuietLinkStyle: ButtonStyle {
+    var done = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: done ? .semibold : .regular))
+            .foregroundStyle(done ? Theme.good : (configuration.isPressed ? Theme.ink : Theme.quiet))
+            .underline(!done, color: Theme.borderStrong)
+            .contentShape(Rectangle())
     }
 }
