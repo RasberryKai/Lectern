@@ -66,7 +66,9 @@ struct StudySessionView: View {
         } message: { _ in
             Text("Study will keep the card and its review history.")
         }
-        .background(KeyMonitor { event, editing in handleKey(event, editing: editing) })
+        .background(KeyMonitor(allowsShortcutsInReadOnlyText: true) { event, editing in
+            handleKey(event, editing: editing)
+        })
     }
 
     private var topBar: some View {
@@ -188,7 +190,6 @@ struct StudySessionView: View {
             .padding(.horizontal, 28)
             .frame(maxWidth: .infinity)
         }
-        .background(entry.card.solve != nil ? Theme.canvas : .clear)
     }
 
     private var solveCard: some View {

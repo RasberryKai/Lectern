@@ -80,21 +80,26 @@ final class WindowDelegateProxy: NSObject, NSWindowDelegate {
 /// command shortcuts and Escape are seen first.
 struct KeyMonitor: NSViewRepresentable {
     /// Return true when handled. `editingText` tells whether a text view has focus.
+    var allowsShortcutsInReadOnlyText = false
     let handler: (_ event: NSEvent, _ editingText: Bool) -> Bool
 
     func makeNSView(context: Context) -> KeyMonitorView {
         let view = KeyMonitorView()
-        view.handler = handler
+        updateNSView(view, context: context)
         return view
     }
 
-    func updateNSView(_ view: KeyMonitorView, context: Context) { view.handler = handler }
+    func updateNSView(_ view: KeyMonitorView, context: Context) {
+        view.handler = handler
+        view.allowsShortcutsInReadOnlyText = allowsShortcutsInReadOnlyText
+    }
 
     static func dismantleNSView(_ view: KeyMonitorView, coordinator: ()) { view.removeMonitor() }
 }
 
 final class KeyMonitorView: NSView {
     var handler: ((NSEvent, Bool) -> Bool)?
+    var allowsShortcutsInReadOnlyText = false
     private var monitor: Any?
 
     override func viewDidMoveToWindow() {
@@ -105,7 +110,7 @@ final class KeyMonitorView: NSView {
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self, let window = self.window, event.window === window,
                       window.attachedSheet == nil, NSApp.modalWindow == nil else { return false }
-                let editing = Self.isEditingText(window.firstResponder)
+                let editing = self.isEditingText(window.firstResponder)
                 return self.handler?(event, editing) == true
             }
             return handled ? nil : event
@@ -117,10 +122,14 @@ final class KeyMonitorView: NSView {
         monitor = nil
     }
 
-    private static func isEditingText(_ responder: NSResponder?) -> Bool {
+    private func isEditingText(_ responder: NSResponder?) -> Bool {
         var current = responder
         while let item = current {
-            if item is NSTextView || item is NSTextField || item is NSPopUpButton { return true }
+            // Selectable SwiftUI Text can focus a read-only AppKit text view.
+            // That should not block study shortcuts, unlike a real editor.
+            if let text = item as? NSTextView, text.isEditable || !allowsShortcutsInReadOnlyText { return true }
+            if let field = item as? NSTextField, field.isEditable || !allowsShortcutsInReadOnlyText { return true }
+            if item is NSPopUpButton { return true }
             current = item.nextResponder
         }
         return false

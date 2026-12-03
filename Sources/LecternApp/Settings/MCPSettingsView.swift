@@ -31,25 +31,24 @@ struct MCPConnectionsTab: View {
         model.modules.filter { !$0.isArchived }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    private static let horizontalPadding: CGFloat = 56
+    private static let columnSpacing: CGFloat = 28
+    private static let minColumnWidth: CGFloat = 360
+    private static let maxContentWidth: CGFloat = 940
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                header
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 28) {
-                        accessColumn.frame(minWidth: 360, maxWidth: .infinity, alignment: .topLeading)
-                        clientsColumn.frame(minWidth: 360, maxWidth: .infinity, alignment: .topLeading)
-                    }
-                    VStack(alignment: .leading, spacing: 28) {
-                        accessColumn
-                        clientsColumn
-                    }
+        GeometryReader { viewport in
+            let contentWidth = max(0, min(Self.maxContentWidth, viewport.size.width - 2 * Self.horizontalPadding))
+            ScrollView {
+                VStack(alignment: .leading, spacing: Self.columnSpacing) {
+                    header
+                    columns(contentWidth: contentWidth)
+                    if let error { ErrorBanner(message: error, dismiss: { self.error = nil }) }
                 }
-                if let error { ErrorBanner(message: error, dismiss: { self.error = nil }) }
+                .frame(width: contentWidth, alignment: .leading)
+                .padding(.vertical, 44)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 940, alignment: .leading)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 56).padding(.vertical, 44)
         }
         .task {
             loadSettings()
@@ -60,6 +59,24 @@ struct MCPConnectionsTab: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshClients()
+        }
+    }
+
+    @ViewBuilder
+    private func columns(contentWidth: CGFloat) -> some View {
+        // Use the viewport, not a row's ideal width. A new setup hint should
+        // wrap within its column without switching the entire page to one column.
+        if contentWidth >= 2 * Self.minColumnWidth + Self.columnSpacing {
+            let width = (contentWidth - Self.columnSpacing) / 2
+            HStack(alignment: .top, spacing: Self.columnSpacing) {
+                accessColumn.frame(width: width, alignment: .topLeading)
+                clientsColumn.frame(width: width, alignment: .topLeading)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: Self.columnSpacing) {
+                accessColumn
+                clientsColumn
+            }
         }
     }
 
@@ -290,7 +307,7 @@ struct MCPConnectionsTab: View {
         let done = copied == key
         return Button(done ? copiedLabel : label) { copy(value, key: key) }
             .buttonStyle(QuietLinkStyle(done: done))
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: Actions
