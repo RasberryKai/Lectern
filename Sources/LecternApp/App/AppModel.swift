@@ -147,7 +147,9 @@ final class AppModel {
 
     private init() {
         let environment = ProcessInfo.processInfo.environment
-        if let root = environment["LECTERN_LIBRARY_ROOT"], !root.isEmpty {
+        if let fixture = QAFixture.root {
+            store = LibraryStore(rootURL: fixture.appendingPathComponent("Library", isDirectory: true))
+        } else if let root = environment["LECTERN_LIBRARY_ROOT"], !root.isEmpty {
             store = LibraryStore(rootURL: URL(fileURLWithPath: (root as NSString).expandingTildeInPath, isDirectory: true))
         } else {
             store = LibraryStore()
@@ -155,13 +157,20 @@ final class AppModel {
         let configuration = ProviderConfiguration(.default)
         providerConfiguration = configuration
         let fixtureMode = environment["LECTERN_PERFORMANCE_PROVIDER"]
-        let isFixture = (fixtureMode == "stream" || fixtureMode == "offline")
+        let isFixture = !QAFixture.isQA && (fixtureMode == "stream" || fixtureMode == "offline")
             && environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
             && environment["LECTERN_LIBRARY_ROOT"] != nil
             && FileManager.default.fileExists(atPath: store.rootURL.appendingPathComponent("lectern-performance-fixture.json").path)
         isPerformanceFixture = isFixture
-        invalidPerformanceFixture = fixtureMode != nil && !isFixture
-        let keychain = isFixture ? KeychainStore(service: "com.lectern.fixture.ai") : KeychainStore()
+        invalidPerformanceFixture = !QAFixture.isQA && fixtureMode != nil && !isFixture
+        let keychain: KeychainStore
+        if QAFixture.isQA {
+            keychain = KeychainStore(service: Bundle.main.bundleIdentifier ?? "com.lectern.qa")
+        } else if isFixture {
+            keychain = KeychainStore(service: "com.lectern.fixture.ai")
+        } else {
+            keychain = KeychainStore()
+        }
         self.keychain = keychain
         let providers: [any AIProvider] = isFixture ? AIBackend.allCases.map {
             PerformanceFixtureProvider(backend: $0, offline: fixtureMode == "offline")
@@ -170,7 +179,7 @@ final class AppModel {
             ConfigurableProvider(backend: .codexCLI, configuration: configuration, keychain: keychain),
             ConfigurableProvider(backend: .messagesAPI, configuration: configuration, keychain: keychain)
         ]
-        runner = JobRunner(store: store, providers: providers, waitsForStartupRecovery: true)
+        runner = JobRunner(store: store, providers: QAFixture.isQA ? [] : providers, waitsForStartupRecovery: true)
         library = LibraryService(store: store, runner: runner)
     }
 
@@ -213,7 +222,7 @@ final class AppModel {
             return
         }
         backupRestoreNeedsRetry = false
-        let skipLegacy = restoredBackup || ProcessInfo.processInfo.environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
+        let skipLegacy = QAFixture.isQA || restoredBackup || ProcessInfo.processInfo.environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
         // Settings select the provider but reading Keychain status can wait.
         async let configuration: Void = loadAISettings()
         let reports: [MigrationReport]
@@ -272,7 +281,7 @@ final class AppModel {
     }
 
     private func refreshInitialAPIKeyState() async {
-        guard !isPerformanceFixture else { return }
+        guard !QAFixture.isQA, !isPerformanceFixture else { return }
         let revision = apiKeyRefreshRevision
         let keychain = self.keychain
         let exists = await Task.detached(priority: .utility) { ((try? keychain.loadAPIKey()) ?? nil) != nil }.value
@@ -805,6 +814,7 @@ final class AppModel {
     }
 
     func refreshAPIKeyState() {
+        guard !QAFixture.isQA, !isPerformanceFixture else { return }
         apiKeyRefreshRevision += 1
         apiKeySaved = ((try? keychain.loadAPIKey()) ?? nil) != nil
     }
@@ -816,7 +826,8 @@ final class AppModel {
 
     /// Short status for the sidebar footer. CLI login itself is checked by the provider at call time.
     var backendStatus: (text: String, ready: Bool) {
-        switch settings.backend {
+        guard !QAFixture.isQA else { return ("AI is disabled in QA", false) }
+        return switch settings.backend {
         case .claudeCLI: cliFound ? (settings.backend.foundStatus, true) : (settings.backend.missingStatus, false)
         case .codexCLI: codexFound ? (settings.backend.foundStatus, true) : (settings.backend.missingStatus, false)
         case .messagesAPI: apiKeySaved ? (settings.backend.foundStatus, true) : (settings.backend.missingStatus, false)

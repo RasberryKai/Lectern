@@ -55,7 +55,9 @@ actor PDFThumbnailProvider {
     }
 
     init() {
-        if let isolatedRoot = ProcessInfo.processInfo.environment["LECTERN_THUMBNAIL_CACHE_ROOT"] {
+        if let fixture = QAFixture.root {
+            cacheDirectory = fixture.appendingPathComponent("Thumbnails", isDirectory: true)
+        } else if let isolatedRoot = ProcessInfo.processInfo.environment["LECTERN_THUMBNAIL_CACHE_ROOT"] {
             cacheDirectory = URL(fileURLWithPath: isolatedRoot, isDirectory: true)
         } else {
             cacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
