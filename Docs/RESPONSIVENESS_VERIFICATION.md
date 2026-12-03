@@ -75,3 +75,35 @@ These CLI samples measure backend boundaries. Presented frames, keyboard focus, 
 The existing JSON adapter builds `LibraryStore.libraryRows(now:timeZone:)` from per-lecture projections and checks file identity before reusing them. The SQLite implementation can supply `LibraryRowsSnapshot` from indexed data and invalidate it through committed revisions. Preserve the active and archived ordering, slots, progress and running-job state that the app currently reads. `LibraryService.prepareForLibraryAccess()` defines the safe-read boundary and the runner gates AI actions until interrupted jobs are recovered.
 
 Review submits the lecture session's guarded command through `LibraryStore.scopedLectureTransaction`. New Chat and job enqueue also depend on a single authoritative transaction for their outgoing and incoming state. Keep card revision and PDF layout conflict checks, transaction results, and immutable inputs when replacing those calls with SQLite operations. The existing job snapshot stays the retry input. The image cache reuses derived assets and the storage migration owns durable library data and recovery. The bulk study-history helper seeds an isolated JSON fixture through one real grade followed by a journal replay. Use the same logical fixture and replay checks when qualifying the SQLite adapter.
+
+## Combined SQLite and QA-slot candidate
+
+The integration is based on `dev` at `2478c2d` (SQLite migration, MCP status and QA slots). The same synthetic fixture format was tested through the legacy JSON adapter and through SQLite. To reproduce the SQLite runs, copy each fixture and explicitly cut over the copy.
+
+```sh
+cp -cR "$performance_dir/large" "$performance_dir/large-sqlite"
+"$candidate" cut-over-sqlite "$performance_dir/large-sqlite" "$performance_dir/large-retained"
+"$candidate" benchmark run "$performance_dir/large-sqlite" 12 20 5
+```
+
+The two fixture cutovers validated 8 and 180 lectures and 30 and 10,000 review events, respectively. All retained JSON files matched their inputs byte for byte. Swapping the closed small fixture with its retained generation reproduced the original legacy files. The packaged MCP helper denied access before fixture opt-in, then exposed the one allowed SQLite module and its lecture. The Swift suite covers PDF interruption recovery, backups and restoration, optimistic writes and cross-client row refresh. The QA slot protocol suite passed all ten cases.
+
+The draft's first-send path now extracts uncached slide text in the same PDFKit pass as the image and reuses the thumbnail's existing bitmap where possible. Repeated sends can reuse verified frozen slide text and images. The SQLite job still commits its frozen files before the job becomes runnable. Derived full-text index entries include the PDF change time and nanosecond timestamps, while existing frozen citation identities and migration aliases remain readable.
+
+| Combined candidate, p95 | Small JSON | Small SQLite | Large JSON | Large SQLite |
+| --- | ---: | ---: | ---: | ---: |
+| Core startup to first module rows | 27.58 ms | 26.85 ms | 978.90 ms | 499.78 ms |
+| Ten verdicts and Undo commit | 73.70 ms | 64.33 ms | 188.75 ms | 104.50 ms |
+| First Chat send to provider entry | 1,550.47 ms | 1,620.00 ms | 6,203.89 ms | 6,046.78 ms |
+| Repeated Chat send to provider entry | 123.66 ms | 146.19 ms | 564.96 ms | 534.56 ms |
+| Repeated Chat send to first text emission | 643.19 ms | 659.59 ms | 1,075.16 ms | 1,067.94 ms |
+
+Each column covers 12 launches, 20 Review sequences and five Chat pairs with zero functional failures. The CLI used core build `f8e6a4b`; the follow-up `9cff508` preserves lookup for previously frozen external sources and has no code path in these unscoped Chat samples. Five Chat pairs give a directional p95 equal to the slowest sample. Repeat sends rendered no additional pages. Large SQLite unchanged row refresh took 13.71 ms p95. Unchanged Study refresh took 396.65 ms p95 because it still reloads the committed SQLite lecture and review data. SQLite uses its database identity to invalidate row projections and reads Study from the authoritative records.
+
+The large fixture still exceeds both warm Chat targets on both adapters. The full 100-pair run and native frame, accessibility and stop-race qualification remain open. Provider text emission here precedes desktop presentation.
+
+A separate five-pair run of the prior draft binary on the same large JSON fixture measured 5,833.32 ms p95 cold provider entry, 457.63 ms warm entry and 968.77 ms warm text emission. The historical 12.78 s cold tail did not recur at that magnitude. The combined candidate's 6.20 s cold tail was still slower than this same-fixture check. Runs were sequential and the candidate's large JSON batch overlapped a Swift test build, so this comparison does not establish that the cold regression is cleared.
+
+On the final code build `9cff508`, a separate large SQLite check completed two launches, three Review sequences and three Chat pairs with zero failures. The observed sample maxima were 521 ms to the first module rows, 139 ms for ten verdicts plus Undo, 5.83 s to the cold provider entry, 617 ms to the warm provider entry, and 1,117 ms to warm text emission. The final package passed strict signing and both plist checks. Its app executable UUID is `95A3CE68-0C3E-3CC8-95E9-91168A2CAA6C`. The packaged helper SHA-256 is `aa7c45366fba26e1a4f797b7b9cb902117eb448147c060b70c791ac5f91b76bc`. The final Swift run passed 366 tests in 53 suites.
+
+A second large JSON comparison of the final and prior draft binaries, with three Chat pairs each and no concurrent build, measured cold provider-entry maxima of 6.15 s and 6.58 s respectively. The two comparisons put the candidates in a similar cold range and had opposite ordering. The final JSON run also had a 1.60 s warm-entry outlier. The evidence does not clear the large cold or warm release gates.
