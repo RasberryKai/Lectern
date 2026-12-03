@@ -139,16 +139,20 @@ final class AppModel {
 
     private init() {
         let environment = ProcessInfo.processInfo.environment
-        if let root = environment["LECTERN_LIBRARY_ROOT"], !root.isEmpty {
+        if let fixture = QAFixture.root {
+            store = LibraryStore(rootURL: fixture.appendingPathComponent("Library", isDirectory: true))
+        } else if let root = environment["LECTERN_LIBRARY_ROOT"], !root.isEmpty {
             store = LibraryStore(rootURL: URL(fileURLWithPath: (root as NSString).expandingTildeInPath, isDirectory: true))
         } else {
             store = LibraryStore()
         }
         let configuration = ProviderConfiguration(.default)
         providerConfiguration = configuration
-        let keychain = KeychainStore()
+        let keychain = QAFixture.isQA
+            ? KeychainStore(service: Bundle.main.bundleIdentifier ?? "com.lectern.qa")
+            : KeychainStore()
         self.keychain = keychain
-        runner = JobRunner(store: store, providers: [
+        runner = JobRunner(store: store, providers: QAFixture.isQA ? [] : [
             ConfigurableProvider(backend: .claudeCLI, configuration: configuration, keychain: keychain),
             ConfigurableProvider(backend: .codexCLI, configuration: configuration, keychain: keychain),
             ConfigurableProvider(backend: .messagesAPI, configuration: configuration, keychain: keychain)
@@ -190,7 +194,7 @@ final class AppModel {
         backupRestoreNeedsRetry = false
         await loadAISettings()
         do {
-            let skipLegacy = restoredBackup || ProcessInfo.processInfo.environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
+            let skipLegacy = QAFixture.isQA || restoredBackup || ProcessInfo.processInfo.environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
             let report = try await library.bootstrap(importLegacy: !skipLegacy)
             bootstrapReport = report
             showBootstrapReport = report.interruptedJobs > 0 || !report.warnings.isEmpty
@@ -726,6 +730,7 @@ final class AppModel {
     }
 
     func refreshAPIKeyState() {
+        guard !QAFixture.isQA else { return }
         apiKeySaved = ((try? keychain.loadAPIKey()) ?? nil) != nil
     }
 
@@ -736,7 +741,8 @@ final class AppModel {
 
     /// Short status for the sidebar footer. CLI login itself is checked by the provider at call time.
     var backendStatus: (text: String, ready: Bool) {
-        switch settings.backend {
+        guard !QAFixture.isQA else { return ("AI is disabled in QA", false) }
+        return switch settings.backend {
         case .claudeCLI: cliFound ? (settings.backend.foundStatus, true) : (settings.backend.missingStatus, false)
         case .codexCLI: codexFound ? (settings.backend.foundStatus, true) : (settings.backend.missingStatus, false)
         case .messagesAPI: apiKeySaved ? (settings.backend.foundStatus, true) : (settings.backend.missingStatus, false)

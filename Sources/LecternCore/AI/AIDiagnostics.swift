@@ -44,7 +44,9 @@ enum AIDiagnostics {
     }
 
     static func fallbackRoot(jobID: UUID) -> URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Lectern/AI/\(jobID)", isDirectory: true)
+        let base = QAFixture.root?.appendingPathComponent("Logs", isDirectory: true)
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Lectern/AI", isDirectory: true)
+        return base.appendingPathComponent(jobID.uuidString, isDirectory: true)
     }
 
     private struct AttemptIdentity: Decodable {

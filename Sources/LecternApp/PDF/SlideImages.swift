@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import LecternCore
 import PDFKit
 import SwiftUI
 
@@ -29,7 +30,8 @@ actor PDFThumbnailProvider {
     private var memoryCache: [String: PDFThumbnail] = [:]
     private var memoryOrder: [String] = []
 
-    init(cacheDirectory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    init(cacheDirectory: URL = QAFixture.root?.appendingPathComponent("Thumbnails", isDirectory: true)
+         ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Lectern/Thumbnails", isDirectory: true)) {
         self.cacheDirectory = cacheDirectory
     }
