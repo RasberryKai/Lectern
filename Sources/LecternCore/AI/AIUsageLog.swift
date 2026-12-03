@@ -41,7 +41,19 @@ public enum AIUsageLedger {
     static func append(_ record: AIUsageAttempt, workingDirectory: URL) throws {
         guard let url = url(for: workingDirectory) else { return }
         // Do not recreate a lecture deleted while its provider was running.
-        guard FileManager.default.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent("lecture.json").path) else { return }
+        let managed = LibraryLayout.ManagedJob(workingDirectory)
+        let sqlite = managed.flatMap { LibraryLayout.usesSQLite($0.root) ? $0 : nil }
+        var libraryLock: Int32 = -1
+        defer { if libraryLock >= 0 { close(libraryLock) } }
+        if let job = sqlite {
+            // Coordinate with a full backup or generation swap while appending the auxiliary ledger.
+            libraryLock = open(job.root.appendingPathComponent(".library.lock").path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+            guard libraryLock >= 0, flock(libraryLock, LOCK_SH) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            let db = try LibrarySQLite(url: LibraryLayout.database(in: job.root), access: .readOnly)
+            guard try db.hasLecture(moduleID: job.moduleID, id: job.lectureID) else { return }
+        } else {
+            guard FileManager.default.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent("lecture.json").path) else { return }
+        }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]; encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(record) + Data([10])
         let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600)

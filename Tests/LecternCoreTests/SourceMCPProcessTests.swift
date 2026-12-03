@@ -7,7 +7,10 @@ import Testing
 
 @Suite(.serialized)
 struct SourceMCPProcessTests {
-    @Test func stdioServerInitializesListsSearchesReadsAndSharesItsReceipt() async throws {
+    enum Storage: CaseIterable { case legacy, migrated, restored }
+
+    @Test(arguments: Storage.allCases)
+    func stdioServerInitializesListsSearchesReadsAndSharesItsReceipt(_ storage: Storage) async throws {
         guard let executable = ProcessInfo.processInfo.environment["LECTERN_MCP_EXECUTABLE"] else {
             // The script `scripts/check-source-mcp.sh` builds the executable and
             // sets this path. Ordinary unit-test runs need not build the tool.
@@ -29,15 +32,33 @@ struct SourceMCPProcessTests {
 
         let index = SourceSearchIndex(rootURL: libraryRoot)
         _ = try index.replaceLecture(moduleName: module.name, lectureNumber: 1, lecture: lecture, slideTexts: [1: pageText])
-        let jobDirectory = root.appendingPathComponent("job", isDirectory: true)
+        let jobID = UUID()
+        let jobDirectory = store.jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: jobID)
         try FileManager.default.createDirectory(at: jobDirectory, withIntermediateDirectories: true)
         let source = ChatSourceLecture(id: lecture.id, moduleID: module.id, moduleName: module.name,
             name: lecture.name, number: 1, slideCount: 1, approvedCardCount: 0)
         _ = try SourceSearchService.freeze(index: index, jobDirectory: jobDirectory, lectures: [source])
+        var readStore = store
+        if storage != .legacy {
+            _ = try await LibraryMigrationRehearsal.cutOver(from: libraryRoot, retainingAt: root.appendingPathComponent("Previous"))
+        }
+        if storage == .restored {
+            let backup = root.appendingPathComponent("SQLite Backup.zip")
+            let preferences = try PropertyListSerialization.data(fromPropertyList: [:], format: .xml, options: 0)
+            try await store.exportLibraryBackup(to: backup, preferences: preferences)
+            readStore = LibraryStore(rootURL: root.appendingPathComponent("Restored"))
+            let lock = try LibrarySessionLock(rootURL: readStore.rootURL)
+            defer { withExtendedLifetime(lock) {} }
+            try await readStore.stageLibraryBackupImport(from: backup)
+            _ = try await readStore.restorePendingLibraryBackup(previousPreferences: preferences)
+            try await readStore.finishPendingLibraryBackupImport()
+        }
+        let readJob = readStore.jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: jobID)
+
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = ["mcp-sources", "--job", jobDirectory.path]
+        process.arguments = ["mcp-sources", "--job", readJob.path]
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         process.standardInput = stdin
         process.standardOutput = stdout
@@ -83,7 +104,7 @@ struct SourceMCPProcessTests {
         #expect((readContent.first?["text"] as? String)?.contains("Unique ledger recognition phrase") == true)
         #expect(readContent.contains { $0["type"] as? String == "image" && $0["mimeType"] as? String == "image/png" && $0["data"] != nil })
 
-        let receipt = try SourceSearchService(jobDirectory: jobDirectory).receipt()
+        let receipt = try SourceSearchService(jobDirectory: readJob).receipt()
         #expect(receipt.searchCount == 1)
         #expect(receipt.readCount == 1)
         #expect(receipt.slideCount == 1)
@@ -200,13 +221,16 @@ struct LibraryMCPProcessTests {
             try #require(response["structuredContent"] as? [String: Any])
         }
 
-        let initReply = try await request("initialize", ["protocolVersion": "2025-11-25"])
+        let initReply = try await request("initialize", [
+            "protocolVersion": "2025-11-25", "clientInfo": ["name": "codex-mcp-client", "version": "fixture"]
+        ])
         #expect(initReply["protocolVersion"] as? String == "2025-11-25")
         let catalog = try await request("tools/list")
         let tools = try #require(catalog["tools"] as? [[String: Any]])
         #expect(Set(tools.compactMap { $0["name"] as? String }) == ["list_modules", "get_module", "search_module", "read_lecture", "lecture_pdfs"])
         let disabled = try await tool("list_modules")
         #expect(disabled["isError"] as? Bool == true)
+        #expect(LibraryMCPActivity.history(root: library) == .init())
 
         var settings = LibraryMCPSettings()
         settings.enabled = true
@@ -214,10 +238,18 @@ struct LibraryMCPProcessTests {
         try settings.save(root: library)
         let moduleArgs = ["module_id": module.id.uuidString]
         let lectureArgs = moduleArgs.merging(["lecture_id": lesson.id.uuidString]) { _, new in new }
-        let listing = try payload(await tool("list_modules"))
-        #expect(listing["total"] as? Int == 1)
         let denied = try await tool("get_module", ["module_id": privateModule.id.uuidString])
         #expect(denied["isError"] as? Bool == true)
+        let invalid = try await request("tools/call", ["name": "list_modules", "arguments": "invalid"])
+        #expect(invalid["isError"] as? Bool == true)
+        #expect(LibraryMCPActivity.history(root: library) == .init())
+
+        let listing = try payload(await tool("list_modules"))
+        #expect(listing["total"] as? Int == 1)
+        let firstRead = LibraryMCPActivity.history(root: library)
+        #expect(firstRead.lastReads[.codex] != nil)
+        #expect(firstRead.lastReads.count == 1)
+        #expect(firstRead.lastUnattributedRead == nil)
 
         let detail = try payload(await tool("get_module", moduleArgs))
         #expect(detail["planned_slots"] as? Int == 3)
@@ -257,12 +289,62 @@ struct LibraryMCPProcessTests {
 
         settings.moduleIDs = []
         try settings.save(root: library)
+        let lastRead = LibraryMCPActivity.history(root: library)
         let revoked = try await tool("read_lecture", lectureArgs)
         #expect(revoked["isError"] as? Bool == true)
         settings.enabled = false
         try settings.save(root: library)
         let disabledAgain = try await tool("list_modules")
         #expect(disabledAgain["isError"] as? Bool == true)
+        #expect(LibraryMCPActivity.history(root: library) == lastRead)
         #expect(!FileManager.default.fileExists(atPath: library.appendingPathComponent("index/sources.sqlite").path))
+    }
+
+    @Test func readsSurviveHelperExitWithOnlyKnownClientNamesAttributed() throws {
+        guard let executable = ProcessInfo.processInfo.environment["LECTERN_MCP_EXECUTABLE"] else { return }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-mcp-history-\(UUID())")
+        let library = root.appendingPathComponent("Library")
+        let libraryAlias = root.appendingPathComponent("Library Alias")
+        let commandAlias = root.appendingPathComponent("Lectern Tool")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var settings = LibraryMCPSettings()
+        settings.enabled = true
+        try settings.save(root: library)
+        try FileManager.default.createSymbolicLink(at: libraryAlias, withDestinationURL: library)
+        try FileManager.default.createSymbolicLink(at: commandAlias, withDestinationURL: URL(fileURLWithPath: executable))
+
+        for name in ["claude-ai", "proxy-for-codex"] {
+            let child = Process()
+            let input = Pipe(), output = Pipe()
+            child.executableURL = commandAlias
+            child.arguments = ["mcp-library", "--root", libraryAlias.path]
+            child.standardInput = input
+            child.standardOutput = output
+            try child.run()
+            let requests: [[String: Any]] = [
+                ["jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": ["clientInfo": ["name": name, "version": "fixture"]]],
+                ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "list_modules"]]
+            ]
+            for request in requests {
+                try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: request) + Data([10]))
+            }
+            try input.fileHandleForWriting.close()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            child.waitUntilExit()
+            #expect(child.terminationStatus == 0)
+            let responses = try data.split(separator: 10).map {
+                try #require(JSONSerialization.jsonObject(with: Data($0)) as? [String: Any])
+            }
+            #expect(responses.count == 2)
+            let result = try #require(responses.last?["result"] as? [String: Any])
+            #expect(result["structuredContent"] != nil)
+        }
+
+        let history = LibraryMCPActivity.history(root: library)
+        #expect(history.lastReads[.claudeDesktop] != nil)
+        #expect(history.lastReads.count == 1)
+        #expect(history.lastUnattributedRead != nil)
+        #expect(LibraryMCPActivity.history(root: libraryAlias) == history)
     }
 }

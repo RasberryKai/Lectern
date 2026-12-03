@@ -24,7 +24,7 @@ public final class SourceSearchIndex: @unchecked Sendable {
                   metadata.moduleID == moduleID,
                   metadata.pdfLayoutRevision == pdfLayoutRevision,
                   metadata.pageCount == pageCount else { return nil }
-            let pdfURL = rootURL.appendingPathComponent("Modules/\(moduleID.uuidString)/Lectures/\(lectureID.uuidString)/source.pdf")
+            let pdfURL = LibraryLayout.source(in: rootURL, moduleID: moduleID, lectureID: lectureID)
             guard try Self.pdfIdentityIfPresent(pdfURL) == metadata.pdfIdentity else { return nil }
             let texts = try Self.slideTexts(db, lectureID: lectureID)
             return texts.count == pageCount ? texts : nil
@@ -38,7 +38,7 @@ public final class SourceSearchIndex: @unchecked Sendable {
                   metadata.moduleID == moduleID,
                   metadata.pdfLayoutRevision == pdfLayoutRevision,
                   metadata.pageCount == pageCount else { return nil }
-            let pdfURL = rootURL.appendingPathComponent("Modules/\(moduleID.uuidString)/Lectures/\(lectureID.uuidString)/source.pdf")
+            let pdfURL = LibraryLayout.source(in: rootURL, moduleID: moduleID, lectureID: lectureID)
             guard try Self.pdfIdentityIfPresent(pdfURL) == metadata.pdfIdentity else { return nil }
             let statement = try prepare(db, "SELECT COUNT(*) FROM source_documents WHERE lecture_id=? AND kind='slide'")
             defer { sqlite3_finalize(statement) }
@@ -58,7 +58,7 @@ public final class SourceSearchIndex: @unchecked Sendable {
             throw SourceSearchIndexError.invalid("Slide text contains an invalid page number.")
         }
         let normalized = Dictionary(uniqueKeysWithValues: (0..<max(0, lecture.pageCount)).map { ($0 + 1, slideTexts[$0 + 1] ?? "") })
-        let sourcePDF = self.rootURL.appendingPathComponent("Modules/\(lecture.moduleID.uuidString)/Lectures/\(lecture.id.uuidString)/source.pdf")
+        let sourcePDF = LibraryLayout.source(in: rootURL, moduleID: lecture.moduleID, lectureID: lecture.id)
         let pdfIdentity = try Self.pdfIdentityIfPresent(sourcePDF)
         return try withDatabase { db in
             let eligible = Self.approvedCards(in: lecture)
@@ -130,8 +130,27 @@ public final class SourceSearchIndex: @unchecked Sendable {
     }
 
     func livePDFIdentity(moduleID: UUID, lectureID: UUID) throws -> String? {
-        let url = rootURL.appendingPathComponent("Modules/\(moduleID.uuidString)/Lectures/\(lectureID.uuidString)/source.pdf")
+        let url = LibraryLayout.source(in: rootURL, moduleID: moduleID, lectureID: lectureID)
         return try Self.pdfIdentityIfPresent(url)
+    }
+
+    func frozenPDFIdentity(moduleID: UUID, lectureID: UUID) throws -> String? {
+        let source = LibraryLayout.source(in: rootURL, moduleID: moduleID, lectureID: lectureID)
+        guard FileManager.default.fileExists(atPath: source.path) else { return nil }
+        return try LibraryLayout.usesSQLite(rootURL) ? LibraryLayout.assetHash(source) : Self.pdfIdentity(source)
+    }
+
+    func matchesFrozenPDF(_ expected: String?, moduleID: UUID, lectureID: UUID) throws -> Bool {
+        let source = LibraryLayout.source(in: rootURL, moduleID: moduleID, lectureID: lectureID)
+        let live = try Self.pdfIdentityIfPresent(source)
+        guard let expected else { return live == nil }
+        guard live != nil else { return false }
+        if expected == live { return true }
+        guard LibraryLayout.usesSQLite(rootURL) else { return false }
+        if expected.hasPrefix("sha256:") { return try LibraryLayout.assetHash(source) == expected }
+        let db = try LibrarySQLite(url: LibraryLayout.database(in: rootURL), access: .readOnly)
+        guard let alias = try db.migratedPDFHash(moduleID: moduleID, lectureID: lectureID, legacyIdentity: expected) else { return false }
+        return try LibraryLayout.assetHash(source) == alias
     }
 
     func cardMatches(reference: ChatSourceReference, lecture: Lecture) throws -> Bool {
@@ -451,7 +470,7 @@ public final class SourceSearchIndex: @unchecked Sendable {
         return result
     }
 
-    private static func pdfIdentity(_ url: URL) throws -> String {
+    static func pdfIdentity(_ url: URL) throws -> String {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         guard let fileNumber = (attributes[.systemFileNumber] as? NSNumber)?.stringValue,
               let size = (attributes[.size] as? NSNumber)?.stringValue,

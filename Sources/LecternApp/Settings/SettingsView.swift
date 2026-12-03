@@ -125,12 +125,14 @@ struct SettingsView: View {
     @ViewBuilder
     private func sectionView(_ section: SettingsSection) -> some View {
         switch section {
-        case .ai: AISettingsTab()
+        case .ai:
+            if QAFixture.isQA { Text("Live AI is disabled in Lectern QA.") } else { AISettingsTab() }
         case .rules: RulesTab()
         case .study: StudySettingsTab()
         case .usage: UsageTab()
         case .library: LibraryTab()
-        case .mcp: MCPConnectionsTab()
+        case .mcp:
+            if QAFixture.isQA { Text("MCP connections are disabled in Lectern QA.") } else { MCPConnectionsTab() }
         case .shortcuts: KeyboardShortcutsTab()
         }
     }
