@@ -46,6 +46,35 @@ import Testing
         #expect(requestLog.contains("data:image/png;base64,"))
     }
 
+    @Test(arguments: [
+        ("success", "Signed in with ChatGPT (plus)."),
+        ("signedOut", "Not signed in. Choose Sign in with ChatGPT to continue.")
+    ])
+    func settingsShowsAccountStateWithoutStartingAModel(mode: String, expected: String) async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = try fixture(in: root, mode: mode)
+        let home = root.appendingPathComponent("isolated-home")
+        #expect(try await CodexCLIProvider.accountStatus(executableURL: executable, codexHomeURL: home) == expected)
+        let requests = try String(contentsOf: root.appendingPathComponent("\(mode)/requests.jsonl"), encoding: .utf8)
+        #expect(requests.contains(home.path))
+        #expect(requests.contains("account/read"))
+        #expect(!requests.contains("thread/start"))
+    }
+
+    @Test func settingsOpensManagedLoginAndVerifiesAccountAfterCompletion() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = try fixture(in: root, mode: "settingsLogin")
+        try await CodexCLIProvider.signIn(executableURL: executable, codexHomeURL: root.appendingPathComponent("isolated-home")) { url in
+            #expect(url.absoluteString == "https://auth.openai.com/fixture")
+        }
+        let requests = try String(contentsOf: root.appendingPathComponent("settingsLogin/requests.jsonl"), encoding: .utf8)
+        let login = try #require(requests.range(of: "account/login/start"))
+        let account = try #require(requests.range(of: "account/read"))
+        #expect(login.lowerBound < account.lowerBound)
+    }
+
     @Test func rejectsAPIKeyAccountWithoutFallingBack() async throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -418,7 +447,11 @@ private func fixture(in root: URL, mode: String) throws -> URL {
             send({"id": request_id, "result": {}})
         elif method == "account/read":
             kind = "apiKey" if mode == "apiKey" else "chatgpt"
-            send({"id": request_id, "result": {"account": {"type": kind, "planType": "plus"}}})
+            account = None if mode == "signedOut" else {"type": kind, "planType": "plus"}
+            send({"id": request_id, "result": {"account": account}})
+        elif method == "account/login/start" and mode == "settingsLogin":
+            send({"id": request_id, "result": {"loginId": "fixture", "authUrl": "https://auth.openai.com/fixture"}})
+            send({"method": "account/login/completed", "params": {"loginId": "fixture", "success": True}})
         elif method == "thread/start":
             send({"id": request_id, "result": {"thread": {"id": "thread-fixture"}, "model": params.get("model")}})
         elif method == "turn/start":

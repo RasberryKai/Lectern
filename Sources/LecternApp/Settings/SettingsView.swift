@@ -158,9 +158,11 @@ private struct AISettingsTab: View {
     @State private var message: String?
     @State private var error: String?
     @State private var loaded = false
-    @State private var codexSignInTask: Task<Void, Never>?
+    @State private var codexAccountTask: Task<Void, Never>?
     @State private var codexStatus: String?
-    @State private var codexBusy = false
+    @State private var codexSigningIn = false
+
+    private var codexBusy: Bool { codexAccountTask != nil }
 
     private var settingsBinding: Binding<AISettings> {
         Binding(get: { draft }, set: { value in
@@ -216,13 +218,13 @@ private struct AISettingsTab: View {
         .onChange(of: model.settingsLoaded, initial: true) { _, ready in
             if ready, !loaded { draft = model.settings; loaded = true }
         }
-        .task(id: draft.backend) {
-            if draft.backend == .codexCLI, !codexBusy,
-               FileManager.default.isExecutableFile(atPath: CodexCLIProvider.resolveExecutable(configuredPath: draft.codexCLIPath).path) {
-                await checkCodexStatus()
-            }
+        .onAppear { refreshCodexStatusIfSelected() }
+        .onChange(of: draft.backend) { _, _ in refreshCodexStatusIfSelected() }
+        .onDisappear {
+            codexAccountTask?.cancel()
+            codexAccountTask = nil
+            codexSigningIn = false
         }
-        .onDisappear { codexSignInTask?.cancel(); codexSignInTask = nil; codexBusy = false }
     }
 
     private func backendButton(_ backend: AIBackend, _ name: String, _ detail: String) -> some View {
@@ -266,14 +268,17 @@ private struct AISettingsTab: View {
                           prompt: Text(resolve(nil).path)).settingsField()
                 Button("Choose…") { chooseCLI(codex: codex) }.buttonStyle(SecondaryButtonStyle())
             }
+            .disabled(codex && codexBusy)
             Label(found ? "Found at \(resolved.path)" : "Not found at \(resolved.path)", systemImage: found ? "checkmark.circle" : "xmark.circle")
                 .font(Theme.small).foregroundStyle(found ? Theme.good : Theme.bad)
         }
         Divider()
         if codex {
-            Button(codexBusy ? "Waiting for ChatGPT sign-in…" : "Sign in with ChatGPT") { startCodexSignIn() }
+            Button(codexSigningIn ? "Waiting for ChatGPT sign-in…" : "Sign in with ChatGPT") {
+                runCodexAccountAction(signIn: true)
+            }
                 .buttonStyle(PrimaryButtonStyle()).disabled(codexBusy || !found)
-            Button("Check sign-in") { Task { await checkCodexStatus() } }
+            Button("Check sign-in") { runCodexAccountAction(signIn: false) }
                 .buttonStyle(SecondaryButtonStyle()).disabled(codexBusy || !found)
             if let codexStatus { Text(codexStatus).font(Theme.small).foregroundStyle(codexStatusColor).textSelection(.enabled) }
             Text("Codex manages credentials in a separate Lectern account folder.")
@@ -316,32 +321,54 @@ private struct AISettingsTab: View {
         }
     }
 
-    private func startCodexSignIn() {
-        codexSignInTask?.cancel()
-        let executable = CodexCLIProvider.resolveExecutable(configuredPath: draft.codexCLIPath)
-        codexBusy = true
-        codexStatus = "Waiting for the Codex sign-in link…"
-        codexSignInTask = Task { @MainActor in
-            defer { codexBusy = false; codexSignInTask = nil }
-            do {
-                try await CodexCLIProvider.signIn(executableURL: executable) { url in
-                    Task { @MainActor in NSWorkspace.shared.open(url) }
-                }
-                codexStatus = "Signed in with ChatGPT."
-            } catch is CancellationError {
-                codexStatus = "Sign-in cancelled."
-            } catch {
-                codexStatus = "Sign-in failed: \(error.localizedDescription)"
-            }
-        }
+    private func refreshCodexStatusIfSelected() {
+        guard loaded, draft.backend == .codexCLI else { return }
+        runCodexAccountAction(signIn: false)
     }
 
-    private func checkCodexStatus() async {
+    private func runCodexAccountAction(signIn: Bool) {
+        guard !codexBusy else { return }
         let executable = CodexCLIProvider.resolveExecutable(configuredPath: draft.codexCLIPath)
-        codexBusy = true
-        defer { codexBusy = false }
-        do { codexStatus = try await CodexCLIProvider.accountStatus(executableURL: executable) }
-        catch { codexStatus = "Could not check sign-in: \(error.localizedDescription)" }
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+            codexStatus = nil
+            return
+        }
+        codexSigningIn = signIn
+        codexStatus = signIn ? "Waiting for the Codex sign-in link…" : "Checking sign-in…"
+        // Own the task instead of tying the CLI process to a SwiftUI .task(id:).
+        // Switching Settings views must not interrupt a browser callback in flight.
+        codexAccountTask = Task { @MainActor in
+            defer {
+                if !Task.isCancelled {
+                    codexAccountTask = nil
+                    codexSigningIn = false
+                }
+            }
+            do {
+                let status: String
+                if signIn {
+                    try await CodexCLIProvider.signIn(executableURL: executable) { url in
+                        try await MainActor.run {
+                            try Task.checkCancellation()
+                            guard NSWorkspace.shared.open(url) else {
+                                throw AIError.configuration("Couldn’t open your default browser. Check your browser settings and try again.")
+                            }
+                        }
+                    }
+                    status = "Signed in with ChatGPT."
+                } else {
+                    status = try await CodexCLIProvider.accountStatus(executableURL: executable)
+                }
+                try Task.checkCancellation()
+                codexStatus = status
+            } catch is CancellationError {
+                if !Task.isCancelled { codexStatus = nil }
+            } catch {
+                guard !Task.isCancelled else { return }
+                let context = signIn ? "Sign-in failed" : "Could not check sign-in"
+                codexStatus = "\(context): \(error.localizedDescription)"
+            }
+        }
     }
 
     private var codexStatusColor: Color {

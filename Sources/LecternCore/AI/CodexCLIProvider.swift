@@ -98,8 +98,9 @@ public struct CodexCLIProvider: AIProvider {
     }
 
     /// Uses the first-party managed browser flow; no credentials pass through Lectern.
-    public static func signIn(executableURL: URL, onURL: @escaping @Sendable (URL) -> Void) async throws {
-        let connection = CodexRPCConnection(executable: executableURL, directory: FileManager.default.temporaryDirectory, timeout: 300, trace: nil)
+    public static func signIn(executableURL: URL, codexHomeURL: URL? = nil, onURL: @Sendable (URL) async throws -> Void) async throws {
+        let connection = CodexRPCConnection(executable: executableURL, directory: FileManager.default.temporaryDirectory,
+                                            timeout: 300, trace: nil, codexHome: codexHomeURL)
         try await withTaskCancellationHandler {
             do {
                 try connection.start()
@@ -110,7 +111,7 @@ public struct CodexCLIProvider: AIProvider {
                       host == "chatgpt.com" || host == "auth.openai.com" else {
                     throw AIError.configuration("Codex returned an invalid ChatGPT sign-in URL.")
                 }
-                onURL(url)
+                try await onURL(url)
                 while let message = try await connection.next() {
                     guard message["method"] as? String == "account/login/completed",
                           let params = message["params"] as? [String: Any],
@@ -131,18 +132,24 @@ public struct CodexCLIProvider: AIProvider {
         } onCancel: { connection.cancel() }
     }
 
-    public static func accountStatus(executableURL: URL) async throws -> String {
-        let connection = CodexRPCConnection(executable: executableURL, directory: FileManager.default.temporaryDirectory, timeout: 15, trace: nil)
+    public static func accountStatus(executableURL: URL, codexHomeURL: URL? = nil) async throws -> String {
+        let connection = CodexRPCConnection(executable: executableURL, directory: FileManager.default.temporaryDirectory,
+                                            timeout: 15, trace: nil, codexHome: codexHomeURL)
         return try await withTaskCancellationHandler {
             do {
                 try connection.start()
                 try await connection.initialize()
                 let result = try await connection.call("account/read", ["refreshToken": false])
-                try requireChatGPTAccount(result)
-                let account = result["account"] as? [String: Any] ?? [:]
-                let plan = account["planType"] as? String ?? "ChatGPT"
                 await connection.shutdown()
-                return "Signed in with ChatGPT (\(plan))."
+                try Task.checkCancellation()
+                guard let account = result["account"] as? [String: Any] else {
+                    return "Not signed in. Choose Sign in with ChatGPT to continue."
+                }
+                try requireChatGPTAccount(result)
+                if let plan = account["planType"] as? String {
+                    return "Signed in with ChatGPT (\(plan))."
+                }
+                return "Signed in with ChatGPT."
             } catch {
                 await connection.shutdown()
                 throw error
