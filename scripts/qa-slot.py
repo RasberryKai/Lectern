@@ -68,6 +68,15 @@ def validate_bundle(app, slot):
         raise SlotError(f"Expected the bundle identity for QA slot {slot}: {app}")
 
 
+def verify_bundle_signature(app, slot):
+    result = subprocess.run(
+        ["/usr/bin/codesign", "--verify", "--deep", "--strict",
+         "-R", f'=identifier "{bundle_identity(slot)}"', str(app)], capture_output=True, text=True,
+    )
+    if result.returncode:
+        raise SlotError(f"QA app signature verification failed: {result.stderr.strip()}")
+
+
 def validate_fixture(path):
     private_directory(path)
     live_roots = [SUPPORT / "Lectern" / "Library"]
@@ -324,10 +333,7 @@ class Registry:
                 if activity == "build" and os.path.lexists(staged):
                     shutil.rmtree(private_directory(staged))
                 if activity == "run":
-                    subprocess.run(
-                        ["/usr/bin/codesign", "--verify", "--deep", "--strict",
-                         "-R", f'identifier "{bundle_identity(slot)}"', str(app)], check=True,
-                    )
+                    verify_bundle_signature(app, slot)
                 with self.transaction():
                     self.check(slot, token)
                     worker.stdin.write(b"start\n")

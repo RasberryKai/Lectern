@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import plistlib
 import runpy
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -63,6 +64,19 @@ class SlotProtocol(unittest.TestCase):
         self.registry.db.execute("UPDATE leases SET built = 1, activity = NULL WHERE slot = ?", (slot,))
         with self.assertRaisesRegex(SlotError, "bundle identity"):
             self.registry.perform(slot, token, "run")
+
+    def test_qa_signature_requires_the_specific_slot(self):
+        app = self.registry.bundle("a")
+        (app / "Contents" / "MacOS").mkdir(parents=True)
+        self.write_identity(app, "com.lectern.qa.a")
+        executable = app / "Contents" / "MacOS" / "LecternApp"
+        shutil.copyfile("/usr/bin/true", executable)
+        executable.chmod(0o700)
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(app)],
+                       check=True, capture_output=True)
+        qa["verify_bundle_signature"](app, "a")
+        with self.assertRaisesRegex(SlotError, "signature verification failed"):
+            qa["verify_bundle_signature"](app, "b")
 
     def test_simultaneous_acquire_exhaustion_and_release(self):
         start = threading.Barrier(2)
