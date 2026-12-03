@@ -7,7 +7,7 @@ Run the commands in [AGENTS.md](../AGENTS.md) from the worktree you want to test
 | `a` | `a/Lectern QA A.app` | `com.lectern.qa.a` |
 | `b` | `b/Lectern QA B.app` | `com.lectern.qa.b` |
 
-Keep the owner process (normally a persistent shell used with `--owner-pid $$`) alive. Use a second shell to renew while `run` is in the foreground. Use the same checkout and token for building and running. Build jobs use separate Swift build directories and can run in parallel. Keep the checkout stable while building. Inspect `LecternQARevision` and `LecternQASourceDirty` in the bundle's `Contents/Info.plist` for its source provenance. Every new lease needs a successful build, even if an older app is present at the stable path.
+Keep the owner process (normally a persistent shell used with `--owner-pid $$`) alive. Use a second shell to renew while `run` is in the foreground. Use the same checkout and token for building and running. Add `--slot a` or `--slot b` to acquire a specific app, for example when setting up its Computer Use approval. Build jobs use separate Swift build directories and can run in parallel. Keep the checkout stable while building. Inspect `LecternQARevision` and `LecternQASourceDirty` in the bundle's `Contents/Info.plist` for its source provenance. Every new lease needs a successful build, even if an older app is present at the stable path.
 
 Only one slot can launch a UI at a time. `run` holds that lease for the QA app's process lifetime, so keep the process open throughout Computer Use. Quit with Command-Q. Closing the window alone leaves the app running. Use the normal Codex and macOS approval prompts for each QA app. Stable paths and bundle IDs identify the app, and approvals are managed by Codex and macOS.
 

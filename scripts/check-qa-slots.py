@@ -99,6 +99,14 @@ class SlotProtocol(unittest.TestCase):
         self.assertNotEqual(successor[1], first[1])
         self.assertTrue(self.registry.fixture(*second).is_dir())
 
+    def test_acquire_specific_identity(self):
+        slot, token = self.registry.acquire(os.getpid(), preferred="b")
+        self.assertEqual(slot, "b")
+        self.assertIsNone(self.registry.acquire(os.getpid(), preferred="b"))
+        self.assertEqual(self.acquire()[0], "a")
+        self.registry.end(slot, token)
+        self.assertEqual(self.registry.acquire(os.getpid(), preferred="b")[0], "b")
+
     def test_publish_is_fenced_and_swaps_nonempty_bundle(self):
         slot, token = self.acquire()
         other_slot, other_token = self.acquire()

@@ -194,13 +194,14 @@ class Registry:
     def worker_active(row):
         return process_exists(row["controller"]) or process_exists(row["worker"], group=True)
 
-    def acquire(self, owner):
+    def acquire(self, owner, preferred=None):
         if owner <= 1 or not process_exists(owner):
             raise SlotError("Choose a running owner PID (normally your shell).")
         self.reclaim_expired()
         with self.transaction():
             used = {row["slot"] for row in self.db.execute("SELECT slot FROM leases")}
-            slot = next((name for name in SLOTS if name not in used), None)
+            choices = (preferred,) if preferred else SLOTS
+            slot = next((name for name in choices if name not in used), None)
             if slot is None:
                 return None
             token = secrets.token_hex(32)
@@ -383,6 +384,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="show both slots and the global UI lease")
     acquire = commands.add_parser("acquire", help="reserve a free slot and create a disposable fixture")
+    acquire.add_argument("--slot", choices=SLOTS, help="reserve this specific QA identity")
     acquire.add_argument("--owner-pid", type=int, default=os.getppid())
     acquire.add_argument("--wait", type=float, default=0, metavar="SECONDS")
     for command in ("build", "run", "release", "renew"):
@@ -406,14 +408,15 @@ def main():
     elif args.command == "acquire":
         deadline = time.monotonic() + args.wait
         while True:
-            lease = registry.acquire(args.owner_pid)
+            lease = registry.acquire(args.owner_pid, args.slot)
             if lease:
                 slot, token = lease
                 print(f"slot={slot}\ntoken={token}\nfixture={registry.fixture(slot, token)}")
                 return
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise SlotError("Both QA slots are reserved. Try --wait or continue headless.")
+                reason = f"QA slot {args.slot} is reserved." if args.slot else "Both QA slots are reserved."
+                raise SlotError(f"{reason} Try --wait or continue headless.")
             time.sleep(min(0.25, remaining))
     elif args.command in ("build", "run"):
         registry.perform(args.slot, args.token, args.command)
