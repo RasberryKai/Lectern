@@ -93,11 +93,14 @@ struct LibraryWindow: View {
 
 private struct Sidebar: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.launchWordmarkIsInOverlay) private var launchWordmarkIsInOverlay
     @State private var archivedExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Wordmark(size: 23)
+                .anchorPreference(key: LaunchWordmarkDestination.self, value: .bounds) { $0 }
+                .opacity(launchWordmarkIsInOverlay ? 0 : 1)
                 .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 20)
             SidebarRow(title: "Overview", detail: nil, isSelected: model.selection == .overview) { model.selection = .overview }
             VStack(alignment: .leading, spacing: 0) {

@@ -72,9 +72,13 @@ struct PrepareView: View {
     // MARK: Focused slide
 
     @ViewBuilder private var center: some View {
+        let visibleSlides = model.filteredSlides
         if let index = model.focusedPageIndex, model.slide(index) != nil,
-           model.filteredSlides.contains(where: { $0.pageIndex == index }) {
+           let position = visibleSlides.firstIndex(where: { $0.pageIndex == index }) {
             let page = index + 1
+            let neighbors = [position + 1, position - 1].compactMap { offset in
+                visibleSlides.indices.contains(offset) ? visibleSlides[offset].pageIndex : nil
+            }
             VStack(alignment: .leading, spacing: 8) {
                 if let landed = model.landedGenerate { LandingBanner(model: model, job: landed) }
                 ForEach(Array(model.lecture.skippedSlides.filter { $0.slide == page }.suffix(1).enumerated()), id: \.offset) { _, skipped in
@@ -82,7 +86,8 @@ struct PrepareView: View {
                         .font(Theme.small).foregroundStyle(Theme.amber)
                 }
                 ZoomableSlideView(sourceURL: sourceURL, pageIndex: index,
-                                  layoutRevision: model.lecture.pdfLayoutRevision, sourcePageCount: model.lecture.pageCount)
+                                  layoutRevision: model.lecture.pdfLayoutRevision, sourcePageCount: model.lecture.pageCount,
+                                  prefetchPageIndices: neighbors)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .layoutPriority(1)
                 if model.notesVisible { notes(index: index, page: page) }

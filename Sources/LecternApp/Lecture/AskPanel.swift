@@ -308,7 +308,7 @@ struct AskPanel: View {
                 }.font(.system(size: 11)).padding(.top, 1)
             }
             attachmentError
-            if model.pendingNewChat != nil { newChatStatus }
+            if model.pendingNewChat != nil { newChatError }
         }.padding(.horizontal, 12).padding(.bottom, 12).padding(.top, 8)
             .onChange(of: model.chatDraft) { _, draft in
                 if draft != dismissedMentionDraft { dismissedMentionDraft = nil }
@@ -399,7 +399,7 @@ struct AskPanel: View {
         .buttonStyle(.plain).foregroundStyle(Theme.ai).help("Stop and keep the partial answer")
     }
 
-    @ViewBuilder private var newChatStatus: some View {
+    @ViewBuilder private var newChatError: some View {
         if let message = model.newChatSaveError {
             HStack(alignment: .top) {
                 Text(message).font(Theme.caption).foregroundStyle(Theme.bad).textSelection(.enabled)
@@ -407,8 +407,6 @@ struct AskPanel: View {
                 Button("Retry saving chat") { Task { await model.retryNewChat() } }
                     .buttonStyle(.plain).foregroundStyle(Theme.ai).disabled(model.readOnly)
             }
-        } else {
-            Label("Saving conversation", systemImage: "clock").font(Theme.caption).foregroundStyle(Theme.quiet)
         }
     }
     @ViewBuilder private var attachmentError: some View {
