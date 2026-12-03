@@ -1,31 +1,66 @@
 import AppKit
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var launchWordmarkIsInOverlay = false
+}
+
+struct LaunchWordmarkDestination: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct LaunchPresentation: View {
     let libraryPhase: AppModel.Phase
     @Binding var finished: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var start = ContinuousClock.now
-    private var coversWindow: Bool { !finished && libraryPhase == .loading && !reduced }
+    @State private var handoff: ContinuousClock.Instant?
+
+    private var showsOverlay: Bool { !finished && !reduced }
 
     var body: some View {
         LibraryWindow()
-            .accessibilityHidden(coversWindow)
-            .overlay {
-                if coversWindow {
+            .environment(\.launchWordmarkIsInOverlay, showsOverlay)
+            .overlayPreferenceValue(LaunchWordmarkDestination.self) { anchor in
+                if showsOverlay {
                     GeometryReader { geometry in
+                        let target = anchor.map { geometry[$0] }
                         TimelineView(.animation) { _ in
-                            LaunchFrame(elapsed: seconds(start.duration(to: .now)), size: geometry.size)
+                            let now = ContinuousClock.now
+                            LaunchFrame(
+                                elapsed: seconds(start.duration(to: now)),
+                                flightElapsed: handoff.map { seconds($0.duration(to: now)) },
+                                isLoading: libraryPhase == .loading,
+                                target: target,
+                                size: geometry.size
+                            )
                         }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Opening your library")
                     }
                     .background(LaunchInputMonitor { finished = true })
+                    .accessibilityHidden(true)
                     .allowsHitTesting(false)
                 }
             }
-            .onChange(of: libraryPhase) { _, phase in
-                if phase != .loading { finished = true }
+            .task(id: libraryPhase) {
+                guard showsOverlay, libraryPhase != .loading else { return }
+                if case .failed = libraryPhase {
+                    finished = true
+                    return
+                }
+                // The library is already visible and interactive. Only the decorative
+                // wordmark stays up while it travels to the sidebar.
+                handoff = .now
+                do {
+                    try await Task.sleep(for: LaunchFrame.lifetime)
+                    finished = true
+                } catch { /* The window closed or the library phase changed. */ }
+            }
+            .onChange(of: reduced, initial: true) { _, value in
+                if value { finished = true }
             }
             .onDisappear { finished = true }
     }
@@ -37,58 +72,54 @@ struct LaunchPresentation: View {
 }
 
 private struct LaunchFrame: View {
+    static let lifetime: Duration = .milliseconds(440)
+
     let elapsed: Double
+    let flightElapsed: Double?
+    let isLoading: Bool
+    let target: CGRect?
     let size: CGSize
 
     private func unit(_ value: Double) -> Double { min(1, max(0, value)) }
+
     private func smooth(_ value: Double) -> Double {
         let t = unit(value)
         return t * t * (3 - 2 * t)
     }
-    private func easeOut(_ value: Double) -> Double { 1 - pow(1 - unit(value), 3) }
 
     var body: some View {
         let center = CGPoint(x: size.width / 2, y: size.height / 2 - 16)
-        let word = easeOut((elapsed - 0.30) / 0.40)
-        let scale = 2.4
+        let flight = flightElapsed ?? 0
+        let travel = target == nil ? 0 : smooth(flight / 0.42)
+        let destination = target.map { CGPoint(x: $0.midX, y: $0.midY) } ?? center
+        // A fast open can begin the flight before the introductory draw completes.
+        let word = max(smooth(elapsed / 0.36), smooth(flight / 0.14))
+        let fill = max(smooth((elapsed - 0.10) / 0.28), smooth(flight / 0.14))
+
         ZStack(alignment: .topLeading) {
-            Theme.canvasGrid.ignoresSafeArea(edges: .top)
-            Text("Opening your library…")
-                .font(Theme.body).foregroundStyle(Theme.quiet)
-                .position(x: center.x, y: center.y + 60)
-                .opacity(smooth((elapsed - 1.30) / 0.30))
-            HStack(spacing: 8 * scale) {
-                mark.frame(width: 23 * scale * 1.05, height: 23 * scale * 1.05)
-                Text("Lectern").font(Theme.serif(23 * scale)).foregroundStyle(Theme.ink)
-                    .offset(x: -6 * (1 - word))
-                    .mask(alignment: .leading) {
-                        GeometryReader { bounds in
-                            Rectangle().frame(width: bounds.size.width * word)
-                        }
-                    }
-                    .opacity(smooth(word * 1.5))
+            if isLoading {
+                Theme.canvasGrid.ignoresSafeArea(edges: .top)
+                Text("Opening your library…")
+                    .font(Theme.body).foregroundStyle(Theme.quiet)
+                    .position(x: center.x, y: center.y + 60)
+                    .opacity(smooth((elapsed - 0.55) / 0.24))
+            }
+            HStack(spacing: 8) {
+                ZStack {
+                    LogoMark().fill(Theme.accent).opacity(fill)
+                    LogoMark().trim(from: 0, to: max(0.35, smooth(elapsed / 0.30), smooth(flight / 0.10)))
+                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 0.6, lineCap: .round, lineJoin: .round))
+                        .opacity(1 - fill)
+                }
+                .frame(width: 23 * 1.05, height: 23 * 1.05)
+                Text("Lectern").font(Theme.serif(23)).foregroundStyle(Theme.ink)
+                    .opacity(word)
             }
             .fixedSize()
-            .position(center)
-        }
-    }
-
-    private var mark: some View {
-        let stamp = unit((elapsed - 0.45) / 0.6)
-        let glint = max(0, elapsed - 0.90).truncatingRemainder(dividingBy: 1.4) / 1.4
-        let stroke = StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round)
-        return ZStack {
-            Circle().stroke(Theme.accent, lineWidth: 1)
-                .scaleEffect(1 + 1.9 * easeOut(stamp))
-                .opacity(elapsed >= 0.45 ? 0.5 * (1 - stamp) : 0)
-            LogoMark().fill(Theme.accent).opacity(smooth((elapsed - 0.33) / 0.22))
-            LogoMark().trim(from: 0, to: smooth(elapsed / 0.45)).stroke(Theme.accent, style: stroke)
-                .opacity(1 - smooth((elapsed - 0.55) / 0.15))
-            ZStack {
-                LogoMark().trim(from: glint, to: min(1, glint + 0.18)).stroke(Theme.launchGlint, style: stroke)
-                LogoMark().trim(from: 0, to: max(0, glint - 0.82)).stroke(Theme.launchGlint, style: stroke)
-            }
-            .opacity(smooth((elapsed - 0.9) / 0.3))
+            .scaleEffect(2.4 - 1.4 * travel)
+            .position(x: center.x + (destination.x - center.x) * travel,
+                      y: center.y + (destination.y - center.y) * travel)
+            .opacity(target == nil ? 1 - smooth(flight / 0.28) : 1)
         }
     }
 }
