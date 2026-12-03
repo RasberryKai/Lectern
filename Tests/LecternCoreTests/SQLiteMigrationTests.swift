@@ -1,0 +1,357 @@
+import Foundation
+import PDFKit
+import Testing
+@testable import LecternCore
+
+struct SQLiteMigrationTests {
+    private let time = Date(timeIntervalSince1970: 1_767_312_000.125)
+    private let utc = TimeZone(secondsFromGMT: 0)!
+
+    @Test func rehearsalRecoversACopyAndPreservesOrderedHistoryAndAssets() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let root = folder.appendingPathComponent("Legacy")
+        let store = LibraryStore(rootURL: root)
+        let module = try await store.createModule(Module(name: "Statistics", plannedLectureCount: 6))
+        try await store.setEmptySlotStatus(.done, slotID: .init(moduleID: module.id, index: 2))
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        let input = folder.appendingPathComponent("Slide.pdf")
+        try #require(pdf.write(to: input))
+        let lecture = try await store.importPDF(from: input, moduleID: module.id, slot: 4)
+        let card = Card(front: "Question", back: "Answer", verdict: .good)
+        let edited = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
+            $0.cards = [card]
+            $0.slides[0].note = "Handwritten note"
+        }
+        let archived = try await store.createLecture(Lecture(moduleID: module.id, name: "Archived lecture"))
+        try await store.setLectureArchived(moduleID: module.id, lectureID: archived.id, archived: true)
+        var preferences = StudyPreferences()
+        preferences.overallNewLimit = 12
+        try await store.saveStudyPreferences(preferences)
+        var overrides = StudyOverrides()
+        overrides.newCardLimit = 4
+        try await store.saveStudyOverrides(moduleID: module.id, overrides)
+        let catalog = try await store.studyCatalog(now: time, timeZone: utc)
+        let entry = try #require(catalog.decks.first?.approvedCards.first)
+        let gradeID = UUID()
+        let memory = try await store.gradeStudyCard(entry, rating: .good, eventID: gradeID, now: time,
+                                                    answeringTime: 1.25, permitEarly: false, extraNewPerModule: 0, timeZone: utc)
+        #expect(memory.lastReview == time)
+        let later = memory.due.addingTimeInterval(0.375)
+        let due = try await store.studyCatalog(now: later, timeZone: utc)
+        let changed = try #require(due.decks.first?.approvedCards.first)
+        let missID = UUID()
+        _ = try await store.gradeStudyCard(changed, rating: .again, eventID: missID, now: later,
+                                           answeringTime: 0.125, permitEarly: false, extraNewPerModule: 0, timeZone: utc)
+        try await store.undoStudyGrade(moduleID: module.id, eventID: missID)
+        let finalCatalog = try await store.studyCatalog(now: later, timeZone: utc)
+        let expectedModule = try await store.loadModule(moduleID: module.id)
+        var expectedLecture = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        #expect(expectedLecture.slides == edited.slides)
+        struct PendingExport: Encodable {
+            let schemaVersion = 1
+            let moduleID: UUID
+            let entries: [ExportEntry]
+            let at: Date
+        }
+        let exports = root.appendingPathComponent("Exports")
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: false)
+        let revisionID = try #require(card.currentRevisionID)
+        let export = ExportEntry(lectureID: lecture.id, cardID: card.id, revisionID: revisionID)
+        let exportTime = Date(timeIntervalSince1970: time.timeIntervalSince1970.rounded(.down))
+        try LibraryStore.encoder().encode(PendingExport(moduleID: module.id, entries: [export], at: exportTime))
+            .write(to: exports.appendingPathComponent("pending.json"))
+        let editedAt = expectedLecture.updatedAt
+        try LectureReducer.reduce(&expectedLecture, action: .markExportEntries([export]), now: exportTime)
+        expectedLecture.updatedAt = max(editedAt, exportTime)
+
+        let moduleFolder = store.moduleDirectory(module.id)
+        let journal = moduleFolder.appendingPathComponent(StudyJournal.journalName)
+        let committed = try Data(contentsOf: journal)
+        let tail = Data("{\"uncommitted\"".utf8)
+        try (committed + tail).write(to: journal)
+        let md = moduleFolder.appendingPathComponent("module.json")
+        try Data(contentsOf: md).write(to: md.appendingPathExtension("bak"))
+        try Data("damaged primary".utf8).write(to: md)
+        let lectureFolder = store.lectureDirectory(module.id, lecture.id)
+        let pending = lectureFolder.appendingPathComponent(".pending-pdf-edit")
+        try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: false)
+        let source = store.sourceURL(moduleID: module.id, lectureID: lecture.id)
+        let pdfBytes = try Data(contentsOf: source)
+        try FileManager.default.moveItem(at: source, to: pending.appendingPathComponent("source.pdf"))
+        try Data("private fixture setting".utf8).write(to: root.appendingPathComponent(LibraryMCPSettings.filename))
+        let originals = try treeContents(root)
+
+        for name in ["Candidate One", "Candidate Two"] {
+            let output = folder.appendingPathComponent(name)
+            let report = try await LibraryMigrationRehearsal.run(from: root, to: output)
+            #expect(report.modules == 1)
+            #expect(report.lectures == 2)
+            #expect(report.committedReviewEvents == 3)
+            #expect(report.recoveredPaths.contains("Exports/pending.json"))
+            #expect(report.recoveredPaths.contains("Modules/\(module.id)/module.json"))
+            #expect(report.recoveredPaths.contains("Modules/\(module.id)/Lectures/\(lecture.id)/source.pdf"))
+            #expect(report.ignoredJournalTailBytes.values.first == tail.count)
+            #expect(try treeContents(root) == originals)
+
+            let candidate = output.appendingPathComponent("Library")
+            let database = try LibrarySQLite(url: candidate.appendingPathComponent(LibrarySQLite.filename), access: .readOnly)
+            #expect(try database.module(module.id) == expectedModule)
+            #expect(try database.lecture(moduleID: module.id, id: lecture.id) == expectedLecture)
+            #expect(try database.preferences() == preferences)
+            #expect(try database.overrides(moduleID: module.id) == overrides)
+            let history = try database.committedReviewHistory(moduleID: module.id)
+            #expect(history == committed)
+            let events = try StudyJournal.records(in: history).map(\.event)
+            #expect(events.first?.at == time)
+            #expect(events[1].at == later)
+            #expect(events.first?.id == gradeID)
+            #expect(events[1].id == missID)
+            let state = try StudyJournal.replay(history)
+            #expect(try database.projection(moduleID: module.id)?.state == state)
+            #expect(state.memory(for: card.id, studyScheduleID: nil) == memory)
+            #expect(state.introductions.values.reduce(0, +) == finalCatalog.introducedToday)
+            #expect(state.undoneGrades.contains(missID))
+            let files = try treeContents(candidate)
+            #expect(files["Assets/Modules/\(module.id)/Lectures/\(lecture.id)/source.pdf"] == pdfBytes)
+            #expect(files.keys.allSatisfy { !["lecture.json", "module.json", "study.json", "reviews.jsonl",
+                                             LibraryMCPSettings.filename].contains(URL(fileURLWithPath: $0).lastPathComponent) })
+        }
+    }
+
+    @Test func rehearsesOfflineZIPWithoutPublishingIntoTheOriginal() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = LibraryStore(rootURL: folder.appendingPathComponent("Legacy"))
+        let module = try await store.createModule(name: "Archive fixture")
+        let zip = folder.appendingPathComponent("Legacy.zip")
+        let preferences = try PropertyListSerialization.data(fromPropertyList: ["test": "yes"], format: .xml, options: 0)
+        try await store.exportLibraryBackup(to: zip, preferences: preferences)
+        let zipped = try Data(contentsOf: zip)
+        let output = folder.appendingPathComponent("Candidate")
+        let report = try await LibraryMigrationRehearsal.run(from: zip, to: output)
+        #expect(report.modules == 1)
+        #expect(try Data(contentsOf: zip) == zipped)
+        #expect(try Data(contentsOf: output.appendingPathComponent("Preferences.plist")) == preferences)
+        let db = try LibrarySQLite(url: output.appendingPathComponent("Library/library.sqlite"), access: .readOnly)
+        #expect(try db.module(module.id) == module)
+        await #expect(throws: LibraryError.self) {
+            try await LibraryMigrationRehearsal.run(from: zip, to: output)
+        }
+    }
+
+    @Test func explicitCutoverKeepsOriginalAndSerializesSQLiteClients() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let root = folder.appendingPathComponent("Library")
+        let first = LibraryStore(rootURL: root)
+        let module = try await first.createModule(name: "Statistics")
+        let card = Card(front: "Question", back: "Answer", verdict: .good)
+        let lecture = try await first.createLecture(Lecture(moduleID: module.id, name: "Lecture", cards: [card]))
+        var sharing = LibraryMCPSettings()
+        sharing.enabled = true
+        sharing.moduleIDs = [module.id]
+        try sharing.save(root: root)
+        let retained = folder.appendingPathComponent("Previous")
+        do {
+            let session = try LibrarySessionLock(rootURL: root)
+            defer { withExtendedLifetime(session) {} }
+            await #expect(throws: LibraryError.self) {
+                try await LibraryMigrationRehearsal.cutOver(from: root, retainingAt: retained)
+            }
+        }
+        let legacy = try treeContents(root).filter { ![".session.lock", ".library.lock"].contains($0.key) }
+        _ = try await LibraryMigrationRehearsal.cutOver(from: root, retainingAt: retained)
+        #expect(try treeContents(retained.appendingPathComponent("Library")).filter {
+            ![".session.lock", ".library.lock"].contains($0.key)
+        } == legacy)
+        #expect(try LibraryMCPSettings.load(root: root).enabled == false)
+
+        let second = LibraryStore(rootURL: root)
+        async let rename = first.updateModuleSettings(moduleID: module.id, name: "New name", plannedLectureCount: 4, examDate: nil)
+        async let edit = second.updateLecture(moduleID: module.id, lectureID: lecture.id) { $0.name = "Edited lecture" }
+        _ = try await (rename, edit)
+        let current = try await first.studyCatalog(now: time, timeZone: utc)
+        let entry = try #require(current.decks.first?.approvedCards.first)
+        let eventID = UUID()
+        func grade(on client: LibraryStore) async throws -> StudyMemoryState {
+            try await client.gradeStudyCard(entry, rating: .good, eventID: eventID, now: time,
+                                            answeringTime: 0.125, permitEarly: false, extraNewPerModule: 0, timeZone: utc)
+        }
+        async let gradeOne = grade(on: first)
+        async let gradeTwo = grade(on: second)
+        let (one, two) = try await (gradeOne, gradeTwo)
+        #expect(one == two)
+        #expect(try await second.loadModule(moduleID: module.id).name == "New name")
+        #expect(try await first.loadLecture(moduleID: module.id, lectureID: lecture.id).name == "Edited lecture")
+        let reviewed = try await second.studyCatalog(now: time, timeZone: utc)
+        #expect(reviewed.introducedToday == 1)
+        let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .readWrite)
+        #expect(try db.reviewEventCount(moduleID: module.id) == 1)
+        try db.execute("DELETE FROM study_projection")
+        #expect(try await first.studyCatalog(now: time, timeZone: utc) == reviewed)
+        try await second.undoStudyGrade(moduleID: module.id, eventID: eventID)
+        #expect(try await first.studyCatalog(now: time, timeZone: utc).introducedToday == 0)
+        #expect(try db.reviewEventCount(moduleID: module.id) == 2)
+
+        let mcp = LibraryMCPReader(root: root)
+        try sharing.save(root: root)
+        #expect(try mcp.withSnapshot { _, modules, lectures, _ in [modules.first?.name, lectures.first?.name] } ==
+                ["New name", "Edited lecture"])
+        sharing.moduleIDs = []
+        try sharing.save(root: root)
+        #expect(try mcp.withSnapshot { _, modules, lectures, _ in modules.isEmpty && lectures.isEmpty })
+        #expect(try treeContents(root).keys.allSatisfy {
+            !["module.json", "lecture.json", "reviews.jsonl", "study.json"].contains(URL(fileURLWithPath: $0).lastPathComponent)
+        })
+    }
+
+    @Test func SQLitePDFRecoveryAndBothBackupFormatsKeepAssetsAndHistory() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let legacy = LibraryStore(rootURL: folder.appendingPathComponent("Legacy"))
+        let module = try await legacy.createModule(name: "Statistics")
+        let input = folder.appendingPathComponent("Source.pdf")
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        try #require(pdf.write(to: input))
+        let lecture = try await legacy.importPDF(from: input, moduleID: module.id)
+        let notes = Data("Fixture attachment".utf8)
+        let attachment = try await legacy.importChatAttachment(moduleID: module.id, lectureID: lecture.id,
+                                                               data: notes, filename: "Notes.txt", mediaType: "text/plain")
+        _ = try await legacy.updateLecture(moduleID: module.id, lectureID: lecture.id) {
+            $0.currentChat.draftAttachments = [attachment]
+            $0.cards = [Card(sourcePages: [1], front: "Question", back: "Answer", verdict: .good)]
+        }
+        let originalZIP = folder.appendingPathComponent("Old Backup.zip")
+        let prefs = try PropertyListSerialization.data(fromPropertyList: ["test": "yes"], format: .xml, options: 0)
+        try await legacy.exportLibraryBackup(to: originalZIP, preferences: prefs)
+
+        let firstRoot = folder.appendingPathComponent("SQLite")
+        let first = try await emptySQLite(at: firstRoot, folder: folder)
+        try await first.stageLibraryBackupImport(from: originalZIP)
+        try await restorePending(first, prefs: prefs)
+        let entry = try #require(try await first.studyCatalog(now: time, timeZone: utc).decks.first?.approvedCards.first)
+        let reviewed = try await first.gradeStudyCard(entry, rating: .good, eventID: UUID(), now: time,
+                                                      answeringTime: 1.25, permitEarly: false, extraNewPerModule: 0, timeZone: utc)
+        let appended = try await first.appendPDFs([input], moduleID: module.id, lectureID: lecture.id)
+        #expect(appended.pageCount == 2)
+
+        // Simulate interruption after publishing the PDF file but before committing its metadata.
+        var edited = appended
+        edited.name = "Recovered edit"
+        let source = first.sourceURL(moduleID: module.id, lectureID: lecture.id)
+        let directory = source.deletingLastPathComponent()
+        let pending = directory.appendingPathComponent(".pending-pdf-edit")
+        try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: false)
+        struct Edit: Encodable { let id: UUID; let lecture: Lecture }
+        let edit = try JSONEncoder().encode(Edit(id: UUID(), lecture: edited))
+        try edit.write(to: pending.appendingPathComponent("edit.json"))
+        try FileManager.default.copyItem(at: source, to: pending.appendingPathComponent("source.pdf"))
+        var settings = LibraryMCPSettings()
+        settings.enabled = true
+        settings.pdfAccess = true
+        settings.moduleIDs = [module.id]
+        try settings.save(root: firstRoot)
+        let mcp = LibraryMCPReader(root: firstRoot)
+        #expect(throws: LibraryError.self) { try mcp.withSnapshot { _, _, _, _ in true } }
+        let reopened = LibraryStore(rootURL: firstRoot)
+        #expect(try await reopened.loadLecture(moduleID: module.id, lectureID: lecture.id).name == "Recovered edit")
+        #expect(try mcp.withSnapshot(moduleID: module.id) { _, _, _, pdfURL in
+            try pdfURL(module.id, lecture.id)?.lastPathComponent == "source.pdf"
+        })
+
+        let sqliteZIP = folder.appendingPathComponent("New Backup.zip")
+        try await reopened.exportLibraryBackup(to: sqliteZIP, preferences: prefs)
+        let second = LibraryStore(rootURL: folder.appendingPathComponent("Restored SQLite"))
+        try await second.stageLibraryBackupImport(from: sqliteZIP)
+        try await restorePending(second, prefs: prefs)
+        #expect(try await second.loadLecture(moduleID: module.id, lectureID: lecture.id).name == "Recovered edit")
+        #expect(try await second.studyCatalog(now: time, timeZone: utc).decks.first?.approvedCards.first?.memory == reviewed)
+        #expect(try await second.loadChatAttachment(moduleID: module.id, lectureID: lecture.id, attachment: attachment) == notes)
+        #expect(try Data(contentsOf: second.sourceURL(moduleID: module.id, lectureID: lecture.id)) == Data(contentsOf: source))
+        #expect(try LibraryMCPSettings.load(root: second.rootURL).enabled == false)
+
+        let portable = folder.appendingPathComponent("Module.json")
+        try await second.exportModuleBackup(moduleID: module.id, to: portable)
+        let third = try await emptySQLite(at: folder.appendingPathComponent("Portable SQLite"), folder: folder)
+        _ = try await third.restoreModuleBackup(from: portable)
+        #expect(try await third.loadLecture(moduleID: module.id, lectureID: lecture.id).name == "Recovered edit")
+        #expect(try await third.studyCatalog(now: time, timeZone: utc).decks.first?.approvedCards.first?.memory == reviewed)
+        #expect(try await third.loadChatAttachment(moduleID: module.id, lectureID: lecture.id, attachment: attachment) == notes)
+    }
+
+    private func emptySQLite(at root: URL, folder: URL) async throws -> LibraryStore {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        _ = try await LibraryMigrationRehearsal.cutOver(from: root, retainingAt: folder.appendingPathComponent("Empty-\(UUID())"))
+        return LibraryStore(rootURL: root)
+    }
+
+    private func restorePending(_ store: LibraryStore, prefs: Data) async throws {
+        let session = try LibrarySessionLock(rootURL: store.rootURL)
+        defer { withExtendedLifetime(session) {} }
+        let restored = try await store.restorePendingLibraryBackup(previousPreferences: prefs)
+        #expect(restored?.preferences == prefs)
+        try await store.finishPendingLibraryBackupImport()
+    }
+
+    enum InvalidFixture: CaseIterable { case committedEvent, unsupportedSchema, missingPDF }
+
+    @Test(arguments: InvalidFixture.allCases)
+    func invalidLegacyDataLeavesNoCandidate(_ problem: InvalidFixture) async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let root = folder.appendingPathComponent("Legacy")
+        let store = LibraryStore(rootURL: root)
+        let module = try await store.createModule(name: "Fixture")
+        let lecture: Lecture
+        if problem == .missingPDF {
+            let pdf = PDFDocument()
+            pdf.insert(PDFPage(), at: 0)
+            let input = folder.appendingPathComponent("Source.pdf")
+            try #require(pdf.write(to: input))
+            lecture = try await store.importPDF(from: input, moduleID: module.id)
+        } else {
+            lecture = try await store.createLecture(Lecture(moduleID: module.id, name: "Lecture"))
+        }
+        switch problem {
+        case .committedEvent:
+            try Data("invalid-event\n".utf8).write(to: store.moduleDirectory(module.id).appendingPathComponent(StudyJournal.journalName))
+        case .unsupportedSchema:
+            let path = store.lectureDirectory(module.id, lecture.id).appendingPathComponent("lecture.json")
+            var newer = lecture
+            newer.schemaVersion = 999
+            try Data(contentsOf: path).write(to: path.appendingPathExtension("bak"))
+            try LibraryStore.encoder().encode(newer).write(to: path)
+        case .missingPDF:
+            try FileManager.default.removeItem(at: store.sourceURL(moduleID: module.id, lectureID: lecture.id))
+        }
+        let before = try treeContents(root)
+        let output = folder.appendingPathComponent("Candidate")
+        await #expect(throws: (any Error).self) {
+            try await LibraryMigrationRehearsal.run(from: root, to: output)
+        }
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+        #expect(try treeContents(root) == before)
+    }
+
+    private func makeFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Lectern SQLite \(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        return folder
+    }
+
+    private func treeContents(_ root: URL) throws -> [String: Data] {
+        let files = FileManager.default
+        let paths = try files.subpathsOfDirectory(atPath: root.path)
+        var result: [String: Data] = [:]
+        for path in paths {
+            let file = root.appendingPathComponent(path)
+            if try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                result[path] = try Data(contentsOf: file)
+            }
+        }
+        return result
+    }
+}

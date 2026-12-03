@@ -50,14 +50,14 @@ struct StudyJournalEvent: Codable {
     var reviewDateSpread: StudyScheduler.ReviewDateSpread? = nil
 }
 
-struct StudyJournalState: Codable {
-    struct Presentation: Codable {
+struct StudyJournalState: Codable, Equatable {
+    struct Presentation: Codable, Equatable {
         let cardID: UUID
         let caseID: UUID
         var studyScheduleID: UUID? = nil
     }
 
-    struct Grade: Codable {
+    struct Grade: Codable, Equatable {
         let cardID: UUID
         var studyScheduleID: UUID? = nil
         let rating: StudyRating
@@ -196,22 +196,25 @@ struct StudyJournal {
     static let journalName = "reviews.jsonl"
     static let snapshotName = "study.json"
 
-    private let directory: URL
+    private enum Storage {
+        case files(URL)
+        case sqlite(LibrarySQLite, UUID)
+    }
+
+    private let storage: Storage
+    private var eventCount = 0
     private var physicalLength: Int
     private(set) var committed: Data
     private(set) var state: StudyJournalState
 
-    private var journalURL: URL { directory.appendingPathComponent(Self.journalName) }
-    private var snapshotURL: URL { directory.appendingPathComponent(Self.snapshotName) }
-
     init(directory: URL) throws {
-        self.directory = directory
+        storage = .files(directory)
         let journal = directory.appendingPathComponent(Self.journalName)
         let data: Data
         do { data = try Data(contentsOf: journal) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { data = Data() }
         physicalLength = data.count
-        committed = data.lastIndex(of: 0x0a).map { data.prefix(through: $0) } ?? Data()
+        committed = Self.committedPrefix(of: data)
         let fingerprint = SHA256Digest(committed)
         let cache = directory.appendingPathComponent(Self.snapshotName)
         if let data = try? Data(contentsOf: cache),
@@ -220,20 +223,48 @@ struct StudyJournal {
             state = snapshot.state
         } else {
             state = try Self.replay(committed)
-            if !committed.isEmpty { refreshSnapshot(fingerprint: fingerprint) }
+            if !committed.isEmpty { refreshSnapshot(in: directory, fingerprint: fingerprint) }
+        }
+    }
+
+    init(database: LibrarySQLite, moduleID: UUID) throws {
+        storage = .sqlite(database, moduleID)
+        physicalLength = 0
+        committed = Data()
+        eventCount = try database.reviewEventCount(moduleID: moduleID)
+        if let projection = try? database.projection(moduleID: moduleID), projection.count == eventCount {
+            state = projection.state
+        } else {
+            state = try Self.replay(database.committedReviewHistory(moduleID: moduleID))
+        }
+    }
+
+    func committedHistory() throws -> Data {
+        switch storage {
+        case .files: return committed
+        case .sqlite(let database, let moduleID): return try database.committedReviewHistory(moduleID: moduleID)
         }
     }
 
     /// Validate backup data completely before staging its module.
     static func replay(_ data: Data) throws -> StudyJournalState {
         var state = StudyJournalState()
-        guard !data.isEmpty else { return state }
+        for record in try records(in: data) { try state.apply(record.event) }
+        return state
+    }
+
+    static func committedPrefix(of data: Data) -> Data {
+        data.lastIndex(of: 0x0a).map { data.prefix(through: $0) } ?? Data()
+    }
+
+    static func records(in data: Data) throws -> [(event: StudyJournalEvent, payload: Data)] {
+        guard !data.isEmpty else { return [] }
         guard data.last == 0x0a else { throw LibraryError.invalid("The study journal ends with an incomplete event.") }
         let decoder = JSONDecoder()
-        for line in data.dropLast().split(separator: 0x0a, omittingEmptySubsequences: false) {
-            try state.apply(decoder.decode(StudyJournalEvent.self, from: Data(line)))
+        return try data.dropLast().split(separator: 0x0a, omittingEmptySubsequences: false).map { line in
+            let payload = Data(line)
+            return (try decoder.decode(StudyJournalEvent.self, from: payload), payload)
         }
-        return state
     }
 
     mutating func append(_ event: StudyJournalEvent) throws {
@@ -246,9 +277,24 @@ struct StudyJournal {
         try next.apply(event)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        var data = try encoder.encode(event)
-        data.append(0x0a)
-        let fd = open(journalURL.path, O_WRONLY | O_CREAT | O_APPEND, S_IRUSR | S_IWUSR)
+        let payload = try encoder.encode(event)
+        switch storage {
+        case .files(let directory):
+            try appendFileRecord(payload, in: directory)
+        case .sqlite(let database, let moduleID):
+            let sequence = eventCount + 1
+            try database.insertReviewEvent(payload, eventID: event.id, sequence: sequence, moduleID: moduleID)
+            try database.saveProjection(next, eventCount: sequence, moduleID: moduleID)
+            eventCount = sequence
+        }
+        state = next
+        if case .files(let directory) = storage { refreshSnapshot(in: directory, fingerprint: SHA256Digest(committed)) }
+    }
+
+    private mutating func appendFileRecord(_ payload: Data, in directory: URL) throws {
+        let data = payload + Data([0x0a])
+        let journal = directory.appendingPathComponent(Self.journalName)
+        let fd = open(journal.path, O_WRONLY | O_CREAT | O_APPEND, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
@@ -257,32 +303,32 @@ struct StudyJournal {
         }
         try handle.write(contentsOf: data)
         try handle.synchronize()
-        if committed.isEmpty { try synchronizeDirectory() }
+        if committed.isEmpty { try synchronizeDirectory(directory) }
 
         // The journal is authoritative. A process can be interrupted between these writes.
         committed.append(data)
         physicalLength = committed.count
-        state = next
-        refreshSnapshot(fingerprint: SHA256Digest(committed))
+
     }
 
     /// A retry can see a complete record after the previous writer reported a sync error.
     func synchronize() throws {
-        let handle = try FileHandle(forWritingTo: journalURL)
+        guard case .files(let directory) = storage else { return }
+        let handle = try FileHandle(forWritingTo: directory.appendingPathComponent(Self.journalName))
         defer { try? handle.close() }
         try handle.synchronize()
-        try synchronizeDirectory()
+        try synchronizeDirectory(directory)
     }
 
-    private func synchronizeDirectory() throws {
+    private func synchronizeDirectory(_ directory: URL) throws {
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(fd) }
         guard fsync(fd) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 
-    private func refreshSnapshot(fingerprint: SHA256Digest) {
+    private func refreshSnapshot(in directory: URL, fingerprint: SHA256Digest) {
         let snapshot = Snapshot(fingerprint: fingerprint, logPosition: committed.count, state: state)
-        if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: snapshotURL, options: .atomic) }
+        if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: directory.appendingPathComponent(Self.snapshotName), options: .atomic) }
     }
 }

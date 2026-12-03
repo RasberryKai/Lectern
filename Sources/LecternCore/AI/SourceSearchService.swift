@@ -139,12 +139,25 @@ public final class SourceSearchService: @unchecked Sendable {
                 throw AIError.configuration("A selected lecture is not ready in the local source index. Refresh Sources and try again.")
             }
             let versions = try mapIndexError { try index.approvedCardVersions(lectureID: source.id) }
+            let identity: String?
+            if LibraryLayout.usesSQLite(index.rootURL) {
+                guard try index.livePDFIdentity(moduleID: source.moduleID, lectureID: source.id) == metadata.pdfIdentity else {
+                    throw AIError.configuration("A selected source changed while its scope was being frozen.")
+                }
+                identity = try index.frozenPDFIdentity(moduleID: source.moduleID, lectureID: source.id)
+                guard try index.livePDFIdentity(moduleID: source.moduleID, lectureID: source.id) == metadata.pdfIdentity else {
+                    throw AIError.configuration("A selected source changed while its scope was being frozen.")
+                }
+            } else {
+                identity = metadata.pdfIdentity
+            }
             let catalog = ChatSourceLecture(id: source.id, moduleID: metadata.moduleID, moduleName: metadata.moduleName,
                                             name: metadata.lectureName, number: metadata.lectureNumber,
                                             slideCount: metadata.pageCount, approvedCardCount: metadata.approvedCardCount,
                                             hasSearchableSlideText: metadata.hasText)
             return FrozenSourceLecture(catalog: catalog, pdfLayoutRevision: metadata.pdfLayoutRevision,
-                                       pdfIdentity: metadata.pdfIdentity, pageCount: metadata.pageCount,
+                                       pdfIdentity: identity,
+                                       pageCount: metadata.pageCount,
                                        cardsHash: metadata.cardsHash, cardsUpdatedAt: metadata.cardsUpdatedAt,
                                        hasText: metadata.hasText, language: metadata.language, cardVersions: versions)
         }
@@ -159,15 +172,14 @@ public final class SourceSearchService: @unchecked Sendable {
     /// Reconstruct from an in-flight/retried provider job using only its durable job folder.
     public convenience init(jobDirectory: URL) throws {
         let manifest = try Self.readManifest(jobDirectory: jobDirectory)
-        let relativeRoot = manifest.libraryRootRelativePath
-        let root = jobDirectory.appendingPathComponent(relativeRoot, isDirectory: true).standardizedFileURL
+        let root = Self.libraryRoot(for: manifest, jobDirectory: jobDirectory)
         self.init(index: SourceSearchIndex(rootURL: root), jobDirectory: jobDirectory, manifest: manifest)
     }
 
     /// Reconstruct when the caller already owns the per-library index object.
     public convenience init(index: SourceSearchIndex, jobDirectory: URL) throws {
         let manifest = try Self.readManifest(jobDirectory: jobDirectory)
-        let expectedRoot = jobDirectory.appendingPathComponent(manifest.libraryRootRelativePath, isDirectory: true).standardizedFileURL
+        let expectedRoot = Self.libraryRoot(for: manifest, jobDirectory: jobDirectory)
         guard expectedRoot == index.rootURL.standardizedFileURL else {
             throw AIError.configuration("The frozen source map belongs to a different library.")
         }
@@ -368,20 +380,36 @@ public final class SourceSearchService: @unchecked Sendable {
     }
 
     private func validatePDFVersions(_ manifest: SourceSearchManifest) throws {
+        let database = LibraryLayout.usesSQLite(index.rootURL)
+            ? try LibrarySQLite(url: LibraryLayout.database(in: index.rootURL), access: .readOnly) : nil
         for source in manifest.lectures {
-            guard let metadata = try Self.mapIndexError({ try index.metadata(for: source.catalog.id) }),
-                  metadata.moduleID == source.catalog.moduleID,
+            let moduleID = source.catalog.moduleID
+            let lectureID = source.catalog.id
+            if let database {
+                let module = try database.module(moduleID)
+                let lecture = try database.lecture(moduleID: moduleID, id: lectureID)
+                let pdf = LibraryLayout.source(in: index.rootURL, moduleID: moduleID, lectureID: lectureID)
+                let pending = pdf.deletingLastPathComponent().appendingPathComponent(".pending-pdf-edit")
+                guard !module.isArchived, !lecture.isArchived, lecture.pdfLayoutRevision == source.pdfLayoutRevision,
+                      !FileManager.default.fileExists(atPath: pending.path) else {
+                    throw AIError.configuration("A selected source is archived or its PDF edit is being recovered.")
+                }
+                _ = try index.warmLecture(moduleName: module.name, lectureNumber: module.lectureSlots[lectureID] ?? 1,
+                                          lecture: lecture, pdfURL: pdf)
+            }
+            guard let metadata = try Self.mapIndexError({ try index.metadata(for: lectureID) }),
+                  metadata.moduleID == moduleID,
                   metadata.pageCount == source.pageCount,
                   metadata.pdfLayoutRevision == source.pdfLayoutRevision,
-                  metadata.pdfIdentity == source.pdfIdentity,
-                  (try Self.mapIndexError({ try index.livePDFIdentity(moduleID: source.catalog.moduleID, lectureID: source.catalog.id) })) == source.pdfIdentity else {
+                  try index.livePDFIdentity(moduleID: moduleID, lectureID: lectureID) == metadata.pdfIdentity else {
                 throw AIError.configuration("A selected source's slide layout or PDF changed after this chat started. Start a new chat to refresh sources.")
             }
+            try Self.requireLivePDFVersion(source, index: index)
         }
     }
 
     private func renderSlide(source: FrozenSourceLecture, page: Int, expectedText: String) throws -> Data {
-        let url = index.rootURL.appendingPathComponent("Modules/\(source.catalog.moduleID.uuidString)/Lectures/\(source.catalog.id.uuidString)/source.pdf")
+        let url = LibraryLayout.source(in: index.rootURL, moduleID: source.catalog.moduleID, lectureID: source.catalog.id)
         try Self.requireLivePDFVersion(source, index: index)
         guard let document = PDFDocument(url: url), document.pageCount == source.pageCount,
               let pdfPage = document.page(at: page - 1) else {
@@ -413,7 +441,7 @@ public final class SourceSearchService: @unchecked Sendable {
     }
 
     private static func requireLivePDFVersion(_ source: FrozenSourceLecture, index: SourceSearchIndex) throws {
-        guard try index.livePDFIdentity(moduleID: source.catalog.moduleID, lectureID: source.catalog.id) == source.pdfIdentity else {
+        guard try index.matchesFrozenPDF(source.pdfIdentity, moduleID: source.catalog.moduleID, lectureID: source.catalog.id) else {
             throw AIError.configuration("The selected source PDF changed while it was being read. Start a new chat to refresh sources.")
         }
     }
@@ -545,6 +573,16 @@ public final class SourceSearchService: @unchecked Sendable {
             case .storage(let message), .unavailable(let message): throw AIError.configuration(message)
             }
         }
+    }
+
+    private static func libraryRoot(for manifest: SourceSearchManifest, jobDirectory: URL) -> URL {
+        let relative = jobDirectory.appendingPathComponent(manifest.libraryRootRelativePath, isDirectory: true).standardizedFileURL
+        if let job = LibraryLayout.ManagedJob(jobDirectory), LibraryLayout.usesSQLite(job.root),
+           relative.path == job.root.standardizedFileURL.appendingPathComponent("Assets").path {
+            // Moving managed assets added one path component to pre-SQLite job folders.
+            return job.root.standardizedFileURL
+        }
+        return relative
     }
 
     private static func relativePath(from directory: URL, to root: URL) -> String {
