@@ -21,6 +21,8 @@ public enum LibraryError: Error, LocalizedError, Sendable {
 /// All read-modify-write operations hold a process-wide advisory lock in addition to actor isolation.
 public actor LibraryStore {
     public nonisolated let rootURL: URL
+    var libraryRowCache = LibraryRowCache()
+    var studyCatalogCache = StudyCatalogCache()
     public init(rootURL: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Lectern/Library", isDirectory: true)) { self.rootURL = rootURL }
     public nonisolated func sourceURL(moduleID: UUID, lectureID: UUID) -> URL { lectureDirectory(moduleID, lectureID).appendingPathComponent("source.pdf") }
     public nonisolated func jobDirectory(moduleID: UUID, lectureID: UUID, jobID: UUID) -> URL { lectureDirectory(moduleID, lectureID).appendingPathComponent("jobs/\(jobID.uuidString)", isDirectory: true) }
@@ -46,24 +48,30 @@ public actor LibraryStore {
             return id
         }
     }
-    /// A single lock makes all Overview totals describe the same library snapshot.
-    public func dashboard(now: Date = Date(), timeZone: TimeZone = .current) throws -> DashboardSnapshot { try locked {
-        let modules = try modulesUnlocked()
-        let lectures = try modules.flatMap { module in try module.lectureIDs.map { try readLecture(module.id, $0) } }
-        return DashboardBuilder.build(modules: modules, lectures: lectures, now: now, timeZone: timeZone)
-    } }
+    public func dashboard(now: Date = Date(), timeZone: TimeZone = .current) throws -> DashboardSnapshot {
+        try libraryRows(now: now, timeZone: timeZone).dashboard
+    }
     public func loadModule(moduleID: UUID) throws -> Module { try locked { try moduleUnlocked(moduleID) } }
+
+    func readModule(_ id: UUID) throws -> Module {
+        try read(moduleDirectory(id).appendingPathComponent("module.json"))
+    }
+
     func moduleUnlocked(_ id: UUID) throws -> Module {
+        let rows = try lectureFiles(id).map { try libraryRowUnlocked(moduleID: id, lectureID: $0) }
+        return try reconcileModule(id, rows: rows)
+    }
+
+    func reconcileModule(_ id: UUID, rows: [LectureRowSummary]) throws -> Module {
         let url = moduleDirectory(id).appendingPathComponent("module.json")
-        var module: Module = try read(url)
-        guard module.id == id else { throw LibraryError.invalid("Module identity does not match its directory.") }
-        let lectures = try lectureFiles(id).map { try readLecture(id, $0) }
-        let ids = lectures.map(\.id)
+        var module = try readModule(id)
+        let ids = Set(rows.map(\.id))
         guard Set(module.lectureIDs).count == module.lectureIDs.count,
-              Set(module.lectureIDs).isSubset(of: Set(ids)) else { throw LibraryError.invalid("A module references duplicate or missing lecture metadata.") }
+              Set(module.lectureIDs).isSubset(of: ids) else { throw LibraryError.invalid("A module references duplicate or missing lecture metadata.") }
         let original = module
         module.lectureIDs += ids.filter { !module.lectureIDs.contains($0) }.sorted { $0.uuidString < $1.uuidString }
-        let activeIDs = module.lectureIDs.filter { id in lectures.contains { $0.id == id && !$0.isArchived } }
+        let active = Set(rows.lazy.filter { !$0.isArchived }.map(\.id))
+        let activeIDs = module.lectureIDs.filter { active.contains($0) }
         module.lectureSlots = module.resolvedLectureSlots(for: activeIDs)
         module.plannedLectureCount = max(module.plannedLectureCount, module.lectureSlots.values.max() ?? 0)
         let occupied = Set(module.lectureSlots.values)
@@ -221,6 +229,14 @@ public actor LibraryStore {
         try write(module, to: moduleDirectory(moduleID).appendingPathComponent("module.json"))
     } }
     public func loadLecture(moduleID: UUID, lectureID: UUID) throws -> Lecture { try locked { try readLecture(moduleID, lectureID) } }
+    func loadEditableLecture(moduleID: UUID, lectureID: UUID) throws -> Lecture {
+        try locked {
+            try requireEditable(readModule(moduleID))
+            let lecture = try readLecture(moduleID, lectureID)
+            guard !lecture.isArchived else { throw LibraryError.invalid("Restore this lecture before editing it.") }
+            return lecture
+        }
+    }
     public func updateLecture(moduleID: UUID, lectureID: UUID, _ mutation: @Sendable (inout Lecture) throws -> Void) throws -> Lecture {
         try transaction(moduleID: moduleID, lectureID: lectureID, mutation).lecture
     }
@@ -229,19 +245,36 @@ public actor LibraryStore {
         _ mutation: @Sendable (inout Lecture) throws -> Result) throws -> (lecture: Lecture, result: Result) {
         try locked {
             try requireEditable(moduleUnlocked(moduleID))
-            var lecture = try readLecture(moduleID, lectureID)
-            guard !lecture.isArchived else { throw LibraryError.invalid("Restore this lecture before editing it.") }
-            let previous = lecture
-            let result = try mutation(&lecture)
-            guard !lecture.isArchived else { throw LibraryError.invalid("Use setLectureArchived to archive a lecture.") }
-            guard lecture.id == lectureID, lecture.moduleID == moduleID else { throw LibraryError.invalid("Lecture identity cannot change.") }
-            let now = Date()
-            reconcileCardMakingCompletion(from: previous, to: &lecture, at: now)
-            lecture.updatedAt = now; try validate(lecture)
-            try write(lecture, to: lectureDirectory(moduleID, lectureID).appendingPathComponent("lecture.json"))
-            return (lecture, result)
+            return try transactionUnlocked(moduleID: moduleID, lectureID: lectureID, mutation)
         }
     }
+
+    /// Card and chat commands do not depend on sibling lecture membership or slots.
+    func scopedLectureTransaction<Result: Sendable>(moduleID: UUID, lectureID: UUID,
+        _ mutation: @Sendable (inout Lecture) throws -> Result) throws -> (lecture: Lecture, result: Result) {
+        try locked {
+            try requireEditable(readModule(moduleID))
+            return try transactionUnlocked(moduleID: moduleID, lectureID: lectureID, mutation)
+        }
+    }
+
+    private func transactionUnlocked<Result: Sendable>(moduleID: UUID, lectureID: UUID,
+        _ mutation: @Sendable (inout Lecture) throws -> Result) throws -> (lecture: Lecture, result: Result) {
+        var lecture = try readLecture(moduleID, lectureID)
+        guard !lecture.isArchived else { throw LibraryError.invalid("Restore this lecture before editing it.") }
+        let previous = lecture
+        let result = try mutation(&lecture)
+        guard !lecture.isArchived else { throw LibraryError.invalid("Use setLectureArchived to archive a lecture.") }
+        guard lecture.id == lectureID, lecture.moduleID == moduleID else { throw LibraryError.invalid("Lecture identity cannot change.") }
+        guard lecture != previous else { return (lecture, result) }
+        let now = Date()
+        reconcileCardMakingCompletion(from: previous, to: &lecture, at: now)
+        lecture.updatedAt = now
+        try validate(lecture)
+        try write(lecture, to: lectureDirectory(moduleID, lectureID).appendingPathComponent("lecture.json"))
+        return (lecture, result)
+    }
+
     /// Timestamp only real effective-status transitions. Old complete records remain undated
     /// until they are reopened and completed again; `updatedAt` cannot identify completion.
     func reconcileCardMakingCompletion(from previous: Lecture, to updated: inout Lecture, at date: Date) {
@@ -547,7 +580,7 @@ public actor LibraryStore {
         if !FileManager.default.fileExists(atPath: url.path) { return [] }
         return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]).filter { try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true }
     }
-    private func lectureFiles(_ moduleID: UUID) throws -> [UUID] {
+    func lectureFiles(_ moduleID: UUID) throws -> [UUID] {
         try directories(moduleDirectory(moduleID).appendingPathComponent("Lectures")).compactMap { directory in
             let url = directory.appendingPathComponent("lecture.json")
             guard FileManager.default.fileExists(atPath: url.path) || FileManager.default.fileExists(atPath: url.appendingPathExtension("bak").path) else { return nil } // unpublished partial copy
@@ -558,8 +591,6 @@ public actor LibraryStore {
     func readLecture(_ module: UUID, _ id: UUID) throws -> Lecture {
         try finishPDFEdit(in: lectureDirectory(module, id))
         let lecture: Lecture = try read(lectureDirectory(module, id).appendingPathComponent("lecture.json"))
-        try validate(lecture)
-        guard lecture.id == id, lecture.moduleID == module else { throw LibraryError.invalid("Lecture identity does not match its directory.") }
         return lecture
     }
     func validate(_ lecture: Lecture) throws {

@@ -114,8 +114,18 @@ public enum DashboardBuilder {
         let byModule = lectures.reduce(into: [UUID: [UUID: Lecture]]()) { result, lecture in
             result[lecture.moduleID, default: [:]][lecture.id] = lecture
         }
+        let progress = byModule.mapValues { lectures in
+            lectures.values.filter { !$0.isArchived }.map(lectureProgress)
+        }
+        return build(modules: modules, activeProgressByModule: progress, now: now, timeZone: timeZone)
+    }
+
+    static func build(modules: [Module], activeProgressByModule: [UUID: [LectureProgress]],
+                      now: Date, timeZone: TimeZone) -> DashboardSnapshot {
         let active = modules.filter { !$0.isArchived }.map { module in
-            moduleProgress(module, lectures: module.lectureIDs.compactMap { byModule[module.id]?[$0] }, now: now, timeZone: timeZone)
+            let byID = Dictionary(uniqueKeysWithValues: (activeProgressByModule[module.id] ?? []).map { ($0.id, $0) })
+            let progress = module.lectureIDs.compactMap { byID[$0] }
+            return moduleProgress(module, progress: progress, now: now, timeZone: timeZone)
         }
         let totals = active.reduce(into: ProgressTotals()) { sum, module in
             sum.doneLectureCount += module.totals.doneLectureCount
@@ -185,8 +195,7 @@ public enum DashboardBuilder {
                                preparationReasons: reasons)
     }
 
-    private static func moduleProgress(_ module: Module, lectures: [Lecture], now: Date, timeZone: TimeZone) -> ModuleProgress {
-        let progress = lectures.filter { !$0.isArchived }.map(lectureProgress)
+    private static func moduleProgress(_ module: Module, progress: [LectureProgress], now: Date, timeZone: TimeZone) -> ModuleProgress {
         let positions = module.resolvedLectureSlots(for: progress.map(\.lectureID))
         let bySlot = Dictionary(uniqueKeysWithValues: progress.map { (positions[$0.lectureID]!, $0) })
         // Persisted plans are validated by the store. Keep standalone invalid inputs from

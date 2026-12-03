@@ -1,5 +1,25 @@
 import Foundation
 
+struct StudyCatalogCache {
+    struct Fingerprint: Equatable {
+        let module: Module
+        let lectureVersions: [LibraryRowCache.FileVersion?]
+        let journal: LibraryRowCache.FileVersion?
+        let overrides: LibraryRowCache.FileVersion?
+        let overridesBackup: LibraryRowCache.FileVersion?
+        let preferences: StudyPreferences
+        let day: String
+    }
+
+    struct Entry {
+        let fingerprint: Fingerprint
+        let deck: StudyDeck?
+        let introducedToday: Int
+    }
+
+    var modules: [UUID: Entry] = [:]
+}
+
 extension LibraryStore {
     public func studyPreferences() throws -> StudyPreferences {
         try locked { try studyPreferencesUnlocked() }
@@ -15,22 +35,58 @@ extension LibraryStore {
             let today = StudyCatalog.studyDay(at: now, timeZone: timeZone)
             var decks: [StudyDeck] = []
             var introducedToday = 0
+            var updated: [UUID: StudyCatalogCache.Entry] = [:]
             for module in try modulesUnlocked() {
-                let journal = try StudyJournal(directory: moduleDirectory(module.id))
-                let count = journal.state.introductions[today, default: 0]
-                introducedToday += count
-                guard !module.isArchived else { continue }
-                let overrides = try studyOverridesUnlocked(in: module.id)
-                try overrides.applying(to: preferences.defaults).validated()
-                let allLectures = try lectureListUnlocked(in: module)
-                let lectures = allLectures.filter { !$0.isArchived }
-                decks.append(StudyDeck(
-                    module: module, lectures: lectures,
-                    memory: Self.studyMemory(in: allLectures, journal: journal.state), overrides: overrides, introducedToday: count,
-                    seenSolveCases: journal.state.seenSolveCases ?? [:]
-                ))
+                let directory = moduleDirectory(module.id)
+                let versions: [LibraryRowCache.FileVersion?] = module.isArchived ? [] : module.lectureIDs.map {
+                    LibraryRowCache.FileVersion(lectureDirectory(module.id, $0).appendingPathComponent("lecture.json"))
+                }
+                let overridesURL = studyOverridesURL(in: directory)
+                let fingerprint = StudyCatalogCache.Fingerprint(
+                    module: module, lectureVersions: versions,
+                    journal: .init(directory.appendingPathComponent(StudyJournal.journalName)),
+                    overrides: .init(overridesURL), overridesBackup: .init(overridesURL.appendingPathExtension("bak")),
+                    preferences: preferences, day: today
+                )
+                let previous = studyCatalogCache.modules[module.id]
+                let entry: StudyCatalogCache.Entry
+                if versions.allSatisfy({ $0 != nil }), let cached = previous, cached.fingerprint == fingerprint {
+                    entry = cached
+                } else {
+                    let journal = try StudyJournal(directory: directory)
+                    let count = journal.state.introductions[today, default: 0]
+                    var deck: StudyDeck?
+                    if !module.isArchived {
+                        let overrides = try studyOverridesUnlocked(in: module.id)
+                        try overrides.applying(to: preferences.defaults).validated()
+                        let allLectures = try studyLectures(in: module, versions: versions, reusing: previous)
+                        deck = StudyDeck(module: module, lectures: allLectures.filter { !$0.isArchived },
+                                         memory: Self.studyMemory(in: allLectures, journal: journal.state),
+                                         overrides: overrides, introducedToday: count,
+                                         seenSolveCases: journal.state.seenSolveCases ?? [:])
+                    }
+                    entry = StudyCatalogCache.Entry(fingerprint: fingerprint, deck: deck, introducedToday: count)
+                }
+                updated[module.id] = entry
+                introducedToday += entry.introducedToday
+                if let deck = entry.deck { decks.append(deck) }
             }
+            studyCatalogCache.modules = updated
             return StudyCatalog(decks: decks, preferences: preferences, introducedToday: introducedToday)
+        }
+    }
+
+    private func studyLectures(in module: Module, versions: [LibraryRowCache.FileVersion?],
+                               reusing previous: StudyCatalogCache.Entry?) throws -> [Lecture] {
+        let oldIDs = previous?.fingerprint.module.lectureIDs ?? []
+        let oldVersions = previous?.fingerprint.lectureVersions ?? []
+        let revisions = Dictionary(uniqueKeysWithValues: zip(oldIDs, oldVersions).compactMap { id, version in
+            version.map { (id, $0) }
+        })
+        let cached = Dictionary(uniqueKeysWithValues: (previous?.deck?.lectures ?? []).map { ($0.id, $0) })
+        return try zip(module.lectureIDs, versions).map { id, version in
+            if let version, revisions[id] == version, let unchanged = cached[id] { return unchanged }
+            return try readLecture(module.id, id)
         }
     }
 
