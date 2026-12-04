@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 extension EnvironmentValues {
@@ -17,10 +16,12 @@ struct LaunchPresentation: View {
     let libraryPhase: AppModel.Phase
     @Binding var finished: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var start = ContinuousClock.now
-    @State private var handoff: ContinuousClock.Instant?
+    @State private var start: ContinuousClock.Instant?
 
-    private var showsOverlay: Bool { !finished && !reduced }
+    private var showsOverlay: Bool {
+        if case .failed = libraryPhase { return false }
+        return !finished && !reduced
+    }
 
     var body: some View {
         LibraryWindow()
@@ -30,34 +31,32 @@ struct LaunchPresentation: View {
                     GeometryReader { geometry in
                         let target = anchor.map { geometry[$0] }
                         TimelineView(.animation) { _ in
-                            let now = ContinuousClock.now
+                            let elapsed = start.map { seconds($0.duration(to: .now)) } ?? 0
                             LaunchFrame(
-                                elapsed: seconds(start.duration(to: now)),
-                                flightElapsed: handoff.map { seconds($0.duration(to: now)) },
+                                elapsed: elapsed,
                                 isLoading: libraryPhase == .loading,
                                 target: target,
                                 size: geometry.size
                             )
                         }
                     }
-                    .background(LaunchInputMonitor { finished = true })
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
                 }
             }
-            .task(id: libraryPhase) {
-                guard showsOverlay, libraryPhase != .loading else { return }
-                if case .failed = libraryPhase {
-                    finished = true
-                    return
-                }
-                // The library is already visible and interactive. Only the decorative
-                // wordmark stays up while it travels to the sidebar.
-                handoff = .now
+            .task {
+                guard showsOverlay else { return }
+                // This clock governs only the decoration, not when the library can load or accept input.
+                let presentationStart = ContinuousClock.now
+                start = presentationStart
                 do {
-                    try await Task.sleep(for: LaunchFrame.lifetime)
+                    try await Task.sleep(until: presentationStart.advanced(by: LaunchFrame.lifetime),
+                                         clock: .continuous)
                     finished = true
-                } catch { /* The window closed or the library phase changed. */ }
+                } catch { /* The window closed. */ }
+            }
+            .onChange(of: libraryPhase, initial: true) { _, phase in
+                if case .failed = phase { finished = true }
             }
             .onChange(of: reduced, initial: true) { _, value in
                 if value { finished = true }
@@ -72,10 +71,11 @@ struct LaunchPresentation: View {
 }
 
 private struct LaunchFrame: View {
-    static let lifetime: Duration = .milliseconds(440)
+    private static let flightDelay = 0.7
+    private static let flightDuration = 0.42
+    static let lifetime: Duration = .seconds(flightDelay + flightDuration + 0.02)
 
     let elapsed: Double
-    let flightElapsed: Double?
     let isLoading: Bool
     let target: CGRect?
     let size: CGSize
@@ -89,12 +89,10 @@ private struct LaunchFrame: View {
 
     var body: some View {
         let center = CGPoint(x: size.width / 2, y: size.height / 2 - 16)
-        let flight = flightElapsed ?? 0
-        let travel = target == nil ? 0 : smooth(flight / 0.42)
+        let flight = max(0, elapsed - Self.flightDelay)
+        let travel = target == nil ? 0 : smooth(flight / Self.flightDuration)
         let destination = target.map { CGPoint(x: $0.midX, y: $0.midY) } ?? center
-        // A fast open can begin the flight before the introductory draw completes.
-        let word = max(smooth(elapsed / 0.36), smooth(flight / 0.14))
-        let fill = max(smooth((elapsed - 0.10) / 0.28), smooth(flight / 0.14))
+        let ringProgress = unit(elapsed / Self.flightDelay)
 
         ZStack(alignment: .topLeading) {
             if isLoading {
@@ -102,18 +100,19 @@ private struct LaunchFrame: View {
                 Text("Opening your library…")
                     .font(Theme.body).foregroundStyle(Theme.quiet)
                     .position(x: center.x, y: center.y + 60)
-                    .opacity(smooth((elapsed - 0.55) / 0.24))
+                    .opacity(smooth((elapsed - 0.55) / 0.15) * (1 - smooth(flight / 0.22)))
             }
             HStack(spacing: 8) {
-                ZStack {
-                    LogoMark().fill(Theme.accent).opacity(fill)
-                    LogoMark().trim(from: 0, to: max(0.35, smooth(elapsed / 0.30), smooth(flight / 0.10)))
-                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 0.6, lineCap: .round, lineJoin: .round))
-                        .opacity(1 - fill)
-                }
-                .frame(width: 23 * 1.05, height: 23 * 1.05)
+                LogoMark().fill(Theme.accent)
+                    .frame(width: 23 * 1.05, height: 23 * 1.05)
+                    .background {
+                        if ringProgress < 1 {
+                            Circle().stroke(Theme.accent, lineWidth: 0.6)
+                                .scaleEffect(0.95 + 2.05 * (1 - pow(1 - ringProgress, 2)))
+                                .opacity(0.44 * pow(1 - ringProgress, 0.7))
+                        }
+                    }
                 Text("Lectern").font(Theme.serif(23)).foregroundStyle(Theme.ink)
-                    .opacity(word)
             }
             .fixedSize()
             .scaleEffect(2.4 - 1.4 * travel)
@@ -122,31 +121,4 @@ private struct LaunchFrame: View {
             .opacity(target == nil ? 1 - smooth(flight / 0.28) : 1)
         }
     }
-}
-
-/// Observe the window's input without stealing keyboard focus or consuming the first click.
-private struct LaunchInputMonitor: NSViewRepresentable {
-    let skip: () -> Void
-
-    final class MonitorView: NSView {
-        var monitor: Any?
-        var skip: (() -> Void)?
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
-                if let self, let window = self.window, event.window === window { self.skip?() }
-                return event
-            }
-        }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-
-    func makeNSView(context: Context) -> MonitorView {
-        let view = MonitorView()
-        view.skip = skip
-        return view
-    }
-    func updateNSView(_ view: MonitorView, context: Context) { view.skip = skip }
 }
