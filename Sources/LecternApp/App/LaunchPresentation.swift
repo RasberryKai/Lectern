@@ -93,6 +93,11 @@ private struct LaunchFrame: View {
         let travel = target == nil ? 0 : smooth(flight / Self.flightDuration)
         let destination = target.map { CGPoint(x: $0.midX, y: $0.midY) } ?? center
         let ringProgress = unit(elapsed / Self.flightDelay)
+        // Lay out at the displayed size instead of magnifying the small sidebar artwork.
+        let magnification = CGFloat(2.4 - 1.4 * travel)
+        let fontSize = 23 * magnification
+        let markSize = fontSize * 1.05
+        let ringDiameter = markSize * (0.95 + 2.05 * (1 - pow(1 - ringProgress, 2)))
 
         ZStack(alignment: .topLeading) {
             if isLoading {
@@ -100,22 +105,20 @@ private struct LaunchFrame: View {
                 Text("Opening your library…")
                     .font(Theme.body).foregroundStyle(Theme.quiet)
                     .position(x: center.x, y: center.y + 60)
-                    .opacity(smooth((elapsed - 0.55) / 0.15) * (1 - smooth(flight / 0.22)))
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 8 * magnification) {
                 LogoMark().fill(Theme.accent)
-                    .frame(width: 23 * 1.05, height: 23 * 1.05)
+                    .frame(width: markSize, height: markSize)
                     .background {
                         if ringProgress < 1 {
-                            Circle().stroke(Theme.accent, lineWidth: 0.6)
-                                .scaleEffect(0.95 + 2.05 * (1 - pow(1 - ringProgress, 2)))
+                            Circle().stroke(Theme.accent, lineWidth: 0.6 * magnification)
+                                .frame(width: ringDiameter, height: ringDiameter)
                                 .opacity(0.44 * pow(1 - ringProgress, 0.7))
                         }
                     }
-                Text("Lectern").font(Theme.serif(23)).foregroundStyle(Theme.ink)
+                Text("Lectern").font(Theme.serif(fontSize)).foregroundStyle(Theme.ink)
             }
             .fixedSize()
-            .scaleEffect(2.4 - 1.4 * travel)
             .position(x: center.x + (destination.x - center.x) * travel,
                       y: center.y + (destination.y - center.y) * travel)
             .opacity(target == nil ? 1 - smooth(flight / 0.28) : 1)
