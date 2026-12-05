@@ -78,6 +78,21 @@ struct ChatWorkHintTests {
         try await waitFor { model.chatMessages.last?.text == "A complete reply." }
         #expect(model.displayedRunningChat == nil)
         #expect(model.chatMessages.last?.webReceipt?.searched == true)
+
+        let previousChatID = model.displayedChat.id
+        await model.newChat()
+        #expect(model.displayedChat.id != previousChatID)
+        model.setChatDraft("A new question.")
+        await model.sendChat()
+        let nextJobID = try #require(model.displayedRunningChat?.id)
+        #expect(nextJobID != jobID)
+        try await waitFor { await provider.attemptCount == 3 }
+        await provider.send([showThinking], attempt: 3)
+        try await waitFor { model.progress(nextJobID)?.activity.last == .thinking }
+        #expect(model.chatWorkingHint(model.progress(nextJobID))?.doing == "Thinking about your question")
+        #expect(model.progress(nextJobID)?.webReceipt == nil)
+        await provider.finish(attempt: 3)
+        await app.runner.waitUntilIdle()
     }
 
     @Test(arguments: [false, true])
