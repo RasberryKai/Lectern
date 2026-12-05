@@ -9,6 +9,7 @@ struct ChatWorkHint {
     var detail: String?
     var chips: [String] = []
     var groups = 1
+    var holdsLastActivity = false
 }
 
 struct ChatWorkingIndicator: View {
@@ -66,7 +67,7 @@ struct ChatWorkingIndicator: View {
         if hint.glyph == .mark {
             if reduceMotion { LogoMark().fill(Theme.ai) } else { DrawingLogoMark() }
         } else {
-            ActivityGlyph(kind: hint.glyph, reduceMotion: reduceMotion)
+            ActivityGlyph(kind: hint.glyph, reduceMotion: reduceMotion || hint.holdsLastActivity)
         }
     }
 }
@@ -193,29 +194,50 @@ extension LectureWindowModel {
         return displayedChat.id == lecture.currentChat.id ? job : nil
     }
 
-    func chatWorkingHint(_ progress: JobProgress?, sourceLabel: String = "") -> ChatWorkHint {
+    func chatWorkingHint(_ progress: JobProgress?, sourceLabel: String = "") -> ChatWorkHint? {
+        ChatWorkHint.current(progress, sourceLabel: sourceLabel, cardNumbers: cardNumbers)
+    }
+
+    func chatActivityChip(_ ref: ContextRef) -> String? {
+        ChatWorkHint.activityChip(ref, cardNumbers: cardNumbers)
+    }
+}
+
+extension ChatWorkHint {
+    static func current(_ progress: JobProgress?, sourceLabel: String = "", cardNumbers: [UUID: Int] = [:]) -> ChatWorkHint? {
         guard let progress, progress.stage != "Queued" else { return ChatWorkHint(doing: "Waiting for a free slot") }
         if progress.stage == "Stopping" { return ChatWorkHint(doing: "Stopping") }
+        if ["Succeeded", "Failed", "Cancelled", "Persistence failed"].contains(progress.stage) { return nil }
 
-        let steps = progress.activity
+        let activity = progress.activity
+        // Keep the opening provider status, but skip generic updates after the first concrete activity.
+        let firstConcrete = activity.firstIndex { !isGeneric($0) } ?? activity.endIndex
+        let steps = activity[..<firstConcrete] + activity[firstConcrete...].filter { !isGeneric($0) }
         let current = steps.last ?? .waitingForProvider
-        let glyph = activityGlyph(current)
-        let prior = steps.dropLast().reversed().compactMap { completedLabel($0, sourceLabel: sourceLabel) }.first
-        var hint = ChatWorkHint(doing: activityLabel(current, sourceLabel: sourceLabel),
-                                done: prior, glyph: glyph)
-        if current == .thinking, prior != nil {
-            hint.doing = "Putting it together"
-        }
+        let answering = progress.streamedText.contains { !$0.isWhitespace }
+        let visible = answering ? .writing : current
+        let glyph = activityGlyph(visible)
+        let prior = steps.dropLast().reversed().compactMap { step -> String? in
+            switch step {
+            case .reading, .provided, .pastedText, .searchedWeb, .readWebPage:
+                return activityLabel(step, sourceLabel: sourceLabel, cardNumbers: cardNumbers)
+            default:
+                return nil
+            }
+        }.first
+        let held = !answering && !isGeneric(current) && activity.last.map(isGeneric) == true && current != .writing
+        var hint = ChatWorkHint(doing: activityLabel(visible, sourceLabel: sourceLabel, cardNumbers: cardNumbers, held: held),
+                                done: prior, glyph: glyph, holdsLastActivity: held)
         let groups = steps.map(activityGlyph)
         hint.groups = min(7, max(1, zip(groups, groups.dropFirst()).filter { $0 != $1 }.count + 1))
-        if case .searchingWeb(let query) = current, let query, !query.isEmpty {
+        if case .searchingWeb(let query) = visible, let query, !query.isEmpty {
             hint.detail = "“\(query)”"
         }
         if glyph == .slides || glyph == .card {
             let recent = steps.reversed().prefix { activityGlyph($0) == glyph }
             var chips: [String] = []
             for step in recent.reversed() {
-                guard let ref = activityReference(step), let chip = chatActivityChip(ref) else { continue }
+                guard let ref = activityReference(step), let chip = activityChip(ref, cardNumbers: cardNumbers) else { continue }
                 chips.removeAll { $0 == chip }
                 chips.append(chip)
             }
@@ -224,7 +246,7 @@ extension LectureWindowModel {
         return hint
     }
 
-    func chatActivityChip(_ ref: ContextRef) -> String? {
+    fileprivate static func activityChip(_ ref: ContextRef, cardNumbers: [UUID: Int]) -> String? {
         switch ref {
         case .slide(let page): "S\(page)"
         case .card(let id): cardNumbers[id].map { "C\($0)" }
@@ -232,14 +254,18 @@ extension LectureWindowModel {
         }
     }
 
-    private func activityReference(_ step: JobActivity) -> ContextRef? {
+    private static func isGeneric(_ step: JobActivity) -> Bool {
+        step == .waitingForProvider || step == .thinking
+    }
+
+    private static func activityReference(_ step: JobActivity) -> ContextRef? {
         switch step {
         case .loading(let ref), .reading(let ref), .provided(let ref): ref
         default: nil
         }
     }
 
-    private func activityGlyph(_ step: JobActivity) -> ChatWorkHint.Glyph {
+    private static func activityGlyph(_ step: JobActivity) -> Glyph {
         if let ref = activityReference(step) {
             switch ref {
             case .slide, .allSlides: return .slides
@@ -255,7 +281,7 @@ extension LectureWindowModel {
         }
     }
 
-    private func sourceName(_ ref: ContextRef) -> String {
+    private static func sourceName(_ ref: ContextRef, cardNumbers: [UUID: Int]) -> String {
         switch ref {
         case .slide(let page): "slide \(page)"
         case .card(let id): cardNumbers[id].map { "card \($0)" } ?? "a card"
@@ -264,32 +290,26 @@ extension LectureWindowModel {
         }
     }
 
-    private func activityLabel(_ step: JobActivity, sourceLabel: String) -> String {
+    private static func activityLabel(_ step: JobActivity, sourceLabel: String, cardNumbers: [UUID: Int], held: Bool = false) -> String {
         let selection = sourceLabel.isEmpty ? "sources" : sourceLabel
+        func name(_ ref: ContextRef) -> String { sourceName(ref, cardNumbers: cardNumbers) }
         switch step {
         case .waitingForProvider: return "Contacting your AI provider"
         case .thinking: return "Thinking about your question"
         case .writing: return "Writing the answer"
-        case .loading(let ref): return (ref == .allCards ? "Searching " : "Reading ") + sourceName(ref)
-        case .reading(let ref): return "Read " + sourceName(ref)
-        case .provided(let ref): return "Using " + sourceName(ref)
-        case .images: return "Reading your images"
+        case .loading(let ref):
+            return (held ? "Source lookup · " : ref == .allCards ? "Searching " : "Reading ") + name(ref)
+        case .reading(let ref): return "Read " + name(ref)
+        case .provided(let ref): return "Using " + name(ref)
+        case .images: return held ? "Your images" : "Reading your images"
         case .pastedText: return "Read pasted text"
-        case .searchingSources: return "Searching " + selection
-        case .readingSources: return "Reading " + selection
-        case .accessingWeb: return "Using the web"
-        case .searchingWeb: return "Searching the web"
-        case .readingWebPage(let host): return "Reading " + host
+        case .searchingSources: return (held ? "Search · " : "Searching ") + selection
+        case .readingSources: return (held ? "Sources · " : "Reading ") + selection
+        case .accessingWeb: return held ? "Web activity" : "Using the web"
+        case .searchingWeb: return held ? "Web search" : "Searching the web"
+        case .readingWebPage(let host): return held ? "Web page · " + host : "Reading " + host
         case .searchedWeb: return "Searched the web"
         case .readWebPage(let source): return "Read " + source.host
-        }
-    }
-
-    private func completedLabel(_ step: JobActivity, sourceLabel: String) -> String? {
-        switch step {
-        case .reading, .provided, .pastedText, .searchedWeb, .readWebPage:
-            return activityLabel(step, sourceLabel: sourceLabel)
-        default: return nil
         }
     }
 }
