@@ -111,7 +111,6 @@ private struct Sidebar: View {
                     model.selection = .flashcards
                 }
                 upcomingStudyRow("Practice", icon: "square.and.pencil")
-                upcomingStudyRow("Mock exams", icon: "checkmark.square")
             }
             .padding(.top, 22)
             Text("Modules").eyebrow()
