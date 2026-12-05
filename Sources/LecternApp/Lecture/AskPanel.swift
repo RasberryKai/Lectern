@@ -293,11 +293,9 @@ struct AskPanel: View {
     }
     private func composer(maximumHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            mentionMenu
-                .frame(height: mentionQuery == nil ? 0 : nil)
-                .opacity(mentionQuery == nil ? 0 : 1)
-                .allowsHitTesting(mentionQuery != nil)
-                .accessibilityHidden(mentionQuery == nil)
+            if let query = mentionQuery, let menu = matchedMentions {
+                mentionMenu(menu).id(query)
+            }
             VStack(spacing: 0) {
                 if mentionQuery == nil && waitingFlashcard == nil && !model.newChatLearningPoints.isEmpty {
                     LearningPointDrawer(model: model, expanded: $learningPointsExpanded)
@@ -428,14 +426,13 @@ struct AskPanel: View {
             }
         }
     }
-    private var mentionMenu: some View {
-        let menu = matchedMentions
-        return ScrollViewReader { proxy in
+    private func mentionMenu(_ menu: ChatMentionMenu) -> some View {
+        ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    if menu?.rows.isEmpty == true { Text("No matching context").font(Theme.small).padding(9) }
-                    ForEach(menu?.rows ?? []) { mention in
-                        let isHighlighted = mention.id == menu?.highlighted?.id
+                    if menu.rows.isEmpty { Text("No matching context").font(Theme.small).padding(9) }
+                    ForEach(menu.rows) { mention in
+                        let isHighlighted = mention.id == menu.highlighted?.id
                         let scopeBackground = mention.isSelected ? Theme.aiWash : Color.clear
                         Button { pick(mention) } label: {
                             HStack {
@@ -450,12 +447,12 @@ struct AskPanel: View {
                         }
                         .buttonStyle(.plain).focusable(false).disabled(mention.isSelected)
                         .accessibilityAddTraits(mention.isSelected ? .isSelected : [])
-                        .id(mention.id)
                     }
                 }.padding(4)
-            }.frame(maxHeight: 190).background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
+            }.focusable(false)
+                .frame(maxHeight: 190).background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
-                .onChange(of: menu?.highlighted?.id) { _, id in
+                .onChange(of: menu.highlighted?.id, initial: true) { _, id in
                     if let id { proxy.scrollTo(id) }
                 }
         }
@@ -537,8 +534,10 @@ struct AskPanel: View {
         switch key {
         case Key.escape:
             dismissedMentionDraft = model.chatDraft
+            mentionSelection = nil
         case Key.down, Key.up:
-            if let row = matchedMentions?.moving(by: key == Key.down ? 1 : -1) {
+            guard let menu = matchedMentions, !menu.rows.isEmpty else { return false }
+            if let row = menu.moving(by: key == Key.down ? 1 : -1) {
                 mentionSelection = (query, row.id)
             }
         case Key.returnKey, Key.enter:
@@ -551,6 +550,7 @@ struct AskPanel: View {
     private func pick(_ mention: ChatMention) {
         guard matchedMentions?.rows.contains(where: { $0.id == mention.id && !$0.isSelected }) == true,
               let at = model.chatDraft.range(of: "@", options: .backwards) else { return }
+        mentionSelection = nil
         model.setChatDraft(String(model.chatDraft[..<at.lowerBound]))
         switch mention.action {
         case .followScreen:
