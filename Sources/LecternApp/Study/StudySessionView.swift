@@ -72,76 +72,24 @@ struct StudySessionView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 16) {
-            HStack(spacing: 10) {
-                WorkspaceBackButton(label: "Back to \(session.backLabel)") {
-                    Task { await session.back() }
-                }
-                .disabled(session.editDraft != nil)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Study").font(Theme.heading(17))
-                    Text(session.scopeLabel).font(Theme.body).foregroundStyle(Theme.quiet).lineLimit(1)
-                }
-                .accessibilityElement(children: .combine)
-            }
-
-            Spacer(minLength: 0)
-            if session.totalCount > 0 {
-                HStack(spacing: 10) {
-                    ProgressView(value: session.progress)
-                        .tint(Theme.accent)
-                        .frame(maxWidth: 220)
-                        .accessibilityHidden(true)
-                    Text("\(session.totalCount) of \(session.totalCount)")
-                        .fixedSize()
-                        .hidden()
-                        .overlay(alignment: .trailing) {
-                            Text("\(session.cardNumber) of \(session.totalCount)")
-                                .accessibilityLabel("Card \(session.cardNumber) of \(session.totalCount)")
-                        }
-                        .font(Theme.body.monospacedDigit())
-                    if session.status == .studying {
-                        studyBadge("\(session.totalCount) again", fill: Theme.amberWash, text: Theme.amber)
-                            .hidden()
-                            .overlay(alignment: .trailing) {
-                                if session.againCount > 0 {
-                                    studyBadge("\(session.againCount) again", fill: Theme.amberWash, text: Theme.amber)
-                                }
-                            }
-                    }
-                }
-            }
-            Spacer(minLength: 0)
-
-            if session.status == .studying {
-                Button {
-                    if session.pane == nil { session.showSlide() }
-                    else { closePane() }
-                } label: {
-                    Image(systemName: "sidebar.right").frame(width: 14, height: 16)
-                }
-                .buttonStyle(SecondaryButtonStyle())
-                .accessibilityLabel(session.pane == nil ? "Show right pane" : "Hide right pane")
-                .help("Toggle right pane · ⌘⌥B")
-                .disabled(session.editDraft != nil)
-
-                Button {
-                    Task { await session.stop() }
-                } label: {
-                    HStack(spacing: 6) { Text("End session"); ShortcutKey(text: "Esc").accessibilityHidden(true) }
-                }
-                .buttonStyle(SecondaryButtonStyle())
-                .disabled(session.editDraft != nil || (!session.isBusy && session.hasPendingGrade))
-            }
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 56)
-        .background(Theme.surface)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
-        .transaction {
-            $0.animation = nil
-            $0.disablesAnimations = true
-        }
+        StudySessionHeader(
+            scopeLabel: session.scopeLabel,
+            backLabel: session.backLabel,
+            totalCount: session.totalCount,
+            cardNumber: session.cardNumber,
+            progress: session.progress,
+            againCount: session.status == .studying ? session.againCount : 0,
+            isStudying: session.status == .studying,
+            isEditing: session.editDraft != nil,
+            isPaneOpen: session.pane != nil,
+            cannotEndSession: !session.isBusy && session.hasPendingGrade,
+            goBack: { Task { await session.back() } },
+            togglePane: {
+                if session.pane == nil { session.showSlide() }
+                else { closePane() }
+            },
+            endSession: { Task { await session.stop() } }
+        )
     }
 
     private func studyStage(_ entry: StudyCard) -> some View {
@@ -419,13 +367,6 @@ struct StudySessionView: View {
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(Theme.surface, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.border))
-    }
-
-    private func studyBadge(_ label: String, fill: Color, text: Color) -> some View {
-        Text(label).font(Theme.caption.weight(.semibold).monospacedDigit()).foregroundStyle(text)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(fill, in: Capsule())
-            .fixedSize()
     }
 
     @ViewBuilder private func cardStatus(_ entry: StudyCard) -> some View {
