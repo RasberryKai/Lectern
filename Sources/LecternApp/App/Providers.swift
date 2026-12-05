@@ -115,6 +115,7 @@ actor AskFixtureProvider: AIProvider {
             try await Task.sleep(for: .milliseconds(milliseconds))
         }
         let scenario = request.prompt.components(separatedBy: "\nSTUDENT QUESTION:\n").last?.lowercased() ?? ""
+        let stickyActivity = scenario.contains("qa-sticky-activity")
         let card = snapshot.initialRefs.first { if case .card = $0 { return true }; return false }
             ?? snapshot.cards.first.map { .card($0.id) }
         let slide = snapshot.slides.first.map { ContextRef.slide($0.page) }
@@ -126,6 +127,12 @@ actor AskFixtureProvider: AIProvider {
             onEvent(.activity(.loading(ref)))
             try await pause(1200)
             onEvent(.read(ref))
+            if stickyActivity {
+                for _ in 0..<3 {
+                    onEvent(.activity(.thinking))
+                    try await pause(1000)
+                }
+            }
         }
         let searchesWeb = scenario.contains("qa-web-on") || scenario.contains("qa-search-only")
         if searchesWeb {
@@ -140,6 +147,10 @@ actor AskFixtureProvider: AIProvider {
                 try await pause(850)
                 onEvent(.activity(.readWebPage(source)))
             }
+        }
+        if searchesWeb && stickyActivity {
+            onEvent(.activity(.thinking))
+            try await pause(3000)
         }
         if scenario.contains("qa-error"), failed.insert(request.jobID).inserted {
             throw AIError.transport("The fixture provider simulated an error.")

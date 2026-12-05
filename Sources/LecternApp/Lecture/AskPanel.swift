@@ -96,7 +96,7 @@ struct AskPanel: View {
             let progress = model.progress(job.id)
             if progress?.stage == "Persistence failed" { return "Couldn’t save the answer" }
             if streamingAnswer != nil { return "Answering" }
-            return writingHint(progress, jobID: job.id).doing
+            return model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: job.id))?.doing
         }
         if model.isStartingChat { return "Preparing your question" }
         if let failure = model.chatPreparationFailure { return failure.wasStopped ? "Stopped" : "Couldn’t prepare your question" }
@@ -210,8 +210,9 @@ struct AskPanel: View {
 
     private func flashcard(_ review: AskFlashcardReview) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !answerReady {
-                let hint = model.chatWorkingHint(waitingJobID.flatMap { model.progress($0) }, sourceLabel: workingSourceLabel(for: waitingJobID))
+            if !answerReady,
+               let hint = model.chatWorkingHint(waitingJobID.flatMap { model.progress($0) },
+                                                sourceLabel: workingSourceLabel(for: waitingJobID)) {
                 ChatWorkingIndicator(hint)
             }
             AskFlashcardView(review: review, answerReady: answerReady, reveal: model.revealAskFlashcard) { rating in
@@ -282,25 +283,14 @@ struct AskPanel: View {
                     }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.badWash, in: RoundedRectangle(cornerRadius: 9))
                 } else if model.isStoppingChat {
                     ChatWorkingIndicator(doing: "Stopping", done: nil)
-                } else {
-                    ChatWorkingIndicator(writingHint(progress, jobID: job.id))
+                } else if let hint = model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: job.id)) {
+                    ChatWorkingIndicator(hint)
                 }
             }
         } else if model.isStartingChat {
             ChatWorkingIndicator(doing: model.isStoppingChat ? "Stopping" : "Preparing your question", done: nil)
         }
     }
-    private func writingHint(_ progress: JobProgress?, jobID: UUID) -> ChatWorkHint {
-        var hint = model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: jobID))
-        if progress?.streamedText.contains(where: { !$0.isWhitespace }) == true, hint.glyph != .writing {
-            hint.doing = "Writing the answer"
-            hint.glyph = .writing
-            hint.detail = nil
-            hint.chips = []
-        }
-        return hint
-    }
-
     @ViewBuilder private var errors: some View {
         if let failure = model.chatPreparationFailure, failure.chatID == model.displayedChat.id {
             VStack(alignment: .leading, spacing: 9) {
