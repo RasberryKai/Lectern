@@ -27,20 +27,10 @@ struct AskPanel: View {
     @State private var pickerSuggestedDraft: String?
     @State private var followsTranscript = true
 
-    private struct AnswerPreview: Equatable {
-        let jobID: UUID
-        let markdown: String
-    }
-    @State private var lastPreview: AnswerPreview?
-
-    private var answerPreview: AnswerPreview? {
-        guard let job = model.displayedRunningChat else { return nil }
-        return AnswerPreview(jobID: job.id, markdown: ChatMarkdown.completedPrefix(model.progress(job.id)?.streamedText ?? ""))
-    }
-
-    private func revealAfter(_ message: ChatMessage) -> Int? {
-        guard !message.stopped, let lastPreview, message.editJobID == lastPreview.jobID else { return nil }
-        return ChatMarkdown.blocks(lastPreview.markdown).count
+    private var streamingAnswer: ChatTranscriptRow? {
+        guard !model.isStoppingChat, let job = model.displayedRunningChat,
+              let progress = model.progress(job.id), progress.stage != "Persistence failed" else { return nil }
+        return ChatTranscriptRow.streaming(jobID: job.id, text: progress.streamedText)
     }
 
     private var mentionQuery: String? {
@@ -63,6 +53,11 @@ struct AskPanel: View {
     private var visibleMessages: [ChatMessage] {
         guard let waitingJobID else { return model.chatMessages }
         return model.chatMessages.filter { $0.role != .assistant || $0.editJobID != waitingJobID }
+    }
+    private func transcriptRows(messages: [ChatMessage], streaming: ChatTranscriptRow?) -> [ChatTranscriptRow] {
+        let saved = messages.map { ChatTranscriptRow(message: $0) }
+        guard let streaming, !saved.contains(where: { $0.id == streaming.id }) else { return saved }
+        return saved + [streaming]
     }
     private var parsedSourceRange: ChatSourceRange? {
         guard dismissedSourceSuggestionDraft != model.chatDraft else { return nil }
@@ -100,7 +95,7 @@ struct AskPanel: View {
         if let job = model.displayedRunningChat {
             let progress = model.progress(job.id)
             if progress?.stage == "Persistence failed" { return "Couldn’t save the answer" }
-            if answerPreview?.markdown.contains(where: { !$0.isWhitespace }) == true { return "Answering" }
+            if streamingAnswer != nil { return "Answering" }
             return writingHint(progress, jobID: job.id).doing
         }
         if model.isStartingChat { return "Preparing your question" }
@@ -135,10 +130,6 @@ struct AskPanel: View {
             mentionNavigation.reset()
             explicitlyFollowsScreen = false
             explicitlyPinnedStudyCards.removeAll()
-            lastPreview = nil
-        }
-        .onChange(of: answerPreview, initial: true) { _, preview in
-            if let preview { lastPreview = preview }
         }
         .onChange(of: model.currentWaitTower != nil) { _, showing in
             if showing {
@@ -154,17 +145,20 @@ struct AskPanel: View {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     let messages = visibleMessages
+                    let streaming = waitingFlashcard == nil ? streamingAnswer : nil
+                    let rows = transcriptRows(messages: messages, streaming: streaming)
                     let showsEmptyIntro = messages.isEmpty && model.displayedRunningChat == nil
                         && !model.isStartingChat && model.chatPreparationFailure == nil && model.chatFailures.isEmpty
                     let latestUserIndex = messages.lastIndex { $0.role == .user }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 22) {
                             if showsEmptyIntro { emptyState }
-                            ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                let message = row.message
                                 ChatMessageView(model: model, message: message,
                                                 hasLaterUserMessage: latestUserIndex.map { $0 > index } == true,
-                                                revealAfter: revealAfter(message))
-                                    .id(message.id)
+                                                streaming: row.isStreaming)
+                                    .id(row.id)
                                 let ended = model.pointsEnding(at: message.id)
                                 if !ended.isEmpty { ConceptEndLine(points: ended) }
                                 if let review = waitingFlashcard, review.questionID == message.id {
@@ -175,7 +169,7 @@ struct AskPanel: View {
                                     Text(receipt).font(Theme.caption).foregroundStyle(Theme.quiet)
                                 }
                             }
-                            if waitingFlashcard == nil { runningAnswer }
+                            if waitingFlashcard == nil, streaming == nil { runningStatus }
                             errors
                             if !showsEmptyIntro { Color.clear.frame(height: 1).id("chat-end") }
                         }.padding(.horizontal, 18).padding(.vertical, 18)
@@ -199,9 +193,9 @@ struct AskPanel: View {
                         proxy.scrollTo("chat-end", anchor: .bottom)
                     }
                     .onChange(of: model.chatScrollTarget, initial: true) { _, target in
-                        if let target {
+                        if let row = rows.first(where: { $0.message.id == target }) {
                             followsTranscript = false
-                            withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(target, anchor: .top) }
+                            withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(row.id, anchor: .top) }
                         }
                     }
                     .onChange(of: model.displayedChat.id) { _, _ in
@@ -277,11 +271,9 @@ struct AskPanel: View {
         .containerRelativeFrame(.vertical) { length, _ in max(0, length - 36) }
         .accessibilityElement(children: .combine)
     }
-    @ViewBuilder private var runningAnswer: some View {
+    @ViewBuilder private var runningStatus: some View {
         if let job = model.displayedRunningChat {
             let progress = model.progress(job.id)
-            let text = answerPreview?.markdown ?? ""
-            let answering = text.contains { !$0.isWhitespace }
             VStack(alignment: .leading, spacing: 10) {
                 if progress?.stage == "Persistence failed" {
                     VStack(alignment: .leading, spacing: 6) {
@@ -290,10 +282,6 @@ struct AskPanel: View {
                     }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.badWash, in: RoundedRectangle(cornerRadius: 9))
                 } else if model.isStoppingChat {
                     ChatWorkingIndicator(doing: "Stopping", done: nil)
-                } else if answering {
-                    if let progress { answerReceipt(progress) }
-                    ChatCitedMarkdownView(model: model, text: text, jobID: job.id, streaming: true)
-                        .id(job.id)
                 } else {
                     ChatWorkingIndicator(writingHint(progress, jobID: job.id))
                 }
@@ -311,43 +299,6 @@ struct AskPanel: View {
             hint.chips = []
         }
         return hint
-    }
-
-    @ViewBuilder private func answerReceipt(_ progress: JobProgress) -> some View {
-        let completed = Set(progress.activity.compactMap { step -> ContextRef? in
-            if case .reading(let ref) = step { return ref }
-            return nil
-        })
-        let read = progress.read.filter { completed.contains($0) }
-        let included = progress.read.filter { !completed.contains($0) }
-        let webReceipt = progress.webReceipt?.activityLabels ?? []
-        if !progress.read.isEmpty || !webReceipt.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) {
-                    Image(systemName: "checkmark")
-                    receiptContext(read, label: "Read")
-                    receiptContext(included, label: "Included")
-                    ForEach(webReceipt, id: \.self) { Text($0) }
-                }
-                let context = [read.isEmpty ? nil : "Read " + model.chatContextLabel(read),
-                               included.isEmpty ? nil : "Included " + model.chatContextLabel(included)].compactMap { $0 }
-                Text((context + webReceipt).joined(separator: " · "))
-            }
-            .font(.system(size: 11)).foregroundStyle(Theme.faint)
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    @ViewBuilder private func receiptContext(_ refs: [ContextRef], label: String) -> some View {
-        if !refs.isEmpty {
-            let chips = refs.compactMap(model.chatActivityChip)
-            if chips.count == refs.count {
-                Text(label)
-                ForEach(chips, id: \.self) { ChatActivityChip(label: $0) }
-            } else {
-                Text(label + " " + model.chatContextLabel(refs))
-            }
-        }
     }
 
     @ViewBuilder private var errors: some View {
@@ -740,6 +691,30 @@ struct AskPanel: View {
         Task {
             await model.sendChat(sources: selection, resolveSources: resolveSources, offersAskActivity: offersAskActivity)
         }
+    }
+}
+
+/// A live answer and its saved message occupy the same transcript row.
+struct ChatTranscriptRow: Identifiable {
+    enum ID: Hashable {
+        case message(UUID)
+        case answer(UUID)
+    }
+
+    let message: ChatMessage
+    var isStreaming = false
+
+    var id: ID {
+        if message.role == .assistant, let jobID = message.editJobID { return .answer(jobID) }
+        return .message(message.id)
+    }
+
+    static func streaming(jobID: UUID, text: String) -> Self? {
+        let markdown = ChatMarkdown.completedPrefix(text)
+        guard markdown.contains(where: { !$0.isWhitespace }) else { return nil }
+        var message = ChatMessage(id: jobID, role: .assistant, text: markdown)
+        message.editJobID = jobID
+        return Self(message: message, isStreaming: true)
     }
 }
 

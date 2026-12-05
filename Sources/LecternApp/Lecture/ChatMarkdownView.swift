@@ -24,7 +24,6 @@ enum ChatCitation: Equatable {
 struct ChatMarkdownView: View {
     let text: String
     var streaming = false
-    var revealAfter: Int?
     var textSize = 13.5
     var sourceReferences: Set<String> = []
     var onRevealCompleted: (() -> Void)? = nil
@@ -32,7 +31,7 @@ struct ChatMarkdownView: View {
     @State private var height: CGFloat = 28
 
     var body: some View {
-        ChatMarkdownWeb(markdown: text, streaming: streaming, revealAfter: revealAfter,
+        ChatMarkdownWeb(markdown: text, streaming: streaming,
                         sourceReferences: sourceReferences, textSize: textSize, height: $height,
                         onRevealCompleted: onRevealCompleted, onCitation: onCitation)
             .frame(height: max(28, height))
@@ -45,7 +44,6 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let markdown: String
     let streaming: Bool
-    let revealAfter: Int?
     var sourceReferences: Set<String> = []
     let textSize: Double
     @Binding var height: CGFloat
@@ -134,7 +132,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
                 let measured = max(28, CGFloat(height))
                 if abs(parent.height - measured) > 0.5 { parent.height = measured }
             }
-            if body["type"] as? String == "revealCompleted" {
+            if body["type"] as? String == "revealCompleted", !parent.streaming {
                 parent.onRevealCompleted?()
             } else if body["type"] as? String == "source", let ref = body["ref"] as? String,
                ChatCitationMarkup.sourceReference(in: ref) != nil {
@@ -180,7 +178,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
         const content=document.getElementById('content'), main=content.querySelector('main');
         const caret=document.createElement('span');
         caret.className='answer-caret';caret.setAttribute('aria-hidden','true');
-        let nodes=[...main.children], keys=nodes.map(node=>node.outerHTML);
+        let nodes=[...main.children], keys=nodes.map(node=>node.outerHTML), revision=0;
         let math=window.MathJax.startup?.promise ?? Promise.resolve();
         function resize(){post({height:Math.ceil(content.getBoundingClientRect().height)+1})}
         new ResizeObserver(resize).observe(content);requestAnimationFrame(resize);
@@ -214,6 +212,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
             });
         }
         function updateAnswer(html,streaming){
+            const currentRevision=++revision, previousCount=nodes.length;
             const template=document.createElement('template');template.innerHTML=html;
             const incoming=[...template.content.children], nextKeys=incoming.map(node=>node.outerHTML);
             let start=0;
@@ -221,15 +220,19 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
             const removed=nodes.slice(start), added=incoming.slice(start);
             caret.remove();removed.forEach(node=>node.remove());main.append(...added);
             nodes=[...nodes.slice(0,start),...added];keys=nextKeys;
-            reveal(nodes,streaming?start:nodes.length,streaming);typeset(added,removed);
+            // Completion shows only previously unseen blocks with the reveal animation.
+            reveal(nodes,streaming?start:Math.max(start,previousCount),streaming);
+            typeset(added,removed);
+            if(!streaming)finishReveal(currentRevision);
         }
-        reveal(nodes,\(revealAfter ?? (streaming ? 0 : Int(Int32.max))),\(streaming));
-        if(\(revealAfter != nil) && !\(streaming)){
-            requestAnimationFrame(()=>{
-                const animations=main.getAnimations({subtree:true});
-                Promise.allSettled(animations.map(animation=>animation.finished)).then(()=>post({type:'revealCompleted'}));
+        function finishReveal(currentRevision){
+            const animations=main.getAnimations({subtree:true});
+            Promise.allSettled(animations.map(animation=>animation.finished)).then(()=>{
+                if(currentRevision===revision)post({type:'revealCompleted'});
             });
         }
+        reveal(nodes,\(streaming ? 0 : Int(Int32.max)),\(streaming));
+        if(!\(streaming))finishReveal(revision);
         typeset(nodes);
         </script></body></html>
         """

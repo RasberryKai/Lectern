@@ -7,6 +7,7 @@ import WebKit
     var clicks: [ChatCitation] = []
     var stream: String?
     var finished = false
+    var completedReveals = 0
 }
 
 private struct FixtureView: View {
@@ -14,7 +15,8 @@ private struct FixtureView: View {
     let text: String
     var body: some View {
         ChatMarkdownView(text: state.stream.map { state.finished ? $0 : ChatMarkdown.completedPrefix($0) } ?? text,
-                         streaming: state.stream != nil && !state.finished, sourceReferences: ["FA L6 S14"]) { citation in
+                         streaming: state.stream != nil && !state.finished, sourceReferences: ["FA L6 S14"],
+                         onRevealCompleted: { state.completedReveals += 1 }) { citation in
             state.clicks.append(citation)
         }
         .padding(16).frame(width: 660)
@@ -195,12 +197,24 @@ private struct FixtureView: View {
                 check("Arbitrary chunks reveal only completed paragraphs, list, fence and display math", observed == expected)
                 let stable = try await web.evaluateJavaScript("firstParagraph === main.firstElementChild && caret.isConnected") as? Bool
                 check("Streaming keeps previously revealed DOM and shows the caret", stable == true)
+                let streamedHeight = web.frame.height
+                let priorReveals = state.completedReveals
+                _ = try await web.evaluateJavaScript("void(window.prefixReveals = firstParagraph.getAnimations())")
                 state.finished = true
+                var retainedHeightAndView = streamedHeight > 28
+                for _ in 0..<24 {
+                    try await Task.sleep(for: .milliseconds(16))
+                    retainedHeightAndView = retainedHeightAndView &&
+                        findWebView(host) === web && web.frame.height >= streamedHeight - 1
+                }
+                check("Saving preserves the WebKit view and its measured height", retainedHeightAndView)
                 await settle()
                 let final = try await web.evaluateJavaScript("""
                 ({
                     tail: main.lastElementChild.textContent,
                     caretGone: !caret.isConnected,
+                    prefixPreserved: firstParagraph === main.firstElementChild &&
+                        firstParagraph.getAnimations().every(animation=>prefixReveals.includes(animation)),
                     link: main.querySelector('a').href,
                     list: main.querySelectorAll('li').length,
                     code: main.querySelector('code').textContent,
@@ -212,6 +226,14 @@ private struct FixtureView: View {
                 """) as? [String: Any]
                 check("End of stream renders the final paragraph and removes the caret",
                       final?["tail"] as? String == "Tail remains." && final?["caretGone"] as? Bool == true)
+                check("Saving retains the first paragraph without replaying its reveal", final?["prefixPreserved"] as? Bool == true)
+                // This background test window can pause the WebKit animation clock.
+                // If the final block is still animating, sources must still be gated.
+                let revealPending = try await web.evaluateJavaScript("main.lastElementChild.getAnimations().length > 0") as? Bool == true
+                check("Sources wait while the final block is animating", !revealPending || state.completedReveals == priorReveals)
+                _ = try await web.evaluateJavaScript("main.getAnimations({subtree:true}).forEach(animation=>animation.finish())")
+                await settle()
+                check("The saved reveal signals completion for the sources panel", state.completedReveals == priorReveals + 1)
                 check("Streamed links, lists and blank lines inside code persist",
                       final?["link"] as? String == "https://example.com/" && final?["list"] as? Int == 2 &&
                       final?["code"] as? String == "let value = 2\n\nprint(value)")
