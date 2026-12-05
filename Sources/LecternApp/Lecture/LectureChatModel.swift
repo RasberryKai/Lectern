@@ -145,8 +145,6 @@ extension LectureWindowModel {
     var chatMentions: [ChatMention] {
         ChatMention.scopeChoices(context: chatContext, cardsFirst: isStudyChat, canPickSources: canPickChatSources)
         + (canAttachChatImages ? [.attachment] : [])
-        + lecture.slides.map { ChatMention(label: "Slide \($0.pageIndex + 1)", icon: "document", action: .pin(.slide($0.pageIndex + 1))) }
-        + scopedCards.map { ChatMention(label: "Card \(cardNumbers[$0.id] ?? 0) · \($0.front)", icon: "rectangle", action: .pin(.card($0.id))) }
     }
     func setChatDraft(_ text: String) {
         chatDraftEditID = UUID()
