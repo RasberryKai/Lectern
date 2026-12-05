@@ -49,7 +49,7 @@ final class ChatImageDropView: NSView {
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         onTargeted(false)
         guard accepts(sender) else { return false }
-        let images = ChatImageInput.images(on: sender.draggingPasteboard)
+        let images = ChatImageInput.attachments(on: sender.draggingPasteboard)
         return !images.isEmpty && onImages(images)
     }
 
@@ -63,7 +63,7 @@ final class ChatImageDropView: NSView {
         guard enabled, sender.draggingSourceOperationMask.contains(.copy) else { return false }
         let pasteboard = sender.draggingPasteboard
         let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return files.contains { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
+        return files.contains(where: ChatImageInput.acceptsFile)
             || (pasteboard.types ?? []).contains { UTType($0.rawValue)?.conforms(to: .image) == true }
     }
 }

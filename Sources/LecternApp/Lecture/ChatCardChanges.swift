@@ -52,15 +52,15 @@ private struct ChatChangeButtons<Content: View>: View {
 
     var body: some View {
         ChatChangeDivider()
-        ChatChangeFlow(horizontalSpacing: 12, verticalSpacing: 7) { content }
+        ChatChipFlow(horizontalSpacing: 12, verticalSpacing: 7) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
     }
 }
 
-/// Wrap action groups and card references at narrow Ask pane widths.
-private struct ChatChangeFlow: Layout {
+/// Wrap chat controls at narrow sidebar widths.
+struct ChatChipFlow: Layout {
     var horizontalSpacing: CGFloat = 7
     var verticalSpacing: CGFloat = 5
 
@@ -168,7 +168,7 @@ private struct ChatChangeReceipt<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        ChatChangeFlow {
+        ChatChipFlow {
             Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
             content
         }

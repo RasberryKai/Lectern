@@ -3,13 +3,17 @@ import SwiftUI
 
 /// NSTextView keeps normal editing/selection while giving Return one unambiguous meaning.
 struct ChatComposerTextView: NSViewRepresentable {
+    static let minimumHeight: CGFloat = 28
+    static let fontSize: CGFloat = 13.5
+
     static func owns(_ responder: NSResponder?) -> Bool { responder is ComposerEditor }
     @Binding var text: String
     @Binding var height: CGFloat
+    @Binding var hasContentAbove: Bool
+    var placeholder: String
     var sourceRange: NSRange?
     var focused: Bool
     var editable: Bool
-    var maximumHeight: CGFloat
     var onFocus: (Bool) -> Void
     var onSend: () -> Void
     var onMenuKey: (UInt16) -> Bool
@@ -21,22 +25,28 @@ struct ChatComposerTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
+        scroll.hasVerticalScroller = false
+        scroll.verticalScrollElasticity = .none
+        scroll.contentView.postsBoundsChangedNotifications = true
         let editor = ComposerEditor()
         editor.delegate = context.coordinator
-        editor.font = .systemFont(ofSize: 13.5)
+        editor.font = .systemFont(ofSize: Self.fontSize)
         editor.textColor = .labelColor
         editor.backgroundColor = .clear
         editor.drawsBackground = false
         editor.isRichText = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
-        editor.textContainerInset = NSSize(width: 5, height: 7)
+        editor.textContainerInset = NSSize(width: 0, height: 5)
+        editor.textContainer?.lineFragmentPadding = 0
+        editor.setAccessibilityLabel("Ask AI message")
         editor.isVerticallyResizable = true
         editor.isHorizontallyResizable = false
         editor.autoresizingMask = [.width]
         editor.textContainer?.widthTracksTextView = true
         scroll.documentView = editor
+        editor.widthChanged = { [weak coordinator = context.coordinator] in coordinator?.updateMetrics() }
+        context.coordinator.observe(scroll)
         // The enclosing right pane owns image drops, including over this editor.
         editor.unregisterDraggedTypes()
         editor.registerForDraggedTypes([.string])
@@ -52,14 +62,18 @@ struct ChatComposerTextView: NSViewRepresentable {
         editor.command = { [weak coordinator = context.coordinator, weak editor] event in
             guard let coordinator, let editor, !editor.hasMarkedText() else { return false }
             if Key.isReturn(event), event.modifierFlags.contains(.shift) { return false }
-            let isMenuArrow = event.keyCode == Key.up || event.keyCode == Key.down
-            if isMenuArrow, !Key.modifiers(event).isEmpty { return false }
+            let modifiers = Key.modifiers(event)
+            if [Key.up, Key.down, Key.escape].contains(event.keyCode), !modifiers.isEmpty { return false }
             if coordinator.parent.onMenuKey(event.keyCode) { return true }
             if coordinator.parent.onFlashcardKey(event) { return true }
             if Key.isReturn(event) {
                 coordinator.parent.onSend(); return true
             }
-            if event.keyCode == Key.escape { editor.window?.makeFirstResponder(nil); coordinator.parent.onFocus(false); return true }
+            if event.keyCode == Key.escape {
+                editor.window?.makeFirstResponder(nil)
+                coordinator.parent.onFocus(false)
+                return true
+            }
             return false
         }
         return scroll
@@ -69,30 +83,69 @@ struct ChatComposerTextView: NSViewRepresentable {
         guard let editor = scroll.documentView as? ComposerEditor else { return }
         if editor.string != text { editor.string = text }
         editor.isEditable = editable
+        editor.setAccessibilityPlaceholderValue(placeholder)
         editor.unregisterDraggedTypes()
         editor.registerForDraggedTypes([.string])
         editor.wantsFocus = focused
         editor.updateSourceRangeHighlight(sourceRange)
         editor.focusIfNeeded()
-        context.coordinator.resize(editor)
+        context.coordinator.updateMetrics()
     }
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ChatComposerTextView
+        private weak var scroll: NSScrollView?
+        private var updateQueued = false
+
         init(_ parent: ChatComposerTextView) { self.parent = parent }
+
+        func observe(_ scroll: NSScrollView) {
+            self.scroll = scroll
+            NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged),
+                                                   name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        }
+
+        @objc private func boundsChanged() { updateMetrics() }
+
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView else { return }
-            parent.text = editor.string; resize(editor)
+            parent.text = editor.string
+            updateMetrics()
         }
-        func resize(_ editor: NSTextView) {
-            guard let container = editor.textContainer, let layout = editor.layoutManager else { return }
+
+        func updateMetrics() {
+            guard !updateQueued else { return }
+            updateQueued = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.updateQueued = false
+                self.measure()
+            }
+        }
+
+        private func measure() {
+            guard let scroll, let editor = scroll.documentView as? NSTextView, editor.bounds.width > 0,
+                  let container = editor.textContainer, let layout = editor.layoutManager,
+                  let font = editor.font else { return }
             layout.ensureLayout(for: container)
-            let next = min(parent.maximumHeight, max(76, layout.usedRect(for: container).height + 18))
-            if abs(parent.height - next) > 1 { DispatchQueue.main.async { self.parent.height = next } }
+            let lineHeight = layout.defaultLineHeight(for: font)
+            let textHeight = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
+            let lines = min(8, max(1, Int((textHeight / lineHeight).rounded())))
+            let height = ChatComposerTextView.minimumHeight + CGFloat(lines - 1) * ceil(lineHeight)
+            if parent.height != height { parent.height = height }
+            let hasContentAbove = scroll.contentView.bounds.minY > 1
+            if parent.hasContentAbove != hasContentAbove { parent.hasContentAbove = hasContentAbove }
         }
     }
 }
 private final class ComposerEditor: NSTextView {
     var wantsFocus = false
+    var widthChanged: (() -> Void)?
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = frame.width != newSize.width
+        super.setFrameSize(newSize)
+        if changed { widthChanged?() }
+    }
     var command: ((NSEvent) -> Bool)?
     var focusChanged: ((Bool) -> Void)?
     var receiveImages: (([ChatImageInput]) -> Void)?
@@ -121,7 +174,7 @@ private final class ComposerEditor: NSTextView {
         }
     }
     override func paste(_ sender: Any?) {
-        let images = ChatImageInput.images(on: .general)
+        let images = ChatImageInput.attachments(on: .general)
         if isEditable, !images.isEmpty { receiveImages?(images); return }
         if isEditable, let pastedText = NSPasteboard.general.string(forType: .string),
            pastedText.count > 500 {
