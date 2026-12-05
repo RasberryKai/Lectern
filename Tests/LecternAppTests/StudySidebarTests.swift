@@ -25,6 +25,41 @@ private actor DelayedStudyProvider: AIProvider {
 
 @MainActor
 struct StudySidebarTests {
+    @Test(arguments: [false, true])
+    func askMentionsOfferOnlySupportedActions(inStudy: Bool) async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let study = try await fixture.startStudy()
+        let entry = try #require(study.current)
+        study.showAsk()
+        await study.loadAsk(for: entry)
+        let studyModel = try #require(study.chatModel)
+        let model = inStudy ? studyModel : LectureWindowModel(ref: studyModel.ref, session: studyModel.session, app: fixture.app)
+        try #require(!model.lecture.slides.isEmpty)
+        try #require(model.scopedCards.contains { $0.front == "Question 1" })
+
+        let firstScope: ContextRef = inStudy ? .allCards : .allSlides
+        let secondScope: ContextRef = inStudy ? .allSlides : .allCards
+        model.chatContext.followsScreen = true
+        model.chatContext.pin(secondScope)
+        let choices = model.chatMentions
+        #expect(choices.map(\.action) == [.followScreen, .pin(firstScope), .pin(secondScope), .openSources, .attachFile])
+
+        var navigation = ChatMentionNavigation<ChatMention.ID>()
+        let menu = ChatMentionMenu(choices: choices, query: "", navigation: navigation)
+        #expect(menu.highlighted?.id == .pin(firstScope))
+        navigation.move(by: 1, query: "", rowIDs: menu.enabledRowIDs)
+        #expect(ChatMentionMenu(choices: choices, query: "", navigation: navigation).highlighted?.id == .openSources)
+        navigation.move(by: 1, query: "", rowIDs: menu.enabledRowIDs)
+        #expect(ChatMentionMenu(choices: choices, query: "", navigation: navigation).highlighted?.id == .attachFile)
+
+        for query in ["slide 1", "card 1", "question 1"] {
+            let filtered = ChatMentionMenu(choices: choices, query: query, navigation: navigation)
+            #expect(filtered.rows.isEmpty)
+            #expect(filtered.highlighted == nil)
+        }
+    }
+
     @Test func advancingKeepsClosedSidebarAndRefreshesAnExplicitlySelectedSlide() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
