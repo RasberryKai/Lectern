@@ -180,8 +180,10 @@ struct StudySessionView: View {
                     toolButton("Skip", key: "S") { Task { await session.skip() } }
                         .disabled(!session.canSkip)
                         .help("Move this card back up to 15 places")
-                    if session.canUndoDisable {
-                        toolButton("Undo disable", key: "U") { Task { await session.undoLast() } }
+                    if session.canUndoSkip || session.canUndoDisable {
+                        toolButton(session.canUndoSkip ? "Undo skip" : "Undo disable", key: "U") {
+                            Task { await session.undoLast() }
+                        }
                     }
                 }
                 .frame(maxWidth: 640)
@@ -568,8 +570,8 @@ struct StudySessionView: View {
             }
             Button("Back to \(session.backLabel)") { Task { await session.back() } }
                 .buttonStyle(SecondaryButtonStyle())
-            if session.canUndoDisable {
-                toolButton("Undo", key: "U") { Task { await session.undoLast() } }
+            if session.canUndoSkip || session.canUndoDisable {
+                toolButton(session.canUndoSkip ? "Undo skip" : "Undo", key: "U") { Task { await session.undoLast() } }
             }
         }
         .disabled(session.isBusy)
