@@ -52,7 +52,7 @@ struct StudySessionView: View {
         }
         .sheet(item: $enlargedSource) { source in
             StudySourceSheet(source: source) { page in
-                Task { await session.openPrepare(page: page) }
+                Task { await session.openPrepare(page: page, source: source.ref) }
             }
         }
         .alert("Remove this case?", isPresented: Binding(
@@ -576,13 +576,11 @@ struct StudySessionView: View {
     }
 
     private func rightPane(_ pane: StudySessionModel.Pane, entry: StudyCard) -> some View {
-        let chat = session.chatModel.flatMap { model in
-            model.ref.moduleID == entry.moduleID && model.ref.lectureID == entry.lectureID ? model : nil
-        }
+        let chat = session.chatModel
         return WorkspaceSidebar(chatImageHandler: pane == .ask ? chatImageHandler(for: chat) : nil) {
             SidebarHeader {
-                CardSidebarTabs(selection: pane, includesVariations: entry.card.solve != nil,
-                                askEnabled: entry.card.solve == nil || session.revealed, select: selectPane)
+                CardSidebarTabs(selection: pane, includesVariations: entry.card.solve != nil || pane == .variations,
+                                askEnabled: session.canShowAsk, select: selectPane)
                     .disabled(session.editDraft != nil || session.isBusy)
             } tools: {
                 if pane == .ask, let chat { ChatHistoryControls(model: chat) }
@@ -616,12 +614,28 @@ struct StudySessionView: View {
     }
 
     private func askPane(_ entry: StudyCard, model: LectureWindowModel?) -> some View {
-        Group {
+        VStack(spacing: 0) {
             if let model {
-                AskPanel(model: model, page: session.sourcePage ?? 0, cardID: entry.id, focus: $focus)
+                if model.ref.moduleID != entry.moduleID || model.ref.lectureID != entry.lectureID {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("AI conversation for \(model.lecture.name)")
+                            .font(Theme.caption).foregroundStyle(Theme.quiet)
+                        Button("Ask about the current lecture") {
+                            Task { await session.loadAsk(for: entry, switchingLecture: true) }
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(!session.canSwitchAskLecture)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                }
+                if let error = session.chatError { ErrorBanner(message: error).padding(10) }
+                AskPanel(model: model, page: model.focusedPage ?? 0, cardID: model.selectedCardID, focus: $focus)
                     .onChange(of: model.enlargedPage) { _, page in
                         if let page {
-                            enlarge(entry, page: page)
+                            if session.editDraft == nil {
+                                enlargedSource = studySource(model.ref, lecture: model.lecture, page: page)
+                            }
                             model.enlargedPage = nil
                         }
                     }
@@ -668,11 +682,12 @@ struct StudySessionView: View {
 
     private func variationsPane(_ entry: StudyCard) -> some View {
         SidebarScrollContent {
-            if !session.revealed {
-                Text("Check your answer to see its variations.").foregroundStyle(Theme.quiet)
-            } else if let solve = entry.card.solve {
+            if let solve = entry.card.solve, session.revealed {
                 let seen = session.currentSolveCase.map { entry.seenSolveCaseIDs.union([$0.id]) } ?? entry.seenSolveCaseIDs
                 SolveVariationsList(solve: solve, seen: seen)
+            } else {
+                Text(entry.card.solve == nil ? "This card has no variations." : "Check your answer to see its variations.")
+                    .foregroundStyle(Theme.quiet)
             }
         }
     }
@@ -685,10 +700,15 @@ struct StudySessionView: View {
     private func studySource(_ entry: StudyCard, page: Int) -> StudySource {
         let lecture = session.app.studyCatalog.decks.first { $0.module.id == entry.moduleID }?
             .lectures.first { $0.id == entry.lectureID }
+        let ref = LectureRef(moduleID: entry.moduleID, lectureID: entry.lectureID)
+        return studySource(ref, lecture: lecture, page: page)
+    }
+
+    private func studySource(_ ref: LectureRef, lecture: Lecture?, page: Int) -> StudySource {
         let note = lecture?.slides.first { $0.pageIndex == page - 1 }?.note
-        let url = session.app.store.sourceURL(moduleID: entry.moduleID, lectureID: entry.lectureID)
-        return StudySource(url: url, page: page, note: note, layoutRevision: lecture?.pdfLayoutRevision,
-                           pageCount: lecture?.pageCount)
+        let url = session.app.store.sourceURL(moduleID: ref.moduleID, lectureID: ref.lectureID)
+        return StudySource(ref: ref, url: url, page: page, note: note,
+                           layoutRevision: lecture?.pdfLayoutRevision, pageCount: lecture?.pageCount)
     }
 
     private func enlarge(_ entry: StudyCard, page: Int) {
@@ -793,6 +813,7 @@ struct StudySessionView: View {
 }
 
 private nonisolated struct StudySource: Identifiable {
+    let ref: LectureRef
     let url: URL
     let page: Int
     let note: String?
