@@ -39,6 +39,7 @@ final class StudySessionModel {
     }
 
     private struct Attempt {
+        let queueID = UUID()
         var entry: StudyCard
         var isRetry = false
         var isLiveDue = false
@@ -68,6 +69,7 @@ final class StudySessionModel {
         enum Action {
             case grade(id: UUID, rating: StudyRating, state: StudyMemoryState)
             case disable(updated: StudyCard)
+            case skip(queuedID: UUID, wasRevealed: Bool)
         }
         let position: Int
         let action: Action
@@ -149,6 +151,10 @@ final class StudySessionModel {
     var canUndo: Bool { undo != nil && !isBusy && editDraft == nil && !hasPendingGrade }
     var canUndoDisable: Bool {
         if case .disable? = undo?.action { return canUndo }
+        return false
+    }
+    var canUndoSkip: Bool {
+        if case .skip? = undo?.action { return canUndo }
         return false
     }
     var againCount: Int { queue.dropFirst(position).count(where: \.isRetry) }
@@ -465,13 +471,16 @@ final class StudySessionModel {
         return "in \(Format.count(delay / 86_400, "day"))"
     }
 
+    private var solveResponse: StudySolveResponse? {
+        guard let exercise = currentSolveCase, let answers = currentSolveAnswers else { return nil }
+        return StudySolveResponse(presentationID: solvePresentationID, caseID: exercise.id, answers: answers)
+    }
+
     func grade(_ rating: StudyRating) async {
         guard let entry = current, revealed, editDraft == nil, !isBusy,
               pendingGrade == nil || pendingGrade?.rating == rating else { return }
         let solveCase = currentSolveCase
-        let response = solveCase.flatMap { exercise in
-            currentSolveAnswers.map { StudySolveResponse(presentationID: solvePresentationID, caseID: exercise.id, answers: $0) }
-        }
+        let response = solveResponse
         guard entry.card.solve == nil || response != nil else { return }
         let eventID = attemptID
         let configuration = app.studyCatalog.configuration(moduleID: entry.moduleID)
@@ -540,9 +549,10 @@ final class StudySessionModel {
         guard canUndo, let undo else { return }
         await perform {
             try await flushChatDraft()
-            let original = queue[undo.position].entry
+            var revealFlip = true
             switch undo.action {
             case .grade(let eventID, let rating, let state):
+                let original = queue[undo.position].entry
                 try await app.store.undoStudyGrade(moduleID: original.moduleID, eventID: eventID)
                 let key = CardKey(original)
                 if let index = queue.dropFirst(undo.position + 1).firstIndex(where: {
@@ -557,9 +567,15 @@ final class StudySessionModel {
             case .disable(let updated):
                 queue[undo.position].entry.card = try await app.store.setStudyCardDisabled(updated, disabled: false)
                 app.scheduleReload()
+            case .skip(let queuedID, let wasRevealed):
+                guard let index = queue.firstIndex(where: { $0.queueID == queuedID }) else { return }
+                let skipped = queue.remove(at: index)
+                queue.insert(skipped, at: undo.position)
+                revealFlip = wasRevealed
             }
             position = undo.position
             self.undo = nil
+            status = .studying
             resetCard()
             if let previousCase = undo.solveCase, let response = undo.solveResponse {
                 currentSolveCase = previousCase
@@ -567,12 +583,12 @@ final class StudySessionModel {
                 solvePresentationID = response.presentationID
                 revealed = true
             } else {
-                revealed = queue[position].entry.card.solve == nil
+                revealed = revealFlip && queue[position].entry.card.solve == nil
             }
             toast = nil
-            status = .studying
             resumeClock()
         }
+        if case .skip = undo.action { return }
         await app.refreshStudy()
     }
 
@@ -704,6 +720,8 @@ final class StudySessionModel {
             var attempt = queue.remove(at: position)
             if currentSolveCase != nil { attempt.solvePresentationID = solvePresentationID }
             queue.insert(attempt, at: destination)
+            undo = Undo(position: position, action: .skip(queuedID: attempt.queueID, wasRevealed: revealed),
+                        solveCase: currentSolveCase, solveResponse: solveResponse)
             toast = nil
             transition(from: attempt.entry)
         }

@@ -145,9 +145,11 @@ final class AppModel {
         }
     }
 
-    private init() {
+    init(store injectedStore: LibraryStore? = nil) {
         let environment = ProcessInfo.processInfo.environment
-        if let fixture = QAFixture.root {
+        if let injectedStore {
+            store = injectedStore
+        } else if let fixture = QAFixture.root {
             store = LibraryStore(rootURL: fixture.appendingPathComponent("Library", isDirectory: true))
         } else if let root = environment["LECTERN_LIBRARY_ROOT"], !root.isEmpty {
             store = LibraryStore(rootURL: URL(fileURLWithPath: (root as NSString).expandingTildeInPath, isDirectory: true))
