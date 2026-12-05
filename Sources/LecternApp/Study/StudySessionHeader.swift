@@ -32,11 +32,14 @@ struct StudySessionHeader: View {
             Spacer(minLength: 0)
 
             // Keep the progress proposal and position stable after the controls disappear.
-            sessionControls
-                .opacity(isStudying ? 1 : 0)
-                .disabled(!isStudying)
-                .allowsHitTesting(isStudying)
-                .accessibilityHidden(!isStudying)
+            if isStudying {
+                sessionControls
+            } else {
+                sessionControls
+                    .hidden()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.horizontal, 16)
         .frame(height: 56)
