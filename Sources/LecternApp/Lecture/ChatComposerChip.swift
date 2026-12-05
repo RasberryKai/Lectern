@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ChatComposerChip<Label: View>: View {
+    static var height: CGFloat { 23 }
+
     var isSource = false
     let title: String
     var remove: (() -> Void)?
@@ -16,7 +18,7 @@ struct ChatComposerChip<Label: View>: View {
                 Button(action: remove) {
                     Image(systemName: "xmark")
                         .font(.system(size: 8, weight: .semibold))
-                        .frame(width: 22, height: 23)
+                        .frame(width: 22, height: Self.height)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -27,7 +29,7 @@ struct ChatComposerChip<Label: View>: View {
         }
         .font(.system(size: 11.5, weight: .medium))
         .foregroundStyle(isSource ? Theme.ai : Theme.ink)
-        .frame(minHeight: 23)
+        .frame(minHeight: Self.height)
         .background(isSource ? Theme.aiWash : Theme.inset, in: .rect(cornerRadius: 5))
         .overlay {
             if !isSource { RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.border) }

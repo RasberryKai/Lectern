@@ -13,6 +13,7 @@ struct AskPanel: View {
     var offersAskActivity = false
     @State private var composerHeight = ChatComposerTextView.minimumHeight
     @State private var composerHasContentAbove = false
+    @State private var composerChipHeight: CGFloat = 23
     @State private var explicitlyFollowsScreen = false
     @State private var explicitlyPinnedStudyCards: Set<UUID> = []
     @State private var mentionNavigation = ChatMentionNavigation<ChatMention.ID>()
@@ -134,10 +135,12 @@ struct AskPanel: View {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     let messages = visibleMessages
+                    let showsEmptyIntro = model.chatMessages.isEmpty && model.runningChat == nil
+                    let hasActivity = model.isStartingChat || model.chatPreparationFailure != nil || !model.chatFailures.isEmpty
                     let latestUserIndex = messages.lastIndex { $0.role == .user }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 22) {
-                            if model.chatMessages.isEmpty && model.runningChat == nil { emptyState }
+                            if showsEmptyIntro { emptyState }
                             ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                                 ChatMessageView(model: model, message: message,
                                                 hasLaterUserMessage: latestUserIndex.map { $0 > index } == true)
@@ -154,9 +157,11 @@ struct AskPanel: View {
                             }
                             if waitingFlashcard == nil { runningAnswer }
                             errors
-                            Color.clear.frame(height: 1).id("chat-end")
+                            if !showsEmptyIntro || hasActivity { Color.clear.frame(height: 1).id("chat-end") }
                         }.padding(.horizontal, 18).padding(.vertical, 18)
                     }
+                    .scrollIndicators(showsEmptyIntro && !hasActivity ? .hidden : .automatic)
+                    .scrollBounceBehavior(.basedOnSize)
                     .defaultScrollAnchor(.bottom, for: .initialOffset)
                     .defaultScrollAnchor(followsTranscript ? .bottom : nil, for: .sizeChanges)
                     .onScrollPhaseChange { old, new, context in
@@ -184,7 +189,7 @@ struct AskPanel: View {
                         proxy.scrollTo("chat-end", anchor: .bottom)
                     }
                 }
-                composer(maximumChipHeight: min(103, geometry.size.height * 0.20))
+                composer(maximumChipHeight: chipTrayLimit(for: geometry.size.height))
             }
         }
     }
@@ -369,20 +374,24 @@ struct AskPanel: View {
         }
     }
 
+    private func chipTrayLimit(for sidebarHeight: CGFloat) -> CGFloat {
+        let rowStride = ChatComposerChip<Text>.height + 5
+        let rows = min(5, max(1, Int((sidebarHeight * 0.28 + 5) / rowStride)))
+        return CGFloat(rows) * rowStride - 5
+    }
+
     @ViewBuilder private func composerChips(maximumHeight: CGFloat) -> some View {
         let sources = model.displayedChat.sources
         let pins = explicitPins
         let follows = explicitlyFollowsScreen && model.chatContext.followsScreen
         if follows || sources?.isEmpty == false || !pins.isEmpty || !model.chatDraftAttachments.isEmpty {
-            ViewThatFits(in: .vertical) {
+            ScrollView {
                 chipRows(sources: sources, pins: pins, follows: follows)
-                    .fixedSize(horizontal: false, vertical: true)
-                ScrollView {
-                    chipRows(sources: sources, pins: pins, follows: follows)
-                }
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerChipHeight = $0 }
             }
-            .frame(maxHeight: maximumHeight, alignment: .top)
+            .frame(height: min(composerChipHeight, maximumHeight))
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(composerChipHeight > maximumHeight ? .automatic : .hidden)
             .padding(.horizontal, 9)
             .padding(.top, 8)
         }
@@ -465,6 +474,9 @@ struct AskPanel: View {
                 shape.strokeBorder(Theme.aiWash, lineWidth: 3).padding(-2)
             }
             shape.strokeBorder(focused ? Theme.ai : Theme.borderStrong)
+        }
+        .onChange(of: sourcePickerPresented) { _, isPresented in
+            if !isPresented, !model.readOnly, !model.app.showSettings { focus.wrappedValue = .ask }
         }
         .popover(isPresented: $sourcePickerPresented, arrowEdge: .bottom) {
             ChatSourcesPicker(model: model, isPresented: $sourcePickerPresented, catalog: $sourceCatalog,

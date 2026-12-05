@@ -107,7 +107,6 @@ extension LectureWindowModel {
         let chatID = lecture.currentChat.id
         isImportingChatImages = true
         chatAttachmentError = nil
-        chatDraftSaveTask?.cancel()
         defer { isImportingChatImages = false }
         do {
             let data = Data(text.utf8)
@@ -123,6 +122,7 @@ extension LectureWindowModel {
             let additions = chatDraftAttachments + [attachment]
             try ChatAttachment.validateSelection(additions)
             chatDraftAttachments = additions
+            chatDraftSaveTask?.cancel()
             try await session.setChatDraft(chatDraft, attachments: chatDraftAttachments, chatID: chatID)
             return true
         } catch {
@@ -137,7 +137,6 @@ extension LectureWindowModel {
         let chatID = lecture.currentChat.id
         isImportingChatImages = true
         chatAttachmentError = nil
-        chatDraftSaveTask?.cancel()
         defer { isImportingChatImages = false }
         do {
             let existing = chatDraftAttachments
@@ -240,7 +239,7 @@ private struct ChatTextAttachmentChip: View {
                     Image(systemName: "doc.text").frame(width: 28, height: 28)
                         .background(Theme.inset, in: RoundedRectangle(cornerRadius: 6))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Pasted text").font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                        Text(attachment.filename).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
                         Text("\(Format.count(attachment.wordCount ?? 0, "word"))")
                             .font(.system(size: 10)).foregroundStyle(Theme.quiet)
                     }
@@ -257,7 +256,8 @@ private struct ChatTextAttachmentChip: View {
                 Button { remove(attachment.id) } label: {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 22, height: 22)
                         .background(Theme.surface.opacity(0.95), in: Circle()).contentShape(Circle())
-                }.buttonStyle(.plain).help("Remove pasted text").accessibilityLabel("Remove pasted text").offset(x: 3, y: -3)
+                }.buttonStyle(.plain).help("Remove \(attachment.filename)")
+                    .accessibilityLabel("Remove \(attachment.filename)").offset(x: 3, y: -3)
             }
         }
         .popover(isPresented: $preview) {
