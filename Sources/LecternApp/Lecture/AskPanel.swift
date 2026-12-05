@@ -524,7 +524,6 @@ struct AskPanel: View {
         }
     }
     private func openSourcePicker(preferSuggestion: Bool) {
-        guard model.canPickChatSources else { return }
         if preferSuggestion, let sourceSuggestion {
             pickerInitialSelection = sourceSuggestion
         } else {
