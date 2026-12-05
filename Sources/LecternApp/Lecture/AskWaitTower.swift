@@ -71,12 +71,12 @@ extension LectureWindowModel {
     func waitTowerStatus(_ tower: AskWaitTower) -> (text: String, ready: Bool) {
         let job = askJob(for: tower.turn)
         let progress = job.flatMap { self.progress($0.id) }
-        if job?.state == .succeeded { return ("Answer ready · Esc", true) }
+        if job?.state == .succeeded || progress?.stage == "Succeeded" { return ("Answer ready · Esc", true) }
         if chatPreparationFailure?.messageID == tower.turn.questionID ||
             job.map({ [.failed, .cancelled, .interrupted].contains($0.state) }) == true || hasEndedAsk(progress) {
             return ("Answer ended · Esc", false)
         }
-        return (chatWorkingHint(progress).doing, false)
+        return (chatWorkingHint(progress)?.doing ?? "Answer ended · Esc", false)
     }
 
     func leaveWaitTower() {

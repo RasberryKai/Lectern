@@ -97,3 +97,105 @@ nonisolated struct PerformanceFixtureProvider: AIProvider {
         return AIResponse(content: #"{"message":"The fixture slide compares relative values in the sample.","edits":[]}"#)
     }
 }
+
+
+/// Offline input for Ask QA. The QA app never constructs live providers.
+actor AskFixtureProvider: AIProvider {
+    nonisolated let backend: AIBackend
+    private var failed = Set<UUID>()
+
+    init(backend: AIBackend) { self.backend = backend }
+
+    func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        if request.kind == .distil { return AIResponse(content: #"{"learningPoints":[]}"#) }
+        guard request.kind == .chat, let snapshot = request.chatSnapshot else {
+            throw AIError.configuration("The Ask fixture only answers lecture chat.")
+        }
+        func pause(_ milliseconds: Int) async throws {
+            try await Task.sleep(for: .milliseconds(milliseconds))
+        }
+        let scenario = request.prompt.components(separatedBy: "\nSTUDENT QUESTION:\n").last?.lowercased() ?? ""
+        let stickyActivity = scenario.contains("qa-sticky-activity")
+        let card = snapshot.initialRefs.first { if case .card = $0 { return true }; return false }
+            ?? snapshot.cards.first.map { .card($0.id) }
+        let slide = snapshot.slides.first.map { ContextRef.slide($0.page) }
+        let ref = scenario.contains("qa-card-only") ? card : slide
+        try await pause(500)
+        onEvent(.activity(.thinking))
+        try await pause(850)
+        if let ref {
+            onEvent(.activity(.loading(ref)))
+            try await pause(1200)
+            onEvent(.read(ref))
+            if stickyActivity {
+                for _ in 0..<3 {
+                    onEvent(.activity(.thinking))
+                    try await pause(1000)
+                }
+            }
+        }
+        let searchesWeb = scenario.contains("qa-web-on") || scenario.contains("qa-search-only")
+        if searchesWeb {
+            onEvent(.activity(.searchingWeb(query: "GmbH minimum share capital")))
+            try await pause(1200)
+            onEvent(.activity(.searchedWeb))
+        }
+        if scenario.contains("qa-web-on") {
+            for url in ["https://example.com/company/capital", "https://example.org/study/founding"] {
+                guard let source = ChatWebSource(url) else { continue }
+                onEvent(.activity(.readingWebPage(host: source.host)))
+                try await pause(850)
+                onEvent(.activity(.readWebPage(source)))
+            }
+        }
+        if searchesWeb && stickyActivity {
+            onEvent(.activity(.thinking))
+            try await pause(3000)
+        }
+        if scenario.contains("qa-error"), failed.insert(request.jobID).inserted {
+            throw AIError.transport("The fixture provider simulated an error.")
+        }
+        onEvent(.activity(.writing))
+        let citation: String
+        switch ref {
+        case .card(let id):
+            citation = snapshot.cards.firstIndex(where: { $0.id == id }).map { "[C\($0 + 1)]" } ?? ""
+        case .slide(let page): citation = "[S\(page)]"
+        default: citation = ""
+        }
+        // The reference reveals its first three blocks at 11.2, 12.2, and
+        // 13.4 seconds. Model that arrival cadence only in the offline fixture.
+        var chunks: [(delay: Int, text: String)] = [
+            (0, "Limited liability means shareholders "),
+            (400, "risk what they put in. \(citation)\n"),
+            (400, "\n"),
+        ]
+        if searchesWeb {
+            chunks += [
+                (1000, "The sample uses **share capital**. [Minimum share capital](https://example.com/company/capital) explains the rule.\n\n"),
+                (1200, "See [Founding a company](https://example.org/study/founding) and [Further reading](https://example.net).\n\n"),
+            ]
+        } else {
+            chunks += [
+                (500, "The sample uses **share capital**. [Ex"),
+                (500, "ample source](https://example.com) explains the rule.\n\n"),
+                (1200, "Compare this with a sole trader's personal liability.\n\n"),
+            ]
+        }
+        chunks += [
+            (500, "- First"),
+            (500, " item\n- Second item\n\n```swift\nlet value = 2\n\n"),
+            (1000, "print(value)\n```\n\n"),
+            (500, #"The equation is \(x_i + y_i\)."#),
+        ]
+        for chunk in chunks {
+            if chunk.delay > 0 { try await pause(chunk.delay) }
+            onEvent(.text(chunk.text))
+        }
+        try await pause(500)
+        let payload = try JSONSerialization.data(withJSONObject: ["message": chunks.map(\.text).joined(), "edits": []])
+        var response = AIResponse(content: String(decoding: payload, as: UTF8.self))
+        response.read = [ref].compactMap { $0 }
+        return response
+    }
+}

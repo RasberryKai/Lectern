@@ -2,10 +2,47 @@ import Foundation
 import LecternCore
 
 struct ChatMention: Identifiable {
+    enum Action: Hashable {
+        case followScreen
+        case pin(ContextRef)
+        case openSources
+        case attachFile
+    }
+
     let label: String
     let icon: String
-    let ref: ContextRef?
-    var id: String { ref.map(String.init(describing:)) ?? "screen" }
+    let action: Action
+    var isSelected = false
+    var id: Action { action }
+
+    static let attachment = Self(label: "Image or file…", icon: "paperclip", action: .attachFile)
+
+    static func scopeChoices(context: ChatContext, cardsFirst: Bool, canPickSources: Bool) -> [Self] {
+        let screen = Self(label: "What I’m looking at", icon: "viewfinder", action: .followScreen,
+                          isSelected: context.followsScreen)
+        let slides = Self(label: "All slides", icon: "rectangle.stack", action: .pin(.allSlides),
+                          isSelected: context.pins.contains(.allSlides))
+        let cards = Self(label: "All cards", icon: "rectangle.on.rectangle", action: .pin(.allCards),
+                         isSelected: context.pins.contains(.allCards))
+        var choices = cardsFirst ? [screen, cards, slides] : [screen, slides, cards]
+        if canPickSources {
+            choices.append(Self(label: "Sources", icon: "books.vertical", action: .openSources))
+        }
+        return choices
+    }
+}
+
+struct ChatMentionMenu {
+    let rows: [ChatMention]
+    let enabledRowIDs: [ChatMention.ID]
+    let highlighted: ChatMention?
+
+    init(choices: [ChatMention], query: String, navigation: ChatMentionNavigation<ChatMention.ID> = .init()) {
+        rows = choices.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) }
+        enabledRowIDs = rows.filter { !$0.isSelected }.map(\.id)
+        let highlight = navigation.highlight(query: query, rowIDs: enabledRowIDs)
+        highlighted = rows.first { $0.id == highlight?.rowID }
+    }
 }
 
 struct ChatPreparationFailure {
@@ -102,12 +139,12 @@ extension LectureWindowModel {
         }
     }
     func chatContextLabel(_ refs: [ContextRef]) -> String { refs.map(contextLabel).joined(separator: " · ") }
+    var canPickChatSources: Bool {
+        !readOnly && pendingNewChat == nil && !isStartingChat && runningChat == nil
+    }
     var chatMentions: [ChatMention] {
-        [ChatMention(label: "What I’m looking at", icon: "viewfinder", ref: nil),
-         ChatMention(label: "All slides", icon: "rectangle.stack", ref: .allSlides),
-         ChatMention(label: "All cards", icon: "rectangle.on.rectangle", ref: .allCards)]
-        + lecture.slides.map { ChatMention(label: "Slide \($0.pageIndex + 1)", icon: "document", ref: .slide($0.pageIndex + 1)) }
-        + scopedCards.map { ChatMention(label: "Card \(cardNumbers[$0.id] ?? 0) · \($0.front)", icon: "rectangle", ref: .card($0.id)) }
+        ChatMention.scopeChoices(context: chatContext, cardsFirst: isStudyChat, canPickSources: canPickChatSources)
+        + (canAttachChatImages ? [.attachment] : [])
     }
     func setChatDraft(_ text: String) {
         chatDraftEditID = UUID()

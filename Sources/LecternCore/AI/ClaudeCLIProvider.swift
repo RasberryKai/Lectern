@@ -92,14 +92,18 @@ public struct ClaudeCLIProvider: AIProvider {
                                            pdfURL: pdfURL)
         let scopedMCP = request.chatSnapshot.map { ChatSourceToolContract.isEnabled(in: $0) } ?? false
         onEvent(.stage("Starting Claude"))
-        // The inline deck is in the prompt from the start; report it now so progress hints and the receipt show it while streaming.
-        if let snapshot = request.chatSnapshot, snapshot.initialRefs.contains(.allCards),
-           ChatProviderContext(request: request, snapshot: snapshot).hasVerifiedInlineDeck { onEvent(.read(.allCards)) }
         if let snapshot = request.chatSnapshot {
+            let context = ChatProviderContext(request: request, snapshot: snapshot)
+            if snapshot.initialRefs.contains(.allCards), context.hasVerifiedInlineDeck {
+                onEvent(.activity(.provided(.allCards)))
+            }
+            if snapshot.initialRefs.contains(.allSlides), context.hasVerifiedInlineSlides {
+                onEvent(.activity(.provided(.allSlides)))
+            }
             ChatSourceToolContract.reportPastedTextIfPresent(in: snapshot, onEvent: onEvent)
         }
         let preview = ChatPreviewEmitter(onEvent: onEvent)
-        let tracker = request.chatSnapshot.map { ChatCLIReadTracker(context: ChatProviderContext(request: request, snapshot: $0), onEvent: onEvent) }
+        let tracker = request.chatSnapshot.map { ChatCLIReadTracker(context: ChatProviderContext(request: request, snapshot: $0), onEvent: onEvent, allowsWebSearch: request.allowsWebSearch) }
         let sourceTracker = request.chatSnapshot.flatMap { ChatSourceToolContract.isEnabled(in: $0) ? ChatSourceProgressTracker(onEvent: onEvent) : nil }
         let invocation = CLIInvocation(executableURL: executableURL,
                                        arguments: arguments,

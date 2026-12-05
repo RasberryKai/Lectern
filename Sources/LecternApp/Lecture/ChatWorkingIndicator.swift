@@ -1,34 +1,163 @@
 import LecternCore
 import SwiftUI
 
-/// Shown in the Ask pane until answer text arrives. The Lectern mark draws itself,
-/// a bold line says what the AI is doing now and a grey line what it just finished.
+struct ChatWorkHint {
+    enum Glyph: Equatable { case mark, slides, deck, card, web, writing }
+    var doing: String
+    var done: String?
+    var glyph: Glyph = .mark
+    var detail: String?
+    var chips: [String] = []
+    var groups = 1
+    var holdsLastActivity = false
+}
+
 struct ChatWorkingIndicator: View {
-    let doing: String
-    let done: String?
+    let hint: ChatWorkHint
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init(_ hint: ChatWorkHint) { self.hint = hint }
+    init(doing: String, done: String?) { self.init(ChatWorkHint(doing: doing, done: done)) }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Group {
-                if reduceMotion { LogoMark().fill(Theme.ai) } else { DrawingLogoMark() }
-            }
-            .frame(width: 18, height: 18)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(doing)
-                    .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.ink)
-                    .id(doing).transition(.opacity)
-                if let done {
-                    Label(done, systemImage: "checkmark")
-                        .font(.system(size: 10.5)).foregroundStyle(Theme.faint)
-                        .id(done).transition(.opacity)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 9) {
+                glyph.frame(width: 18, height: 18).accessibilityHidden(true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 5) { title; chips }
+                    VStack(alignment: .leading, spacing: 5) { title; chips }
                 }
             }
-            .padding(.top, 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: doing)
+            if let detail = hint.detail {
+                Text(detail).font(.system(size: 12)).foregroundStyle(Theme.quiet)
+                    .lineLimit(1).padding(.leading, 27)
+            }
+            HStack(spacing: 8) {
+                HStack(spacing: 3) {
+                    ForEach(0..<hint.groups, id: \.self) { index in
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(index == hint.groups - 1 ? Theme.ai : Theme.ink.opacity(0.75))
+                            .frame(width: 6, height: 6)
+                            .modifier(ChatActivityPulse(active: index == hint.groups - 1 && !reduceMotion))
+                    }
+                }.accessibilityHidden(true)
+                if let done = hint.done {
+                    Label(done, systemImage: "checkmark").font(.system(size: 11)).foregroundStyle(Theme.faint)
+                }
+            }.padding(.leading, 27)
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: hint.doing)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(done.map { "\(doing), \($0)" } ?? doing)
+    }
+
+    private var title: some View {
+        Text(hint.doing).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+            .id(hint.doing).transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 3)), removal: .identity))
+    }
+
+    private var chips: some View {
+        HStack(spacing: 4) {
+            ForEach(hint.chips, id: \.self) { label in
+                ChatActivityChip(label: label, current: label == hint.chips.last)
+            }
+        }
+    }
+
+    @ViewBuilder private var glyph: some View {
+        if hint.glyph == .mark {
+            if reduceMotion { LogoMark().fill(Theme.ai) } else { DrawingLogoMark() }
+        } else {
+            ActivityGlyph(kind: hint.glyph, reduceMotion: reduceMotion || hint.holdsLastActivity)
+        }
+    }
+}
+
+struct ChatActivityChip: View {
+    let label: String
+    var current = false
+
+    var body: some View {
+        Text(label).font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
+            .foregroundStyle(current ? Theme.ai : Theme.quiet)
+            .padding(.horizontal, 5).frame(height: 18)
+            .background(current ? Theme.aiWash : Theme.inset, in: RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(current ? Theme.ai : Theme.border))
+    }
+}
+
+struct ChatActivityPulse: ViewModifier {
+    let active: Bool
+    @State private var low = false
+
+    func body(content: Content) -> some View {
+        content.opacity(active && low ? 0.35 : 1)
+            .onChange(of: active, initial: true) { _, active in
+                withAnimation(active ? .easeInOut(duration: 0.5).repeatForever(autoreverses: true) : nil) { low = active }
+            }
+    }
+}
+
+private struct ActivityGlyph: View {
+    let kind: ChatWorkHint.Glyph
+    let reduceMotion: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+            let time = context.date.timeIntervalSinceReferenceDate
+            let scan = cycle(time, period: 2.6)
+            let flip = cycle(time, period: 2)
+            let fan = cycle(time, period: 1.6)
+            let spin = cycle(time, period: 1.8)
+            ZStack {
+                switch kind {
+                case .mark: Color.clear
+                case .slides:
+                    RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.ai, lineWidth: 1.4)
+                        .background(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                line(10); line(8); line(6)
+                            }.padding(.top, 3)
+                        }
+                        .overlay(alignment: .top) {
+                            Rectangle().fill(Theme.ai.opacity(0.8)).frame(height: 2).offset(y: 1 + 9 * scan)
+                        }.frame(width: 18, height: 14)
+                case .deck:
+                    card.opacity(0.35).rotationEffect(.degrees(-22 * fan)).offset(x: -3 * fan)
+                    card.opacity(0.6).rotationEffect(.degrees(16 * fan)).offset(x: 3 * fan)
+                    card.offset(y: -2 * fan)
+                case .card:
+                    card.opacity(0.35).rotationEffect(.degrees(-12)).offset(x: -2, y: 1)
+                    card.overlay(line(6)).rotation3DEffect(.degrees(180 * flip), axis: (x: 0, y: 1, z: 0))
+                case .web:
+                    Circle().strokeBorder(Theme.ai, lineWidth: 1.4)
+                    Ellipse().strokeBorder(Theme.ai, lineWidth: 1.2).scaleEffect(x: 0.12 + 0.8 * spin, y: 1)
+                    Ellipse().strokeBorder(Theme.ai.opacity(0.4), lineWidth: 1).scaleEffect(x: 0.95 - 0.8 * spin, y: 1)
+                    line(14)
+                case .writing:
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(0..<3) { row in
+                            let progress = (time - Double(row) * 0.25).truncatingRemainder(dividingBy: 1.6)
+                            line(16 - CGFloat(row) * 4)
+                                .scaleEffect(x: reduceMotion ? 1 : min(1, progress / 0.72), anchor: .leading)
+                        }
+                    }
+                }
+            }.frame(width: 16, height: 16)
+        }
+    }
+
+    private func cycle(_ time: Double, period: Double) -> Double {
+        reduceMotion ? 0.5 : (1 - cos(2 * .pi * time / period)) / 2
+    }
+
+    private var card: some View {
+        RoundedRectangle(cornerRadius: 2).fill(Theme.surface)
+            .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.ai, lineWidth: 1.4))
+            .frame(width: 11, height: 15)
+    }
+
+    private func line(_ width: CGFloat) -> some View {
+        Capsule().fill(Theme.ai).frame(width: width, height: 1.5)
     }
 }
 
@@ -59,40 +188,128 @@ struct DrawingLogoMark: View {
 }
 
 extension LectureWindowModel {
-    /// Plain-language hints for a running chat: what it is doing now, and the step it just finished.
-    func chatWorkingHint(_ progress: JobProgress?, sourceLabel: String = "") -> (doing: String, done: String?) {
-        guard let progress else { return ("Waiting for a free slot", nil) }
-        switch progress.stage {
-        case "Queued": return ("Waiting for a free slot", nil)
-        case "Sending", "Starting Claude", "Starting Codex": return ("Contacting your AI provider", nil)
-        case "Stopping": return ("Stopping", nil)
-        case "Writing": return ("Putting the answer together", nil)
-        default: break
-        }
-        let steps = progress.activity
-        guard let current = steps.last else { return ("Thinking about your question", nil) }
-        let hasRead = steps.dropLast().contains {
-            switch $0 {
-            case .reading, .readingSources, .pastedText: true
-            default: false
-            }
-        }
-        let previous = steps.count > 1 ? steps[steps.count - 2] : nil
-        return (activityLabel(current, finished: false, afterReading: hasRead, sourceLabel: sourceLabel), previous.map { activityLabel($0, finished: true, afterReading: false, sourceLabel: sourceLabel) })
+    var displayedRunningChat: Job? {
+        guard let job = runningChat else { return nil }
+        if job.isLectureChat == true { return job.threadID == displayedChat.id ? job : nil }
+        return displayedChat.id == lecture.currentChat.id ? job : nil
     }
 
-    private func activityLabel(_ step: JobActivity, finished: Bool, afterReading: Bool, sourceLabel: String) -> String {
-        let selectedSources = sourceLabel.isEmpty ? "sources" : sourceLabel
+    func chatWorkingHint(_ progress: JobProgress?, sourceLabel: String = "") -> ChatWorkHint? {
+        ChatWorkHint.current(progress, sourceLabel: sourceLabel, cardNumbers: cardNumbers)
+    }
+
+    func chatActivityChip(_ ref: ContextRef) -> String? {
+        ChatWorkHint.activityChip(ref, cardNumbers: cardNumbers)
+    }
+}
+
+extension ChatWorkHint {
+    static func current(_ progress: JobProgress?, sourceLabel: String = "", cardNumbers: [UUID: Int] = [:]) -> ChatWorkHint? {
+        guard let progress, progress.stage != "Queued" else { return ChatWorkHint(doing: "Waiting for a free slot") }
+        if progress.stage == "Stopping" { return ChatWorkHint(doing: "Stopping") }
+        if ["Succeeded", "Failed", "Cancelled", "Persistence failed"].contains(progress.stage) { return nil }
+
+        let activity = progress.activity
+        // Keep the opening provider status, but skip generic updates after the first concrete activity.
+        let firstConcrete = activity.firstIndex { !isGeneric($0) } ?? activity.endIndex
+        let steps = activity[..<firstConcrete] + activity[firstConcrete...].filter { !isGeneric($0) }
+        let current = steps.last ?? .waitingForProvider
+        let answering = progress.streamedText.contains { !$0.isWhitespace }
+        let visible = answering ? .writing : current
+        let glyph = activityGlyph(visible)
+        let prior = steps.dropLast().reversed().compactMap { step -> String? in
+            switch step {
+            case .reading, .provided, .pastedText, .searchedWeb, .readWebPage:
+                return activityLabel(step, sourceLabel: sourceLabel, cardNumbers: cardNumbers)
+            default:
+                return nil
+            }
+        }.first
+        let held = !answering && !isGeneric(current) && activity.last.map(isGeneric) == true && current != .writing
+        var hint = ChatWorkHint(doing: activityLabel(visible, sourceLabel: sourceLabel, cardNumbers: cardNumbers, held: held),
+                                done: prior, glyph: glyph, holdsLastActivity: held)
+        let groups = steps.map(activityGlyph)
+        hint.groups = min(7, max(1, zip(groups, groups.dropFirst()).filter { $0 != $1 }.count + 1))
+        if case .searchingWeb(let query) = visible, let query, !query.isEmpty {
+            hint.detail = "“\(query)”"
+        }
+        if glyph == .slides || glyph == .card {
+            let recent = steps.reversed().prefix { activityGlyph($0) == glyph }
+            var chips: [String] = []
+            for step in recent.reversed() {
+                guard let ref = activityReference(step), let chip = activityChip(ref, cardNumbers: cardNumbers) else { continue }
+                chips.removeAll { $0 == chip }
+                chips.append(chip)
+            }
+            hint.chips = Array(chips.suffix(4))
+        }
+        return hint
+    }
+
+    fileprivate static func activityChip(_ ref: ContextRef, cardNumbers: [UUID: Int]) -> String? {
+        switch ref {
+        case .slide(let page): "S\(page)"
+        case .card(let id): cardNumbers[id].map { "C\($0)" }
+        default: nil
+        }
+    }
+
+    private static func isGeneric(_ step: JobActivity) -> Bool {
+        step == .waitingForProvider || step == .thinking
+    }
+
+    private static func activityReference(_ step: JobActivity) -> ContextRef? {
         switch step {
-        case .thinking: return finished ? "Thought it through" : (afterReading ? "Putting the answer together" : "Thinking about your question")
-        case .images: return finished ? "Looked at your images" : "Looking at your images"
-        case .reading(.slide(let page)): return (finished ? "Read slide " : "Reading slide ") + "\(page)"
-        case .reading(.card(let id)): return (finished ? "Read " : "Reading ") + (cardNumbers[id].map { "card \($0)" } ?? "a deleted card")
-        case .reading(.allSlides): return finished ? "Searched the slides" : "Searching the slides"
-        case .reading(.allCards): return finished ? "Searched your cards" : "Searching your cards"
-        case .searchingSources: return (finished ? "Searched " : "Searching ") + selectedSources
-        case .readingSources: return (finished ? "Read " : "Reading ") + selectedSources
-        case .pastedText: return finished ? "Read pasted text" : "Reading pasted text"
+        case .loading(let ref), .reading(let ref), .provided(let ref): ref
+        default: nil
+        }
+    }
+
+    private static func activityGlyph(_ step: JobActivity) -> Glyph {
+        if let ref = activityReference(step) {
+            switch ref {
+            case .slide, .allSlides: return .slides
+            case .card: return .card
+            case .allCards: return .deck
+            }
+        }
+        switch step {
+        case .accessingWeb, .searchingWeb, .readingWebPage, .searchedWeb, .readWebPage: return .web
+        case .writing: return .writing
+        case .searchingSources, .readingSources, .images: return .slides
+        default: return .mark
+        }
+    }
+
+    private static func sourceName(_ ref: ContextRef, cardNumbers: [UUID: Int]) -> String {
+        switch ref {
+        case .slide(let page): "slide \(page)"
+        case .card(let id): cardNumbers[id].map { "card \($0)" } ?? "a card"
+        case .allSlides: "the slides"
+        case .allCards: "your cards"
+        }
+    }
+
+    private static func activityLabel(_ step: JobActivity, sourceLabel: String, cardNumbers: [UUID: Int], held: Bool = false) -> String {
+        let selection = sourceLabel.isEmpty ? "sources" : sourceLabel
+        func name(_ ref: ContextRef) -> String { sourceName(ref, cardNumbers: cardNumbers) }
+        switch step {
+        case .waitingForProvider: return "Contacting your AI provider"
+        case .thinking: return "Thinking about your question"
+        case .writing: return "Writing the answer"
+        case .loading(let ref):
+            return (held ? "Source lookup · " : ref == .allCards ? "Searching " : "Reading ") + name(ref)
+        case .reading(let ref): return "Read " + name(ref)
+        case .provided(let ref): return "Using " + name(ref)
+        case .images: return held ? "Your images" : "Reading your images"
+        case .pastedText: return "Read pasted text"
+        case .searchingSources: return (held ? "Search · " : "Searching ") + selection
+        case .readingSources: return (held ? "Sources · " : "Reading ") + selection
+        case .accessingWeb: return held ? "Web activity" : "Using the web"
+        case .searchingWeb: return held ? "Web search" : "Searching the web"
+        case .readingWebPage(let host): return held ? "Web page · " + host : "Reading " + host
+        case .searchedWeb: return "Searched the web"
+        case .readWebPage(let source): return "Read " + source.host
         }
     }
 }

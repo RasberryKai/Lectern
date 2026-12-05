@@ -39,6 +39,7 @@ final class StudySessionModel {
     }
 
     private struct Attempt {
+        let queueID = UUID()
         var entry: StudyCard
         var isRetry = false
         var isLiveDue = false
@@ -68,6 +69,7 @@ final class StudySessionModel {
         enum Action {
             case grade(id: UUID, rating: StudyRating, state: StudyMemoryState)
             case disable(updated: StudyCard)
+            case skip(queuedID: UUID, wasRevealed: Bool)
         }
         let position: Int
         let action: Action
@@ -99,6 +101,7 @@ final class StudySessionModel {
     private var solvePresentationID = UUID()
     private var pendingGrade: PendingGrade?
     @ObservationIgnored private var needsChatRefresh = false
+    @ObservationIgnored private var studyAskCardID: UUID?
 
     private(set) var gradeCount = 0
     private(set) var missCount = 0
@@ -149,6 +152,10 @@ final class StudySessionModel {
     var canUndo: Bool { undo != nil && !isBusy && editDraft == nil && !hasPendingGrade }
     var canUndoDisable: Bool {
         if case .disable? = undo?.action { return canUndo }
+        return false
+    }
+    var canUndoSkip: Bool {
+        if case .skip? = undo?.action { return canUndo }
         return false
     }
     var againCount: Int { queue.dropFirst(position).count(where: \.isRetry) }
@@ -300,12 +307,13 @@ final class StudySessionModel {
         currentSolveAnswers = answers
         revealed = true
         toast = nil
+        updateAskContext()
     }
 
     func retireSolveCase() async {
         guard let entry = current, let exercise = currentSolveCase, revealed, !hasPendingGrade else { return }
         await perform {
-            try await flushChatDraft()
+            try await flushChatDraft(beforeCardChange: true)
             let updated = try await app.store.retireSolveCase(entry, caseID: exercise.id)
             var refill = entry
             refill.card = updated
@@ -330,9 +338,19 @@ final class StudySessionModel {
     }
 
     func showAsk() {
-        guard let current, (current.card.solve == nil || revealed),
-              editDraft == nil, !isBusy, !hasPendingGrade else { return }
+        guard canShowAsk, editDraft == nil, !isBusy, !hasPendingGrade else { return }
         pane = .ask
+    }
+
+    var canShowAsk: Bool {
+        guard let current else { return false }
+        return current.card.solve == nil || revealed || chatModel != nil
+    }
+
+    var canSwitchAskLecture: Bool {
+        guard !isBusy, let entry = current, let chatModel, chatModel.ref != lectureRef(for: entry) else { return false }
+        return (entry.card.solve == nil || revealed) && !chatModel.isStartingChat &&
+            !chatModel.isImportingChatImages && chatModel.runningChat == nil
     }
 
     func showVariations() {
@@ -342,32 +360,53 @@ final class StudySessionModel {
 
     func closePane() { pane = nil }
 
-    func loadAsk(for entry: StudyCard) async {
-        guard pane == .ask, current.map(CardKey.init) == CardKey(entry) else { return }
-        chatError = nil
-        let ref = LectureRef(moduleID: entry.moduleID, lectureID: entry.lectureID)
-        if let chatModel, chatModel.ref == ref {
-            chatModel.showReviewCard(entry.id)
-            chatModel.sourceIndex = sourceIndex
-            chatModel.chatContext = ChatContext(followsScreen: false, pins: [.card(entry.id)])
-            chatModel.studySolveContext = solveAskContext
+    func loadAsk(for entry: StudyCard, switchingLecture: Bool = false) async {
+        guard !Task.isCancelled, pane == .ask, current.map(CardKey.init) == CardKey(entry),
+              entry.card.solve == nil || revealed else { return }
+        if switchingLecture {
+            guard canSwitchAskLecture else { return }
+        } else if chatModel != nil {
+            updateAskContext()
             return
         }
+        chatError = nil
+        let ref = lectureRef(for: entry)
+        let turn = turnID
         do {
+            if switchingLecture { try await flushChatDraft() }
             let lecture = try await app.store.loadLecture(moduleID: ref.moduleID, lectureID: ref.lectureID)
-            guard !Task.isCancelled, pane == .ask, current.map(CardKey.init) == CardKey(entry) else { return }
+            guard !Task.isCancelled, pane == .ask, turnID == turn,
+                  switchingLecture ? canSwitchAskLecture : chatModel == nil else { return }
             let session = LectureSession(lecture: lecture, store: app.store, runner: app.runner)
             session.startObserving()
-            let model = LectureWindowModel(ref: ref, session: session, app: app, isStudyChat: true)
-            model.showReviewCard(entry.id)
-            model.sourceIndex = sourceIndex
-            model.chatContext = ChatContext(followsScreen: false, pins: [.card(entry.id)])
-            model.studySolveContext = solveAskContext
-            chatModel = model
+            chatModel = LectureWindowModel(ref: ref, session: session, app: app, isStudyChat: true)
+            chatModel?.chatContext.followsScreen = false
+            studyAskCardID = nil
+            updateAskContext()
         } catch {
-            guard !Task.isCancelled, current.map(CardKey.init) == CardKey(entry) else { return }
+            guard !Task.isCancelled, pane == .ask, turnID == turn else { return }
             chatError = error.localizedDescription
         }
+    }
+
+    private func lectureRef(for entry: StudyCard) -> LectureRef {
+        LectureRef(moduleID: entry.moduleID, lectureID: entry.lectureID)
+    }
+
+    private func updateAskContext() {
+        guard let entry = current, let chatModel, chatModel.ref == lectureRef(for: entry) else { return }
+        guard entry.card.solve == nil || revealed else { return }
+        if studyAskCardID != entry.id {
+            let previousCard = studyAskCardID.map(ContextRef.card)
+            chatModel.showReviewCard(entry.id)
+            chatModel.chatContext.pins.removeAll { $0 == previousCard }
+            if !chatModel.chatContext.followsScreen && !chatModel.chatContext.pins.contains(.allCards) {
+                chatModel.chatContext.pin(.card(entry.id))
+            }
+            studyAskCardID = entry.id
+        }
+        chatModel.sourceIndex = sourceIndex
+        chatModel.studySolveContext = solveAskContext
     }
 
     func refreshCurrentCard() async {
@@ -446,7 +485,7 @@ final class StudySessionModel {
             currentSolveAnswers = nil
             revealed = false
         }
-        chatModel?.studySolveContext = solveAskContext
+        updateAskContext()
     }
 
     func intervalLabel(_ rating: StudyRating) -> String {
@@ -465,13 +504,16 @@ final class StudySessionModel {
         return "in \(Format.count(delay / 86_400, "day"))"
     }
 
+    private var solveResponse: StudySolveResponse? {
+        guard let exercise = currentSolveCase, let answers = currentSolveAnswers else { return nil }
+        return StudySolveResponse(presentationID: solvePresentationID, caseID: exercise.id, answers: answers)
+    }
+
     func grade(_ rating: StudyRating) async {
         guard let entry = current, revealed, editDraft == nil, !isBusy,
               pendingGrade == nil || pendingGrade?.rating == rating else { return }
         let solveCase = currentSolveCase
-        let response = solveCase.flatMap { exercise in
-            currentSolveAnswers.map { StudySolveResponse(presentationID: solvePresentationID, caseID: exercise.id, answers: $0) }
-        }
+        let response = solveResponse
         guard entry.card.solve == nil || response != nil else { return }
         let eventID = attemptID
         let configuration = app.studyCatalog.configuration(moduleID: entry.moduleID)
@@ -479,7 +521,7 @@ final class StudySessionModel {
                                                   answeringTime: seconds(from: cardStartedAt, to: clock.now),
                                                   retryAfterMiss: configuration.retryAfterMiss)
         await perform {
-            try await flushChatDraft()
+            try await flushChatDraft(beforeCardChange: true)
             pendingGrade = request
             let state: StudyMemoryState
             do {
@@ -524,7 +566,7 @@ final class StudySessionModel {
     func disable() async {
         guard let entry = current, editDraft == nil, !hasPendingGrade else { return }
         await perform {
-            try await flushChatDraft()
+            try await flushChatDraft(beforeCardChange: true)
             let updated = try await app.store.setStudyCardDisabled(entry, disabled: true)
             var disabledEntry = entry
             disabledEntry.card = updated
@@ -539,10 +581,11 @@ final class StudySessionModel {
     func undoLast() async {
         guard canUndo, let undo else { return }
         await perform {
-            try await flushChatDraft()
-            let original = queue[undo.position].entry
+            try await flushChatDraft(beforeCardChange: true)
+            var revealFlip = true
             switch undo.action {
             case .grade(let eventID, let rating, let state):
+                let original = queue[undo.position].entry
                 try await app.store.undoStudyGrade(moduleID: original.moduleID, eventID: eventID)
                 let key = CardKey(original)
                 if let index = queue.dropFirst(undo.position + 1).firstIndex(where: {
@@ -557,9 +600,15 @@ final class StudySessionModel {
             case .disable(let updated):
                 queue[undo.position].entry.card = try await app.store.setStudyCardDisabled(updated, disabled: false)
                 app.scheduleReload()
+            case .skip(let queuedID, let wasRevealed):
+                guard let index = queue.firstIndex(where: { $0.queueID == queuedID }) else { return }
+                let skipped = queue.remove(at: index)
+                queue.insert(skipped, at: undo.position)
+                revealFlip = wasRevealed
             }
             position = undo.position
             self.undo = nil
+            status = .studying
             resetCard()
             if let previousCase = undo.solveCase, let response = undo.solveResponse {
                 currentSolveCase = previousCase
@@ -567,12 +616,13 @@ final class StudySessionModel {
                 solvePresentationID = response.presentationID
                 revealed = true
             } else {
-                revealed = queue[position].entry.card.solve == nil
+                revealed = revealFlip && queue[position].entry.card.solve == nil
             }
             toast = nil
-            status = .studying
+            updateAskContext()
             resumeClock()
         }
+        if case .skip = undo.action { return }
         await app.refreshStudy()
     }
 
@@ -597,18 +647,20 @@ final class StudySessionModel {
                 queue[index].entry.card = updated
             }
             self.editDraft = nil
-            if let chatModel { await chatModel.reloadAfterExternalChange() }
+            if let chatModel, chatModel.ref == lectureRef(for: editDraft.base) {
+                await chatModel.reloadAfterExternalChange()
+            }
             app.scheduleReload()
         }
     }
 
-    func openPrepare(page: Int) async {
-        guard let entry = current, revealed, editDraft == nil, !hasPendingGrade else { return }
+    func openPrepare(page: Int, source: LectureRef? = nil) async {
+        guard let entry = current, (source != nil || revealed), editDraft == nil, !hasPendingGrade else { return }
         await perform {
             try await flushChatDraft()
             chatModel = nil
             if pane == .ask { pane = .slide }
-            app.openStudySource(entry, page: page)
+            app.openStudySource(source ?? lectureRef(for: entry), page: page)
         }
     }
 
@@ -687,7 +739,7 @@ final class StudySessionModel {
     func skipUnavailableCard() async {
         guard canSkipCurrent, current != nil, editDraft == nil, !hasPendingGrade else { return }
         await perform {
-            try await flushChatDraft()
+            try await flushChatDraft(beforeCardChange: true)
             // No grade was applied. Keep the durable due date and back out only of this attempt.
             undo = nil
             toast = nil
@@ -699,32 +751,31 @@ final class StudySessionModel {
     func skip() async {
         guard canSkip else { return }
         await perform {
-            try await flushChatDraft()
+            try await flushChatDraft(beforeCardChange: true)
             let destination = retryIndex - 1
             var attempt = queue.remove(at: position)
             if currentSolveCase != nil { attempt.solvePresentationID = solvePresentationID }
             queue.insert(attempt, at: destination)
+            undo = Undo(position: position, action: .skip(queuedID: attempt.queueID, wasRevealed: revealed),
+                        solveCase: currentSolveCase, solveResponse: solveResponse)
             toast = nil
-            transition(from: attempt.entry)
+            transition()
         }
     }
 
     private var retryIndex: Int { min(queue.count, position + 1 + maxCardsBeforeRetry) }
 
     private func advance() {
-        let previous = queue[position].entry
         position += 1
-        transition(from: previous)
+        transition()
     }
 
-    private func transition(from previous: StudyCard) {
+    private func transition() {
         resetCard()
         if !queue.indices.contains(position) {
             finish(.done)
-        } else {
-            let next = queue[position].entry
-            if next.lectureID != previous.lectureID || next.moduleID != previous.moduleID { chatModel = nil }
-            if !limitLifted, reachedLimit { finish(.limited) }
+        } else if !limitLifted, reachedLimit {
+            finish(.limited)
         }
     }
 
@@ -754,7 +805,7 @@ final class StudySessionModel {
         revealed = false
         sourceIndex = 0
         editDraft = nil
-        if pane == .ask || (pane == .variations && current?.card.solve == nil) { pane = .slide }
+        updateAskContext()
     }
 
     private func finish(_ status: Status) {
@@ -803,7 +854,9 @@ final class StudySessionModel {
         }
     }
 
-    private func flushChatDraft() async throws {
+    private func flushChatDraft(beforeCardChange: Bool = false) async throws {
+        // The submitted draft belongs to the preparation already in progress.
+        if beforeCardChange, chatModel?.isStartingChat == true { return }
         try await chatModel?.flushChatDraft()
     }
 

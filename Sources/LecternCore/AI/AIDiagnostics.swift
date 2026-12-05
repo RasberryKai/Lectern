@@ -251,6 +251,7 @@ final class AIInteractionTrace: @unchecked Sendable {
         switch event {
         case .stage(let value): record("stage", ["value": value])
         case .read(let ref): record("context_read", ["reference": String(describing: ref)])
+        case .activity: record("chat_activity")
         case .text(let text): appendBytes("preview.txt", Data(text.utf8))
         }
     }
