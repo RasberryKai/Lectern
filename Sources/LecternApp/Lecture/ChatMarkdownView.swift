@@ -24,36 +24,32 @@ enum ChatCitation: Equatable {
 struct ChatMarkdownView: View {
     let text: String
     var streaming = false
+    var revealAfter: Int?
     var textSize = 13.5
     var sourceReferences: Set<String> = []
+    var onRevealCompleted: (() -> Void)? = nil
     let onCitation: (ChatCitation) -> Void
     @State private var height: CGFloat = 28
+
     var body: some View {
-        let parts = streaming ? ChatMarkdown.streamParts(text) : (markdown: text, plain: "")
-        VStack(alignment: .leading, spacing: 0) {
-            if !parts.markdown.isEmpty {
-                ChatMarkdownWeb(markdown: parts.markdown, sourceReferences: sourceReferences,
-                                textSize: textSize, height: $height, onCitation: onCitation)
-                    .frame(height: max(28, height))
-                    .accessibilityLabel(parts.markdown)
-            }
-            if !parts.plain.isEmpty {
-                Text(verbatim: parts.plain)
-                    .font(.system(size: textSize))
-                    .lineSpacing(4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
-        }
+        ChatMarkdownWeb(markdown: text, streaming: streaming, revealAfter: revealAfter,
+                        sourceReferences: sourceReferences, textSize: textSize, height: $height,
+                        onRevealCompleted: onRevealCompleted, onCitation: onCitation)
+            .frame(height: max(28, height))
+            .accessibilityLabel(text)
     }
 }
 
 private struct ChatMarkdownWeb: NSViewRepresentable {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let markdown: String
+    let streaming: Bool
+    let revealAfter: Int?
     var sourceReferences: Set<String> = []
     let textSize: Double
     @Binding var height: CGFloat
+    let onRevealCompleted: (() -> Void)?
     let onCitation: (ChatCitation) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> WKWebView {
@@ -68,38 +64,79 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
     }
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.parent = self
-        let key = RenderKey(scheme: scheme, textSize: textSize, sourceReferences: sourceReferences, markdown: markdown)
-        guard context.coordinator.key != key else { return }
-        context.coordinator.key = key
+        let style = RenderStyle(scheme: scheme, textSize: textSize, reduceMotion: reduceMotion)
+        let render = RenderContent(markdown: markdown, sourceReferences: sourceReferences, streaming: streaming)
+        let coordinator = context.coordinator
+        if coordinator.style == style {
+            coordinator.update(render, in: view)
+            return
+        }
+        coordinator.style = style
+        coordinator.loaded = false
+        coordinator.render = render
         #if SWIFT_PACKAGE
         let bundle = Bundle.module
         #else
         let bundle = Bundle.main
         #endif
         let html = ChatMarkdown.html(markdown, sourceReferences: sourceReferences)
-        view.loadHTMLString(document(html: html), baseURL: bundle.resourceURL?.appendingPathComponent("MathJax", isDirectory: true))
+        let navigation = view.loadHTMLString(document(html: html), baseURL: bundle.resourceURL?.appendingPathComponent("MathJax", isDirectory: true))
+        coordinator.loading(navigation, content: render)
     }
     static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "chat")
     }
-    nonisolated struct RenderKey: Equatable {
+    nonisolated struct RenderStyle: Equatable {
         let scheme: ColorScheme
         let textSize: Double
-        let sourceReferences: Set<String>
+        let reduceMotion: Bool
+    }
+    nonisolated struct RenderContent: Equatable {
         let markdown: String
+        let sourceReferences: Set<String>
+        let streaming: Bool
+
+        var html: String { ChatMarkdown.html(markdown, sourceReferences: sourceReferences) }
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var parent: ChatMarkdownWeb
-        var key: RenderKey?
+        var style: RenderStyle?
+        var render: RenderContent?
+        var loaded = false
+        private var documentRender: RenderContent?
+        private var navigation: WKNavigation?
+
         init(_ parent: ChatMarkdownWeb) { self.parent = parent }
+
+        func loading(_ navigation: WKNavigation?, content: RenderContent) {
+            self.navigation = navigation
+            documentRender = content
+        }
+
+        func update(_ next: RenderContent, in view: WKWebView) {
+            render = next
+            guard loaded, documentRender != next else { return }
+            documentRender = next
+            view.callAsyncJavaScript("updateAnswer(html, streaming)", arguments: ["html": next.html, "streaming": next.streaming],
+                                     in: nil, in: .page, completionHandler: nil)
+        }
+
+        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+            guard self.navigation === navigation else { return }
+            loaded = true
+            if let render { update(render, in: view) }
+        }
+
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any] else { return }
             if let height = body["height"] as? Double, height.isFinite {
                 let measured = max(28, CGFloat(height))
                 if abs(parent.height - measured) > 0.5 { parent.height = measured }
             }
-            if body["type"] as? String == "source", let ref = body["ref"] as? String,
+            if body["type"] as? String == "revealCompleted" {
+                parent.onRevealCompleted?()
+            } else if body["type"] as? String == "source", let ref = body["ref"] as? String,
                ChatCitationMarkup.sourceReference(in: ref) != nil {
                 parent.onCitation(.source(ref))
             } else if let kind = body["type"] as? String, let number = body["number"] as? Int,
@@ -130,18 +167,70 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
         code{font:12px ui-monospace,monospace;background:\(scheme == .dark ? "#34312b" : "#eeece6");padding:2px 4px;border-radius:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:\(scheme == .dark ? "#292722" : "#f0eee8");border-radius:7px}pre code{padding:0;background:none}
         .table{border:1px solid \(scheme == .dark ? "#49443a" : "#dedacf");border-radius:8px;margin:10px 0}table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12.5px;overflow-wrap:anywhere;word-break:normal}th{background:\(scheme == .dark ? "#33342f" : "#e9ede7");font-weight:600}td,th{padding:7px 9px;text-align:left;border-bottom:1px solid \(scheme == .dark ? "#423e36" : "#e5e1d7")}
         a{color:\(scheme == .dark ? "#9dc3eb" : "#2f5d8c")}button.cite{font:11px -apple-system;cursor:pointer;color:\(scheme == .dark ? "#bbd4eb" : "#2f5d8c");background:\(scheme == .dark ? "#293847" : "#e7eef5");border:0;border-radius:4px;padding:2px 5px;vertical-align:baseline;margin:0 2px}
+        .reveal{animation:answer-in .3s ease-out backwards}
+        .answer-caret{display:inline-block;width:7px;height:14px;margin-left:3px;border-radius:2px;background:\(scheme == .dark ? "#9dc3eb" : "#2f5d8c");vertical-align:-2px;animation:caret 1s ease-in-out infinite}
+        @keyframes answer-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+        @keyframes caret{0%,100%{opacity:.25}50%{opacity:1}}
+        \(reduceMotion ? ".reveal,.answer-caret{animation:none}" : "")
         mjx-container{max-width:100%}mjx-container[display=true] svg{max-width:100%;height:auto}#status{color:#9b722f;font-size:11px}
         </style><script>
         function post(o){window.webkit.messageHandlers.chat.postMessage(o)}
         window.MathJax={loader:{paths:{tex:'[mathjax]/input/tex/extensions',fonts:'[mathjax]/fonts','@mathjax':'[mathjax]/fonts'}},tex:{inlineMath:{'[+]':[['$','$']]},processEscapes:true,processEnvironments:false},svg:{fontPath:'[mathjax]/fonts/%%FONT%%-font',fontCache:'local'},startup:{typeset:false}};
         </script><script src="./tex-svg.js"></script></head><body><div id="content"><main>\(html)</main><div id="status"></div></div><script>
-        const content=document.getElementById('content');
+        const content=document.getElementById('content'), main=content.querySelector('main');
+        const caret=document.createElement('span');
+        caret.className='answer-caret';caret.setAttribute('aria-hidden','true');
+        let nodes=[...main.children], keys=nodes.map(node=>node.outerHTML);
+        let math=window.MathJax.startup?.promise ?? Promise.resolve();
         function resize(){post({height:Math.ceil(content.getBoundingClientRect().height)+1})}
         new ResizeObserver(resize).observe(content);requestAnimationFrame(resize);
-        document.querySelectorAll('.cite').forEach(e=>{
-            e.onclick=()=>e.dataset.ref?post({type:'source',ref:e.dataset.ref}):post({type:e.dataset.type,number:Number(e.dataset.n)});
+        main.addEventListener('click',event=>{
+            const e=event.target.closest('.cite');
+            if(e) e.dataset.ref?post({type:'source',ref:e.dataset.ref}):post({type:e.dataset.type,number:Number(e.dataset.n)});
         });
-        if(window.MathJax.startup)window.MathJax.startup.promise.then(()=>window.MathJax.typesetPromise()).then(resize).catch(()=>{document.getElementById('status').textContent='Math could not be rendered; source is shown.';resize()});
+        function reveal(elements,start,streaming){
+            caret.remove();
+            elements.slice(start).forEach((node,index)=>{
+                node.classList.add('reveal');node.style.animationDelay=Math.min(index,4)*120+'ms';
+            });
+            if(streaming && elements.length){
+                const last=elements.at(-1);
+                (last.matches('p,h4')?last:main).append(caret);
+            }
+        }
+        function typeset(added,removed=[]){
+            math=math.then(async()=>{
+                if(!window.MathJax.typeset)return;
+                if(removed.length) window.MathJax.typesetClear(removed);
+                // The bundled MathJax's render promise can stay pending after it
+                // paints. Retry missing TeX resources without waiting on that queue.
+                const retry=window.MathJax._.mathjax.mathjax.handleRetriesFor;
+                await retry(()=>{
+                    const live=added.filter(node=>node.isConnected);
+                    if(live.length)window.MathJax.typeset(live);
+                });
+            }).then(resize).catch(()=>{
+                document.getElementById('status').textContent='Math could not be rendered; source is shown.';resize();
+            });
+        }
+        function updateAnswer(html,streaming){
+            const template=document.createElement('template');template.innerHTML=html;
+            const incoming=[...template.content.children], nextKeys=incoming.map(node=>node.outerHTML);
+            let start=0;
+            while(start<keys.length && start<nextKeys.length && keys[start]===nextKeys[start])start++;
+            const removed=nodes.slice(start), added=incoming.slice(start);
+            caret.remove();removed.forEach(node=>node.remove());main.append(...added);
+            nodes=[...nodes.slice(0,start),...added];keys=nextKeys;
+            reveal(nodes,streaming?start:nodes.length,streaming);typeset(added,removed);
+        }
+        reveal(nodes,\(revealAfter ?? (streaming ? 0 : Int(Int32.max))),\(streaming));
+        if(\(revealAfter != nil) && !\(streaming)){
+            requestAnimationFrame(()=>{
+                const animations=main.getAnimations({subtree:true});
+                Promise.allSettled(animations.map(animation=>animation.finished)).then(()=>post({type:'revealCompleted'}));
+            });
+        }
+        typeset(nodes);
         </script></body></html>
         """
     }
@@ -168,17 +257,29 @@ final class ScrollForwardingWebView: WKWebView {
 }
 
 nonisolated enum ChatMarkdown {
-    // Keep an unfinished paragraph (including any open code fence) in native text.
-    // WebKit only receives a new document when the completed prefix changes.
-    static func streamParts(_ text: String) -> (markdown: String, plain: String) {
-        guard let range = text.range(of: "\n\n", options: .backwards) else { return ("", text) }
-        let prefix = text[..<range.lowerBound]
-        let fences = prefix.split(separator: "\n").filter { $0.drop(while: { $0.isWhitespace }).hasPrefix("```") }
-        if !fences.count.isMultiple(of: 2), let openFence = fences.last {
-            return (String(prefix[..<openFence.startIndex]), String(text[openFence.startIndex...]))
+    /// Only reveal at a complete blank line outside fences and display math.
+    /// The saved answer always uses the entire canonical provider response.
+    static func completedPrefix(_ text: String) -> String {
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        lines.removeLast() // The last line has no terminator yet.
+        var fenced = false
+        var mathEnd: String?
+        var end = text.startIndex
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let close = mathEnd {
+                if trimmed.contains(close) { mathEnd = nil }
+            } else if trimmed.hasPrefix("```") {
+                fenced.toggle()
+            } else if !fenced {
+                if trimmed.hasPrefix("$$"), !trimmed.dropFirst(2).contains("$$") { mathEnd = "$$" }
+                else if trimmed.hasPrefix(#"\["#), !trimmed.dropFirst(2).contains(#"\]"#) { mathEnd = #"\]"# }
+                else if trimmed.isEmpty { end = line.endIndex }
+            }
         }
-        return (String(prefix), String(text[range.upperBound...]))
+        return String(text[..<end])
     }
+
     static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
@@ -223,7 +324,11 @@ nonisolated enum ChatMarkdown {
     }
 
     static func html(_ source: String, sourceReferences: Set<String> = []) -> String {
-        let lines = source.components(separatedBy: .newlines)
+        blocks(source, sourceReferences: sourceReferences).joined(separator: "\n")
+    }
+
+    static func blocks(_ source: String, sourceReferences: Set<String> = []) -> [String] {
+        let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         var index = 0, blocks: [String] = []
         func cells(_ line: String) -> [String] {
             var literals: [String] = []
@@ -258,6 +363,12 @@ nonisolated enum ChatMarkdown {
                 while index < lines.count && !lines[index].trimmingCharacters(in:.whitespaces).hasPrefix("```") { code.append(lines[index]); index += 1 }
                 blocks.append("<pre><code>\(escape(code.joined(separator:"\n")))</code></pre>"); index += 1; continue
             }
+            let displayEnd = trimmed.hasPrefix("$$") ? "$$" : (trimmed.hasPrefix(#"\["#) ? #"\]"# : nil)
+            if let displayEnd, !trimmed.dropFirst(2).contains(displayEnd),
+               let closing = lines.indices.dropFirst(index + 1).first(where: { lines[$0].contains(displayEnd) }) {
+                let formula = lines[index...closing].joined(separator: "\n")
+                blocks.append("<p>\(escape(formula))</p>"); index = closing + 1; continue
+            }
             if index + 1 < lines.count, line.contains("|"), !cells(line).isEmpty, cells(lines[index + 1]).allSatisfy({ $0.range(of:#"^:?-{3,}:?$"#,options:.regularExpression) != nil }), !cells(lines[index + 1]).isEmpty {
                 let headers = cells(line)
                 let head = headers.map { "<th>\(inline($0, sourceReferences: sourceReferences))</th>" }.joined(); index += 2
@@ -291,7 +402,10 @@ nonisolated enum ChatMarkdown {
                     guard item.range(of:#"^(?:[-+*]|\d+[.)])\s+"#,options:.regularExpression) != nil else { break }
                     let content = item.replacingOccurrences(of:#"^(?:[-+*]|\d+[.)])\s+"#,with:"",options:.regularExpression)
                     index += 1; var nested: [String] = []
-                    while index < lines.count && (lines[index].hasPrefix("  ") || lines[index].hasPrefix("\t")) { nested.append(String(lines[index].dropFirst(2))); index += 1 }
+                    while index < lines.count, !lines[index].trimmingCharacters(in: .whitespaces).isEmpty,
+                          lines[index].hasPrefix("  ") || lines[index].hasPrefix("\t") {
+                        nested.append(String(lines[index].dropFirst(2))); index += 1
+                    }
                     items.append("<li>\(inline(content, sourceReferences: sourceReferences))\(html(nested.joined(separator:"\n"), sourceReferences: sourceReferences))</li>")
                 }
                 blocks.append("<\(tag)>\(items.joined())</\(tag)>"); continue
@@ -303,6 +417,6 @@ nonisolated enum ChatMarkdown {
             }
             blocks.append("<p>\(inline(paragraph.joined(separator:"\n"), sourceReferences: sourceReferences))</p>")
         }
-        return blocks.joined(separator:"\n")
+        return blocks
     }
 }

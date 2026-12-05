@@ -23,6 +23,22 @@ struct AskPanel: View {
     @State private var pickerSuggestedDraft: String?
     @State private var followsTranscript = true
 
+    private struct AnswerPreview: Equatable {
+        let jobID: UUID
+        let markdown: String
+    }
+    @State private var lastPreview: AnswerPreview?
+
+    private var answerPreview: AnswerPreview? {
+        guard let job = model.displayedRunningChat else { return nil }
+        return AnswerPreview(jobID: job.id, markdown: ChatMarkdown.completedPrefix(model.progress(job.id)?.streamedText ?? ""))
+    }
+
+    private func revealAfter(_ message: ChatMessage) -> Int? {
+        guard !message.stopped, let lastPreview, message.editJobID == lastPreview.jobID else { return nil }
+        return ChatMarkdown.blocks(lastPreview.markdown).count
+    }
+
     private var mentionQuery: String? {
         guard dismissedMentionDraft != model.chatDraft,
               let at = model.chatDraft.range(of: "@", options: .backwards) else { return nil }
@@ -77,12 +93,11 @@ struct AskPanel: View {
 
     private var announcedChatStage: String? {
         if model.isStoppingChat { return "Stopping" }
-        if let job = model.runningChat {
+        if let job = model.displayedRunningChat {
             let progress = model.progress(job.id)
             if progress?.stage == "Persistence failed" { return "Couldn’t save the answer" }
-            if progress?.streamedText.contains(where: { !$0.isWhitespace }) == true { return "Answering" }
-            if progress?.stage == "Queued" || progress == nil { return "Waiting for a free slot" }
-            return "Contacting your AI provider"
+            if answerPreview?.markdown.contains(where: { !$0.isWhitespace }) == true { return "Answering" }
+            return writingHint(progress, jobID: job.id).doing
         }
         if model.isStartingChat { return "Preparing your question" }
         if let failure = model.chatPreparationFailure { return failure.wasStopped ? "Stopped" : "Couldn’t prepare your question" }
@@ -114,6 +129,10 @@ struct AskPanel: View {
         .onChange(of: model.displayedChat.id) { _, _ in
             sourcePickerPresented = false
             mentionNavigation.reset()
+            lastPreview = nil
+        }
+        .onChange(of: answerPreview, initial: true) { _, preview in
+            if let preview { lastPreview = preview }
         }
         .onChange(of: model.currentWaitTower != nil) { _, showing in
             if showing {
@@ -132,10 +151,11 @@ struct AskPanel: View {
                     let latestUserIndex = messages.lastIndex { $0.role == .user }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 22) {
-                            if model.chatMessages.isEmpty && model.runningChat == nil { emptyState }
+                            if model.chatMessages.isEmpty && model.displayedRunningChat == nil { emptyState }
                             ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                                 ChatMessageView(model: model, message: message,
-                                                hasLaterUserMessage: latestUserIndex.map { $0 > index } == true)
+                                                hasLaterUserMessage: latestUserIndex.map { $0 > index } == true,
+                                                revealAfter: revealAfter(message))
                                     .id(message.id)
                                 let ended = model.pointsEnding(at: message.id)
                                 if !ended.isEmpty { ConceptEndLine(points: ended) }
@@ -188,7 +208,7 @@ struct AskPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             if !answerReady {
                 let hint = model.chatWorkingHint(waitingJobID.flatMap { model.progress($0) }, sourceLabel: workingSourceLabel(for: waitingJobID))
-                ChatWorkingIndicator(doing: hint.doing, done: hint.done)
+                ChatWorkingIndicator(hint)
             }
             AskFlashcardView(review: review, answerReady: answerReady, reveal: model.revealAskFlashcard) { rating in
                 Task { await model.gradeAskFlashcard(rating) }
@@ -230,9 +250,9 @@ struct AskPanel: View {
         .accessibilityElement(children: .combine)
     }
     @ViewBuilder private var runningAnswer: some View {
-        if let job = model.runningChat {
+        if let job = model.displayedRunningChat {
             let progress = model.progress(job.id)
-            let text = progress?.streamedText ?? ""
+            let text = answerPreview?.markdown ?? ""
             let answering = text.contains { !$0.isWhitespace }
             VStack(alignment: .leading, spacing: 10) {
                 if progress?.stage == "Persistence failed" {
@@ -243,22 +263,65 @@ struct AskPanel: View {
                 } else if model.isStoppingChat {
                     ChatWorkingIndicator(doing: "Stopping", done: nil)
                 } else if answering {
-                    Text("Answering…").font(Theme.caption).foregroundStyle(Theme.quiet)
-                } else {
-                    let hint = model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: job.id))
-                    ChatWorkingIndicator(doing: hint.doing, done: hint.done)
-                }
-                if answering {
-                    if let read = progress?.read, !read.isEmpty {
-                        Label("Read " + model.chatContextLabel(read), systemImage: "sparkle").font(.system(size: 10.5)).foregroundStyle(Theme.faint)
-                    }
+                    if let progress { answerReceipt(progress) }
                     ChatCitedMarkdownView(model: model, text: text, jobID: job.id, streaming: true)
+                        .id(job.id)
+                } else {
+                    ChatWorkingIndicator(writingHint(progress, jobID: job.id))
                 }
             }
         } else if model.isStartingChat {
             ChatWorkingIndicator(doing: model.isStoppingChat ? "Stopping" : "Preparing your question", done: nil)
         }
     }
+    private func writingHint(_ progress: JobProgress?, jobID: UUID) -> ChatWorkHint {
+        var hint = model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: jobID))
+        if progress?.streamedText.contains(where: { !$0.isWhitespace }) == true, hint.glyph != .writing {
+            hint.doing = "Writing the answer"
+            hint.glyph = .writing
+            hint.detail = nil
+            hint.chips = []
+        }
+        return hint
+    }
+
+    @ViewBuilder private func answerReceipt(_ progress: JobProgress) -> some View {
+        let completed = Set(progress.activity.compactMap { step -> ContextRef? in
+            if case .reading(let ref) = step { return ref }
+            return nil
+        })
+        let read = progress.read.filter { completed.contains($0) }
+        let included = progress.read.filter { !completed.contains($0) }
+        let webReceipt = progress.webReceipt?.activityLabels ?? []
+        if !progress.read.isEmpty || !webReceipt.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark")
+                    receiptContext(read, label: "Read")
+                    receiptContext(included, label: "Included")
+                    ForEach(webReceipt, id: \.self) { Text($0) }
+                }
+                let context = [read.isEmpty ? nil : "Read " + model.chatContextLabel(read),
+                               included.isEmpty ? nil : "Included " + model.chatContextLabel(included)].compactMap { $0 }
+                Text((context + webReceipt).joined(separator: " · "))
+            }
+            .font(.system(size: 11)).foregroundStyle(Theme.faint)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    @ViewBuilder private func receiptContext(_ refs: [ContextRef], label: String) -> some View {
+        if !refs.isEmpty {
+            let chips = refs.compactMap(model.chatActivityChip)
+            if chips.count == refs.count {
+                Text(label)
+                ForEach(chips, id: \.self) { ChatActivityChip(label: $0) }
+            } else {
+                Text(label + " " + model.chatContextLabel(refs))
+            }
+        }
+    }
+
     @ViewBuilder private var errors: some View {
         if let failure = model.chatPreparationFailure, failure.chatID == model.displayedChat.id {
             VStack(alignment: .leading, spacing: 9) {

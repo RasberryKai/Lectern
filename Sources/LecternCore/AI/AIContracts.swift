@@ -4,6 +4,7 @@ public enum AIEvent: Equatable, Sendable {
     case stage(String)
     case text(String)
     case read(ContextRef)
+    case activity(JobActivity)
 }
 
 public struct AIRequest: Codable, Equatable, Sendable {

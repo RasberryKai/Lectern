@@ -11,10 +11,12 @@ struct JobActivityTests {
 
     @Test func recordsStepsInOrderWithoutBookkeepingStages() {
         let card = UUID()
-        let value = progress([.stage("Reading lecture…"), .read(.slide(4)), .stage("Sending"), .stage("Writing"),
-                              .stage("Reading slides…"), .read(.slide(12)), .read(.card(card)), .stage("Sending"),
+        let value = progress([.stage("Sending"), .activity(.thinking), .activity(.loading(.slide(4))), .read(.slide(4)),
+                              .stage("Reading slides…"), .read(.slide(12)), .read(.card(card)),
+                              .activity(.searchingWeb(query: "sample")), .activity(.searchedWeb),
                               .stage("Writing"), .text("Answer"), .stage("Succeeded")])
-        #expect(value.activity == [.thinking, .reading(.slide(4)), .thinking, .reading(.slide(12)), .reading(.card(card)), .thinking])
+        #expect(value.activity == [.waitingForProvider, .thinking, .loading(.slide(4)), .reading(.slide(4)), .reading(.slide(12)),
+                                   .reading(.card(card)), .searchingWeb(query: "sample"), .searchedWeb, .writing])
         #expect(value.read == [.slide(4), .slide(12), .card(card)])
         #expect(value.stage == "Succeeded")
         #expect(value.streamedText == "Answer")
@@ -23,7 +25,7 @@ struct JobActivityTests {
     @Test func collapsesRepeatsAndIgnoresDuplicateReads() {
         let value = progress([.stage("Starting Claude"), .stage("Sending"), .read(.allCards), .read(.allCards),
                               .stage("Reading uploaded images…"), .stage("Reading uploaded images…")])
-        #expect(value.activity == [.thinking, .reading(.allCards), .images])
+        #expect(value.activity == [.waitingForProvider, .reading(.allCards), .images])
         #expect(value.read == [.allCards])
     }
 }
