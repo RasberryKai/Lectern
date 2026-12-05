@@ -31,23 +31,14 @@ struct ChatMention: Identifiable {
 
 struct ChatMentionMenu {
     let rows: [ChatMention]
-    private let enabledRows: [ChatMention]
-    private let highlightedIndex: Int
+    let enabledRowIDs: [ChatMention.ID]
+    let highlighted: ChatMention?
 
-    init(choices: [ChatMention], query: String, preferred: ChatMention.ID? = nil) {
+    init(choices: [ChatMention], query: String, navigation: ChatMentionNavigation<ChatMention.ID> = .init()) {
         rows = choices.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) }
-        enabledRows = rows.filter { !$0.isSelected }
-        highlightedIndex = enabledRows.firstIndex { $0.id == preferred } ?? 0
-    }
-
-    var highlighted: ChatMention? {
-        enabledRows.isEmpty ? nil : enabledRows[highlightedIndex]
-    }
-
-    func moving(by offset: Int) -> ChatMention? {
-        guard !enabledRows.isEmpty else { return nil }
-        let index = min(max(highlightedIndex + offset, 0), enabledRows.count - 1)
-        return enabledRows[index]
+        enabledRowIDs = rows.filter { !$0.isSelected }.map(\.id)
+        let highlight = navigation.highlight(query: query, rowIDs: enabledRowIDs)
+        highlighted = rows.first { $0.id == highlight?.rowID }
     }
 }
 
