@@ -12,7 +12,7 @@ struct AskPanel: View {
     var focus: FocusState<EditorField?>.Binding
     var offersAskActivity = false
     @State private var composerHeight: CGFloat = 76
-    @State private var mentionSelection = 0
+    @State private var mentionNavigation = ChatMentionNavigation()
     @State private var dismissedMentionDraft: String?
     @State private var learningPointsExpanded = false
     @State private var sourcePickerPresented = false
@@ -29,7 +29,9 @@ struct AskPanel: View {
         let query = String(model.chatDraft[at.upperBound...])
         return query.contains("\n") ? nil : query
     }
-    private var mentions: [ChatMention] { model.chatMentions.filter { mentionQuery?.isEmpty == true || $0.label.localizedCaseInsensitiveContains(mentionQuery ?? "") } }
+    private func mentions(matching query: String) -> [ChatMention] {
+        model.chatMentions.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) }
+    }
     private var waitingFlashcard: AskFlashcardReview? { model.currentAskFlashcard }
     private var waitingJobID: UUID? { waitingFlashcard == nil ? nil : model.askFlashcardJobID }
     private var answerReady: Bool {
@@ -286,11 +288,9 @@ struct AskPanel: View {
     }
     private func composer(maximumHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            mentionMenu
-                .frame(height: mentionQuery == nil ? 0 : nil)
-                .opacity(mentionQuery == nil ? 0 : 1)
-                .allowsHitTesting(mentionQuery != nil)
-                .accessibilityHidden(mentionQuery == nil)
+            if let query = mentionQuery {
+                mentionMenu(query: query)
+            }
             VStack(spacing: 0) {
                 if mentionQuery == nil && waitingFlashcard == nil && !model.newChatLearningPoints.isEmpty {
                     LearningPointDrawer(model: model, expanded: $learningPointsExpanded)
@@ -314,7 +314,7 @@ struct AskPanel: View {
                 if draft != dismissedMentionDraft { dismissedMentionDraft = nil }
                 if draft != dismissedSourceSuggestionDraft { dismissedSourceSuggestionDraft = nil }
             }
-            .onChange(of: mentionQuery) { _, _ in mentionSelection = 0 }
+            .onChange(of: mentionQuery) { _, query in mentionNavigation.reset(unlessQueryIs: query) }
             .task(id: needsSourceCatalog ? model.displayedChat.id : nil) {
                 if needsSourceCatalog { await loadSourceCatalog() }
             }
@@ -419,22 +419,29 @@ struct AskPanel: View {
             }
         }
     }
-    private var mentionMenu: some View {
-        ScrollViewReader { proxy in
+    private func mentionMenu(query: String) -> some View {
+        let matches = mentions(matching: query)
+        let highlight = mentionNavigation.highlight(query: query, rowIDs: matches.map(\.id))
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    if mentions.isEmpty { Text("No matching slides or cards").font(Theme.small).padding(9) }
-                    ForEach(Array(mentions.enumerated()), id: \.element.id) { index, mention in
+                    if matches.isEmpty { Text("No matching slides or cards").font(Theme.small).padding(9) }
+                    ForEach(matches) { mention in
+                        let highlighted = mention.id == highlight?.rowID
                         Button { pick(mention) } label: {
                             HStack { Image(systemName: mention.icon); Text(mention.label).lineLimit(1); Spacer() }
                                 .font(Theme.small).padding(.horizontal, 9).padding(.vertical, 7)
-                                .background(index == mentionSelection ? Theme.aiWash : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                        }.buttonStyle(.plain).focusable(false).id(index)
+                                .background(highlighted ? Theme.aiWash : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        }.buttonStyle(.plain).focusable(false)
+                            .accessibilityAddTraits(highlighted ? .isSelected : [])
                     }
                 }.padding(4)
-            }.frame(maxHeight: 190).background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
+            }.focusable(false)
+                .frame(maxHeight: 190).background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
-                .onChange(of: mentionSelection) { _, index in proxy.scrollTo(index) }
+                .onChange(of: highlight, initial: true) { _, highlight in
+                    if let highlight { proxy.scrollTo(highlight.rowID) }
+                }
         }
     }
     private func contextChip(_ title: String, automatic: Bool = false, remove: @escaping () -> Void) -> some View {
@@ -510,17 +517,26 @@ struct AskPanel: View {
         sourcePickerPresented = true
     }
     private func menuKey(_ key: UInt16) -> Bool {
-        guard mentionQuery != nil else { return false }
-        if key == 53 { dismissedMentionDraft = model.chatDraft; return true }
-        if key == 125 { mentionSelection = min(max(0, mentions.count - 1), mentionSelection + 1); return true }
-        if key == 126 { mentionSelection = max(0, mentionSelection - 1); return true }
-        if key == 36 || key == 76 {
-            if !mentions.isEmpty { pick(mentions[min(mentionSelection, mentions.count - 1)]) }
+        guard let query = mentionQuery else { return false }
+        if key == Key.escape {
+            dismissedMentionDraft = model.chatDraft
+            mentionNavigation.reset()
             return true
         }
-        return false
+        guard key == Key.down || key == Key.up || key == Key.returnKey || key == Key.enter else { return false }
+        let matches = mentions(matching: query)
+        let rowIDs = matches.map(\.id)
+        if key == Key.down || key == Key.up {
+            guard !matches.isEmpty else { return false }
+            mentionNavigation.move(by: key == Key.down ? 1 : -1, query: query, rowIDs: rowIDs)
+        } else if let highlight = mentionNavigation.highlight(query: query, rowIDs: rowIDs),
+                  let match = matches.first(where: { $0.id == highlight.rowID }) {
+            pick(match)
+        }
+        return true
     }
     private func pick(_ mention: ChatMention) {
+        mentionNavigation.reset()
         if let ref = mention.ref { model.chatContext.pin(ref) }
         else { model.chatContext.followsScreen = true }
         if let at = model.chatDraft.range(of: "@", options: .backwards) { model.setChatDraft(String(model.chatDraft[..<at.lowerBound])) }
