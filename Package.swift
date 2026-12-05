@@ -20,7 +20,7 @@ let package = Package(
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
         .testTarget(name: "LecternCoreTests", dependencies: ["LecternCore"], resources: [.copy("Fixtures")]),
-        .testTarget(name: "LecternAppTests", dependencies: ["LecternApp"])
+        .testTarget(name: "LecternAppTests", dependencies: ["LecternApp", "LecternCore"])
     ],
     swiftLanguageModes: [.v6]
 )
