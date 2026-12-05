@@ -285,6 +285,7 @@ extension JobRunner {
             var scoped = message
             scoped.sourceLectures = nil
             scoped.sourceReceipt = nil
+            scoped.webReceipt = nil
             guard snapshot.cardScope != nil else { return scoped }
             scoped.pendingEdits.removeAll { !scopedIDs.contains($0.cardID) }
             scoped.deletionRequests = scoped.deletionRequests?.filter { scopedIDs.contains($0.id) }
@@ -379,6 +380,7 @@ extension JobRunner {
         let sourceReceipt = try snapshot?.sourceLectures.map { _ in
             try SourceSearchService(jobDirectory: work.request.workingDirectory).receipt()
         }
+        let webReceipt = progress[work.job.id]?.webReceipt?.labeled(from: reply.message)
         trace.phase("lecture_persistence")
         _ = try await store.scopedLectureTransaction(moduleID: work.moduleID, lectureID: work.lectureID) { lecture in
             try Task.checkCancellation()
@@ -386,6 +388,7 @@ extension JobRunner {
             var message = ChatMessage(role: .assistant, text: reply.message); message.editJobID = work.job.id; message.quiz = reply.quiz ?? []; message.read = response.read; message.searchedLecture = response.searchedLecture
             message.sourceLectures = snapshot?.sourceLectures
             message.sourceReceipt = sourceReceipt
+            message.webReceipt = webReceipt
             message.context = lecture.currentChat.messages.last(where: { $0.role == .user && $0.editJobID == work.job.id })?.context ?? []
             if !deletionRequests.isEmpty { message.deletionRequests = deletionRequests }
             lecture.jobs[j].chatEdits = edits

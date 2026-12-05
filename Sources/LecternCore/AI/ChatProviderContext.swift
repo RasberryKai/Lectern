@@ -81,17 +81,23 @@ struct ChatProviderContext {
         ]]
     }
 
-    func cardLookup(_ arguments: [String: Any]) throws -> (text: String, refs: [ContextRef]) {
+    func cardLookup(_ arguments: [String: Any], onLookup: (ContextRef) -> Void = { _ in }) throws -> (text: String, refs: [ContextRef]) {
         if arguments["all_sets"] as? Bool == true {
             guard arguments["ids"] == nil else { throw AIError.invalidResponse("Omit ids when viewing all sets.") }
+            onLookup(.allCards)
             return (try ChatContextJSON.encode(snapshot.allSetsCardDeck), [.allCards])
         }
-        guard let input = arguments["ids"] else { return (try ChatContextJSON.encode(snapshot.cardDeck), [.allCards]) }
+        guard let input = arguments["ids"] else {
+            onLookup(.allCards)
+            return (try ChatContextJSON.encode(snapshot.cardDeck), [.allCards])
+        }
         guard let references = input as? [String] else {
             throw AIError.invalidResponse("get_cards ids must be an array of card references.")
         }
         let ids = try cardIDs(references)
-        return (try cards(ids), ids.map(ContextRef.card))
+        let refs = ids.map(ContextRef.card)
+        refs.forEach(onLookup)
+        return (try cards(ids), refs)
     }
 
     func cards(_ ids: [UUID]) throws -> String {
@@ -245,32 +251,72 @@ final class ChatPreviewEmitter: @unchecked Sendable {
     var emitted: Bool { lock.withLock { hasText } }
 }
 
-/// Records successful CLI Read results as they arrive, so Stop preserves an honest trace.
+/// Correlates CLI tool calls and results without relying on tool result text.
 final class ChatCLIReadTracker: @unchecked Sendable {
+    private enum Tool {
+        case local(ContextRef)
+        case search
+        case page(ChatWebSource)
+    }
+
     private let lock = NSLock()
-    private var pending: [String: ContextRef] = [:]
-    private var seen = Set<ContextRef>()
+    private var pending: [String: Tool] = [:]
     private let context: ChatProviderContext
     private let onEvent: @Sendable (AIEvent) -> Void
-    init(context: ChatProviderContext, onEvent: @escaping @Sendable (AIEvent) -> Void) { self.context = context; self.onEvent = onEvent }
+    private let allowsWebSearch: Bool
+
+    init(context: ChatProviderContext, onEvent: @escaping @Sendable (AIEvent) -> Void, allowsWebSearch: Bool = false) {
+        self.context = context; self.onEvent = onEvent; self.allowsWebSearch = allowsWebSearch
+    }
+
     func receive(_ data: Data) {
-        guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let message = event["message"] as? [String: Any], let blocks = message["content"] as? [[String: Any]] else { return }
-        var completed: [ContextRef] = []
-        lock.withLock {
-            for block in blocks {
-                if block["type"] as? String == "tool_use", block["name"] as? String == "Read", let id = block["id"] as? String,
-                   let input = block["input"] as? [String: Any], let path = input["file_path"] as? String {
-                    let url = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : context.request.workingDirectory.appendingPathComponent(path)).standardizedFileURL.resolvingSymlinksInPath()
-                    if let file = context.allowedFiles.first(where: { context.request.workingDirectory.appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath() == url }),
-                       (try? context.file(file)) == url {
-                        pending[id] = context.reference(for: file)
-                    }
+        guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        if event["type"] as? String == "stream_event",
+           let stream = event["event"] as? [String: Any], stream["type"] as? String == "message_start" {
+            onEvent(.activity(.thinking))
+        }
+        guard let message = event["message"] as? [String: Any], let blocks = message["content"] as? [[String: Any]] else { return }
+        for block in blocks {
+            switch block["type"] as? String {
+            case "tool_use": begin(block)
+            case "tool_result":
+                guard let id = block["tool_use_id"] as? String, let tool = lock.withLock({ pending.removeValue(forKey: id) }) else { continue }
+                if block["is_error"] as? Bool == true { onEvent(.activity(.thinking)); continue }
+                switch tool {
+                case .local(let ref): onEvent(.read(ref))
+                case .search: onEvent(.activity(.searchedWeb))
+                case .page(let source): onEvent(.activity(.readWebPage(source)))
                 }
-                if block["type"] as? String == "tool_result", let id = block["tool_use_id"] as? String,
-                   let ref = pending.removeValue(forKey: id), block["is_error"] as? Bool != true, seen.insert(ref).inserted { completed.append(ref) }
+            default: break
             }
         }
-        for ref in completed { onEvent(.read(ref)) }
+    }
+
+    private func begin(_ block: [String: Any]) {
+        guard let id = block["id"] as? String, let name = block["name"] as? String,
+              let input = block["input"] as? [String: Any] else { return }
+        let tool: Tool
+        let activity: JobActivity
+        switch name {
+        case "Read":
+            guard let path = input["file_path"] as? String, let ref = reference(for: path) else { return }
+            tool = .local(ref); activity = .loading(ref)
+        case "WebSearch" where allowsWebSearch:
+            tool = .search; activity = .searchingWeb(query: input["query"] as? String)
+        case "WebFetch" where allowsWebSearch:
+            guard let url = input["url"] as? String, let source = ChatWebSource(url) else { return }
+            tool = .page(source); activity = .readingWebPage(host: source.host)
+        default: return
+        }
+        let isNew = lock.withLock { pending.updateValue(tool, forKey: id) == nil }
+        if isNew { onEvent(.activity(activity)) }
+    }
+
+    private func reference(for path: String) -> ContextRef? {
+        let root = context.request.workingDirectory
+        let url = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)).standardizedFileURL.resolvingSymlinksInPath()
+        guard let file = context.allowedFiles.first(where: { root.appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath() == url }),
+              (try? context.file(file)) == url else { return nil }
+        return context.reference(for: file)
     }
 }

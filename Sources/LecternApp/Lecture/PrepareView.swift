@@ -47,9 +47,17 @@ struct PrepareView: View {
     }
 
     private var thumbnails: some View {
-        CenteredThumbnailList(pageIndices: model.filteredSlides.map(\.pageIndex), focusedPageIndex: model.focusedPageIndex) { pageIndex in
+        let activity = model.displayedRunningChat.flatMap { model.progress($0.id) }
+        let current = activity?.activity.last
+        let readingPage: Int? = if case .loading(.slide(let page)) = current { page } else { nil }
+        let readPages = Set((activity?.activity ?? []).compactMap { step -> Int? in
+            if case .reading(.slide(let page)) = step { return page }
+            return nil
+        })
+        return CenteredThumbnailList(pageIndices: model.filteredSlides.map(\.pageIndex), focusedPageIndex: model.focusedPageIndex) { pageIndex in
             if let slide = model.slide(pageIndex) {
-                SlideCell(model: model, slide: slide, width: 320, sourceURL: sourceURL)
+                SlideCell(model: model, slide: slide, width: 320, sourceURL: sourceURL,
+                          aiReading: readingPage == pageIndex + 1, aiRead: readPages.contains(pageIndex + 1))
                     .frame(maxWidth: thumbnailWidth)
             }
         }
@@ -131,6 +139,10 @@ private struct SlideCell: View {
     let slide: SlideState
     let width: CGFloat
     let sourceURL: URL
+    let aiReading: Bool
+    let aiRead: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
 
     var body: some View {
         let page = slide.pageIndex + 1
@@ -148,7 +160,25 @@ private struct SlideCell: View {
                            layoutRevision: model.lecture.pdfLayoutRevision, sourcePageCount: model.lecture.pageCount)
                     .overlay {
                         RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(focused ? Theme.ai : Theme.border, lineWidth: focused ? 2.5 : 1)
+                            .strokeBorder(focused || aiReading ? Theme.ai : Theme.border,
+                                          lineWidth: focused || aiReading ? 2.5 : 1)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if aiRead, !aiReading {
+                            Circle().fill(Theme.ai).frame(width: 6, height: 6).padding(5)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .shadow(color: aiReading ? Theme.ai.opacity(0.35) : .clear, radius: 3)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: aiReading)
+                    .overlay {
+                        if aiReading, !reduceMotion {
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(Theme.ai.opacity(0.45), lineWidth: 4)
+                                .modifier(ChatActivityPulse(active: true))
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .opacity(slide.isSelected ? 1 : 0.55)
                 HStack(spacing: 5) {

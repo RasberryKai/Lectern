@@ -174,15 +174,24 @@ final class AppModel {
             keychain = KeychainStore()
         }
         self.keychain = keychain
-        let providers: [any AIProvider] = isFixture ? AIBackend.allCases.map {
-            PerformanceFixtureProvider(backend: $0, offline: fixtureMode == "offline")
-        } : [
-            ConfigurableProvider(backend: .claudeCLI, configuration: configuration, keychain: keychain),
-            ConfigurableProvider(backend: .codexCLI, configuration: configuration, keychain: keychain),
-            ConfigurableProvider(backend: .messagesAPI, configuration: configuration, keychain: keychain)
-        ]
-        runner = JobRunner(store: store, providers: fixtureStore != nil ? fixtureProviders : QAFixture.isQA ? [] : providers,
-                           waitsForStartupRecovery: fixtureStore == nil)
+        let providers: [any AIProvider]
+        if fixtureStore != nil {
+            providers = fixtureProviders
+        } else if QAFixture.isQA {
+            // A lease must explicitly opt in, inside its own synthetic Library.
+            let marker = store.rootURL.appendingPathComponent("lectern-ask-fixture")
+            providers = FileManager.default.fileExists(atPath: marker.path)
+                ? AIBackend.allCases.map { AskFixtureProvider(backend: $0) } : []
+        } else if isFixture {
+            providers = AIBackend.allCases.map { PerformanceFixtureProvider(backend: $0, offline: fixtureMode == "offline") }
+        } else {
+            providers = [
+                ConfigurableProvider(backend: .claudeCLI, configuration: configuration, keychain: keychain),
+                ConfigurableProvider(backend: .codexCLI, configuration: configuration, keychain: keychain),
+                ConfigurableProvider(backend: .messagesAPI, configuration: configuration, keychain: keychain)
+            ]
+        }
+        runner = JobRunner(store: store, providers: providers, waitsForStartupRecovery: fixtureStore == nil)
         library = LibraryService(store: store, runner: runner)
     }
 
