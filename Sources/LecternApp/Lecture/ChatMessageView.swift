@@ -3,6 +3,8 @@ import LecternCore
 import SwiftUI
 
 struct ChatMessageView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var replyRevealed = false
     let model: LectureWindowModel
     let message: ChatMessage
     let hasLaterUserMessage: Bool
@@ -28,12 +30,26 @@ struct ChatMessageView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    if !message.read.isEmpty || message.sourceReceipt != nil {
+                    if let webReceipt = message.webReceipt {
+                        let labels = ([readReceipt] + webReceipt.activityLabels).filter { !$0.isEmpty }
+                        Label(labels.joined(separator: " · "), systemImage: "checkmark")
+                            .font(.system(size: 11)).foregroundStyle(Theme.faint)
+                    } else if !message.read.isEmpty || message.sourceReceipt != nil {
                         Label(readReceipt, systemImage: "sparkle").font(.system(size: 10.5)).foregroundStyle(Theme.faint)
                     }
                     ChatCitedMarkdownView(model: model, text: message.text, jobID: message.editJobID,
                                           sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []),
-                                          revealAfter: revealAfter)
+                                          revealAfter: revealAfter,
+                                          onRevealCompleted: {
+                                              withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) {
+                                                  replyRevealed = true
+                                              }
+                                          })
+                    if let sources = message.webReceipt?.sources, !sources.isEmpty,
+                       revealAfter == nil || replyRevealed {
+                        ChatWebSourcesPanel(sources: sources)
+                            .transition(.offset(y: 3).combined(with: .opacity))
+                    }
                     if message.stopped { Text("Stopped").font(Theme.caption).foregroundStyle(Theme.faint) }
                     else if lectureChatJob?.state == .failed {
                         Text("Partial answer").font(Theme.caption).foregroundStyle(Theme.faint)
@@ -119,9 +135,11 @@ struct ChatCitedMarkdownView: View {
     var sourceReferences: Set<String> = []
     var streaming = false
     var revealAfter: Int?
+    var onRevealCompleted: (() -> Void)? = nil
 
     var body: some View {
-        ChatMarkdownView(text: text, streaming: streaming, revealAfter: revealAfter, sourceReferences: sourceReferences) { citation in
+        ChatMarkdownView(text: text, streaming: streaming, revealAfter: revealAfter, sourceReferences: sourceReferences,
+                         onRevealCompleted: onRevealCompleted) { citation in
             if case .source(let ref) = citation {
                 Task { sourcePreview = await model.loadChatSourceCitationPreview(ref: ref, jobID: jobID) }
             } else {
@@ -133,4 +151,57 @@ struct ChatCitedMarkdownView: View {
         }
     }
     @State private var sourcePreview: ChatSourceCitationPreview?
+}
+
+extension ChatWebReceipt {
+    var activityLabels: [String] {
+        var labels: [String] = []
+        if searched { labels.append("Searched the web") }
+        if !sources.isEmpty {
+            labels.append(sources.count == 1 ? "Read 1 page" : "Read \(sources.count) pages")
+        }
+        return labels
+    }
+}
+
+private struct ChatWebSourcesPanel: View {
+    let sources: [ChatWebSource]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(sources.enumerated()), id: \.element.url) { index, source in
+                if let url = source.destination {
+                    if index > 0 { Rectangle().fill(Theme.border).frame(height: 1).accessibilityHidden(true) }
+                    let title = source.title ?? (url.lastPathComponent.isEmpty ? source.host : url.lastPathComponent)
+                    Link(destination: url) {
+                        HStack(spacing: 10) {
+                            Text("\(index + 1)")
+                                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.quiet)
+                                .frame(width: 18, height: 18)
+                                .background(Theme.inset, in: RoundedRectangle(cornerRadius: 4))
+                                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.border))
+                                .accessibilityHidden(true)
+                            Text(title)
+                                .font(.system(size: 12.5)).foregroundStyle(Theme.ink)
+                                .lineLimit(1).layoutPriority(1)
+                            Spacer(minLength: 0)
+                            Text(source.host)
+                                .font(.system(size: 11.5)).foregroundStyle(Theme.faint)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(index + 1). \(title), \(source.host)")
+                    .help(url.absoluteString)
+                }
+            }
+        }
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border).allowsHitTesting(false))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Web sources")
+    }
 }

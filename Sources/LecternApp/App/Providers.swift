@@ -127,13 +127,19 @@ actor AskFixtureProvider: AIProvider {
             try await pause(1200)
             onEvent(.read(ref))
         }
-        if scenario.contains("qa-web-on") {
+        let searchesWeb = scenario.contains("qa-web-on") || scenario.contains("qa-search-only")
+        if searchesWeb {
             onEvent(.activity(.searchingWeb(query: "GmbH minimum share capital")))
             try await pause(1200)
             onEvent(.activity(.searchedWeb))
-            onEvent(.activity(.readingWebPage(host: "example.com")))
-            try await pause(850)
-            onEvent(.activity(.readWebPage(host: "example.com")))
+        }
+        if scenario.contains("qa-web-on") {
+            for url in ["https://example.com/company/capital", "https://example.org/study/founding"] {
+                guard let source = ChatWebSource(url) else { continue }
+                onEvent(.activity(.readingWebPage(host: source.host)))
+                try await pause(850)
+                onEvent(.activity(.readWebPage(source)))
+            }
         }
         if scenario.contains("qa-error"), failed.insert(request.jobID).inserted {
             throw AIError.transport("The fixture provider simulated an error.")
@@ -146,11 +152,21 @@ actor AskFixtureProvider: AIProvider {
         case .slide(let page): citation = "[S\(page)]"
         default: citation = ""
         }
-        let chunks = [
+        var chunks = [
             "Limited liability means shareholders ",
             "risk what they put in. \(citation)\n", "\n",
-            "The sample uses **share capital**. [Ex",
-            "ample source](https://example.com) explains the rule.\n\n- First",
+        ]
+        if searchesWeb {
+            chunks += [
+                "The sample uses **share capital**. [Minimum share capital](https://example.com/company/capital) explains the rule.\n\n",
+                "See [Founding a company](https://example.org/study/founding) and [Further reading](https://example.net).\n\n",
+            ]
+        } else {
+            chunks += ["The sample uses **share capital**. [Ex",
+                       "ample source](https://example.com) explains the rule.\n\n"]
+        }
+        chunks += [
+            "- First",
             " item\n- Second item\n\n```swift\nlet value = 2\n\n",
             "print(value)\n```\n\n", #"The equation is \(x_i + y_i\)."#
         ]

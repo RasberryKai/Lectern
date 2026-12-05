@@ -12,6 +12,17 @@ public struct JobProgress: Equatable, Sendable {
     public var activity: [JobActivity] = []
     var isLectureChat = false
 
+    public var webReceipt: ChatWebReceipt? {
+        var seen = Set<URL>()
+        let sources = activity.compactMap { step -> ChatWebSource? in
+            guard case .readWebPage(let source) = step, seen.insert(source.url).inserted else { return nil }
+            return source
+        }
+        let searched = activity.contains(.searchedWeb)
+        guard searched || !sources.isEmpty else { return nil }
+        return ChatWebReceipt(searched: searched, sources: sources)
+    }
+
     public mutating func apply(_ event: AIEvent) {
         switch event {
         case .stage(let stage):
@@ -48,7 +59,7 @@ public enum JobActivity: Equatable, Sendable {
     case searchingWeb(query: String?)
     case readingWebPage(host: String)
     case searchedWeb
-    case readWebPage(host: String)
+    case readWebPage(ChatWebSource)
 
     init?(stage: String) {
         switch stage {

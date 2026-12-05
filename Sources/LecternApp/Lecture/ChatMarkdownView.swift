@@ -27,12 +27,14 @@ struct ChatMarkdownView: View {
     var revealAfter: Int?
     var textSize = 13.5
     var sourceReferences: Set<String> = []
+    var onRevealCompleted: (() -> Void)? = nil
     let onCitation: (ChatCitation) -> Void
     @State private var height: CGFloat = 28
 
     var body: some View {
         ChatMarkdownWeb(markdown: text, streaming: streaming, revealAfter: revealAfter,
-                        sourceReferences: sourceReferences, textSize: textSize, height: $height, onCitation: onCitation)
+                        sourceReferences: sourceReferences, textSize: textSize, height: $height,
+                        onRevealCompleted: onRevealCompleted, onCitation: onCitation)
             .frame(height: max(28, height))
             .accessibilityLabel(text)
     }
@@ -47,6 +49,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
     var sourceReferences: Set<String> = []
     let textSize: Double
     @Binding var height: CGFloat
+    let onRevealCompleted: (() -> Void)?
     let onCitation: (ChatCitation) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> WKWebView {
@@ -131,7 +134,9 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
                 let measured = max(28, CGFloat(height))
                 if abs(parent.height - measured) > 0.5 { parent.height = measured }
             }
-            if body["type"] as? String == "source", let ref = body["ref"] as? String,
+            if body["type"] as? String == "revealCompleted" {
+                parent.onRevealCompleted?()
+            } else if body["type"] as? String == "source", let ref = body["ref"] as? String,
                ChatCitationMarkup.sourceReference(in: ref) != nil {
                 parent.onCitation(.source(ref))
             } else if let kind = body["type"] as? String, let number = body["number"] as? Int,
@@ -219,6 +224,12 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
             reveal(nodes,streaming?start:nodes.length,streaming);typeset(added,removed);
         }
         reveal(nodes,\(revealAfter ?? (streaming ? 0 : Int(Int32.max))),\(streaming));
+        if(\(revealAfter != nil) && !\(streaming)){
+            requestAnimationFrame(()=>{
+                const animations=main.getAnimations({subtree:true});
+                Promise.allSettled(animations.map(animation=>animation.finished)).then(()=>post({type:'revealCompleted'}));
+            });
+        }
         typeset(nodes);
         </script></body></html>
         """

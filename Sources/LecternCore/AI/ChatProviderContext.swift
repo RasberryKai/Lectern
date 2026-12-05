@@ -256,7 +256,7 @@ final class ChatCLIReadTracker: @unchecked Sendable {
     private enum Tool {
         case local(ContextRef)
         case search
-        case page(String)
+        case page(ChatWebSource)
     }
 
     private let lock = NSLock()
@@ -285,7 +285,7 @@ final class ChatCLIReadTracker: @unchecked Sendable {
                 switch tool {
                 case .local(let ref): onEvent(.read(ref))
                 case .search: onEvent(.activity(.searchedWeb))
-                case .page(let host): onEvent(.activity(.readWebPage(host: host)))
+                case .page(let source): onEvent(.activity(.readWebPage(source)))
                 }
             default: break
             }
@@ -304,8 +304,8 @@ final class ChatCLIReadTracker: @unchecked Sendable {
         case "WebSearch" where allowsWebSearch:
             tool = .search; activity = .searchingWeb(query: input["query"] as? String)
         case "WebFetch" where allowsWebSearch:
-            guard let url = input["url"] as? String, let host = URL(string: url)?.host else { return }
-            tool = .page(host); activity = .readingWebPage(host: host)
+            guard let url = input["url"] as? String, let source = ChatWebSource(url) else { return }
+            tool = .page(source); activity = .readingWebPage(host: source.host)
         default: return
         }
         let isNew = lock.withLock { pending.updateValue(tool, forKey: id) == nil }

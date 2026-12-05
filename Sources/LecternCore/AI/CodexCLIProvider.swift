@@ -167,8 +167,8 @@ public struct CodexCLIProvider: AIProvider {
         let action = item["action"] as? [String: Any]
         switch action?["type"] as? String {
         case "openPage", "findInPage":
-            guard let url = action?["url"] as? String, let host = URL(string: url)?.host else { return }
-            onEvent(.activity(completed ? .readWebPage(host: host) : .readingWebPage(host: host)))
+            guard let url = action?["url"] as? String, let source = ChatWebSource(url, title: action?["title"] as? String) else { return }
+            onEvent(.activity(completed ? .readWebPage(source) : .readingWebPage(host: source.host)))
         case "search", nil:
             let query = action?["query"] as? String ?? (action?["queries"] as? [String])?.first ?? item["query"] as? String
             // A Codex web item can start before its action is known. The completed

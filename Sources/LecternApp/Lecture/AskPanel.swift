@@ -288,13 +288,7 @@ struct AskPanel: View {
         })
         let read = progress.read.filter { completed.contains($0) }
         let included = progress.read.filter { !completed.contains($0) }
-        let webSearch = progress.activity.contains(.searchedWeb)
-        let webPages = Set(progress.activity.compactMap { step -> String? in
-            if case .readWebPage(let host) = step { return host }
-            return nil
-        }).sorted()
-        let webReceipt = [webSearch ? "Searched the web" : nil,
-                          webPages.isEmpty ? nil : "Read " + webPages.joined(separator: ", ")].compactMap { $0 }
+        let webReceipt = progress.webReceipt?.activityLabels ?? []
         if !progress.read.isEmpty || !webReceipt.isEmpty {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 5) {

@@ -249,8 +249,55 @@ public struct Card: Codable, Equatable, Identifiable, Sendable {
 public enum ThreadContext: Codable, Equatable, Hashable, Sendable { case none, slide, neighbours(Int), lecture }
 public enum FlashcardContext: String, Codable, CaseIterable, Sendable { case none, all, current }
 public enum MessageRole: String, Codable, Sendable { case user, assistant }
+
+public struct ChatWebSource: Codable, Equatable, Sendable {
+    public let url: URL
+    public internal(set) var title: String?
+
+    public init?(_ rawURL: String, title: String? = nil) {
+        guard let url = URL(string: rawURL), Self.isWebURL(url) else { return nil }
+        self.url = url
+        self.title = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var destination: URL? { Self.isWebURL(url) ? url : nil }
+    public var host: String { url.host ?? "" }
+
+    private static func isWebURL(_ url: URL) -> Bool {
+        ["https", "http"].contains(url.scheme?.lowercased() ?? "")
+            && url.host?.isEmpty == false && url.user == nil && url.password == nil
+    }
+}
+
+public struct ChatWebReceipt: Codable, Equatable, Sendable {
+    public let searched: Bool
+    public internal(set) var sources: [ChatWebSource]
+
+    /// Answer links supply display labels only for destinations confirmed by the provider.
+    func labeled(from answer: String) -> Self {
+        guard !sources.isEmpty, let markdown = try? AttributedString(markdown: answer) else { return self }
+        var labels: [URL: String] = [:]
+        var previousURL: URL?
+        for run in markdown.runs {
+            if let url = run.link {
+                let text = String(markdown.characters[run.range])
+                if previousURL == url { labels[url, default: ""] += text }
+                else if labels[url] == nil { labels[url] = text }
+            }
+            previousURL = run.link
+        }
+        var receipt = self
+        for index in receipt.sources.indices where receipt.sources[index].title?.isEmpty != false {
+            let url = receipt.sources[index].url
+            let title = labels[url]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if title?.isEmpty == false { receipt.sources[index].title = title }
+        }
+        return receipt
+    }
+}
+
 public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
-    private enum CodingKeys: String, CodingKey { case id, role, text, citedPages, at, editJobID, attachments, sourceLectures, sourceReceipt, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
+    private enum CodingKeys: String, CodingKey { case id, role, text, citedPages, at, editJobID, attachments, sourceLectures, sourceReceipt, webReceipt, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); role = try c.decode(MessageRole.self, forKey: .role); text = try c.decode(String.self, forKey: .text)
@@ -258,6 +305,7 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
         attachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
         sourceLectures = try c.decodeIfPresent([ChatSourceLecture].self, forKey: .sourceLectures)
         sourceReceipt = try c.decodeIfPresent(ChatSourceReceipt.self, forKey: .sourceReceipt)
+        webReceipt = try c.decodeIfPresent(ChatWebReceipt.self, forKey: .webReceipt)
         context = try c.decodeIfPresent([ContextRef].self, forKey: .context) ?? []; read = try c.decodeIfPresent([ContextRef].self, forKey: .read) ?? []; quiz = try c.decodeIfPresent([QuizItem].self, forKey: .quiz) ?? []; stopped = try c.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
         searchedLecture = try c.decodeIfPresent(Bool.self, forKey: .searchedLecture) ?? false
         createdCardIDs = try c.decodeIfPresent([UUID].self, forKey: .createdCardIDs)
@@ -275,6 +323,7 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
     public var attachments: [ChatAttachment] = []
     public var sourceLectures: [ChatSourceLecture]? = nil
     public var sourceReceipt: ChatSourceReceipt? = nil
+    public var webReceipt: ChatWebReceipt? = nil
     public var context: [ContextRef] = []
     public var read: [ContextRef] = []
     public var quiz: [QuizItem] = []

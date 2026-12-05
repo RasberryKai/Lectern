@@ -177,8 +177,9 @@ import Testing
                 default: false
                 }
             }
+            let source = try #require(ChatWebSource("https://example.com/capital"))
             #expect(web == (kind == .chat ? [.searchingWeb(query: "sample"), .searchedWeb,
-                                             .accessingWeb, .readWebPage(host: "example.com")] : []))
+                                             .accessingWeb, .readWebPage(source)] : []))
         }
     }
 
@@ -581,7 +582,8 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                     ("item/started", {"id": "search", "query": "sample"}),
                     ("item/completed", {"id": "search", "action": {"type": "search", "query": "sample"}}),
                     ("item/started", {"id": "open", "query": ""}),
-                    ("item/completed", {"id": "open", "action": {"type": "openPage", "url": "https://example.com"}}),
+                    ("item/completed", {"id": "open", "action": {"type": "openPage", "url": "https://example.com/capital"}}),
+                    ("item/completed", {"id": "unsafe", "action": {"type": "openPage", "url": "file://example.com/capital"}}),
                 ]:
                     item["type"] = "webSearch"
                     send({"method": method, "params": {"threadId": "thread-fixture", "turnId": "turn-fixture", "item": item}})

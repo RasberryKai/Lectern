@@ -281,7 +281,7 @@ extension LectureWindowModel {
         case .searchingWeb: return "Searching the web"
         case .readingWebPage(let host): return "Reading " + host
         case .searchedWeb: return "Searched the web"
-        case .readWebPage(let host): return "Read " + host
+        case .readWebPage(let source): return "Read " + source.host
         }
     }
 

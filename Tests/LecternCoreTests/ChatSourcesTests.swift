@@ -3,6 +3,30 @@ import Testing
 @testable import LecternCore
 
 struct ChatSourcesTests {
+    @Test func webReceiptKeepsSuccessfulToolDestinationsOnTheirOwnReply() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-web-chat-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        let module = try await store.createModule(name: "Company law")
+        let lecture = try await store.createLecture(Lecture(moduleID: module.id, name: "Share capital"))
+        let runner = JobRunner(store: store, providers: [WebReceiptFixture()])
+
+        for question in ["fetch-pages", "search-only", "answer-only"] {
+            _ = try await runner.chat(moduleID: module.id, lectureID: lecture.id, question: question, contextRefs: [])
+            await runner.waitUntilIdle()
+        }
+
+        let reloaded = try await LibraryStore(rootURL: root).loadLecture(moduleID: module.id, lectureID: lecture.id)
+        let replies = reloaded.currentChat.messages.filter { $0.role == .assistant }
+        #expect(replies.count == 3)
+        let receipt = try #require(replies.first?.webReceipt)
+        #expect(receipt.searched)
+        #expect(receipt.sources.map { $0.url.absoluteString } == ["https://example.com/capital", "https://example.com/costs"])
+        #expect(receipt.sources.map(\.title) == ["Minimum capital", nil])
+        #expect(replies.dropFirst().first?.webReceipt == ChatWebReceipt(searched: true, sources: []))
+        #expect(replies.last?.webReceipt == nil)
+    }
+
     private func module(_ name: String, numbers: [Int]) -> ChatSourceModule {
         let id = UUID()
         return ChatSourceModule(id: id, name: name, plannedLectureCount: 8, lectures: numbers.map {
@@ -170,5 +194,35 @@ struct ChatSourcesTests {
 
     private func cardWithNewID(_ card: Card) -> Card {
         Card(front: card.front, back: card.back, verdict: card.verdict)
+    }
+}
+
+private struct WebReceiptFixture: AIProvider {
+    let backend = AIBackend.claudeCLI
+
+    func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        if request.kind == .distil { return AIResponse(content: #"{"learningPoints":[]}"#) }
+        let snapshot = try #require(request.chatSnapshot)
+        let tracker = ChatCLIReadTracker(context: ChatProviderContext(request: request, snapshot: snapshot),
+                                         onEvent: onEvent, allowsWebSearch: request.allowsWebSearch)
+        func send(_ role: String, _ block: [String: Any]) throws {
+            tracker.receive(try JSONSerialization.data(withJSONObject: ["type": role, "message": ["content": [block]]]))
+        }
+        func tool(_ id: String, _ name: String, _ input: [String: String], fails: Bool = false) throws {
+            try send("assistant", ["type": "tool_use", "id": id, "name": name, "input": input])
+            try send("user", ["type": "tool_result", "tool_use_id": id, "is_error": fails])
+        }
+        let payload = try #require(request.prompt.components(separatedBy: "\nSTUDENT QUESTION:\n").last)
+        let question = try JSONDecoder().decode(String.self, from: Data(payload.utf8))
+        if question == "fetch-pages" || question == "search-only" {
+            try tool("search", "WebSearch", ["query": "share capital"])
+        }
+        if question == "fetch-pages" {
+            try tool("one", "WebFetch", ["url": "https://example.com/capital"])
+            try tool("two", "WebFetch", ["url": "https://example.com/costs"])
+            try tool("three", "WebFetch", ["url": "https://example.com/capital"])
+            try tool("fail", "WebFetch", ["url": "https://example.net"], fails: true)
+        }
+        return AIResponse(content: #"{"message":"[**Minimum** capital](https://example.com/capital) and [Unverified](https://example.net).","edits":[]}"#)
     }
 }
