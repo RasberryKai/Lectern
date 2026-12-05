@@ -19,31 +19,46 @@ public struct JobProgress: Equatable, Sendable {
             if let step = JobActivity(stage: stage) { note(step) }
         case .text(let text): streamedText += text
         case .read(let ref):
-            guard !read.contains(ref) else { return }
-            read.append(ref); note(.reading(ref))
+            if !read.contains(ref) { read.append(ref) }
+            note(.reading(ref))
+        case .activity(let step):
+            if case .provided(let ref) = step, !read.contains(ref) { read.append(ref) }
+            note(step)
         }
     }
-    private mutating func note(_ step: JobActivity) { if activity.last != step { activity.append(step) } }
+
+    private mutating func note(_ step: JobActivity) {
+        if activity.last != step { activity.append(step) }
+    }
 }
 
-/// One step of a running AI job. Reads come from `.read` events; stages only add "thinking" or images.
+/// Transient observations for this attempt, separate from the durable answer.
 public enum JobActivity: Equatable, Sendable {
+    case waitingForProvider
     case thinking
+    case writing
+    case loading(ContextRef)
     case reading(ContextRef)
+    case provided(ContextRef)
     case images
     case pastedText
     case searchingSources
     case readingSources
+    case accessingWeb
+    case searchingWeb(query: String?)
+    case readingWebPage(host: String)
+    case searchedWeb
+    case readWebPage(host: String)
 
     init?(stage: String) {
         switch stage {
-        // Bookkeeping stages, and ones the matching `.read` events describe better.
-        case "Queued", "Stopping", "Writing", "Reading slides…", "Succeeded", "Failed", "Cancelled", "Persistence failed": return nil
+        case "Sending", "Starting Claude", "Starting Codex": self = .waitingForProvider
+        case "Writing": self = .writing
         case "Reading uploaded images…": self = .images
         case "Read pasted text": self = .pastedText
         case "Searching sources…": self = .searchingSources
         case "Reading sources…": self = .readingSources
-        default: self = .thinking
+        default: return nil
         }
     }
 }

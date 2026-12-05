@@ -157,7 +157,7 @@ public struct MessagesAPIProvider: AIProvider {
         let maximumRounds = sourceService == nil ? 16 : 20
         let initial = try context.initialContent()
         var read = initial.refs
-        for ref in read { onEvent(.read(ref)) }
+        for ref in read { onEvent(.activity(.provided(ref))) }
         var messages: [[String: Any]] = [["role": "user", "content": initial.blocks]]
         var total = AIUsage()
         var proposed: [ChatCardEdit] = []
@@ -211,11 +211,12 @@ public struct MessagesAPIProvider: AIProvider {
                 switch name {
                 case "read_slides":
                     guard let pages = input["pages"] as? [Int], !pages.isEmpty, pages.count <= 100 else { throw AIError.invalidResponse("read_slides requires 1–100 page numbers.") }
-                    onEvent(.stage("Reading slides…")); content = try context.slides(pages)
+                    for page in pages { onEvent(.activity(.loading(.slide(page)))) }
+                    content = try context.slides(pages)
                     for page in pages { let ref = ContextRef.slide(page); if !read.contains(ref) { read.append(ref) }; onEvent(.read(ref)) }
                     if pages.contains(where: { !initial.refs.contains(.slide($0)) }) { searched = true }
                 case "get_cards":
-                    let lookup = try context.cardLookup(input)
+                    let lookup = try context.cardLookup(input) { onEvent(.activity(.loading($0))) }
                     content = [["type": "text", "text": lookup.text]]
                     for ref in lookup.refs { if !read.contains(ref) { read.append(ref) }; onEvent(.read(ref)) }
                     if input["all_sets"] as? Bool == true ||
@@ -311,7 +312,6 @@ public struct MessagesAPIProvider: AIProvider {
         let sseFilename = prefix + "-body.sse"
         defer { trace?.flush(sseFilename) }
         do {
-            onEvent(.stage("Sending"))
             let (bytes, response) = try await session.bytes(for: request)
             trace?.httpResponse(response, prefix: prefix)
             guard let http = response as? HTTPURLResponse else { throw AIError.transport("Non-HTTP chat response.") }
@@ -347,6 +347,7 @@ public struct MessagesAPIProvider: AIProvider {
                 let index = event["index"] as? Int ?? 0
                 switch type {
                 case "message_start":
+                    onEvent(.activity(.thinking))
                     if let value = (event["message"] as? [String: Any])?["usage"] as? [String: Any] {
                         usageReported = true; usage = Self.usage(from: value)
                     }

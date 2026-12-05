@@ -161,6 +161,27 @@ import Testing
         #expect(events.text.contains("The public answer."))
     }
 
+    @Test func webItemsReportTheirObservedActionsOnlyWhenWebIsEnabled() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = try fixture(in: root, mode: "webActivity")
+        let provider = makeProvider(executable: executable, root: root)
+
+        for kind: JobKind in [.chat, .generate] {
+            let request = try makeRequest(root: root, kind: kind)
+            let events = AIEventRecorder()
+            _ = try await provider.execute(request) { events.append($0) }
+            let web = events.activity.filter {
+                switch $0 {
+                case .accessingWeb, .searchingWeb, .searchedWeb, .readingWebPage, .readWebPage: true
+                default: false
+                }
+            }
+            #expect(web == (kind == .chat ? [.searchingWeb(query: "sample"), .searchedWeb,
+                                             .accessingWeb, .readWebPage(host: "example.com")] : []))
+        }
+    }
+
     @Test func timeoutAndCancellationStopTheChildProcess() async throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -406,11 +427,17 @@ private func codexProcessExited(in logs: URL) throws -> Bool {
 private final class AIEventRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var textValue = ""
-    var text: String { lock.lock(); defer { lock.unlock() }; return textValue }
+    private var activityValue: [JobActivity] = []
+    var text: String { lock.withLock { textValue } }
+    var activity: [JobActivity] { lock.withLock { activityValue } }
     func append(_ event: AIEvent) {
-        guard case .text(let value) = event else { return }
-        lock.lock(); defer { lock.unlock() }
-        textValue += value
+        lock.withLock {
+            switch event {
+            case .text(let value): textValue += value
+            case .activity(let step): activityValue.append(step)
+            default: break
+            }
+        }
     }
 }
 
@@ -549,6 +576,16 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                 text = "{\"message\":\"Read the frozen solve cases.\",\"edits\":[],\"quiz\":[]}"
             if mode == "sourceRead":
                 text = "{\"message\":\"Read [L1 S1] from the selected source.\",\"edits\":[],\"quiz\":[]}"
+            if mode == "webActivity":
+                for method, item in [
+                    ("item/started", {"id": "search", "query": "sample"}),
+                    ("item/completed", {"id": "search", "action": {"type": "search", "query": "sample"}}),
+                    ("item/started", {"id": "open", "query": ""}),
+                    ("item/completed", {"id": "open", "action": {"type": "openPage", "url": "https://example.com"}}),
+                ]:
+                    item["type"] = "webSearch"
+                    send({"method": method, "params": {"threadId": "thread-fixture", "turnId": "turn-fixture", "item": item}})
+                text = json.dumps({"message": "Answer using the search.", "edits": [], "cards": [], "skipped": []})
             if mode == "commentary":
                 private_text = json.dumps({"message": "private planning", "edits": [], "quiz": []})
                 text = json.dumps({"message": "The public answer.", "edits": [], "quiz": []})

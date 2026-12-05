@@ -3,15 +3,18 @@ import AppKit
 import SwiftUI
 import WebKit
 
-@MainActor private final class CitationState {
+@MainActor @Observable private final class CitationState {
     var clicks: [ChatCitation] = []
+    var stream: String?
+    var finished = false
 }
 
 private struct FixtureView: View {
     let state: CitationState
     let text: String
     var body: some View {
-        ChatMarkdownView(text: text, sourceReferences: ["FA L6 S14"]) { citation in
+        ChatMarkdownView(text: state.stream.map { state.finished ? $0 : ChatMarkdown.completedPrefix($0) } ?? text,
+                         streaming: state.stream != nil && !state.finished, sourceReferences: ["FA L6 S14"]) { citation in
             state.clicks.append(citation)
         }
         .padding(16).frame(width: 660)
@@ -167,6 +170,54 @@ private struct FixtureView: View {
                         try png.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
                     }
                 }
+                let chunks = [
+                    "First **fin", "ished** [S4]\n", "\n[Ex",
+                    "ample](https://example.com)\n\n- Item 1\n", "- Item 2\n\n",
+                    "```swift\nlet value = 2\n\n", "print(value)\n```\n\n",
+                    "\\[\nx_i +", " y_i\n\n = 2\n", "\\]\n\nTail", " remains.",
+                ]
+                let expected = ["", "", "P", "P,P", "P,P,UL", "P,P,UL", "P,P,UL,PRE",
+                                "P,P,UL,PRE", "P,P,UL,PRE", "P,P,UL,PRE,P", "P,P,UL,PRE,P"]
+                var stream = ""
+                var observed: [String] = []
+                state.stream = ""
+                await settle()
+                for (index, chunk) in chunks.enumerated() {
+                    stream += chunk
+                    state.stream = stream
+                    await settle()
+                    let tags = try await web.evaluateJavaScript(
+                        "[...document.querySelector('main').children].filter(e=>e!==caret).map(e=>e.tagName).join(',')"
+                    ) as? String
+                    observed.append(tags ?? "missing")
+                    if index == 2 { _ = try await web.evaluateJavaScript("void(window.firstParagraph = main.firstElementChild)") }
+                }
+                check("Arbitrary chunks reveal only completed paragraphs, list, fence and display math", observed == expected)
+                let stable = try await web.evaluateJavaScript("firstParagraph === main.firstElementChild && caret.isConnected") as? Bool
+                check("Streaming keeps previously revealed DOM and shows the caret", stable == true)
+                state.finished = true
+                await settle()
+                let final = try await web.evaluateJavaScript("""
+                ({
+                    tail: main.lastElementChild.textContent,
+                    caretGone: !caret.isConnected,
+                    link: main.querySelector('a').href,
+                    list: main.querySelectorAll('li').length,
+                    code: main.querySelector('code').textContent,
+                    math: main.querySelectorAll('mjx-container').length,
+                    mathError: !!main.querySelector('[data-mjx-error]'),
+                    formula: main.children[4].outerHTML,
+                    status: document.getElementById('status').textContent
+                })
+                """) as? [String: Any]
+                check("End of stream renders the final paragraph and removes the caret",
+                      final?["tail"] as? String == "Tail remains." && final?["caretGone"] as? Bool == true)
+                check("Streamed links, lists and blank lines inside code persist",
+                      final?["link"] as? String == "https://example.com/" && final?["list"] as? Int == 2 &&
+                      final?["code"] as? String == "let value = 2\n\nprint(value)")
+                check("The complete streamed display formula is typeset",
+                      final?["math"] as? Int == 1 && final?["mathError"] as? Bool == false)
+                if final?["math"] as? Int != 1 { print("Stream diagnostics:", final ?? [:]) }
             } catch { print("FAIL: \(error)"); failures += 1 }
             window.close()
             exit(failures == 0 ? 0 : 1)
