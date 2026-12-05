@@ -19,7 +19,8 @@ let package = Package(
             resources: [.copy("Resources/MathJax")],
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
-        .testTarget(name: "LecternCoreTests", dependencies: ["LecternCore"], resources: [.copy("Fixtures")])
+        .testTarget(name: "LecternCoreTests", dependencies: ["LecternCore"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "LecternAppTests", dependencies: ["LecternApp"])
     ],
     swiftLanguageModes: [.v6]
 )

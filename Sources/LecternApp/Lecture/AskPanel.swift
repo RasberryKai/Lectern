@@ -366,7 +366,7 @@ struct AskPanel: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(model.displayedChat.sources?.isEmpty == false ? Theme.ai : Theme.quiet)
                 .help("Choose read-only lecture sources")
-                .disabled(model.readOnly || model.pendingNewChat != nil || model.isStartingChat || model.runningChat != nil)
+                .disabled(!model.canPickChatSources)
                 .popover(isPresented: $sourcePickerPresented, arrowEdge: .bottom) {
                     ChatSourcesPicker(model: model, isPresented: $sourcePickerPresented, catalog: $sourceCatalog,
                                       initialSelection: pickerInitialSelection ?? model.displayedChat.sources,
@@ -423,7 +423,7 @@ struct AskPanel: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    if mentions.isEmpty { Text("No matching slides or cards").font(Theme.small).padding(9) }
+                    if mentions.isEmpty { Text("No matching context").font(Theme.small).padding(9) }
                     ForEach(Array(mentions.enumerated()), id: \.element.id) { index, mention in
                         Button { pick(mention) } label: {
                             HStack { Image(systemName: mention.icon); Text(mention.label).lineLimit(1); Spacer() }
@@ -501,6 +501,7 @@ struct AskPanel: View {
         }
     }
     private func openSourcePicker(preferSuggestion: Bool) {
+        guard model.canPickChatSources else { return }
         if preferSuggestion, let sourceSuggestion {
             pickerInitialSelection = sourceSuggestion
         } else {
@@ -521,13 +522,23 @@ struct AskPanel: View {
         return false
     }
     private func pick(_ mention: ChatMention) {
-        if let ref = mention.ref { model.chatContext.pin(ref) }
-        else { model.chatContext.followsScreen = true }
-        if let at = model.chatDraft.range(of: "@", options: .backwards) { model.setChatDraft(String(model.chatDraft[..<at.lowerBound])) }
-        focus.wrappedValue = .ask
+        guard mentionQuery != nil, let at = model.chatDraft.range(of: "@", options: .backwards) else { return }
+        if mention.action == .openSources, !model.canPickChatSources { return }
+        model.setChatDraft(String(model.chatDraft[..<at.lowerBound]))
+        switch mention.action {
+        case .followScreen:
+            model.chatContext.followsScreen = true
+            focus.wrappedValue = .ask
+        case .pin(let ref):
+            model.chatContext.pin(ref)
+            focus.wrappedValue = .ask
+        case .openSources:
+            dismissedMentionDraft = model.chatDraft
+            openSourcePicker(preferSuggestion: true)
+        }
     }
     private func send() {
-        guard model.pendingNewChat == nil, model.runningChat == nil, waitingFlashcard == nil else { return }
+        guard !sourcePickerPresented, model.pendingNewChat == nil, model.runningChat == nil, waitingFlashcard == nil else { return }
         let selection = sourceSuggestion
         let resolveSources = !sourceCatalogLoaded && parsedSourceRange != nil
         Task {
