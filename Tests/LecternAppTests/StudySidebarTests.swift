@@ -113,6 +113,13 @@ struct StudySidebarTests {
         #expect(requests.map { $0.chatSnapshot?.initialRefs } == [[.card(original.id)], [.card(currentID)]])
         #expect(model.chatMessages.filter { $0.role == .user }.suffix(2).map(\.context) ==
             [[.card(original.id)], [.card(currentID)]])
+
+        model.chatContext.followsScreen = true
+        study.reveal()
+        await study.grade(.good)
+        let nextID = try #require(study.current?.id)
+        #expect(model.chatContext.pins.isEmpty)
+        #expect(model.resolvedChatContext == [.card(nextID), .slide(4)])
     }
 
     @Test func aLectureBoundaryKeepsTheConversationUntilTheLearnerSwitchesIt() async throws {

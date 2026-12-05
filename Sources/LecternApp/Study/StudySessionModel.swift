@@ -394,7 +394,9 @@ final class StudySessionModel {
             let previousCard = studyAskCardID.map(ContextRef.card)
             chatModel.showReviewCard(entry.id)
             chatModel.chatContext.pins.removeAll { $0 == previousCard }
-            if !chatModel.chatContext.pins.contains(.allCards) { chatModel.chatContext.pin(.card(entry.id)) }
+            if !chatModel.chatContext.followsScreen && !chatModel.chatContext.pins.contains(.allCards) {
+                chatModel.chatContext.pin(.card(entry.id))
+            }
             studyAskCardID = entry.id
         }
         chatModel.sourceIndex = sourceIndex
