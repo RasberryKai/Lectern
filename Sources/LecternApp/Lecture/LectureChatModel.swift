@@ -6,6 +6,7 @@ struct ChatMention: Identifiable {
         case followScreen
         case pin(ContextRef)
         case openSources
+        case attachFile
     }
 
     let label: String
@@ -13,6 +14,8 @@ struct ChatMention: Identifiable {
     let action: Action
     var isSelected = false
     var id: Action { action }
+
+    static let attachment = Self(label: "Image or file…", icon: "paperclip", action: .attachFile)
 
     static func scopeChoices(context: ChatContext, cardsFirst: Bool, canPickSources: Bool) -> [Self] {
         let screen = Self(label: "What I’m looking at", icon: "viewfinder", action: .followScreen,
@@ -141,6 +144,7 @@ extension LectureWindowModel {
     }
     var chatMentions: [ChatMention] {
         ChatMention.scopeChoices(context: chatContext, cardsFirst: isStudyChat, canPickSources: canPickChatSources)
+        + (canAttachChatImages ? [.attachment] : [])
         + lecture.slides.map { ChatMention(label: "Slide \($0.pageIndex + 1)", icon: "document", action: .pin(.slide($0.pageIndex + 1))) }
         + scopedCards.map { ChatMention(label: "Card \(cardNumbers[$0.id] ?? 0) · \($0.front)", icon: "rectangle", action: .pin(.card($0.id))) }
     }
