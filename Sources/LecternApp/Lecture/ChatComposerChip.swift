@@ -1,0 +1,36 @@
+import SwiftUI
+
+struct ChatComposerChip<Label: View>: View {
+    var isSource = false
+    let title: String
+    var remove: (() -> Void)?
+    @ViewBuilder var label: () -> Label
+
+    var body: some View {
+        HStack(spacing: 4) {
+            label()
+                .lineLimit(1)
+                .padding(.leading, 7)
+                .padding(.trailing, remove == nil ? 7 : 0)
+            if let remove {
+                Button(action: remove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .semibold))
+                        .frame(width: 22, height: 23)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isSource ? Theme.ai : Theme.quiet)
+                .help("Remove \(title)")
+                .accessibilityLabel("Remove \(title)")
+            }
+        }
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(isSource ? Theme.ai : Theme.ink)
+        .frame(minHeight: 23)
+        .background(isSource ? Theme.aiWash : Theme.inset, in: .rect(cornerRadius: 5))
+        .overlay {
+            if !isSource { RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.border) }
+        }
+    }
+}
