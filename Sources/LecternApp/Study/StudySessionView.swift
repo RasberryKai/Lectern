@@ -115,6 +115,14 @@ struct StudySessionView: View {
 
             if session.status == .studying {
                 Button {
+                    Task { await session.stop() }
+                } label: {
+                    HStack(spacing: 6) { Text("End session"); ShortcutKey(text: "Esc").accessibilityHidden(true) }
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(session.editDraft != nil || (!session.isBusy && session.hasPendingGrade))
+
+                Button {
                     if session.pane == nil { session.showSlide() }
                     else { closePane() }
                 } label: {
@@ -124,14 +132,6 @@ struct StudySessionView: View {
                 .accessibilityLabel(session.pane == nil ? "Show right pane" : "Hide right pane")
                 .help("Toggle right pane · ⌘⌥B")
                 .disabled(session.editDraft != nil)
-
-                Button {
-                    Task { await session.stop() }
-                } label: {
-                    HStack(spacing: 6) { Text("End session"); ShortcutKey(text: "Esc").accessibilityHidden(true) }
-                }
-                .buttonStyle(SecondaryButtonStyle())
-                .disabled(session.editDraft != nil || (!session.isBusy && session.hasPendingGrade))
             }
         }
         .padding(.horizontal, 16)
