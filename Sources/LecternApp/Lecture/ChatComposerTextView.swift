@@ -50,14 +50,16 @@ struct ChatComposerTextView: NSViewRepresentable {
             coordinator?.parent.onFocus(focused)
         }
         editor.command = { [weak coordinator = context.coordinator, weak editor] event in
-            guard let coordinator else { return false }
-            if (event.keyCode == 36 || event.keyCode == 76), event.modifierFlags.contains(.shift) { return false }
+            guard let coordinator, let editor, !editor.hasMarkedText() else { return false }
+            if Key.isReturn(event), event.modifierFlags.contains(.shift) { return false }
+            let isMenuArrow = event.keyCode == Key.up || event.keyCode == Key.down
+            if isMenuArrow, !Key.modifiers(event).isEmpty { return false }
             if coordinator.parent.onMenuKey(event.keyCode) { return true }
-            if editor?.hasMarkedText() == false, coordinator.parent.onFlashcardKey(event) { return true }
-            if event.keyCode == 36 || event.keyCode == 76 {
+            if coordinator.parent.onFlashcardKey(event) { return true }
+            if Key.isReturn(event) {
                 coordinator.parent.onSend(); return true
             }
-            if event.keyCode == 53 { editor?.window?.makeFirstResponder(nil); coordinator.parent.onFocus(false); return true }
+            if event.keyCode == Key.escape { editor.window?.makeFirstResponder(nil); coordinator.parent.onFocus(false); return true }
             return false
         }
         return scroll

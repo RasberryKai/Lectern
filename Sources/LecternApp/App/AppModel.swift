@@ -145,10 +145,10 @@ final class AppModel {
         }
     }
 
-    init(store injectedStore: LibraryStore? = nil) {
+    init(store fixtureStore: LibraryStore? = nil, fixtureProviders: [any AIProvider] = []) {
         let environment = ProcessInfo.processInfo.environment
-        if let injectedStore {
-            store = injectedStore
+        if let fixtureStore {
+            store = fixtureStore
         } else if let fixture = QAFixture.root {
             store = LibraryStore(rootURL: fixture.appendingPathComponent("Library", isDirectory: true))
         } else if let root = environment["LECTERN_LIBRARY_ROOT"], !root.isEmpty {
@@ -163,12 +163,12 @@ final class AppModel {
             && environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
             && environment["LECTERN_LIBRARY_ROOT"] != nil
             && FileManager.default.fileExists(atPath: store.rootURL.appendingPathComponent("lectern-performance-fixture.json").path)
-        isPerformanceFixture = isFixture
-        invalidPerformanceFixture = !QAFixture.isQA && fixtureMode != nil && !isFixture
+        isPerformanceFixture = fixtureStore != nil || isFixture
+        invalidPerformanceFixture = fixtureStore == nil && !QAFixture.isQA && fixtureMode != nil && !isFixture
         let keychain: KeychainStore
         if QAFixture.isQA {
             keychain = KeychainStore(service: Bundle.main.bundleIdentifier ?? "com.lectern.qa")
-        } else if isFixture {
+        } else if isPerformanceFixture {
             keychain = KeychainStore(service: "com.lectern.fixture.ai")
         } else {
             keychain = KeychainStore()
@@ -181,7 +181,8 @@ final class AppModel {
             ConfigurableProvider(backend: .codexCLI, configuration: configuration, keychain: keychain),
             ConfigurableProvider(backend: .messagesAPI, configuration: configuration, keychain: keychain)
         ]
-        runner = JobRunner(store: store, providers: QAFixture.isQA ? [] : providers, waitsForStartupRecovery: true)
+        runner = JobRunner(store: store, providers: fixtureStore != nil ? fixtureProviders : QAFixture.isQA ? [] : providers,
+                           waitsForStartupRecovery: fixtureStore == nil)
         library = LibraryService(store: store, runner: runner)
     }
 
@@ -474,9 +475,9 @@ final class AppModel {
         }
     }
 
-    func openStudySource(_ entry: StudyCard, page: Int) {
-        requestedSourcePages[entry.lectureID] = page
-        openLecture(LectureRef(moduleID: entry.moduleID, lectureID: entry.lectureID), mode: .prepare)
+    func openStudySource(_ ref: LectureRef, page: Int) {
+        requestedSourcePages[ref.lectureID] = page
+        openLecture(ref, mode: .prepare)
     }
 
     func openStudySettings() {

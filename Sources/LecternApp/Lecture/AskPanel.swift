@@ -12,7 +12,7 @@ struct AskPanel: View {
     var focus: FocusState<EditorField?>.Binding
     var offersAskActivity = false
     @State private var composerHeight: CGFloat = 76
-    @State private var mentionSelection: (query: String, id: ChatMention.ID)?
+    @State private var mentionNavigation = ChatMentionNavigation<ChatMention.ID>()
     @State private var dismissedMentionDraft: String?
     @State private var learningPointsExpanded = false
     @State private var sourcePickerPresented = false
@@ -31,8 +31,7 @@ struct AskPanel: View {
     }
     private var matchedMentions: ChatMentionMenu? {
         guard let query = mentionQuery else { return nil }
-        let preferred = mentionSelection?.query == query ? mentionSelection?.id : nil
-        return ChatMentionMenu(choices: model.chatMentions, query: query, preferred: preferred)
+        return ChatMentionMenu(choices: model.chatMentions, query: query, navigation: mentionNavigation)
     }
     private var waitingFlashcard: AskFlashcardReview? { model.currentAskFlashcard }
     private var waitingJobID: UUID? { waitingFlashcard == nil ? nil : model.askFlashcardJobID }
@@ -114,7 +113,7 @@ struct AskPanel: View {
         }
         .onChange(of: model.displayedChat.id) { _, _ in
             sourcePickerPresented = false
-            mentionSelection = nil
+            mentionNavigation.reset()
         }
         .onChange(of: model.currentWaitTower != nil) { _, showing in
             if showing {
@@ -320,7 +319,7 @@ struct AskPanel: View {
                 if draft != dismissedSourceSuggestionDraft { dismissedSourceSuggestionDraft = nil }
             }
             .onChange(of: mentionQuery) { _, query in
-                if mentionSelection?.query != query { mentionSelection = nil }
+                mentionNavigation.reset(unlessQueryIs: query)
             }
             .task(id: needsSourceCatalog ? model.displayedChat.id : nil) {
                 if needsSourceCatalog { await loadSourceCatalog() }
@@ -534,12 +533,10 @@ struct AskPanel: View {
         switch key {
         case Key.escape:
             dismissedMentionDraft = model.chatDraft
-            mentionSelection = nil
+            mentionNavigation.reset()
         case Key.down, Key.up:
             guard let menu = matchedMentions, !menu.rows.isEmpty else { return false }
-            if let row = menu.moving(by: key == Key.down ? 1 : -1) {
-                mentionSelection = (query, row.id)
-            }
+            mentionNavigation.move(by: key == Key.down ? 1 : -1, query: query, rowIDs: menu.enabledRowIDs)
         case Key.returnKey, Key.enter:
             if let row = matchedMentions?.highlighted { pick(row) }
         default:
@@ -550,7 +547,7 @@ struct AskPanel: View {
     private func pick(_ mention: ChatMention) {
         guard matchedMentions?.rows.contains(where: { $0.id == mention.id && !$0.isSelected }) == true,
               let at = model.chatDraft.range(of: "@", options: .backwards) else { return }
-        mentionSelection = nil
+        mentionNavigation.reset()
         model.setChatDraft(String(model.chatDraft[..<at.lowerBound]))
         switch mention.action {
         case .followScreen:

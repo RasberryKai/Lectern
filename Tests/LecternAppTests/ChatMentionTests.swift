@@ -26,13 +26,13 @@ struct ChatMentionTests {
     @Test(arguments: [false, true])
     func selectedScreenStaysVisibleWhileFocusStartsOnNextScope(cardsFirst: Bool) {
         let choices = ChatMention.scopeChoices(context: ChatContext(), cardsFirst: cardsFirst, canPickSources: true)
-        let menu = ChatMentionMenu(choices: choices, query: "", preferred: .followScreen)
+        let menu = ChatMentionMenu(choices: choices, query: "")
         let next: ChatMention.Action = cardsFirst ? .pin(.allCards) : .pin(.allSlides)
 
         #expect(menu.rows.first?.id == .followScreen)
         #expect(menu.rows.first?.isSelected == true)
         #expect(menu.highlighted?.id == next)
-        #expect(menu.moving(by: -1)?.id == next)
+        #expect(menu.enabledRowIDs.first == next)
     }
 
     @Test(arguments: [false, true])
@@ -41,28 +41,31 @@ struct ChatMentionTests {
         let firstScope: ContextRef = cardsFirst ? .allCards : .allSlides
         let choices = ChatMention.scopeChoices(context: ChatContext(pins: [middleScope]),
                                                cardsFirst: cardsFirst, canPickSources: true)
-        let menu = ChatMentionMenu(choices: choices, query: "", preferred: .pin(firstScope))
-        let sources = ChatMentionMenu(choices: choices, query: "", preferred: .openSources)
+        var navigation = ChatMentionNavigation<ChatMention.ID>()
+        let menu = ChatMentionMenu(choices: choices, query: "", navigation: navigation)
+        navigation.move(by: 1, query: "", rowIDs: menu.enabledRowIDs)
+        let sources = ChatMentionMenu(choices: choices, query: "", navigation: navigation)
+        navigation.move(by: -1, query: "", rowIDs: sources.enabledRowIDs)
+        let restored = ChatMentionMenu(choices: choices, query: "", navigation: navigation)
 
         #expect(menu.rows.filter(\.isSelected).map(\.id) == [.followScreen, .pin(middleScope)])
         #expect(menu.highlighted?.id == .pin(firstScope))
-        #expect(menu.moving(by: 1)?.id == .openSources)
         #expect(sources.highlighted?.id == .openSources)
-        #expect(sources.moving(by: -1)?.id == .pin(firstScope))
+        #expect(restored.highlighted?.id == .pin(firstScope))
     }
 
     @Test func filteringKeepsSelectedRowsVisibleWithoutAnActivationTarget() {
         let choices = ChatMention.scopeChoices(context: ChatContext(pins: [.allSlides]),
                                                cardsFirst: false, canPickSources: true)
-        let allScopes = ChatMentionMenu(choices: choices, query: "all", preferred: .pin(.allSlides))
-        let selectedOnly = ChatMentionMenu(choices: choices, query: "slides", preferred: .pin(.allSlides))
-        let sources = ChatMentionMenu(choices: choices, query: "sou", preferred: .pin(.allSlides))
+        let allScopes = ChatMentionMenu(choices: choices, query: "all")
+        let selectedOnly = ChatMentionMenu(choices: choices, query: "slides")
+        let sources = ChatMentionMenu(choices: choices, query: "sou")
 
         #expect(allScopes.rows.map(\.id) == [.pin(.allSlides), .pin(.allCards)])
         #expect(allScopes.highlighted?.id == .pin(.allCards))
         #expect(selectedOnly.rows.map(\.id) == [.pin(.allSlides)])
         #expect(selectedOnly.highlighted == nil)
-        #expect(selectedOnly.moving(by: 1) == nil)
+        #expect(selectedOnly.enabledRowIDs.isEmpty)
         #expect(sources.highlighted?.id == .openSources)
     }
 }
