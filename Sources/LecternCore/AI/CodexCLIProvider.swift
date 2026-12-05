@@ -49,6 +49,7 @@ public struct CodexCLIProvider: AIProvider {
             let connection = CodexRPCConnection(executable: executableURL, directory: request.workingDirectory, timeout: timeout, trace: trace, codexHome: codexHomeURL)
             return try await withTaskCancellationHandler {
                 do {
+                    forward(.stage("Starting Codex"))
                     try connection.start(allowsWebSearch: request.allowsWebSearch)
                     try await connection.initialize()
                     trace.phase("codex_authentication")
@@ -74,8 +75,7 @@ public struct CodexCLIProvider: AIProvider {
                         throw AIError.configuration("Codex selected \(effectiveModel) instead of the requested \(selected). Choose an available model in AI settings.")
                     }
                     trace.record("codex_thread_started", ["threadID": threadID, "model": selected])
-                    for ref in context.read { forward(.read(ref)) }
-                    forward(.stage("Starting Codex"))
+                    for ref in context.read { forward(.activity(.provided(ref))) }
                     var turn: [String: Any] = ["threadId": threadID, "input": context.input,
                                               "approvalPolicy": "never", "sandboxPolicy": ["type": "readOnly", "networkAccess": false]]
                     if let schema = request.outputSchema {
@@ -163,6 +163,26 @@ public struct CodexCLIProvider: AIProvider {
         }
     }
 
+    private static func reportWebItem(_ item: [String: Any], completed: Bool, onEvent: (AIEvent) -> Void) {
+        let action = item["action"] as? [String: Any]
+        switch action?["type"] as? String {
+        case "openPage", "findInPage":
+            guard let url = action?["url"] as? String, let host = URL(string: url)?.host else { return }
+            onEvent(.activity(completed ? .readWebPage(host: host) : .readingWebPage(host: host)))
+        case "search", nil:
+            let query = action?["query"] as? String ?? (action?["queries"] as? [String])?.first ?? item["query"] as? String
+            // A Codex web item can start before its action is known. The completed
+            // action determines whether it was a search or a page open.
+            if action?["type"] as? String == "search" || query?.isEmpty == false {
+                onEvent(.activity(completed ? .searchedWeb : .searchingWeb(query: query)))
+            } else if !completed {
+                onEvent(.activity(.accessingWeb))
+            }
+        default:
+            if !completed { onEvent(.activity(.accessingWeb)) }
+        }
+    }
+
     private static func receiveTurn(connection: CodexRPCConnection, request: AIRequest, context: CodexStudyContext,
                                     threadID: String, requestID: Int, trace: AIInteractionTrace,
                                     onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
@@ -188,12 +208,19 @@ public struct CodexCLIProvider: AIProvider {
             if let incomingTurn = params["turnId"] as? String, let turnID, incomingTurn != turnID { continue }
             switch method {
             case "turn/started":
+                onEvent(.activity(.thinking))
                 turnID = (params["turn"] as? [String: Any])?["id"] as? String ?? turnID
                 trace.record("codex_turn_started", ["threadID": threadID, "turnID": turnID ?? ""])
             case "item/started":
-                if let item = params["item"] as? [String: Any], item["type"] as? String == "agentMessage",
-                   let id = item["id"] as? String {
-                    agentMessagePhases[id] = item["phase"] as? String ?? "final_answer"
+                guard let item = params["item"] as? [String: Any], let type = item["type"] as? String else { continue }
+                switch type {
+                case "agentMessage":
+                    let phase = item["phase"] as? String ?? "final_answer"
+                    if let id = item["id"] as? String { agentMessagePhases[id] = phase }
+                    if phase != "commentary" { onEvent(.activity(.writing)) }
+                case "reasoning": onEvent(.activity(.thinking))
+                case "webSearch" where request.allowsWebSearch: reportWebItem(item, completed: false, onEvent: onEvent)
+                default: break
                 }
             case "item/agentMessage/delta":
                 // Delta messages have no phase of their own. Never show a commentary
@@ -205,6 +232,9 @@ public struct CodexCLIProvider: AIProvider {
                 if request.kind == .chat { preview.append(delta) }
                 else if request.kind == .ask { onEvent(.text(delta)) }
             case "item/completed":
+                if request.allowsWebSearch, let item = params["item"] as? [String: Any], item["type"] as? String == "webSearch" {
+                    reportWebItem(item, completed: true, onEvent: onEvent)
+                }
                 if let item = params["item"] as? [String: Any], item["type"] as? String == "agentMessage",
                    item["phase"] as? String != "commentary", let text = item["text"] as? String {
                     finalText = text
@@ -228,7 +258,7 @@ public struct CodexCLIProvider: AIProvider {
                     let output = try context.tool(params, onRead: { ref in
                         if !read.contains(ref) { read.append(ref) }
                         onEvent(.read(ref))
-                    }, onStage: { stage in onEvent(.stage(stage)) })
+                    }, onStage: { stage in onEvent(.stage(stage)) }, onLookup: { onEvent(.activity(.loading($0))) })
                     searched = true
                     try connection.send(["id": id, "result": ["contentItems": output, "success": true]])
                 } catch let error as AIError {
@@ -354,7 +384,7 @@ private struct CodexStudyContext {
     }
 
     func tool(_ params: [String: Any], onRead: (ContextRef) -> Void,
-              onStage: (String) -> Void) throws -> [[String: Any]] {
+              onStage: (String) -> Void, onLookup: (ContextRef) -> Void) throws -> [[String: Any]] {
         guard let snapshot = request.chatSnapshot else { throw AIError.invalidResponse("Codex requested lecture lookup outside a chat job.") }
         let context = ChatProviderContext(request: request, snapshot: snapshot)
         let arguments: [String: Any]
@@ -366,10 +396,11 @@ private struct CodexStudyContext {
         switch params["tool"] as? String {
         case "read_slides":
             guard let pages = arguments["pages"] as? [Int], !pages.isEmpty, pages.count <= 100 else { throw AIError.invalidResponse("read_slides requires 1–100 slide numbers.") }
+            for page in pages { onLookup(.slide(page)) }
             blocks = try context.slides(pages)
             for page in pages { onRead(.slide(page)) }
         case "get_cards":
-            let lookup = try context.cardLookup(arguments)
+            let lookup = try context.cardLookup(arguments, onLookup: onLookup)
             blocks = [["type": "text", "text": lookup.text]]
             for ref in lookup.refs { onRead(ref) }
         case "get_solve_cases":

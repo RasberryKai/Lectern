@@ -6,6 +6,7 @@ struct ChatMessageView: View {
     let model: LectureWindowModel
     let message: ChatMessage
     let hasLaterUserMessage: Bool
+    var revealAfter: Int?
     @State private var hovering = false
     var body: some View {
         Group {
@@ -31,7 +32,8 @@ struct ChatMessageView: View {
                         Label(readReceipt, systemImage: "sparkle").font(.system(size: 10.5)).foregroundStyle(Theme.faint)
                     }
                     ChatCitedMarkdownView(model: model, text: message.text, jobID: message.editJobID,
-                                          sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []))
+                                          sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []),
+                                          revealAfter: revealAfter)
                     if message.stopped { Text("Stopped").font(Theme.caption).foregroundStyle(Theme.faint) }
                     else if lectureChatJob?.state == .failed {
                         Text("Partial answer").font(Theme.caption).foregroundStyle(Theme.faint)
@@ -116,9 +118,10 @@ struct ChatCitedMarkdownView: View {
     let jobID: UUID?
     var sourceReferences: Set<String> = []
     var streaming = false
+    var revealAfter: Int?
 
     var body: some View {
-        ChatMarkdownView(text: text, streaming: streaming, sourceReferences: sourceReferences) { citation in
+        ChatMarkdownView(text: text, streaming: streaming, revealAfter: revealAfter, sourceReferences: sourceReferences) { citation in
             if case .source(let ref) = citation {
                 Task { sourcePreview = await model.loadChatSourceCitationPreview(ref: ref, jobID: jobID) }
             } else {
