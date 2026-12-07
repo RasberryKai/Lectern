@@ -74,6 +74,9 @@ public extension Lecture {
     }
     func coverage(page: Int) -> Int { cards.filter { !$0.isSuperseded && $0.verdict != .bad && $0.sourcePages.contains(page) }.count }
     var uncoveredSelectedPages: [Int] { slides.filter { $0.isSelected && coverage(page: $0.pageIndex + 1) == 0 }.map { $0.pageIndex + 1 } }
+    func generationPages(includeCovered: Bool) -> [Int] {
+        includeCovered ? slides.filter(\.isSelected).map { $0.pageIndex + 1 } : uncoveredSelectedPages
+    }
     /// Includes superseded parents so split cards keep their original set.
     var cardGenerationIDs: [UUID: UUID] {
         // Decoding old sets can look up membership before validation rejects duplicate IDs.
