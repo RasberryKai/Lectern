@@ -127,10 +127,23 @@ if [ -n "$QA_SLOT" ]; then
   fi
   /usr/libexec/PlistBuddy -c "Add :LecternQARevision string $REVISION" "$CONTENTS_DIR/Info.plist"
   /usr/libexec/PlistBuddy -c "Add :LecternQASourceDirty bool $DIRTY" "$CONTENTS_DIR/Info.plist"
+  codesign --force --sign - "$STAGED_APP"
 else
   codesign --force --sign - "$HELPER_APP"
+  /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string Lectern uses your built-in camera for the opt-in screen-facing reminder during flashcard study. It processes video on this Mac and never saves or sends it." "$CONTENTS_DIR/Info.plist"
+  # Identify Continuity cameras separately so the reminder can select only a built-in camera.
+  /usr/libexec/PlistBuddy -c "Add :NSCameraUseContinuityCameraDeviceType bool true" "$CONTENTS_DIR/Info.plist"
+  cat > "$STAGING_DIR/Camera.entitlements" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.device.camera</key><true/>
+</dict>
+</plist>
+PLIST
+  codesign --force --sign - --entitlements "$STAGING_DIR/Camera.entitlements" "$STAGED_APP"
 fi
-codesign --force --sign - "$STAGED_APP"
 codesign --verify --deep --strict "$STAGED_APP"
 
 if [ -z "$QA_SLOT" ]; then rm -rf "$APP_DIR"; fi
