@@ -7,6 +7,8 @@ struct CardSourceEditor: NSViewRepresentable {
     let label: String
     let size: CGFloat
     let emphasized: Bool
+    let focusesOnMount: Bool
+    let onFocus: () -> Void
     let onBlur: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -35,6 +37,8 @@ struct CardSourceEditor: NSViewRepresentable {
         editor.textColor = NSColor(Theme.ink)
         editor.defaultParagraphStyle = paragraph
         editor.typingAttributes[.paragraphStyle] = paragraph
+        editor.focusesOnMount = focusesOnMount
+        editor.onFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.onFocus() }
         editor.onBlur = { [weak coordinator = context.coordinator] in coordinator?.parent.onBlur() }
         return editor
     }
@@ -76,6 +80,8 @@ struct CardSourceEditor: NSViewRepresentable {
     }
 
     final class SourceTextView: NSTextView {
+        var focusesOnMount = false
+        var onFocus: (() -> Void)?
         var onBlur: (() -> Void)?
 
         override func keyDown(with event: NSEvent) {
@@ -88,11 +94,21 @@ struct CardSourceEditor: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let window else { return }
+            guard focusesOnMount, let window else { return }
+            focusesOnMount = false
             DispatchQueue.main.async { [weak self, weak window] in
                 guard let self, let window, self.window === window else { return }
                 window.makeFirstResponder(self)
             }
+        }
+
+        override func becomeFirstResponder() -> Bool {
+            guard super.becomeFirstResponder() else { return false }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window?.firstResponder === self else { return }
+                self.onFocus?()
+            }
+            return true
         }
 
         override func resignFirstResponder() -> Bool {
