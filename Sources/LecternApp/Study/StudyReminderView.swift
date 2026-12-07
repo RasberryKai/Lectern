@@ -23,6 +23,38 @@ struct StudyReminderCueView: View {
     }
 }
 
+struct StudyReminderPulseOverlay: View {
+    let cue: StudyReminderCue
+    @AppStorage(StudyReminderPulse.enabledKey) private var enabled = false
+    @AppStorage(StudyReminderPulse.intervalKey) private var milliseconds = StudyReminderPulse.defaultInterval
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let pulse = StudyReminderPulse(milliseconds: milliseconds)
+        if pulse.isActive(cue: cue, enabled: enabled, reduceMotion: reduceMotion) {
+            StudyReminderPulseFill(pulse: pulse)
+                .id(pulse.milliseconds)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.identity)
+                .transaction { $0.animation = nil }
+        }
+    }
+}
+
+private struct StudyReminderPulseFill: View {
+    let pulse: StudyReminderPulse
+    @State private var start = ProcessInfo.processInfo.systemUptime
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+            Color(red: 1, green: 0.86, blue: 0.42)
+                .opacity(pulse.opacity(elapsed: ProcessInfo.processInfo.systemUptime - start))
+        }
+    }
+}
+
 /// Bind capture to the exact AppKit window hosting the active study card.
 struct StudyReminderWindow: NSViewRepresentable {
     let eligible: Bool
@@ -149,8 +181,17 @@ struct StudyReminderWindow: NSViewRepresentable {
 
 struct StudyReminderSetting: View {
     @AppStorage(StudyReminder.preferenceKey) private var enabled = false
+    @AppStorage(StudyReminderPulse.enabledKey) private var pulseEnabled = false
+    @AppStorage(StudyReminderPulse.intervalKey) private var pulseMilliseconds = StudyReminderPulse.defaultInterval
     @State private var permission = StudyCameraPermission.notDetermined
     @State private var requesting = false
+
+    private var pulseInterval: Binding<Int> {
+        Binding(
+            get: { StudyReminderPulse(milliseconds: pulseMilliseconds).milliseconds },
+            set: { pulseMilliseconds = StudyReminderPulse(milliseconds: $0).milliseconds }
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -171,6 +212,25 @@ struct StudyReminderSetting: View {
                     .foregroundStyle(Theme.quiet)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Picker("Full-screen reminder pulse", selection: $pulseEnabled) {
+                Text("Off").tag(false)
+                Text("On").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
+            if pulseEnabled {
+                Stepper(value: pulseInterval, in: StudyReminderPulse.intervalRange, step: 250) {
+                    Text("Pulse interval: \(pulseInterval.wrappedValue.formatted(.number.grouping(.never))) ms")
+                        .monospacedDigit()
+                }
+                .fixedSize()
+                .accessibilityLabel("Pulse interval")
+                .accessibilityValue("\(pulseInterval.wrappedValue) milliseconds")
+            }
+        }
+        .onChange(of: pulseMilliseconds, initial: true) { _, value in
+            let bounded = StudyReminderPulse(milliseconds: value).milliseconds
+            if value != bounded { pulseInterval.wrappedValue = bounded }
         }
         .onAppear { permission = StudyReminderPermission.current }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

@@ -48,6 +48,11 @@ struct StudySessionView: View {
             }
         }
         .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
+        .overlay {
+            if reminderEligible {
+                StudyReminderPulseOverlay(cue: reminder.cue)
+            }
+        }
         .navigationTitle("Study")
         .navigationSubtitle(session.scopeLabel)
         .onChange(of: session.chatModel?.lecture.cards, initial: true) { _, _ in
