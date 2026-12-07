@@ -20,6 +20,8 @@ public struct AIRequest: Codable, Equatable, Sendable {
     public var outputSchemaOverride: String? = nil
     /// Diagnostic attribution only; never sent as study content to a provider.
     public var diagnosticContext: [String: String]? = nil
+    // Missing in older frozen requests. Controls the stricter primary-slide gate during landing.
+    var generationUsesSupportingMaterial: Bool? = nil
     var outputSchema: String? {
         if let outputSchemaOverride { return outputSchemaOverride }
         // The output contract is part of the frozen Generate and Revise prompt.
