@@ -21,7 +21,7 @@ struct LibraryWindow: View {
             } else if let ref = model.activeLecture {
                 LectureWindow(ref: ref).id(ref)
             } else if let session = model.studySession {
-                StudySessionView(session: session)
+                StudySessionView(session: session, isSettingsOpen: model.showSettings)
             } else if case .ready = model.phase, model.modules.isEmpty {
                 ModuleCreationForm()
             } else {

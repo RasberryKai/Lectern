@@ -4,6 +4,9 @@ import SwiftUI
 
 struct StudySessionView: View {
     @Bindable var session: StudySessionModel
+    let isSettingsOpen: Bool
+    @AppStorage(StudyReminder.preferenceKey) private var reminderEnabled = false
+    @State private var reminder = StudyReminder()
     @FocusState private var focus: EditorField?
     @State private var enlargedSource: StudySource?
     @State private var caseToRemove: UUID?
@@ -12,6 +15,9 @@ struct StudySessionView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+            if reminderEligible {
+                StudyReminderCueView(cue: reminder.cue)
+            }
             if let entry = session.current {
                 GeometryReader { geometry in
                     let maxSidebarWidth = min(680, geometry.size.width - 366)
@@ -66,9 +72,15 @@ struct StudySessionView: View {
         } message: { _ in
             Text("Study will keep the card and its review history.")
         }
+        .background(StudyReminderWindow(eligible: reminderEligible, reminder: reminder))
         .background(KeyMonitor(allowsShortcutsInReadOnlyText: true) { event, editing in
             handleKey(event, editing: editing)
         })
+    }
+
+    private var reminderEligible: Bool {
+        reminderEnabled && !isSettingsOpen && session.current != nil && session.editDraft == nil
+            && enlargedSource == nil && caseToRemove == nil
     }
 
     private var topBar: some View {
