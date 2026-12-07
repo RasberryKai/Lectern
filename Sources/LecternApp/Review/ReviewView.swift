@@ -481,35 +481,38 @@ private struct CardDetail: View {
     private func side(_ title: String, text: Binding<String>, field: EditorField, size: CGFloat) -> some View {
         let editing = editingSide == field && !model.readOnly
         let emphasized = field == .front
+        let rendered = RenderedCardText(text: text.wrappedValue, size: size, emphasized: emphasized)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title).eyebrow()
                 if !model.readOnly {
                     Spacer()
                     if editing {
-                        Button("Done") { editingSide = nil }
+                        Button("Done") { NSApp.keyWindow?.makeFirstResponder(nil) }
                             .buttonStyle(LinkButtonStyle())
                             .help("Save card edit · ⇧↩")
-                    } else {
-                        Button("Edit") { editingSide = field }
+                    } else if rendered.showsMathPreview {
+                        Button("Edit source") { editingSide = field }
                             .buttonStyle(LinkButtonStyle())
-                            .accessibilityLabel(Text("Edit \(title.lowercased())"))
+                            .accessibilityLabel(Text("Edit \(title.lowercased()) source"))
                     }
                 }
             }
-            if editing {
+            if !model.readOnly && (editing || !rendered.showsMathPreview) {
                 CardSourceEditor(
                     text: Binding(get: { text.wrappedValue }, set: {
                         guard model.editorCardID == card.id else { return }
                         text.wrappedValue = $0
                         model.editorChanged()
                     }),
-                    label: title, size: size, emphasized: emphasized
+                    label: title, size: size, emphasized: emphasized,
+                    focusesOnMount: editing,
+                    onFocus: { editingSide = field }
                 ) {
                     if editingSide == field { editingSide = nil }
                 }
             } else {
-                RenderedCardText(text: text.wrappedValue, size: size, emphasized: emphasized)
+                rendered
             }
         }
         .padding(.horizontal, 26).padding(.vertical, 20)

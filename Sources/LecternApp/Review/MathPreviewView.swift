@@ -11,6 +11,8 @@ struct RenderedCardText: View {
     private let analysis: MathPreviewAnalysis
     @State private var contentHeight: CGFloat = 0
 
+    var showsMathPreview: Bool { analysis.shouldShow }
+
     init(text: String, size: CGFloat, emphasized: Bool, showsListBullets: Bool = false) {
         let displayText = showsListBullets ? Self.withListBullets(text) : text
         self.text = displayText
