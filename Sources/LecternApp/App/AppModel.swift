@@ -570,6 +570,22 @@ final class AppModel {
         }
     }
 
+    func exportModule(moduleID: UUID, contents: ModuleExportContents, to url: URL) async throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        if contents.includesNotes {
+            let windows = lectureWindows.values.filter { $0.ref.moduleID == moduleID }
+            for window in windows {
+                if contents.includesFlashcards {
+                    try await window.flushAllThrowing()
+                } else {
+                    try await window.flushNoteNow()
+                }
+            }
+        }
+        try await store.exportModule(moduleID: moduleID, contents: contents, to: url)
+    }
+
     func saveInstructions(moduleID: UUID, instructions: String) async throws {
         var module = try await store.loadModule(moduleID: moduleID)
         module.instructions = instructions

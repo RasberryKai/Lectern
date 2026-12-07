@@ -24,6 +24,8 @@ struct StudyCatalogTests {
         let catalog = StudyCatalog(decks: [studyDeck])
         let expected = [active.id, sessionManual.id]
 
+        #expect(LectureRowSummary(vocabulary).scopedApprovedCardCount == 1)
+        #expect(LectureRowSummary(session).scopedApprovedCardCount == 1)
         #expect(studyDeck.approvedCards.map(\.id) == expected)
         #expect(studyDeck.seenCount == 0)
         let scopes: [StudyScope] = [.all, .module(module.id),
@@ -36,6 +38,7 @@ struct StudyCatalogTests {
         }
 
         vocabulary.viewPreferences.reviewCardScope = nil
+        #expect(LectureRowSummary(vocabulary).scopedApprovedCardCount == 3)
         let allCards = deck(module, lectures: [vocabulary, session])
         #expect(allCards.approvedCards.map(\.id) == [inactive.id, active.id, manual.id, sessionManual.id])
     }

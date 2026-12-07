@@ -38,6 +38,7 @@ import LecternCore
                 throw LibraryError.invalid("mcp-library requires exactly --root <absolute-library-directory>.")
             }
             let reader = LibraryMCPReader(root: URL(fileURLWithPath: arguments[2], isDirectory: true))
+            try reader.validateRootForLaunch()
             try LibraryMCPServer(reader: reader).run()
             return
         }

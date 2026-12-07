@@ -58,8 +58,13 @@ public struct LibraryMCPReader {
 
     public init(root: URL) { self.root = root.standardizedFileURL.resolvingSymlinksInPath() }
 
+    public func validateRootForLaunch() throws {
+        try validateRoot(label: "Lectern library path \(root.path.debugDescription)")
+    }
+
     public func withSnapshot<T>(moduleID: UUID? = nil,
         _ body: (LibraryMCPSettings, [Module], [Lecture], (UUID, UUID) throws -> URL?) throws -> T) throws -> T {
+        try validateRoot(label: "The configured Lectern library")
         let descriptor = try acquireReadLock()
         defer { if descriptor >= 0 { _ = flock(descriptor, LOCK_UN); close(descriptor) } }
         try rejectPendingRecovery()
@@ -135,7 +140,12 @@ public struct LibraryMCPReader {
 
     private func withSQLiteSnapshot<T>(settings: LibraryMCPSettings, moduleID: UUID?,
         _ body: (LibraryMCPSettings, [Module], [Lecture], (UUID, UUID) throws -> URL?) throws -> T) throws -> T {
-        let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .readOnly)
+        let database = LibraryLayout.database(in: root)
+        var info = stat()
+        if lstat(database.path, &info) != 0, errno == ENOENT {
+            throw LibraryError.unavailable("The SQLite library is missing library.sqlite. Open Lectern to check the library.")
+        }
+        let db = try LibrarySQLite(url: database, access: .readOnly)
         let ids = try db.moduleIDs().filter { settings.moduleIDs.contains($0) && (moduleID == nil || moduleID == $0) }
         let modules = try ids.map { try db.module($0) }.filter { !$0.isArchived }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -177,10 +187,31 @@ public struct LibraryMCPReader {
         }
     }
 
-    private func directoryEntries(_ url: URL) throws -> [URL] {
+    private func validateRoot(label: String) throws {
+        guard try Self.directoryExists(root, label: label) else {
+            throw LibraryError.unavailable("\(label) does not exist.")
+        }
+    }
+
+    private static func directoryExists(_ url: URL, label: String) throws -> Bool {
         var info = stat()
-        guard lstat(url.path, &info) == 0 else { return [] }
-        guard (info.st_mode & S_IFMT) == S_IFDIR else { throw LibraryError.invalid("Library directory is not a real directory.") }
+        guard lstat(url.path, &info) == 0 else {
+            let failure = errno
+            if failure == ENOENT { return false }
+            throw LibraryError.unavailable("Could not access \(label): \(String(cString: strerror(failure))).")
+        }
+        switch info.st_mode & S_IFMT {
+        case S_IFDIR: return true
+        case S_IFLNK: throw LibraryError.invalid("\(label) is a symbolic link. Choose a real directory.")
+        case S_IFREG: throw LibraryError.invalid("\(label) is a file. Choose a directory.")
+        default: throw LibraryError.invalid("\(label) must be a directory.")
+        }
+    }
+
+    private func directoryEntries(_ url: URL) throws -> [URL] {
+        guard try Self.directoryExists(url, label: "Library folder \(url.lastPathComponent.debugDescription)") else {
+            return []
+        }
         return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
             .filter { entry in var child = stat(); return lstat(entry.path, &child) == 0 && (child.st_mode & S_IFMT) == S_IFDIR }
     }

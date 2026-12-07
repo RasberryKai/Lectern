@@ -1,10 +1,13 @@
+import AppKit
 import LecternCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Draft-based module settings. Cancel writes nothing; Save uses the narrow settings API;
 /// Archive/Unarchive is a separate, immediate and reversible action.
 struct ModuleSettingsSheet: View {
-    private enum Section { case general, study }
+    private enum Section { case general, study, export }
+    private enum ExportStatus: Equatable { case exporting, saved(URL), failed(String) }
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -27,6 +30,8 @@ struct ModuleSettingsSheet: View {
     @State private var section: Section = .general
     @State private var studyDraft = StudyOverrides()
     @State private var savedStudy = StudyOverrides()
+    @State private var exportContents: ModuleExportContents = .lectures
+    @State private var exportStatus: ExportStatus?
 
     var body: some View {
         ScrollView {
@@ -38,6 +43,7 @@ struct ModuleSettingsSheet: View {
                     Picker("Module settings section", selection: $section) {
                         Text("General").tag(Section.general)
                         Text("Study").tag(Section.study)
+                        Text("Export").tag(Section.export)
                     }
                     .labelsHidden().pickerStyle(.segmented)
                     switch section {
@@ -45,6 +51,7 @@ struct ModuleSettingsSheet: View {
                     case .study:
                         ModuleStudySettings(moduleID: moduleID, archived: archived, draft: $studyDraft, saved: $savedStudy)
                         Button("Back", action: close).buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+                    case .export: exportForm
                     }
                 }
             }
@@ -56,7 +63,8 @@ struct ModuleSettingsSheet: View {
             .padding(32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .disabled(saving).interactiveDismissDisabled(saving)
+        .disabled(saving || exportStatus == .exporting)
+        .interactiveDismissDisabled(saving || exportStatus == .exporting)
         .task { await load() }
         .confirmationDialog("AI is still working on \(Format.count(runningJobCount, "job")) in this module",
                             isPresented: $confirmCancelJobs) {
@@ -158,6 +166,85 @@ struct ModuleSettingsSheet: View {
             }
         }
         .padding(.top, 8)
+    }
+
+    @ViewBuilder private var exportForm: some View {
+        let module = model.module(moduleID)
+        let hasLectures = module?.lectureIDs.isEmpty == false
+
+        if hasLectures {
+            Text("Save lecture PDFs, including archived lectures, in a single ZIP file.")
+                .font(Theme.body).foregroundStyle(Theme.quiet)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Include in export", selection: $exportContents) {
+                    Text("Lectures only").tag(ModuleExportContents.lectures)
+                    Text("Lectures and notes").tag(ModuleExportContents.lecturesAndNotes)
+                    Text("Lectures, notes, and flashcards").tag(ModuleExportContents.lecturesNotesAndFlashcards)
+                }
+                .pickerStyle(.radioGroup)
+                .labelsHidden()
+                Text("Notes go in the PDFs. If there are approved flashcards, the last option adds an Anki text file.")
+                    .font(Theme.small).foregroundStyle(Theme.quiet)
+            }
+        } else if module != nil {
+            Text("Import a lecture to export this module.")
+                .font(Theme.body).foregroundStyle(Theme.quiet)
+        } else {
+            ErrorBanner(message: error ?? "This module couldn't be loaded.")
+        }
+
+        Divider().overlay(Theme.border)
+        switch exportStatus {
+        case .exporting:
+            ProgressView("Exporting module…").controlSize(.small)
+        case .saved(let url):
+            HStack {
+                Label("Saved \(url.lastPathComponent)", systemImage: "checkmark.circle")
+                    .font(Theme.small).foregroundStyle(Theme.good).textSelection(.enabled)
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    .buttonStyle(LinkButtonStyle())
+            }
+        case .failed(let message):
+            ErrorBanner(message: message)
+        case nil:
+            EmptyView()
+        }
+
+        HStack(spacing: 10) {
+            Spacer()
+            Button("Back", action: close)
+                .buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+            Button("Export ZIP…") { Task { await exportModule() } }
+                .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
+                .disabled(!hasLectures)
+        }
+    }
+
+    private func exportModule() async {
+        guard exportStatus != .exporting, let module = model.module(moduleID), !module.lectureIDs.isEmpty else { return }
+        let contents = exportContents
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.zip]
+        let filename = module.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        panel.nameFieldStringValue = "\(filename).zip"
+        panel.prompt = "Export"
+        let response = if let window = NSApp.keyWindow {
+            await panel.beginSheetModal(for: window)
+        } else {
+            await panel.begin()
+        }
+        guard response == .OK, let url = panel.url else { return }
+
+        exportStatus = .exporting
+        do {
+            try await model.exportModule(moduleID: moduleID, contents: contents, to: url)
+            exportStatus = .saved(url)
+        } catch is CancellationError {
+            exportStatus = nil
+        } catch {
+            exportStatus = .failed(error.localizedDescription)
+        }
     }
 
     private func close() {

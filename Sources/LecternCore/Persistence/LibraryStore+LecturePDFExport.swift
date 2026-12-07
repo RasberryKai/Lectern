@@ -18,11 +18,7 @@ extension LibraryStore {
             let source = sourceURL(moduleID: moduleID, lectureID: lectureID)
             let snapshot = snapshotDirectory.appendingPathComponent("source.pdf")
             try FileManager.default.copyItem(at: source, to: snapshot)
-            let notes = includeNotes ? Dictionary(uniqueKeysWithValues: lecture.slides.compactMap { slide in
-                slide.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : (slide.pageIndex, slide.note)
-            }) : [:]
-            return PDFExportPlan(sourceURL: snapshot, managedProjectsRootURL: rootURL,
-                                 selectedPageIndices: Array(0..<lecture.pageCount), notesByPageIndex: notes)
+            return lecturePDFExportPlan(lecture, source: snapshot, includeNotes: includeNotes)
         }
 
         if plan.notesByPageIndex.isEmpty {
@@ -30,5 +26,13 @@ extension LibraryStore {
         } else {
             _ = try await PDFExporter().export(plan, to: url)
         }
+    }
+
+    func lecturePDFExportPlan(_ lecture: Lecture, source: URL, includeNotes: Bool) -> PDFExportPlan {
+        let notes = includeNotes ? Dictionary(uniqueKeysWithValues: lecture.slides.compactMap { slide in
+            slide.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : (slide.pageIndex, slide.note)
+        }) : [:]
+        return PDFExportPlan(sourceURL: source, managedProjectsRootURL: rootURL,
+                             selectedPageIndices: Array(0..<lecture.pageCount), notesByPageIndex: notes)
     }
 }

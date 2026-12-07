@@ -4,25 +4,40 @@ import Foundation
 extension LibraryStore {
     /// Export the saved library tree and the app's preferences as a single ZIP.
     @concurrent public nonisolated func exportLibraryBackup(to destination: URL, preferences: Data) async throws {
-        try assertExternalDestination(destination)
         let files = FileManager.default
-        let staging = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                    appropriateFor: destination, create: true)
+        let staging = try makeZIPStagingDirectory(for: destination)
         defer { try? files.removeItem(at: staging) }
-        try assertExternalDestination(staging)
-        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: staging.path)
 
         let snapshot = staging.appendingPathComponent("Lectern", isDirectory: true)
         let library = snapshot.appendingPathComponent("Library", isDirectory: true)
         try files.createDirectory(at: library, withIntermediateDirectories: true)
         try await copyLibraryForBackup(to: library)
         try preferences.write(to: snapshot.appendingPathComponent("Preferences.plist"))
+        try publishZIP(of: snapshot, in: staging, to: destination, keepParent: true)
+    }
 
-        let zip = staging.appendingPathComponent("Backup.zip")
+    nonisolated func makeZIPStagingDirectory(for destination: URL) throws -> URL {
+        try assertExternalDestination(destination)
+        let files = FileManager.default
+        let staging = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                    appropriateFor: destination, create: true)
+        do {
+            try assertExternalDestination(staging)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: staging.path)
+            return staging
+        } catch {
+            try? files.removeItem(at: staging)
+            throw error
+        }
+    }
+
+    nonisolated func publishZIP(of payload: URL, in staging: URL, to destination: URL, keepParent: Bool) throws {
+        try Task.checkCancellation()
+        let zip = staging.appendingPathComponent("Export.zip")
         let archiver = Process()
         let errors = Pipe()
         archiver.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        archiver.arguments = ["-c", "-k", "--norsrc", "--keepParent", snapshot.path, zip.path]
+        archiver.arguments = ["-c", "-k", "--norsrc"] + (keepParent ? ["--keepParent"] : []) + [payload.path, zip.path]
         archiver.standardError = errors
         try archiver.run()
         let diagnostics = errors.fileHandleForReading.readDataToEndOfFile()
@@ -32,7 +47,8 @@ extension LibraryStore {
             throw LibraryError.unavailable(detail.isEmpty ? "Lectern couldn’t create the ZIP archive." : detail)
         }
 
-        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: zip.path)
+        try Task.checkCancellation()
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: zip.path)
         try assertExternalDestination(destination)
         // The staging directory is on the destination volume, so publication is atomic.
         guard rename(zip.path, destination.path) == 0 else {

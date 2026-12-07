@@ -173,7 +173,8 @@ private func makePDF(at url: URL, text: String) throws {
 
 @Suite(.serialized)
 struct LibraryMCPProcessTests {
-    @Test func sharedModuleCanBeReadAndRevokedWithinOneConnection() async throws {
+    @Test(arguments: [false, true])
+    func sharedModuleCanBeReadAndRevokedWithinOneConnection(migrateToSQLite: Bool) async throws {
         guard let executable = ProcessInfo.processInfo.environment["LECTERN_MCP_EXECUTABLE"] else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-library-mcp-\(UUID())")
         let fixture = root.appendingPathComponent("Fixture.pdf")
@@ -189,6 +190,9 @@ struct LibraryMCPProcessTests {
         _ = try await store.updateModuleSettings(moduleID: module.id, name: module.name, plannedLectureCount: 3, examDate: nil)
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lesson.id) {
             $0.slides[0].note = "PRIVATE-NOTE-FIXTURE"
+        }
+        if migrateToSQLite {
+            _ = try await LibraryMigrationRehearsal.cutOver(from: library, retainingAt: root.appendingPathComponent("Retained"))
         }
 
         let child = Process()

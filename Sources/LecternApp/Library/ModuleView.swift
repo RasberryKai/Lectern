@@ -188,7 +188,7 @@ struct ModuleView: View {
             HStack(spacing: 0) {
                 Text("Lecture").frame(maxWidth: .infinity, alignment: .leading)
                 Text("Slides").frame(width: 75, alignment: .leading)
-                Text("Cards").frame(width: 150, alignment: .leading)
+                Text("Approved cards").frame(width: 150, alignment: .leading)
                 Text("Progress").frame(width: 170, alignment: .leading)
                 Color.clear.frame(width: 76)
             }
@@ -439,14 +439,8 @@ private struct LectureRow: View {
     }
 
     private var cardsText: String {
-        let count = lecture.scopedCardCount
-        if count == 0 { return "No cards yet" }
-        let total = Format.count(count, "card")
-        guard let progress else { return total }
-        switch progress.status {
-        case .toReview: return "\(total) · \(progress.reviewCardCount) to review"
-        default: return total
-        }
+        let count = lecture.scopedApprovedCardCount
+        return count == 0 ? "No approved cards" : Format.count(count, "card")
     }
 
     @ViewBuilder private var rowAction: some View {
