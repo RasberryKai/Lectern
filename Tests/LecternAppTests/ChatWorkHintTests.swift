@@ -167,6 +167,28 @@ struct ChatWorkHintTests {
         #expect(ChatWorkHint.current(progress) == visible)
     }
 
+    @Test func firstAndLaterProvidedSlidesStayActiveAfterContactingTheProvider() throws {
+        var progress = pending()
+        progress.apply(.stage("Sending"))
+        progress.apply(.activity(.waitingForProvider))
+        #expect(ChatWorkHint.current(progress)?.doing == "Contacting your AI provider")
+
+        for page in [3, 6] {
+            progress.apply(.activity(.provided(.slide(page))))
+            let visible = try #require(ChatWorkHint.current(progress))
+            #expect(visible.doing == "Using slide \(page)")
+            #expect(visible.glyph == .slides)
+            #expect(visible.chips.last == "S\(page)")
+            for _ in 0..<3 {
+                progress.apply(.activity(.thinking))
+                #expect(ChatWorkHint.current(progress) == visible)
+            }
+        }
+        #expect(ChatWorkHint.current(progress)?.done == "Using slide 3")
+        progress.apply(.text("Here is the answer."))
+        #expect(ChatWorkHint.current(progress)?.glyph == .writing)
+    }
+
     @Test func newSourceReplacesHeldActivityWithoutInventingACompletedRead() throws {
         var progress = pending()
         progress.apply(.stage("Sending"))
