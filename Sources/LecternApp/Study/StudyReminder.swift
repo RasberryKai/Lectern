@@ -12,6 +12,7 @@ struct StudyFacingPolicy {
     private var neutral: (yaw: Double, pitch: Double)?
     private var previousSample: TimeInterval?
     private var awaySince: TimeInterval?
+    private var smoothedAwayPose: (yaw: Double, pitch: Double)?
 
     mutating func receive(_ sample: StudyFacingSample, at time: TimeInterval) -> StudyReminderCue {
         if let previousSample, time - previousSample >= Self.maximumSampleGap {
@@ -41,7 +42,18 @@ struct StudyFacingPolicy {
             return .hidden
         }
 
-        guard abs(yaw - neutral.yaw) >= 28 || abs(pitch - neutral.pitch) >= 25 else {
+        let offset = (yaw: yaw - neutral.yaw, pitch: pitch - neutral.pitch)
+        guard isAway(offset) else {
+            awaySince = nil
+            smoothedAwayPose = nil
+            return .hidden
+        }
+
+        // Smooth a prospective turn without carrying old away samples into a return.
+        let prior = smoothedAwayPose ?? offset
+        let smooth = (yaw: (prior.yaw + offset.yaw) / 2, pitch: (prior.pitch + offset.pitch) / 2)
+        smoothedAwayPose = smooth
+        guard isAway(smooth) else {
             awaySince = nil
             return .hidden
         }
@@ -56,6 +68,11 @@ struct StudyFacingPolicy {
         calibration.removeAll()
         previousSample = nil
         awaySince = nil
+        smoothedAwayPose = nil
+    }
+
+    private func isAway(_ offset: (yaw: Double, pitch: Double)) -> Bool {
+        abs(offset.yaw) >= 28 || abs(offset.pitch) >= 25
     }
 }
 
@@ -94,17 +111,30 @@ final class StudyReminder {
         runID = id
         input.start { [weak self] sample in
             guard let self, self.runID == id else { return }
+            if case .stopped = sample {
+                self.resetSignal()
+                return
+            }
             let now = ProcessInfo.processInfo.systemUptime
             self.lastSampleAt = now
             self.show(self.policy.receive(sample, at: now))
         }
         watchdog = Task { [weak self] in
+            var nextPermissionCheck = ProcessInfo.processInfo.systemUptime + 1
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(150)) }
                 catch { return }
                 guard let self else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                if now >= nextPermissionCheck {
+                    guard self.permission() == .authorized else {
+                        self.stop()
+                        return
+                    }
+                    nextPermissionCheck = now + 1
+                }
                 if let lastSampleAt = self.lastSampleAt,
-                   ProcessInfo.processInfo.systemUptime - lastSampleAt >= StudyFacingPolicy.maximumSampleGap {
+                   now - lastSampleAt >= StudyFacingPolicy.maximumSampleGap {
                     self.lastSampleAt = nil
                     self.policy.clearSignal()
                     self.show(.hidden)
@@ -119,6 +149,10 @@ final class StudyReminder {
         input.stop()
         watchdog?.cancel()
         watchdog = nil
+        resetSignal()
+    }
+
+    private func resetSignal() {
         lastSampleAt = nil
         policy = StudyFacingPolicy()
         show(.hidden)

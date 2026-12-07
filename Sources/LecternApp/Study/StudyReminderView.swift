@@ -39,9 +39,13 @@ struct StudyReminderWindow: NSViewRepresentable {
     }
 
     final class Monitor: NSView {
+        private enum WorkspacePause: Hashable { case userSession, display, system }
+
         private let reminder: StudyReminder
         private var eligible = false
         private var closing = false
+        private var workspacePauses: Set<WorkspacePause> = []
+        private var workspaceObservers: [any NSObjectProtocol] = []
 
         init(reminder: StudyReminder) {
             self.reminder = reminder
@@ -57,6 +61,7 @@ struct StudyReminderWindow: NSViewRepresentable {
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             NotificationCenter.default.removeObserver(self)
+            removeWorkspaceObservers()
             reminder.stop()
             super.viewWillMove(toWindow: newWindow)
         }
@@ -67,6 +72,8 @@ struct StudyReminderWindow: NSViewRepresentable {
             guard let window else { return }
             let center = NotificationCenter.default
             center.addObserver(self, selector: #selector(becomeKey), name: NSWindow.didBecomeKeyNotification, object: window)
+            center.addObserver(self, selector: #selector(displayChanged), name: NSWindow.didChangeScreenNotification, object: window)
+            center.addObserver(self, selector: #selector(displayChanged), name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
             for name in [NSWindow.didResignKeyNotification, NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
                          NSWindow.didDeminiaturizeNotification, NSWindow.didEndSheetNotification] {
                 center.addObserver(self, selector: #selector(refresh), name: name, object: window)
@@ -76,14 +83,25 @@ struct StudyReminderWindow: NSViewRepresentable {
             center.addObserver(self, selector: #selector(refresh), name: NSApplication.didBecomeActiveNotification, object: NSApp)
             center.addObserver(self, selector: #selector(suspend), name: NSApplication.willResignActiveNotification, object: NSApp)
             center.addObserver(self, selector: #selector(refresh), name: NSApplication.didResignActiveNotification, object: NSApp)
+            observeWorkspacePause(.userSession, from: NSWorkspace.sessionDidResignActiveNotification,
+                                  to: NSWorkspace.sessionDidBecomeActiveNotification)
+            observeWorkspacePause(.display, from: NSWorkspace.screensDidSleepNotification,
+                                  to: NSWorkspace.screensDidWakeNotification)
+            observeWorkspacePause(.system, from: NSWorkspace.willSleepNotification, to: NSWorkspace.didWakeNotification)
             refresh()
         }
 
         @objc private func refresh() {
-            reminder.update(eligible: eligible && !closing && NSApp.isActive
+            reminder.update(eligible: eligible && !closing && workspacePauses.isEmpty && NSApp.isActive
+                && NSScreen.screens.count == 1
                 && window?.isKeyWindow == true && window?.isVisible == true
                 && window?.isMiniaturized == false && window?.attachedSheet == nil
                 && window?.occlusionState.contains(.visible) == true)
+        }
+
+        @objc private func displayChanged() {
+            reminder.stop()
+            refresh()
         }
 
         @objc private func becomeKey() {
@@ -99,6 +117,33 @@ struct StudyReminderWindow: NSViewRepresentable {
             closing = true
             reminder.stop()
         }
+
+        private func observeWorkspacePause(_ reason: WorkspacePause, from pause: Notification.Name, to resume: Notification.Name) {
+            let center = NSWorkspace.shared.notificationCenter
+            workspaceObservers.append(center.addObserver(forName: pause, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.workspacePauses.insert(reason)
+                    self?.refresh()
+                }
+            })
+            workspaceObservers.append(center.addObserver(forName: resume, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.workspacePauses.remove(reason)
+                    self?.refresh()
+                }
+            })
+        }
+
+        private func removeWorkspaceObservers() {
+            let center = NSWorkspace.shared.notificationCenter
+            for observer in workspaceObservers { center.removeObserver(observer) }
+            workspaceObservers.removeAll()
+            workspacePauses.removeAll()
+        }
+
+        isolated deinit {
+            removeWorkspaceObservers()
+        }
     }
 }
 
@@ -112,7 +157,7 @@ struct StudyReminderSetting: View {
             Toggle("Remind me when I turn away", isOn: Binding(get: { enabled }, set: setEnabled))
                 .toggleStyle(.switch)
                 .disabled(requesting)
-            Text("Uses the Mac’s built-in camera only during active flashcard study. Head direction is processed on this Mac. Camera images and detections are never saved or shared.")
+            Text("Uses the Mac’s built-in camera during active flashcard study, with one display connected. Face the center of the screen briefly to calibrate. Camera images and detections are processed on this Mac and never saved or shared.")
                 .font(Theme.small)
                 .foregroundStyle(Theme.quiet)
                 .fixedSize(horizontal: false, vertical: true)

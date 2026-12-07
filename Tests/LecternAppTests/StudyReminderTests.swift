@@ -37,6 +37,16 @@ struct StudyReminderTests {
         #expect(policy.receive(.pose(yaw: .infinity, pitch: 0), at: 4.2) == .hidden)
     }
 
+    @Test func alternatingTurnsDoNotCountAsOneConfidentTurn() {
+        var policy = StudyFacingPolicy()
+        calibrate(&policy, at: 0)
+        for index in 0..<20 {
+            let yaw = index.isMultiple(of: 2) ? 40.0 : -40.0
+            let time = 1.25 + Double(index) / 5
+            #expect(policy.receive(.pose(yaw: yaw, pitch: 0), at: time) == .hidden)
+        }
+    }
+
     @Test func eligibilityAndPermissionOwnCaptureLifetime() {
         let input = Input()
         var permission = StudyCameraPermission.unavailable

@@ -116,6 +116,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.education</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSCameraUsageDescription</key><string>Lectern uses your built-in camera for the opt-in screen-facing reminder during flashcard study. It processes video on this Mac and never saves or sends it.</string>
 </dict>
 </plist>
 PLIST
@@ -130,7 +131,6 @@ if [ -n "$QA_SLOT" ]; then
   codesign --force --sign - "$STAGED_APP"
 else
   codesign --force --sign - "$HELPER_APP"
-  /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string Lectern uses your built-in camera for the opt-in screen-facing reminder during flashcard study. It processes video on this Mac and never saves or sends it." "$CONTENTS_DIR/Info.plist"
   # Identify Continuity cameras separately so the reminder can select only a built-in camera.
   /usr/libexec/PlistBuddy -c "Add :NSCameraUseContinuityCameraDeviceType bool true" "$CONTENTS_DIR/Info.plist"
   cat > "$STAGING_DIR/Camera.entitlements" <<'PLIST'

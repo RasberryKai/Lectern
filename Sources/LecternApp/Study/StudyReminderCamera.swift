@@ -7,6 +7,7 @@ import Vision
 nonisolated enum StudyFacingSample: Sendable {
     case pose(yaw: Double, pitch: Double)
     case unknown
+    case stopped
 }
 
 @MainActor
@@ -151,7 +152,7 @@ private nonisolated final class StudyCameraCapture: NSObject, AVCaptureVideoData
 
     private func captureFailed() {
         guard session != nil else { return }
-        send(.unknown)
+        send(.stopped)
         teardown()
     }
 
