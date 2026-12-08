@@ -1,5 +1,6 @@
 import Foundation
 import LecternCore
+import SwiftUI
 import Testing
 @testable import LecternApp
 
@@ -39,6 +40,34 @@ struct StudySessionProgressTests {
         await session.undoLast()
         #expect(session.current?.id == first)
         expectProgress(session, 1, of: 2)
+    }
+
+    @Test
+    func visibleSessionHeaderIsIdenticalWhenAMissQueuesARetry() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let session = try await fixture.start()
+        let before = try renderHeader(of: session)
+
+        await grade(session, .again)
+        #expect(session.againCount == 1)
+        expectProgress(session, 0, of: 2)
+        let after = try renderHeader(of: session)
+
+        #expect(before == after)
+    }
+
+    private func renderHeader(of session: StudySessionModel) throws -> Data {
+        // Clip the Study view to its header while preserving the full window's layout proposal.
+        let renderer = ImageRenderer(content: StudySessionView(session: session, isSettingsOpen: true)
+            .frame(width: 1000, height: 640)
+            .frame(height: 56, alignment: .top)
+            .clipped()
+            .environment(\.colorScheme, .light))
+        let image = try #require(renderer.cgImage)
+        #expect(image.height == 56)
+        let pixels = try #require(image.dataProvider?.data)
+        return pixels as Data
     }
 
     @Test
