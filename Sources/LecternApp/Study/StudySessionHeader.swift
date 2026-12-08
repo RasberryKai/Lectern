@@ -9,10 +9,8 @@ struct StudySessionHeader: View {
     let isStudying: Bool
     let isEditing: Bool
     let isPaneOpen: Bool
-    let cannotEndSession: Bool
     let goBack: () -> Void
     let togglePane: () -> Void
-    let endSession: () -> Void
 
     var body: some View {
         HStack(spacing: 16) {
@@ -30,11 +28,11 @@ struct StudySessionHeader: View {
             if totalCount > 0 { progressGroup }
             Spacer(minLength: 0)
 
-            // Keep the progress proposal and position stable after the controls disappear.
+            // Keep the progress proposal and position stable after the pane toggle disappears.
             if isStudying {
-                sessionControls
+                paneToggle
             } else {
-                sessionControls
+                paneToggle
                     .hidden()
                     .accessibilityElement(children: .ignore)
                     .accessibilityHidden(true)
@@ -74,22 +72,14 @@ struct StudySessionHeader: View {
         }
     }
 
-    private var sessionControls: some View {
-        HStack(spacing: 16) {
-            Button(action: endSession) {
-                HStack(spacing: 6) { Text("End session"); ShortcutKey(text: "Esc").accessibilityHidden(true) }
-            }
-            .buttonStyle(SecondaryButtonStyle())
-            .disabled(isEditing || cannotEndSession)
-
-            Button(action: togglePane) {
-                Image(systemName: "sidebar.right").frame(width: 14, height: 16)
-            }
-            .buttonStyle(SecondaryButtonStyle())
-            .accessibilityLabel(isPaneOpen ? "Hide right pane" : "Show right pane")
-            .help("Toggle right pane · ⌘⌥B")
-            .disabled(isEditing)
+    private var paneToggle: some View {
+        Button(action: togglePane) {
+            Image(systemName: "sidebar.right").frame(width: 14, height: 16)
         }
+        .buttonStyle(SecondaryButtonStyle())
+        .accessibilityLabel(isPaneOpen ? "Hide right pane" : "Show right pane")
+        .help("Toggle right pane · ⌘⌥B")
+        .disabled(isEditing)
     }
 }
 

@@ -95,13 +95,11 @@ struct StudySessionView: View {
             isStudying: session.status == .studying,
             isEditing: session.editDraft != nil,
             isPaneOpen: session.pane != nil,
-            cannotEndSession: !session.isBusy && session.hasPendingGrade,
             goBack: { Task { await session.back() } },
             togglePane: {
                 if session.pane == nil { session.showSlide() }
                 else { closePane() }
-            },
-            endSession: { Task { await session.stop() } }
+            }
         )
     }
 
@@ -356,7 +354,7 @@ struct StudySessionView: View {
     }
 
     private var navigationHints: some View {
-        Text(session.current?.card.solve == nil ? "E edit · D disable · Esc end" : "D disable · Esc end")
+        Text(session.current?.card.solve == nil ? "E edit · D disable" : "D disable")
     }
 
     private func toast(_ message: String) -> some View {
@@ -435,7 +433,6 @@ struct StudySessionView: View {
         case .done:
             session.continuationDueCount > 0 || session.readySolveCount > 0 || session.deferredSolveCount > 0
                 ? "Session complete" : "Done for today"
-        case .ended: "Session ended"
         case .limited:
             switch session.options.stop {
             case .minutes(let minutes): "\(Format.count(minutes, "minute")), done"
@@ -456,7 +453,7 @@ struct StudySessionView: View {
             else if session.nextDue != nil { "Your scheduled cards are up to date." }
             else if session.unseenCount > 0 { "You’ve reached your new-card limit for today." }
             else { "Your scheduled cards are up to date." }
-        case .done, .ended:
+        case .done:
             "\(Format.count(session.distinctGradeCount, "card")) in \(elapsedLabel). \(session.missCount) missed."
         case .limited:
             "\(Format.count(session.gradeCount, "grade")) in \(elapsedLabel). \(session.missCount) missed. \(Format.count(session.dueRemaining, "due card")) left for today."
@@ -476,7 +473,7 @@ struct StudySessionView: View {
 
     private var completionActions: some View {
         HStack(spacing: 8) {
-            if (session.status == .limited || session.status == .ended), session.canKeepGoing {
+            if session.status == .limited, session.canKeepGoing {
                 Button("Keep going") { session.keepGoing() }.buttonStyle(PrimaryButtonStyle())
             }
             if (session.status == .done || session.status == .empty), session.continuationDueCount > 0 {
@@ -693,9 +690,8 @@ struct StudySessionView: View {
             }
         }
         guard mods.isEmpty, !editing else { return false }
-        if event.keyCode == Key.escape {
-            if session.status == .studying { Task { await session.stop() } }
-            else { Task { await session.back() } }
+        if event.keyCode == Key.escape, session.status != .studying {
+            Task { await session.back() }
             return true
         }
         if letter == "u", session.canUndo { Task { await session.undoLast() }; return true }

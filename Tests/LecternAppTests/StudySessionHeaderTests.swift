@@ -9,7 +9,7 @@ struct StudySessionHeaderTests {
     func progressKeepsItsFrameAtCompletion(width: Int) throws {
         let withoutAgain = try render(width: width, isStudying: true, againCount: 0)
         let withAgain = try render(width: width, isStudying: true, againCount: 1)
-        // A stopped session can still have retries in its queue.
+        // A limited session can still have retries in its queue.
         let completed = try render(width: width, isStudying: false, againCount: 1)
 
         for active in [withoutAgain, withAgain] {
@@ -39,10 +39,8 @@ struct StudySessionHeaderTests {
             isStudying: isStudying,
             isEditing: false,
             isPaneOpen: false,
-            cannotEndSession: false,
             goBack: {},
-            togglePane: {},
-            endSession: {}
+            togglePane: {}
         )
         let renderer = ImageRenderer(content: header
             .progressViewStyle(ProgressBoundsStyle())
