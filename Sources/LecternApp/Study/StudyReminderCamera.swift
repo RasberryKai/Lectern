@@ -7,6 +7,8 @@ import Vision
 nonisolated enum StudyFacingSample: Sendable {
     case pose(yaw: Double, pitch: Double)
     case unknown
+    case staleFrame
+    case noBuiltInCamera
     case stopped
 }
 
@@ -45,7 +47,7 @@ final class StudyReminderCamera: StudyFacingInput {
     func start(deliver: @escaping @MainActor @Sendable (StudyFacingSample) -> Void) {
         stop()
         guard !QAFixture.isQA, StudyCameraPermission.current == .authorized else {
-            deliver(.unknown)
+            deliver(.stopped)
             return
         }
         let capture = StudyCameraCapture(deliver: deliver)
@@ -94,10 +96,16 @@ private nonisolated final class StudyCameraCapture: NSObject, AVCaptureVideoData
 
     private func startCapture() {
         guard !isCancelled, !QAFixture.isQA else { return }
-        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
-              let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .unspecified),
-              let input = try? AVCaptureDeviceInput(device: device) else {
-            send(.unknown)
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+            send(.stopped)
+            return
+        }
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .unspecified) else {
+            send(.noBuiltInCamera)
+            return
+        }
+        guard let input = try? AVCaptureDeviceInput(device: device) else {
+            send(.stopped)
             return
         }
 
@@ -105,7 +113,7 @@ private nonisolated final class StudyCameraCapture: NSObject, AVCaptureVideoData
         let output = AVCaptureVideoDataOutput()
         output.alwaysDiscardsLateVideoFrames = true
         guard session.canAddInput(input) else {
-            send(.unknown)
+            send(.stopped)
             return
         }
         session.addInput(input)
@@ -115,13 +123,13 @@ private nonisolated final class StudyCameraCapture: NSObject, AVCaptureVideoData
             session.sessionPreset = .medium
         }
         guard session.canAddOutput(output) else {
-            send(.unknown)
+            send(.stopped)
             return
         }
         session.addOutput(output)
 
         guard !isCancelled, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
-            send(.unknown)
+            send(.stopped)
             return
         }
         self.session = session
@@ -174,12 +182,12 @@ private nonisolated final class StudyCameraCapture: NSObject, AVCaptureVideoData
 
         // Capture timestamps use the session clock. Count time spent waiting for both queues.
         guard let sourceClock = session.synchronizationClock else {
-            send(.unknown)
+            send(.staleFrame)
             return
         }
         let age = CMTimeSubtract(CMClockGetTime(sourceClock), CMSampleBufferGetPresentationTimeStamp(sampleBuffer)).seconds
         guard age.isFinite, age >= -0.02, age < Self.maximumSampleAge else {
-            send(.unknown)
+            send(.staleFrame)
             return
         }
         let capturedAt = now - .seconds(max(age, 0))
@@ -207,7 +215,7 @@ private nonisolated final class StudyCameraCapture: NSObject, AVCaptureVideoData
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.isCancelled else { return }
             if let capturedAt, ContinuousClock.now - capturedAt >= .seconds(Self.maximumSampleAge) {
-                self.deliver(.unknown)
+                self.deliver(.staleFrame)
             } else {
                 self.deliver(sample)
             }

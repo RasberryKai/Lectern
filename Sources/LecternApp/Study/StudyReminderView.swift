@@ -24,6 +24,41 @@ struct StudyReminderCueView: View {
     }
 }
 
+struct StudyReminderStatusView: View {
+    let reminder: StudyReminder
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label(message, systemImage: "camera")
+            if reminder.canRetry {
+                Button("Retry camera", action: reminder.retry)
+                    .buttonStyle(LinkButtonStyle(color: Theme.quiet))
+            }
+        }
+        .font(Theme.small)
+        .foregroundStyle(Theme.quiet)
+        .padding(.top, 8)
+    }
+
+    private var message: LocalizedStringKey {
+        switch reminder.status {
+        case .paused: "Reminder paused. Bring this Study window to the front."
+        case .multipleDisplays: "Reminder paused. Use one active display."
+        case .permissionRequired: "Allow camera access in Lectern’s Study settings."
+        case .permissionUnavailable: "Camera access unavailable. Check macOS Privacy & Security."
+        case .starting: "Starting the Study camera…"
+        case .noBuiltInCamera: "No built-in camera is available."
+        case .interrupted: "The Study camera couldn’t start or was interrupted."
+        case .noFrames: "The Study camera isn’t delivering frames."
+        case .staleFrame: "The camera frame didn’t arrive in time to use."
+        case .unknownPose: "No clear head position. Keep one face in view."
+        case .calibrating: "Calibrating. Face the center of the screen."
+        case .facing: "Ready. Head facing the screen."
+        case .turnedAway: "Ready. Head turned away."
+        }
+    }
+}
+
 private struct StudyReminderCueBounds: PreferenceKey {
     static let defaultValue: Anchor<CGRect>? = nil
 
@@ -157,11 +192,13 @@ struct StudyReminderWindow: NSViewRepresentable {
         }
 
         @objc private func refresh() {
-            reminder.update(eligible: eligible && !closing && workspacePauses.isEmpty && NSApp.isActive
-                && NSScreen.screens.count == 1
+            let windowEligible = eligible && !closing && workspacePauses.isEmpty && NSApp.isActive
                 && window?.isKeyWindow == true && window?.isVisible == true
                 && window?.isMiniaturized == false && window?.attachedSheet == nil
-                && window?.occlusionState.contains(.visible) == true)
+                && window?.occlusionState.contains(.visible) == true
+            let displayCount = NSScreen.screens.count
+            reminder.update(eligible: windowEligible && displayCount == 1,
+                            multipleDisplays: windowEligible && displayCount > 1)
         }
 
         @objc private func displayChanged() {
@@ -214,6 +251,7 @@ struct StudyReminderWindow: NSViewRepresentable {
 
 struct StudyReminderSetting: View {
     @AppStorage(StudyReminder.preferenceKey) private var enabled = false
+    @AppStorage(StudyReminder.statusPreferenceKey) private var showStatus = false
     @AppStorage(StudyReminderPulse.enabledKey) private var pulseEnabled = false
     @AppStorage(StudyReminderPulse.intervalKey) private var pulseMilliseconds = StudyReminderPulse.defaultInterval
     @State private var permission = StudyCameraPermission.notDetermined
@@ -231,7 +269,7 @@ struct StudyReminderSetting: View {
             Toggle("Remind me when I turn away", isOn: Binding(get: { enabled }, set: setEnabled))
                 .toggleStyle(.switch)
                 .disabled(requesting)
-            Text("Uses the Mac’s built-in camera during active flashcard study, with one display connected. Face the center of the screen briefly to calibrate. Camera images and detections are processed on this Mac and never saved or shared.")
+            Text("Uses the Mac’s built-in camera during active flashcard study, with one active display. Face the center of the screen briefly to calibrate. Turn your head to trigger the reminder. Camera images and detections are processed on this Mac and never saved or shared.")
                 .font(Theme.small)
                 .foregroundStyle(Theme.quiet)
                 .fixedSize(horizontal: false, vertical: true)
@@ -244,6 +282,12 @@ struct StudyReminderSetting: View {
                     .font(Theme.small)
                     .foregroundStyle(Theme.quiet)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if enabled && permission == .notDetermined {
+                Button("Allow Camera Access", action: requestPermission)
+            }
+            if enabled {
+                Toggle("Show reminder status during Study", isOn: $showStatus)
+                    .toggleStyle(.switch)
             }
             Picker("Study window pulse", selection: $pulseEnabled) {
                 Text("Off").tag(false)
@@ -273,7 +317,10 @@ struct StudyReminderSetting: View {
 
     private func setEnabled(_ value: Bool) {
         enabled = value
-        guard value else { return }
+        if value { requestPermission() }
+    }
+
+    private func requestPermission() {
         permission = StudyReminderPermission.current
         guard permission == .notDetermined else { return }
         requesting = true

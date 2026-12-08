@@ -6,6 +6,12 @@ enum StudyReminderCue: Equatable {
     case hidden, gentle, prominent
 }
 
+enum StudyReminderStatus: Equatable {
+    case paused, multipleDisplays, permissionRequired, permissionUnavailable
+    case starting, noBuiltInCamera, interrupted, noFrames, staleFrame
+    case unknownPose, calibrating, facing, turnedAway
+}
+
 struct StudyReminderPulse {
     static let enabledKey = "v2.study.reminderTintEnabled"
     static let intervalKey = "v2.study.reminderPulseMilliseconds"
@@ -37,6 +43,7 @@ struct StudyFacingPolicy {
     private var previousSample: TimeInterval?
     private var awaySince: TimeInterval?
     private var smoothedAwayPose: (yaw: Double, pitch: Double)?
+    private(set) var status = StudyReminderStatus.calibrating
 
     mutating func receive(_ sample: StudyFacingSample, at time: TimeInterval) -> StudyReminderCue {
         if let previousSample, time - previousSample >= Self.maximumSampleGap {
@@ -45,12 +52,14 @@ struct StudyFacingPolicy {
 
         guard case let .pose(yaw, pitch) = sample, yaw.isFinite, pitch.isFinite else {
             clearSignal()
+            status = .unknownPose
             return .hidden
         }
         previousSample = time
 
         // Learn a small offset only from several near-frontal observations.
         guard let neutral else {
+            status = .calibrating
             if abs(yaw) <= 15, abs(pitch) <= 15 {
                 calibration.append((yaw, pitch))
                 if calibration.count == 6 {
@@ -59,6 +68,7 @@ struct StudyFacingPolicy {
                         calibration.map(\.pitch).sorted()[3]
                     )
                     calibration.removeAll()
+                    status = .facing
                 }
             } else {
                 calibration.removeAll()
@@ -68,6 +78,7 @@ struct StudyFacingPolicy {
 
         let offset = (yaw: yaw - neutral.yaw, pitch: pitch - neutral.pitch)
         guard isAway(offset) else {
+            status = .facing
             awaySince = nil
             smoothedAwayPose = nil
             return .hidden
@@ -78,9 +89,11 @@ struct StudyFacingPolicy {
         let smooth = (yaw: (prior.yaw + offset.yaw) / 2, pitch: (prior.pitch + offset.pitch) / 2)
         smoothedAwayPose = smooth
         guard isAway(smooth) else {
+            status = .facing
             awaySince = nil
             return .hidden
         }
+        status = .turnedAway
         let start = awaySince ?? time
         awaySince = start
         let elapsed = time - start
@@ -104,9 +117,12 @@ struct StudyFacingPolicy {
 @Observable
 final class StudyReminder {
     static let preferenceKey = "v2.study.screenFacingReminder"
+    static let statusPreferenceKey = "v2.study.showReminderStatus"
     private(set) var cue = StudyReminderCue.hidden
+    private(set) var status = StudyReminderStatus.paused
     @ObservationIgnored private let input: any StudyFacingInput
     @ObservationIgnored private let permission: () -> StudyCameraPermission
+    @ObservationIgnored private let uptime: () -> TimeInterval
     @ObservationIgnored private var runID: UUID?
     @ObservationIgnored private var lastSampleAt: TimeInterval?
     @ObservationIgnored private var watchdog: Task<Void, Never>?
@@ -120,39 +136,39 @@ final class StudyReminder {
         }
     }
 
-    init(input: any StudyFacingInput, permission: @escaping () -> StudyCameraPermission) {
+    init(input: any StudyFacingInput, permission: @escaping () -> StudyCameraPermission,
+         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.input = input
         self.permission = permission
+        self.uptime = uptime
     }
 
-    func update(eligible: Bool) {
-        guard eligible, permission() == .authorized else {
-            stop()
+    func update(eligible: Bool, multipleDisplays: Bool = false) {
+        guard eligible else {
+            stop(status: multipleDisplays ? .multipleDisplays : .paused)
             return
         }
-        guard runID == nil else { return }
+        let permission = permission()
+        guard permission == .authorized else {
+            stopForPermission(permission)
+            return
+        }
+        guard runID == nil, !canRetry else { return }
         let id = UUID()
         runID = id
-        input.start { [weak self] sample in
-            guard let self, self.runID == id else { return }
-            if case .stopped = sample {
-                self.resetSignal()
-                return
-            }
-            let now = ProcessInfo.processInfo.systemUptime
-            self.lastSampleAt = now
-            self.show(self.policy.receive(sample, at: now))
-        }
+        lastSampleAt = uptime()
+        showStatus(.starting)
         watchdog = Task { [weak self] in
-            var nextPermissionCheck = ProcessInfo.processInfo.systemUptime + 1
+            var nextPermissionCheck = (self?.uptime() ?? 0) + 1
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(150)) }
                 catch { return }
                 guard let self else { return }
-                let now = ProcessInfo.processInfo.systemUptime
+                let now = self.uptime()
                 if now >= nextPermissionCheck {
-                    guard self.permission() == .authorized else {
-                        self.stop()
+                    let permission = self.permission()
+                    guard permission == .authorized else {
+                        self.stopForPermission(permission)
                         return
                     }
                     nextPermissionCheck = now + 1
@@ -162,18 +178,56 @@ final class StudyReminder {
                     self.lastSampleAt = nil
                     self.policy.clearSignal()
                     self.show(.hidden)
+                    self.showStatus(.noFrames)
+                }
+            }
+        }
+        input.start { [weak self] sample in
+            guard let self, self.runID == id else { return }
+            switch sample {
+            case .stopped:
+                self.stop(status: .interrupted)
+            case .noBuiltInCamera:
+                self.stop(status: .noBuiltInCamera)
+            case .pose, .unknown, .staleFrame:
+                let now = self.uptime()
+                self.lastSampleAt = now
+                self.show(self.policy.receive(sample, at: now))
+                if case .staleFrame = sample {
+                    self.showStatus(.staleFrame)
+                } else {
+                    self.showStatus(self.policy.status)
                 }
             }
         }
     }
 
     func stop() {
+        stop(status: .paused)
+    }
+
+    private func stop(status: StudyReminderStatus) {
+        showStatus(status)
         guard runID != nil else { return }
         runID = nil
         input.stop()
         watchdog?.cancel()
         watchdog = nil
         resetSignal()
+    }
+
+    var canRetry: Bool {
+        status == .interrupted || status == .noFrames || status == .noBuiltInCamera
+    }
+
+    func retry() {
+        guard canRetry else { return }
+        stop()
+        update(eligible: true)
+    }
+
+    private func stopForPermission(_ permission: StudyCameraPermission) {
+        stop(status: permission == .notDetermined ? .permissionRequired : .permissionUnavailable)
     }
 
     private func resetSignal() {
@@ -184,6 +238,10 @@ final class StudyReminder {
 
     private func show(_ cue: StudyReminderCue) {
         if self.cue != cue { self.cue = cue }
+    }
+
+    private func showStatus(_ status: StudyReminderStatus) {
+        if self.status != status { self.status = status }
     }
 }
 
@@ -219,6 +277,8 @@ private final class StudyReminderFixture: StudyFacingInput {
                 let sample: StudyFacingSample = switch Self.command("StudyReminderPose", at: root) {
                 case "facing": .pose(yaw: 0, pitch: 0)
                 case "away": .pose(yaw: 40, pitch: 0)
+                    case "stale": .staleFrame
+                    case "stopped": .stopped
                 default: .unknown
                 }
                 deliver(sample)

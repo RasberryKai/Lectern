@@ -6,6 +6,7 @@ struct StudySessionView: View {
     @Bindable var session: StudySessionModel
     let isSettingsOpen: Bool
     @AppStorage(StudyReminder.preferenceKey) private var reminderEnabled = false
+    @AppStorage(StudyReminder.statusPreferenceKey) private var showReminderStatus = false
     @State private var reminder = StudyReminder()
     @FocusState private var focus: EditorField?
     @State private var enlargedSource: StudySource?
@@ -17,6 +18,9 @@ struct StudySessionView: View {
             topBar
             if reminderEligible {
                 StudyReminderCueView(cue: reminder.cue)
+                if showReminderStatus {
+                    StudyReminderStatusView(reminder: reminder)
+                }
             }
             if let entry = session.current {
                 GeometryReader { geometry in
