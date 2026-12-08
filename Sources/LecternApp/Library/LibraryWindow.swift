@@ -17,6 +17,7 @@ struct LibraryWindow: View {
                 ModuleSettingsSheet(moduleID: moduleID) {
                     model.settingsModuleID = nil
                 }
+                    .id(moduleID)
                     .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
             } else if let ref = model.activeLecture {
                 LectureWindow(ref: ref).id(ref)
