@@ -185,21 +185,18 @@ struct StudySessionView: View {
 
     private func studyCard(_ entry: StudyCard) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 9) {
-                Text("Flip card").eyebrow()
-                Spacer(minLength: 0)
-                if session.revealed, let page = session.sourcePage {
-                    Button {
-                        session.showSlide(cycle: true)
-                        focus = nil
-                    } label: {
-                        Label(sourceLabel(entry, page: page), systemImage: "display")
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .help("Show source slide")
-                    .disabled(session.editDraft != nil)
+            if session.revealed, let page = session.sourcePage {
+                Button {
+                    session.showSlide(cycle: true)
+                    focus = nil
+                } label: {
+                    Label(sourceLabel(entry, page: page), systemImage: "display")
+                        .lineLimit(1)
                 }
+                .buttonStyle(SecondaryButtonStyle())
+                .help("Show source slide")
+                .disabled(session.editDraft != nil)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             if let draft = session.editDraft {
                 editor("Front", field: .front, text: draftText(\.front))
