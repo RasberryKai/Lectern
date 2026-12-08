@@ -94,7 +94,7 @@ struct StudySessionHeader: View {
     }
 }
 
-@MainActor func studyBadge(_ label: String, fill: Color, text: Color) -> some View {
+@MainActor private func studyBadge(_ label: String, fill: Color, text: Color) -> some View {
     Text(label).font(Theme.caption.weight(.semibold).monospacedDigit()).foregroundStyle(text)
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(fill, in: Capsule())

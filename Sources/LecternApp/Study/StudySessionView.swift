@@ -187,7 +187,6 @@ struct StudySessionView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 9) {
                 Text("Flip card").eyebrow()
-                cardStatus(entry)
                 Spacer(minLength: 0)
                 if session.revealed, let page = session.sourcePage {
                     Button {
@@ -382,12 +381,6 @@ struct StudySessionView: View {
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(Theme.surface, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.border))
-    }
-
-    @ViewBuilder private func cardStatus(_ entry: StudyCard) -> some View {
-        if session.isRetry { studyBadge("Again", fill: Theme.amberWash, text: Theme.amber) }
-        else if entry.memory == nil { studyBadge("New", fill: Theme.goodWash, text: Theme.accentText) }
-        else { studyBadge("Review", fill: Theme.inset, text: Theme.quiet) }
     }
 
     private var completion: some View {
