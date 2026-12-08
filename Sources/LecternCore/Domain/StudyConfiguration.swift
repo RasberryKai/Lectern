@@ -109,14 +109,27 @@ public struct StudyConfiguration: Codable, Equatable, Sendable {
 public struct StudyPreferences: Codable, Equatable, Sendable {
     public var defaults = StudyConfiguration()
     public var overallNewLimit: Int?
+    public var sessionTimer = StudyTimerSettings()
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case defaults, overallNewLimit, sessionTimer
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        defaults = try values.decode(StudyConfiguration.self, forKey: .defaults)
+        overallNewLimit = try values.decodeIfPresent(Int.self, forKey: .overallNewLimit)
+        sessionTimer = try values.decodeIfPresent(StudyTimerSettings.self, forKey: .sessionTimer) ?? .init()
+    }
 
     public func validated() throws {
         if let overallNewLimit, overallNewLimit < 0 {
             throw LibraryError.invalid("The overall limit must be zero or more.")
         }
         try defaults.validated()
+        try sessionTimer.validated()
     }
 }
 
