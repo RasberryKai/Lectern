@@ -185,19 +185,6 @@ struct StudySessionView: View {
 
     private func studyCard(_ entry: StudyCard) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            if session.revealed, let page = session.sourcePage {
-                Button {
-                    session.showSlide(cycle: true)
-                    focus = nil
-                } label: {
-                    Label(sourceLabel(entry, page: page), systemImage: "display")
-                        .lineLimit(1)
-                }
-                .buttonStyle(SecondaryButtonStyle())
-                .help("Show source slide")
-                .disabled(session.editDraft != nil)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
             if let draft = session.editDraft {
                 editor("Front", field: .front, text: draftText(\.front))
                     .onAppear { focus = .front }
@@ -623,11 +610,6 @@ struct StudySessionView: View {
                     .foregroundStyle(Theme.quiet)
             }
         }
-    }
-
-    private func sourceLabel(_ entry: StudyCard, page: Int) -> String {
-        let module = session.scope == .all ? "\(entry.moduleName) · " : ""
-        return "\(module)\(entry.lectureName) · Slide \(page)"
     }
 
     private func studySource(_ entry: StudyCard, page: Int) -> StudySource {
