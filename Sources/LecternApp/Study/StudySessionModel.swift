@@ -4,7 +4,7 @@ import Observation
 
 @Observable
 final class StudySessionModel {
-    enum Status { case studying, empty, done, limited, ended }
+    enum Status { case studying, empty, done, limited }
     typealias Pane = CardSidebarTab
 
     struct EditDraft {
@@ -679,15 +679,6 @@ final class StudySessionModel {
         pausedSeconds += seconds(from: started, to: now)
         cardStartedAt = cardStartedAt.advanced(by: started.duration(to: now))
         chatReviewStartedAt = nil
-    }
-
-    func stop() async {
-        guard status == .studying, editDraft == nil, !hasPendingGrade else { return }
-        await perform {
-            try await flushChatDraft()
-            finish(.ended)
-            await app.refreshStudy()
-        }
     }
 
     func keepGoing() {

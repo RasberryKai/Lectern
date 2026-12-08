@@ -1,10 +1,72 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import LecternApp
 @testable import LecternCore
 
 @MainActor
 struct StudySessionTests {
+    @Test func escapeLeavesActiveStudyOpenAndStillCancelsEditingAndOrdering() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        let module = try await store.createModule(name: "Keyboard fixture")
+        let card = Card(front: "Question", back: "Answer", verdict: .good)
+        _ = try await store.createLecture(Lecture(moduleID: module.id, name: "Lecture", cards: [card]))
+        let app = AppModel(store: store)
+        var options = StudySessionOptions()
+        options.stop = .complete
+        await app.startStudy(scope: .module(module.id), options: options)
+        let session = try #require(app.studySession)
+
+        let application = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: StudySessionView(session: session, isSettingsOpen: false))
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+
+        func press(_ characters: String, keyCode: UInt16) throws {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                     timestamp: 0, windowNumber: window.windowNumber,
+                                                     context: nil, characters: characters,
+                                                     charactersIgnoringModifiers: characters,
+                                                     isARepeat: false, keyCode: keyCode))
+            try #require(event.window === window)
+            application.sendEvent(event)
+        }
+
+        try press("\u{1B}", keyCode: Key.escape)
+        try press(" ", keyCode: Key.space)
+        try #require(session.revealed)
+        #expect(app.studySession === session)
+        #expect(session.status == .studying)
+        #expect(session.current?.id == card.id)
+
+        session.beginEdit()
+        try #require(session.editDraft != nil)
+        try press("\u{1B}", keyCode: Key.escape)
+        #expect(session.editDraft == nil)
+
+        let dragID = UUID()
+        var canceledDrag = false
+        SolveOrderingDragCancellation.begin(in: window, id: dragID) {
+            canceledDrag = true
+            SolveOrderingDragCancellation.end(id: dragID)
+        }
+        defer { SolveOrderingDragCancellation.end(id: dragID) }
+        try press("\u{1B}", keyCode: Key.escape)
+        #expect(canceledDrag)
+
+        await session.grade(.good)
+        #expect(session.status == .done)
+        try press("\u{1B}", keyCode: Key.escape)
+        await Task.yield()
+        #expect(app.studySession == nil)
+    }
+
     @Test func undoSkipRestoresQueueWithoutUndoingPreviousGrade() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
