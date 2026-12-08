@@ -85,12 +85,12 @@ struct StudySessionView: View {
     }
 
     private var topBar: some View {
-        StudySessionHeader(
+        let progress = session.queueProgress
+        return StudySessionHeader(
             scopeLabel: session.scopeLabel,
             backLabel: session.backLabel,
-            totalCount: session.totalCount,
-            cardNumber: session.cardNumber,
-            progress: session.progress,
+            totalCount: progress.total,
+            completedCount: progress.completed,
             againCount: session.status == .studying ? session.againCount : 0,
             isStudying: session.status == .studying,
             isEditing: session.editDraft != nil,

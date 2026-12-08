@@ -4,8 +4,7 @@ struct StudySessionHeader: View {
     let scopeLabel: String
     let backLabel: String
     let totalCount: Int
-    let cardNumber: Int
-    let progress: Double
+    let completedCount: Int
     let againCount: Int
     let isStudying: Bool
     let isEditing: Bool
@@ -53,7 +52,7 @@ struct StudySessionHeader: View {
 
     private var progressGroup: some View {
         HStack(spacing: 10) {
-            ProgressView(value: progress)
+            ProgressView(value: Double(completedCount), total: Double(totalCount))
                 .tint(Theme.accent)
                 .frame(minWidth: 72, maxWidth: 220)
                 .accessibilityHidden(true)
@@ -61,8 +60,8 @@ struct StudySessionHeader: View {
                 .fixedSize()
                 .hidden()
                 .overlay(alignment: .trailing) {
-                    Text("\(cardNumber) of \(totalCount)")
-                        .accessibilityLabel("Card \(cardNumber) of \(totalCount)")
+                    Text("\(completedCount) of \(totalCount)")
+                        .accessibilityLabel("\(completedCount) of \(totalCount) cards completed")
                 }
                 .font(Theme.body.monospacedDigit())
             studyBadge("\(totalCount) again", fill: Theme.amberWash, text: Theme.amber)

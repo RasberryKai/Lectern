@@ -160,13 +160,12 @@ final class StudySessionModel {
     }
     var againCount: Int { queue.dropFirst(position).count(where: \.isRetry) }
     var distinctGradeCount: Int { gradedIDs.count }
-    var totalCount: Int {
-        let total = plan.cards.count + queue.count(where: \.isLiveDue)
-        if !limitLifted, case .cards(let count) = options.stop { return min(count, total) }
-        return total
+    var queueProgress: (completed: Int, total: Int) {
+        // A card leaves the queue only when none of its attempts remain ahead of the cursor.
+        let pending = Set(queue[position...].lazy.map { CardKey($0.entry) })
+        let completed = Set(queue[..<position].lazy.map { CardKey($0.entry) }).subtracting(pending)
+        return (completed.count, completed.count + pending.count)
     }
-    var cardNumber: Int { min(totalCount, position + (status == .studying ? 1 : 0)) }
-    var progress: Double { totalCount == 0 ? 0 : min(1, Double(position) / Double(totalCount)) }
 
     private static func scopeLabel(for scope: StudyScope, in app: AppModel) -> String {
         switch scope {
