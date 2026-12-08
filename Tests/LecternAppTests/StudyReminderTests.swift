@@ -80,13 +80,15 @@ struct StudyReminderTests {
 
     @Test func eligibilityAndPermissionOwnCaptureLifetime() {
         let input = Input()
-        var permission = StudyCameraPermission.unavailable
+        var permission = StudyCameraPermission.notDetermined
         let reminder = StudyReminder(input: input, permission: { permission })
         reminder.update(eligible: true)
         #expect(input.deliveries.isEmpty)
+        #expect(reminder.status == .permissionRequired)
         permission = .authorized
-        reminder.update(eligible: false)
+        reminder.update(eligible: false, multipleDisplays: true)
         #expect(input.deliveries.isEmpty)
+        #expect(reminder.status == .multipleDisplays)
 
         reminder.update(eligible: true)
         reminder.update(eligible: true)
@@ -104,6 +106,64 @@ struct StudyReminderTests {
         reminder.update(eligible: true)
         #expect(input.stops == 2)
         #expect(reminder.cue == .hidden)
+        #expect(reminder.status == .permissionUnavailable)
+    }
+
+    @Test func interruptedCaptureCanRetryAndIgnoresCallbacksFromTheOldRun() {
+        let input = Input()
+        var time: TimeInterval = 0
+        let reminder = StudyReminder(input: input, permission: { .authorized }, uptime: { time })
+        reminder.update(eligible: true)
+        #expect(reminder.status == .starting)
+
+        input.deliveries[0](.stopped)
+        #expect(reminder.status == .interrupted)
+        #expect(input.stops == 1)
+        reminder.update(eligible: true)
+        #expect(input.deliveries.count == 1)
+        reminder.retry()
+        #expect(input.deliveries.count == 2)
+        input.deliveries[0](.stopped)
+        #expect(reminder.status == .starting)
+
+        let deliver = input.deliveries[1]
+        deliver(.staleFrame)
+        #expect(reminder.status == .staleFrame)
+        deliver(.pose(yaw: 40, pitch: 0))
+        #expect(reminder.status == .calibrating)
+        for index in 1...6 {
+            time = Double(index) / 4
+            deliver(.pose(yaw: 0, pitch: 0))
+        }
+        #expect(reminder.status == .facing)
+        #expect(reminder.cue == .hidden)
+
+        for index in 7...19 {
+            time = Double(index) / 4
+            deliver(.pose(yaw: 40, pitch: 0))
+            if index == 9 { #expect(reminder.cue == .gentle) }
+        }
+        #expect(reminder.status == .turnedAway)
+        #expect(reminder.cue == .prominent)
+        #expect(pulseIsActive(reminder.cue))
+
+        deliver(.unknown)
+        #expect(reminder.status == .unknownPose)
+        #expect(reminder.cue == .hidden)
+        #expect(!pulseIsActive(reminder.cue))
+        deliver(.pose(yaw: 0, pitch: 0))
+        #expect(reminder.status == .facing)
+
+        reminder.update(eligible: false)
+        #expect(reminder.status == .paused)
+        reminder.retry()
+        #expect(input.deliveries.count == 2)
+        deliver(.pose(yaw: 40, pitch: 0))
+        #expect(reminder.status == .paused)
+        reminder.update(eligible: true)
+        #expect(reminder.status == .starting)
+        input.deliveries[2](.noBuiltInCamera)
+        #expect(reminder.status == .noBuiltInCamera)
     }
 
     private func pulseIsActive(_ cue: StudyReminderCue) -> Bool {
