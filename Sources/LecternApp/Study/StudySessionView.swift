@@ -185,23 +185,6 @@ struct StudySessionView: View {
 
     private func studyCard(_ entry: StudyCard) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 9) {
-                Text("Flip card").eyebrow()
-                cardStatus(entry)
-                Spacer(minLength: 0)
-                if session.revealed, let page = session.sourcePage {
-                    Button {
-                        session.showSlide(cycle: true)
-                        focus = nil
-                    } label: {
-                        Label(sourceLabel(entry, page: page), systemImage: "display")
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .help("Show source slide")
-                    .disabled(session.editDraft != nil)
-                }
-            }
             if let draft = session.editDraft {
                 editor("Front", field: .front, text: draftText(\.front))
                     .onAppear { focus = .front }
@@ -382,12 +365,6 @@ struct StudySessionView: View {
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(Theme.surface, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.border))
-    }
-
-    @ViewBuilder private func cardStatus(_ entry: StudyCard) -> some View {
-        if session.isRetry { studyBadge("Again", fill: Theme.amberWash, text: Theme.amber) }
-        else if entry.memory == nil { studyBadge("New", fill: Theme.goodWash, text: Theme.accentText) }
-        else { studyBadge("Review", fill: Theme.inset, text: Theme.quiet) }
     }
 
     private var completion: some View {
@@ -633,11 +610,6 @@ struct StudySessionView: View {
                     .foregroundStyle(Theme.quiet)
             }
         }
-    }
-
-    private func sourceLabel(_ entry: StudyCard, page: Int) -> String {
-        let module = session.scope == .all ? "\(entry.moduleName) · " : ""
-        return "\(module)\(entry.lectureName) · Slide \(page)"
     }
 
     private func studySource(_ entry: StudyCard, page: Int) -> StudySource {
