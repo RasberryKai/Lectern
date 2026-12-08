@@ -128,10 +128,7 @@ struct StudySessionView: View {
                 } else if let notice = session.toast {
                     toast(notice)
                 }
-                Group {
-                    if entry.card.solve != nil { solveCard }
-                    else { studyCard(entry) }
-                }
+                activeCard(entry)
                     .frame(maxWidth: 640)
                 HStack(spacing: 14) {
                     shortcuts
@@ -152,7 +149,20 @@ struct StudySessionView: View {
         }
     }
 
-    private var solveCard: some View {
+    private func activeCard(_ entry: StudyCard) -> some View {
+        let state: StudyCardState = session.isRetry ? .again : (entry.memory == nil ? .new : .review)
+        let isSolve = entry.card.solve != nil
+        return Group {
+            if isSolve { solveCard(stroke: state.stroke) }
+            else { studyCard(entry, stroke: state.stroke) }
+        }
+        // Outside the Solve card's clip so the glow can extend past its edge.
+        .modifier(StudyStateGlow(state: state))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(state.accessibilityLabel(isSolve: isSolve))
+    }
+
+    private func solveCard(stroke: Color) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let exercise = session.currentSolveCase {
                 SolveExerciseView(content: exercise.content, answers: session.currentSolveAnswers,
@@ -175,12 +185,10 @@ struct StudySessionView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border).allowsHitTesting(false))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Solve card")
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(stroke, lineWidth: 1).allowsHitTesting(false))
     }
 
-    private func studyCard(_ entry: StudyCard) -> some View {
+    private func studyCard(_ entry: StudyCard, stroke: Color) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             if let draft = session.editDraft {
                 editor("Front", field: .front, text: draftText(\.front))
@@ -217,9 +225,7 @@ struct StudySessionView: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [5, 4])))
             }
         }
-        .panel(padding: 26)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Flashcard")
+        .panel(padding: 26, stroke: stroke)
     }
 
     private func draftText(_ side: WritableKeyPath<StudySessionModel.EditDraft, String>) -> Binding<String> {
