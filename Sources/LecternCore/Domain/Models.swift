@@ -297,7 +297,7 @@ public struct ChatWebReceipt: Codable, Equatable, Sendable {
 }
 
 public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
-    private enum CodingKeys: String, CodingKey { case id, role, text, citedPages, at, editJobID, attachments, sourceLectures, sourceReceipt, webReceipt, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
+    private enum CodingKeys: String, CodingKey { case id, role, text, citedPages, at, editJobID, attachments, sourceLectures, sourceReceipt, studyFocusLabel, webReceipt, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); role = try c.decode(MessageRole.self, forKey: .role); text = try c.decode(String.self, forKey: .text)
@@ -305,6 +305,7 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
         attachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
         sourceLectures = try c.decodeIfPresent([ChatSourceLecture].self, forKey: .sourceLectures)
         sourceReceipt = try c.decodeIfPresent(ChatSourceReceipt.self, forKey: .sourceReceipt)
+        studyFocusLabel = try c.decodeIfPresent(String.self, forKey: .studyFocusLabel)
         webReceipt = try c.decodeIfPresent(ChatWebReceipt.self, forKey: .webReceipt)
         context = try c.decodeIfPresent([ContextRef].self, forKey: .context) ?? []; read = try c.decodeIfPresent([ContextRef].self, forKey: .read) ?? []; quiz = try c.decodeIfPresent([QuizItem].self, forKey: .quiz) ?? []; stopped = try c.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
         searchedLecture = try c.decodeIfPresent(Bool.self, forKey: .searchedLecture) ?? false
@@ -323,6 +324,7 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
     public var attachments: [ChatAttachment] = []
     public var sourceLectures: [ChatSourceLecture]? = nil
     public var sourceReceipt: ChatSourceReceipt? = nil
+    public var studyFocusLabel: String? = nil
     public var webReceipt: ChatWebReceipt? = nil
     public var context: [ContextRef] = []
     public var read: [ContextRef] = []

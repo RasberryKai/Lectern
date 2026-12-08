@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import Testing
 @testable import LecternApp
@@ -182,7 +183,7 @@ struct StudySidebarTests {
         #expect(model.resolvedChatContext == [.card(nextID), .slide(4)])
     }
 
-    @Test func aLectureBoundaryKeepsTheSelectedConversation() async throws {
+    @Test func aLectureBoundaryKeepsTheStreamAndFreezesTheNewScreenContext() async throws {
         let fixture = try await Fixture(firstLectureCount: 1)
         defer { fixture.remove() }
         let study = try await fixture.startStudy()
@@ -191,7 +192,8 @@ struct StudySidebarTests {
         await study.loadAsk(for: first)
         let model = try #require(study.chatModel)
         await model.resumeChat(fixture.selectedChatID)
-        model.setChatDraft("Explain this lecture.")
+        model.chatContext = ChatContext(followsScreen: true, pins: [.card(first.id)])
+        model.setChatDraft("What does the current card say?")
         await model.sendChat()
         let jobID = try #require(model.runningChat?.id)
         try await waitFor { model.progress(jobID)?.streamedText == "One partial reply" }
@@ -206,6 +208,11 @@ struct StudySidebarTests {
         #expect(study.chatModel === model)
         #expect(model.runningChat?.id == jobID)
         #expect(model.displayedChat.id == fixture.selectedChatID)
+        let prior = try #require(await fixture.provider.requests.first)
+        #expect(prior.chatSnapshot?.initialRefs == [.card(first.id), .slide(1)])
+        #expect(prior.chatSnapshot?.sourceLectures == nil)
+        #expect(prior.prompt.contains("Answer 1"))
+        #expect(!prior.prompt.contains("Answer 2"))
 
         await fixture.provider.release()
         await fixture.app.runner.waitUntilIdle()
@@ -216,6 +223,100 @@ struct StudySidebarTests {
         #expect(study.pane == .ask)
         #expect(study.chatModel === model)
         #expect(model.displayedChat.id == fixture.selectedChatID)
+        #expect(model.earlierChats.first?.id == fixture.latestFinishedChatID)
+
+        // The same scope includes the active page, even after cycling to a secondary source.
+        study.reveal()
+        study.showSlide()
+        study.showSlide(cycle: true)
+        study.showAsk()
+        let page = try #require(study.sourcePage)
+        #expect(page == 4)
+        #expect(model.resolvedChatContext.isEmpty)
+        model.setChatDraft("Now what does the current card say?")
+        await model.sendChat()
+        await fixture.app.runner.waitUntilIdle()
+        try await waitFor { model.chatMessages.count == 6 }
+
+        let requests = await fixture.provider.requests
+        #expect(requests.count == 2)
+        #expect(requests.first == prior)
+        let request = try #require(requests.last)
+        #expect(request.chatSnapshot?.initialRefs == [])
+        #expect(request.chatSnapshot?.sourceLectures?.map(\.id) == [next.lectureID])
+        let snapshot = try #require(request.chatSnapshot)
+        let slidePath = try #require(snapshot.studySlideImagePath)
+        let context = ChatProviderContext(request: request, snapshot: snapshot)
+        let png = try context.data(slidePath)
+        #expect(png.starts(with: [137, 80, 78, 71]))
+        let initial = try context.initialContent()
+        let images = initial.blocks.compactMap { $0["source"] as? [String: String] }
+        #expect(images.map { $0["data"] } == [png.base64EncodedString()])
+        #expect(try ClaudeCLIProvider.inputPrompt(for: request, pdfURL: nil).contains(slidePath))
+        #expect(request.prompt.contains("Second lecture"))
+        #expect(request.prompt.contains("[L2 C1] Card 1"))
+        #expect(request.prompt.contains("Answer 2"))
+        #expect(request.prompt.contains("[L2 S4] Slide text: Second lecture page 4"))
+        #expect(model.displayedChat.id == fixture.selectedChatID)
+        #expect(model.displayedChat.sources == nil)
+        let question = try #require(model.chatMessages.dropLast().last)
+        #expect(question.studyFocusLabel == "Second lecture · Slide 4")
+        #expect(question.context.isEmpty)
+        let receipt = try #require(model.chatMessages.last?.sourceReceipt)
+        #expect(receipt.references["L2 C1"]?.cardID == next.id)
+        #expect(receipt.references["L2 S4"]?.lectureID == next.lectureID)
+        #expect(receipt.references["L2 S4"]?.page == 4)
+        #expect(receipt.cardCount == 1)
+        #expect(receipt.slideCount == 1)
+
+        model.chatContext.followsScreen = false
+        model.chatContext.pin(.allSlides)
+        model.setChatDraft("Use my manual scope.")
+        await model.sendChat()
+        await fixture.app.runner.waitUntilIdle()
+        try await waitFor { model.chatMessages.count == 8 }
+        let manual = try #require(await fixture.provider.requests.last)
+        #expect(manual.chatSnapshot?.initialRefs == [.card(first.id), .allSlides])
+        #expect(manual.chatSnapshot?.sourceLectures == nil)
+        #expect(!manual.prompt.contains("WHAT THE LEARNER IS LOOKING AT"))
+        #expect(study.pane == .ask)
+    }
+
+    @Test func followingScreenWaitsUntilTheNewSolveCardIsChecked() async throws {
+        let fixture = try await Fixture(firstLectureCount: 1, solvePage: 2)
+        defer { fixture.remove() }
+        let study = try await fixture.startStudy()
+        let first = try #require(study.current)
+        study.showAsk()
+        await study.loadAsk(for: first)
+        let model = try #require(study.chatModel)
+
+        model.chatContext.followsScreen = true
+        await study.skip()
+        let solve = try #require(study.current)
+        try #require(solve.card.solve != nil)
+        #expect(!study.revealed)
+        #expect(study.chatModel === model)
+        #expect(study.pane == .ask)
+        #expect(!model.canSendStudyFocus)
+        #expect(model.visibleScreenChatContext.isEmpty)
+        model.setChatDraft("What am I looking at?")
+        await model.sendChat()
+        #expect(await fixture.provider.requests.isEmpty)
+        #expect(model.chatDraft == "What am I looking at?")
+
+        await study.prepareCurrentSolveCase()
+        let exercise = try #require(study.currentSolveCase)
+        study.checkSolve(answers: [.order(["Adjust", "Close", "Verify"])])
+        try #require(study.revealed)
+        #expect(model.canSendStudyFocus)
+        await fixture.provider.release()
+        await model.sendChat()
+        await fixture.app.runner.waitUntilIdle()
+        let request = try #require(await fixture.provider.requests.last)
+        #expect(request.chatSnapshot?.sourceLectures?.map(\.id) == [solve.lectureID])
+        #expect(request.prompt.contains("Case ID: \(exercise.id.uuidString)"))
+        #expect(request.prompt.contains(exercise.content.staticAnswer))
     }
 
     private func waitFor(_ condition: () -> Bool) async throws {
@@ -235,7 +336,7 @@ struct StudySidebarTests {
         let latestFinishedChatID: UUID
 
         @MainActor
-        init(firstLectureCount: Int = 4, startsWithSolve: Bool = false) async throws {
+        init(firstLectureCount: Int = 4, startsWithSolve: Bool = false, solvePage: Int? = nil) async throws {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let source = root.appendingPathComponent("source.pdf")
             var box = CGRect(x: 0, y: 0, width: 400, height: 300)
@@ -261,13 +362,14 @@ struct StudySidebarTests {
             var cards = (1...4).map { page in
                 Card(sourcePages: page == 2 ? [2, 4] : [page], front: "Question \(page)", back: "Answer \(page)", verdict: .good)
             }
-            if startsWithSolve {
+            if let page = startsWithSolve ? 1 : solvePage {
+                let index = page - 1
                 let steps = ["Adjust", "Close", "Verify"]
                 let sample = SolveCaseContent(prompt: "Put the closing stages in order.", fields: [
                     SolveField(prompt: "Closing stages", order: SolveOrder(items: steps, sequences: [steps]))
                 ], explanation: "Adjust the balances, close the accounts, then verify the balances.")
-                cards[0] = Card(sourcePages: [1], front: sample.prompt, back: sample.explanation, verdict: .good)
-                cards[0].solve = SolveCard(draft: SolveDraft(skill: "Closing sequence", reason: "Recall the sequence",
+                cards[index] = Card(sourcePages: [page], front: sample.prompt, back: sample.explanation, verdict: .good)
+                cards[index].solve = SolveCard(draft: SolveDraft(skill: "Closing sequence", reason: "Recall the sequence",
                                                             variation: "Shuffle the steps", sample: sample))
             }
             var lecture = Lecture(moduleID: moduleID, name: "First lecture", pageCount: 4, cards: Array(cards.prefix(firstLectureCount)))
@@ -275,8 +377,18 @@ struct StudySidebarTests {
             lecture.archivedChats = [previous]
             _ = try await store.createLecture(lecture, sourceURL: source, slot: 1)
             if firstLectureCount < cards.count {
+                let nextSource = root.appendingPathComponent("second-source.pdf")
+                let nextPDF = try #require(CGContext(nextSource as CFURL, mediaBox: &box, nil))
+                for page in 1...4 {
+                    nextPDF.beginPDFPage(nil)
+                    nextPDF.textPosition = CGPoint(x: 24, y: 120)
+                    let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Second lecture page \(page)"))
+                    CTLineDraw(line, nextPDF)
+                    nextPDF.endPDFPage()
+                }
+                nextPDF.closePDF()
                 let next = Lecture(moduleID: moduleID, name: "Second lecture", pageCount: 4, cards: Array(cards.dropFirst(firstLectureCount)))
-                _ = try await store.createLecture(next, sourceURL: source, slot: 2)
+                _ = try await store.createLecture(next, sourceURL: nextSource, slot: 2)
                 scope = .lectures(moduleID: moduleID, lectureIDs: [lecture.id, next.id])
             } else {
                 scope = .lectures(moduleID: moduleID, lectureIDs: [lecture.id])

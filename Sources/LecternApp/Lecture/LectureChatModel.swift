@@ -54,6 +54,8 @@ struct ChatPreparationFailure {
     let allowsCardCreation: Bool
     let cardScope: ReviewCardScope
     let studyContext: String?
+    let studyFocus: StudyChatFocus?
+    let sourcePage: Int?
     let sources: ChatSources?
     let resolveSources: Bool
     let message: String
@@ -112,9 +114,17 @@ extension LectureWindowModel {
         }
         return focusedPage.map { [.slide($0)] } ?? []
     }
+    var canSendStudyFocus: Bool {
+        !isStudyChat || !chatContext.followsScreen || currentStudyFocus?() != nil
+    }
     var resolvedChatContext: [ContextRef] {
+        let studyFocus = chatContext.followsScreen ? currentStudyFocus?() : nil
+        let followsOtherLecture = studyFocus.map { $0.entry.lectureID != ref.lectureID } ?? false
         var refs = chatContext.followsScreen ? visibleScreenChatContext : []
-        for pin in chatContext.pins where !refs.contains(pin) { refs.append(pin) }
+        for pin in chatContext.pins where !refs.contains(pin) {
+            if followsOtherLecture, pin == studyAutomaticCardID.map(ContextRef.card) { continue }
+            refs.append(pin)
+        }
         let ids = Set(scopedCards.map(\.id))
         return refs.filter { ref in
             if case .card(let id) = ref { return ids.contains(id) }
@@ -122,7 +132,14 @@ extension LectureWindowModel {
         }
     }
     var visibleScreenChatContext: [ContextRef] {
-        screenChatContext.filter { ref in
+        let screen: [ContextRef]
+        if isStudyChat {
+            guard let focus = currentStudyFocus?(), focus.entry.lectureID == ref.lectureID else { return [] }
+            screen = [.card(focus.entry.id)] + (focus.page.map { [.slide($0)] } ?? [])
+        } else {
+            screen = screenChatContext
+        }
+        return screen.filter { ref in
             switch ref {
             case .slide: !chatContext.pins.contains(.allSlides)
             case .card: !chatContext.pins.contains(.allCards)
@@ -165,22 +182,28 @@ extension LectureWindowModel {
     func sendChat(retrying failure: ChatPreparationFailure? = nil, sources: ChatSources? = nil,
                   resolveSources: Bool = false, offersAskActivity: Bool = false) async {
         guard !readOnly, pendingNewChat == nil, runningChat == nil, !isStartingChat, !isImportingChatImages, !isShowingAskActivity else { return }
+        guard failure != nil || canSendStudyFocus else { return }
+        let studyFocus = failure == nil ? (chatContext.followsScreen ? currentStudyFocus?() : nil) : failure?.studyFocus
         let question = failure?.question ?? chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let refs = failure?.refs ?? resolvedChatContext
         let attachments = failure?.attachments ?? chatDraftAttachments
-        let allowsCardCreation = failure?.allowsCardCreation ?? (mode == .review && studySolveContext == nil)
+        let studyContext = failure == nil ? (studyFocus?.checkedExerciseContext ?? studySolveContext) : failure?.studyContext
+        let followsOtherLecture = (studyFocus?.entry.lectureID ?? ref.lectureID) != ref.lectureID
+        let allowsCardCreation = failure?.allowsCardCreation ?? (mode == .review && studyContext == nil && !followsOtherLecture)
         let cardScope = failure?.cardScope ?? reviewCardScope
-        let studyContext = failure == nil ? studySolveContext : failure?.studyContext
         let sourceSelection = failure?.sources ?? sources ?? lecture.currentChat.sources ?? ChatSources()
         let shouldResolveSources = failure?.resolveSources ?? resolveSources
         let persistedChat = lecture.currentChat
         let chatID = persistedChat.id
         let backend = settings.backend
         let model = settings.selectedModel
-        let sourcePage = screenChatContext.compactMap { ref -> Int? in
+        let lectureScreenPage = screenChatContext.compactMap { ref -> Int? in
             if case .slide(let page) = ref { return page }
             return nil
         }.first
+        let sourcePage = failure == nil
+            ? (studyFocus == nil ? lectureScreenPage : studyFocus?.page)
+            : failure?.sourcePage
         guard failure == nil || failure?.chatID == chatID else { return }
         guard !question.isEmpty || !attachments.isEmpty else { return }
         let messageID = failure?.messageID ?? UUID()
@@ -190,6 +213,7 @@ extension LectureWindowModel {
             (chatPreparationFailure?.messageID == messageID && chatPreparationFailure?.restoredInDraft == true)
         var message = ChatMessage(id: messageID, role: .user, text: question)
         message.context = refs
+        if followsOtherLecture { message.studyFocusLabel = studyFocus?.label }
         message.attachments = attachments
         pendingChatMessage = PendingChatMessage(chatID: chatID, message: message)
         chatPreparationFailure = nil
@@ -213,7 +237,7 @@ extension LectureWindowModel {
             try await flushAllThrowing()
             try Task.checkCancellation()
             if activity == .flashcard, app.adhdModeEnabled {
-                await beginAskFlashcard(turn: turn, sourcePage: sourcePage)
+                await beginAskFlashcard(turn: turn, sourcePage: followsOtherLecture ? nil : sourcePage)
             }
             var selection = sourceSelection
             if shouldResolveSources {
@@ -226,7 +250,7 @@ extension LectureWindowModel {
             _ = try await session.chat(question: question, contextRefs: refs, attachments: attachments,
                                        sources: selection, messageID: messageID, expectedChatID: chatID, draftSubmission: draftSubmission, backend: backend, model: model,
                                        allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyContext,
-                                       preservesCardApproval: isStudyChat)
+                                       preservesCardApproval: isStudyChat, studyFocus: studyFocus)
         }
         chatPreparationTask = preparation
         do {
@@ -257,7 +281,7 @@ extension LectureWindowModel {
                 if !lecture.currentChat.messages.contains(where: { $0.id == messageID }) {
                     chatPreparationFailure = ChatPreparationFailure(chatID: chatID, messageID: messageID, question: question, refs: refs, attachments: attachments,
                                                                     allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyContext: studyContext,
-                                                                    sources: sourceSelection, resolveSources: shouldResolveSources,
+                                                                    studyFocus: studyFocus, sourcePage: sourcePage, sources: sourceSelection, resolveSources: shouldResolveSources,
                                                                     message: stopped ? "You can send this question again." : Self.describe(error),
                                                                     wasStopped: stopped, restoredInDraft: restoredInDraft)
                 }

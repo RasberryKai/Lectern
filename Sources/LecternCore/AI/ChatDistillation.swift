@@ -53,7 +53,7 @@ enum ChatDistillationRules {
     static func isPrepare(_ message: ChatMessage, in lecture: Lecture) -> Bool {
         guard let id = message.editJobID, let job = lecture.jobs.first(where: { $0.id == id }) else { return false }
         return job.kind == .chat && job.isLectureChat == true && job.state == .succeeded &&
-            job.allowsCardCreation != true && !message.stopped && !isCardContext(message.context)
+            job.allowsCardCreation != true && !message.stopped && message.studyFocusLabel == nil && !isCardContext(message.context)
     }
     static func isReview(_ message: ChatMessage, in lecture: Lecture) -> Bool {
         guard let id = message.editJobID, let job = lecture.jobs.first(where: { $0.id == id }) else { return false }

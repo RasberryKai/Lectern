@@ -367,7 +367,7 @@ struct AskPanel: View {
     private var canStop: Bool { model.runningChat != nil || model.chatPreparationTask != nil }
     private var canSend: Bool {
         !model.readOnly && model.pendingNewChat == nil && !model.isStartingChat && !model.isImportingChatImages
-            && waitingFlashcard == nil && !canStop
+            && model.canSendStudyFocus && waitingFlashcard == nil && !canStop
             && (model.chatDraft.contains { !$0.isWhitespace } || !model.chatDraftAttachments.isEmpty)
     }
     private var explicitPins: [ContextRef] {

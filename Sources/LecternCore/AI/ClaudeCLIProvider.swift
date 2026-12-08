@@ -218,6 +218,7 @@ public struct ClaudeCLIProvider: AIProvider {
                     }
                 }
             }
+            if let path = snapshot.studySlideImagePath { required.append(path) }
             required += (snapshot.images ?? []).filter(\.isCurrent).map(\.relativePath)
             for path in context.allowedFiles { _ = try context.file(path) }
             let paths = required.map { root.appendingPathComponent($0).path }
