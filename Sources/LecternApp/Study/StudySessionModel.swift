@@ -347,12 +347,6 @@ final class StudySessionModel {
         return current.card.solve == nil || revealed || chatModel != nil
     }
 
-    var canSwitchAskLecture: Bool {
-        guard !isBusy, let entry = current, let chatModel, chatModel.ref != lectureRef(for: entry) else { return false }
-        return (entry.card.solve == nil || revealed) && !chatModel.isStartingChat &&
-            !chatModel.isImportingChatImages && chatModel.runningChat == nil
-    }
-
     func showVariations() {
         guard current?.card.solve != nil, editDraft == nil else { return }
         pane = .variations
@@ -360,12 +354,10 @@ final class StudySessionModel {
 
     func closePane() { pane = nil }
 
-    func loadAsk(for entry: StudyCard, switchingLecture: Bool = false) async {
+    func loadAsk(for entry: StudyCard) async {
         guard !Task.isCancelled, pane == .ask, current.map(CardKey.init) == CardKey(entry),
               entry.card.solve == nil || revealed else { return }
-        if switchingLecture {
-            guard canSwitchAskLecture else { return }
-        } else if chatModel != nil {
+        if chatModel != nil {
             updateAskContext()
             return
         }
@@ -373,10 +365,8 @@ final class StudySessionModel {
         let ref = lectureRef(for: entry)
         let turn = turnID
         do {
-            if switchingLecture { try await flushChatDraft() }
             let lecture = try await app.store.loadLecture(moduleID: ref.moduleID, lectureID: ref.lectureID)
-            guard !Task.isCancelled, pane == .ask, turnID == turn,
-                  switchingLecture ? canSwitchAskLecture : chatModel == nil else { return }
+            guard !Task.isCancelled, pane == .ask, turnID == turn, chatModel == nil else { return }
             let session = LectureSession(lecture: lecture, store: app.store, runner: app.runner)
             session.startObserving()
             chatModel = LectureWindowModel(ref: ref, session: session, app: app, isStudyChat: true)

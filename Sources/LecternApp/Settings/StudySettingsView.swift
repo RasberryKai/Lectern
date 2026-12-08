@@ -117,10 +117,8 @@ struct ModuleStudySettings: View {
     let moduleID: UUID
     let archived: Bool
     @Binding var draft: StudyOverrides
-    @Binding var saved: StudyOverrides
-    @State private var applying = false
-    @State private var timingChanged = false
-    @State private var error: String?
+    let initial: StudyOverrides
+    let autosave: SettingsAutosave<StudyOverrides>
 
     private var defaults: StudyConfiguration { model.studyCatalog.preferences.defaults }
     private var effective: StudyConfiguration { draft.applying(to: defaults) }
@@ -128,7 +126,13 @@ struct ModuleStudySettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
             if archived { Text("Unarchive this module to change its study settings.").font(Theme.small).foregroundStyle(Theme.quiet) }
-            if let error { ErrorBanner(message: error) }
+            if let error = autosave.error {
+                ErrorBanner(message: error)
+                Button("Retry autosave") { Task { try? await autosave.flush() } }
+                    .buttonStyle(SecondaryButtonStyle())
+            } else if autosave.hasPendingChanges {
+                Text("Saving…").font(Theme.small).foregroundStyle(Theme.quiet)
+            }
             studyBlock("Daily workload") {
                 override("New cards per day", \.newCardLimit, default: defaults.newCardLimit, describe: { "\($0) cards" }) {
                     StudyNumber(value: $0, range: 0...Int.max, unit: "cards", label: "New cards per day")
@@ -178,18 +182,11 @@ struct ModuleStudySettings: View {
                          describe: { $0 ? "On" : "Off" }, help: reviewDateSpreadHelp, control: reviewDateSpreadToggle)
                 Divider()
                 StudyRescheduleControls(moduleID: moduleID, recordCount: model.studyCatalog.decks.first { $0.id == moduleID }?.seenCount ?? 0,
-                                        settingsChanged: timingChanged || !sameSchedule(effective, saved.applying(to: defaults)),
-                                        hasUnsavedSettings: draft != saved)
-            }
-            if !archived {
-                HStack {
-                    Spacer()
-                    Button("Save study settings") { Task { await save() } }
-                        .buttonStyle(PrimaryButtonStyle()).disabled(draft == saved)
-                }
+                                        settingsChanged: !sameSchedule(effective, initial.applying(to: defaults)),
+                                        hasUnsavedSettings: autosave.hasPendingChanges, moduleSaveFailed: autosave.error != nil)
             }
         }
-        .disabled(archived || applying)
+        .disabled(archived)
     }
 
     private func override<Value: Sendable, Control: View>(
@@ -205,7 +202,7 @@ struct ModuleStudySettings: View {
                 Spacer()
                 Picker(name, selection: Binding(
                     get: { draft[keyPath: key] != nil },
-                    set: { draft[keyPath: key] = $0 ? (draft[keyPath: key] ?? inherited) : nil }
+                    set: { setOverride(key, to: $0 ? (draft[keyPath: key] ?? inherited) : nil) }
                 )) {
                     Text("App default").tag(false)
                     Text("Override").tag(true)
@@ -215,22 +212,18 @@ struct ModuleStudySettings: View {
             if draft[keyPath: key] != nil {
                 HStack {
                     Spacer(minLength: 0)
-                    control(Binding(get: { draft[keyPath: key] ?? inherited }, set: { draft[keyPath: key] = $0 }))
+                    control(Binding(get: { draft[keyPath: key] ?? inherited }, set: { setOverride(key, to: $0) }))
                 }
             }
         }
     }
 
-    private func save() async {
-        applying = true
-        defer { applying = false }
-        do {
-            try await model.store.saveStudyOverrides(moduleID: moduleID, draft)
-            timingChanged = timingChanged || !sameSchedule(effective, saved.applying(to: defaults))
-            saved = draft
-            error = nil
-            await model.refreshStudy()
-        } catch { self.error = error.localizedDescription }
+    private func setOverride<Value>(_ key: WritableKeyPath<StudyOverrides, Value?>, to value: Value?) {
+        var updated = draft
+        updated[keyPath: key] = value
+        guard !archived, updated != draft else { return }
+        draft = updated
+        autosave.schedule(updated)
     }
 }
 
@@ -260,6 +253,7 @@ private struct StudyRescheduleControls: View {
     let recordCount: Int
     let settingsChanged: Bool
     let hasUnsavedSettings: Bool
+    var moduleSaveFailed = false
     @State private var preview: StudyReschedulePreview?
     @State private var showingPreview = false
     @State private var busy = false
@@ -307,8 +301,10 @@ private struct StudyRescheduleControls: View {
 
     private var rescheduleDetail: String? {
         guard hasUnsavedSettings else { return nil }
-        if moduleID != nil { return "Save changes to preview updated due dates." }
-        if model.studyPreferencesAutosave.error != nil { return "Study settings must be saved before previewing updated due dates." }
+        if moduleSaveFailed { return "Retry autosave to preview updated due dates." }
+        if moduleID == nil, model.studyPreferencesAutosave.error != nil {
+            return "Study settings must be saved before previewing updated due dates."
+        }
         return "Saving study settings…"
     }
 
