@@ -91,7 +91,6 @@ struct StudySessionView: View {
             backLabel: session.backLabel,
             totalCount: progress.total,
             completedCount: progress.completed,
-            againCount: session.status == .studying ? session.againCount : 0,
             isStudying: session.status == .studying,
             isEditing: session.editDraft != nil,
             isPaneOpen: session.pane != nil,

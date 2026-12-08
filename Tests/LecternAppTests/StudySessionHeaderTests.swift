@@ -7,35 +7,27 @@ import Testing
 struct StudySessionHeaderTests {
     @Test(arguments: [540, 1000])
     func progressKeepsItsFrameAtCompletion(width: Int) throws {
-        let withoutAgain = try render(width: width, isStudying: true, againCount: 0)
-        let withAgain = try render(width: width, isStudying: true, againCount: 1)
-        // A limited session can still have retries in its queue.
-        let completed = try render(width: width, isStudying: false, againCount: 1)
+        let active = try renderProgress(width: width, isStudying: true)
+        let completed = try renderProgress(width: width, isStudying: false)
 
-        for active in [withoutAgain, withAgain] {
-            #expect(active.progressBounds == completed.progressBounds)
-        }
-        #expect(completed.progressBounds.count > 40)
-        #expect(withAgain.hasAgainBadge)
-        #expect(!withoutAgain.hasAgainBadge)
-        #expect(!completed.hasAgainBadge)
+        #expect(active == completed)
+        #expect(completed.count > 40)
     }
 
     @Test
     func fillUsesTheFractionOfCardsCompleted() throws {
-        let half = try render(width: 1000, isStudying: true, againCount: 1, completedCount: 14)
-        let full = try render(width: 1000, isStudying: false, againCount: 0)
-        #expect(half.progressBounds.lowerBound == full.progressBounds.lowerBound)
-        #expect(abs(half.progressBounds.count * 2 - full.progressBounds.count) <= 1)
+        let half = try renderProgress(width: 1000, isStudying: true, completedCount: 14)
+        let full = try renderProgress(width: 1000, isStudying: false)
+        #expect(half.lowerBound == full.lowerBound)
+        #expect(abs(half.count * 2 - full.count) <= 1)
     }
 
-    private func render(width: Int, isStudying: Bool, againCount: Int, completedCount: Int = 28) throws -> HeaderRendering {
+    private func renderProgress(width: Int, isStudying: Bool, completedCount: Int = 28) throws -> ClosedRange<Int> {
         let header = StudySessionHeader(
             scopeLabel: "A long lecture title for the narrow study header",
             backLabel: "Review",
             totalCount: 28,
             completedCount: completedCount,
-            againCount: againCount,
             isStudying: isStudying,
             isEditing: false,
             isPaneOpen: false,
@@ -50,27 +42,17 @@ struct StudySessionHeaderTests {
         let bitmap = NSBitmapImageRep(cgImage: image)
 
         var progressColumns: [Int] = []
-        var hasAgainBadge = false
         for y in 0..<bitmap.pixelsHigh {
             for x in 0..<bitmap.pixelsWide {
                 guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                 if color.greenComponent > 0.9, color.redComponent < 0.1, color.blueComponent < 0.1 {
                     progressColumns.append(x)
                 }
-                if color.redComponent - color.greenComponent > 0.12,
-                   color.greenComponent - color.blueComponent > 0.12 {
-                    hasAgainBadge = true
-                }
             }
         }
         let first = try #require(progressColumns.min())
         let last = try #require(progressColumns.max())
-        return HeaderRendering(progressBounds: first...last, hasAgainBadge: hasAgainBadge)
-    }
-
-    private struct HeaderRendering {
-        let progressBounds: ClosedRange<Int>
-        let hasAgainBadge: Bool
+        return first...last
     }
 
     // ImageRenderer cannot render AppKit's native progress track. Draw the proposed fill in green.

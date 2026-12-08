@@ -5,7 +5,6 @@ struct StudySessionHeader: View {
     let backLabel: String
     let totalCount: Int
     let completedCount: Int
-    let againCount: Int
     let isStudying: Bool
     let isEditing: Bool
     let isPaneOpen: Bool
@@ -62,13 +61,6 @@ struct StudySessionHeader: View {
                         .accessibilityLabel("\(completedCount) of \(totalCount) cards completed")
                 }
                 .font(Theme.body.monospacedDigit())
-            studyBadge("\(totalCount) again", fill: Theme.amberWash, text: Theme.amber)
-                .hidden()
-                .overlay(alignment: .trailing) {
-                    if isStudying && againCount > 0 {
-                        studyBadge("\(againCount) again", fill: Theme.amberWash, text: Theme.amber)
-                    }
-                }
         }
     }
 
@@ -81,11 +73,4 @@ struct StudySessionHeader: View {
         .help("Toggle right pane · ⌘⌥B")
         .disabled(isEditing)
     }
-}
-
-@MainActor private func studyBadge(_ label: String, fill: Color, text: Color) -> some View {
-    Text(label).font(Theme.caption.weight(.semibold).monospacedDigit()).foregroundStyle(text)
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(fill, in: Capsule())
-        .fixedSize()
 }
