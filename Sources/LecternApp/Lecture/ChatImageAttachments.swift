@@ -201,6 +201,7 @@ struct ChatAttachmentStrip: View {
                 }
             }.padding(3)
         }
+        .defaultScrollAnchor(.trailing, for: .alignment)
     }
 }
 
