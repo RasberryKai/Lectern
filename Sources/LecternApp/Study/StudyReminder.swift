@@ -7,10 +7,11 @@ enum StudyReminderCue: Equatable {
 }
 
 struct StudyReminderPulse {
-    static let enabledKey = "v2.study.reminderPulseEnabled"
+    static let enabledKey = "v2.study.reminderTintEnabled"
     static let intervalKey = "v2.study.reminderPulseMilliseconds"
     static let intervalRange = 2_000...4_000
     static let defaultInterval = 4_000
+    static let maximumOpacity = 0.06
 
     let milliseconds: Int
 
@@ -25,7 +26,7 @@ struct StudyReminderPulse {
     func opacity(elapsed: TimeInterval) -> Double {
         let period = Double(milliseconds) / 1_000
         let phase = elapsed.truncatingRemainder(dividingBy: period) / period
-        return 0.875 + 0.125 * cos(2 * .pi * phase)
+        return Self.maximumOpacity * (1 - cos(2 * .pi * phase)) / 2
     }
 }
 

@@ -48,6 +48,7 @@ struct StudySessionView: View {
             }
         }
         .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
+        .modifier(StudyReminderTint(cue: reminderEligible ? reminder.cue : .hidden))
         .navigationTitle("Study")
         .navigationSubtitle(session.scopeLabel)
         .onChange(of: session.chatModel?.lecture.cards, initial: true) { _, _ in

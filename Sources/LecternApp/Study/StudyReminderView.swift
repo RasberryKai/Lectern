@@ -3,32 +3,19 @@ import SwiftUI
 
 struct StudyReminderCueView: View {
     let cue: StudyReminderCue
-    @AppStorage(StudyReminderPulse.enabledKey) private var pulseEnabled = false
-    @AppStorage(StudyReminderPulse.intervalKey) private var pulseMilliseconds = StudyReminderPulse.defaultInterval
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if cue != .hidden {
             let prominent = cue == .prominent
-            Label {
-                Text(prominent ? "Turn back toward the screen" : "Face the screen when you’re ready")
-            } icon: {
-                let pulse = StudyReminderPulse(milliseconds: pulseMilliseconds)
-                if pulse.isActive(cue: cue, enabled: pulseEnabled, reduceMotion: reduceMotion) {
-                    StudyReminderPulseIcon(pulse: pulse)
-                        .id(pulse.milliseconds)
-                        .accessibilityHidden(true)
-                } else {
-                    Image(systemName: "person.crop.rectangle")
-                        .accessibilityHidden(true)
-                }
-            }
+            Label(prominent ? "Turn back toward the screen" : "Face the screen when you’re ready",
+                  systemImage: "person.crop.rectangle")
                 .font(prominent ? Theme.body.weight(.semibold) : Theme.small)
                 .foregroundStyle(prominent ? Theme.amber : Theme.quiet)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
                 .background(prominent ? Theme.amberWash : Theme.surface, in: Capsule())
                 .overlay(Capsule().strokeBorder(prominent ? Theme.amber.opacity(0.35) : Theme.border))
+                .anchorPreference(key: StudyReminderCueBounds.self, value: .bounds) { $0 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)
                 .allowsHitTesting(false)
@@ -37,15 +24,67 @@ struct StudyReminderCueView: View {
     }
 }
 
-private struct StudyReminderPulseIcon: View {
+private struct StudyReminderCueBounds: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+struct StudyReminderTint: ViewModifier {
+    let cue: StudyReminderCue
+    var fixedElapsed: TimeInterval? = nil
+    @AppStorage(StudyReminderPulse.enabledKey) private var enabled = false
+    @AppStorage(StudyReminderPulse.intervalKey) private var milliseconds = StudyReminderPulse.defaultInterval
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let pulse = StudyReminderPulse(milliseconds: milliseconds)
+        content.overlayPreferenceValue(StudyReminderCueBounds.self) { anchor in
+            if pulse.isActive(cue: cue, enabled: enabled, reduceMotion: reduceMotion) {
+                GeometryReader { geometry in
+                    StudyReminderTintLayer(pulse: pulse, cueBounds: anchor.map { geometry[$0] },
+                                           fixedElapsed: fixedElapsed)
+                        .id(pulse.milliseconds)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.identity)
+                .transaction { $0.animation = nil }
+            }
+        }
+    }
+}
+
+private struct StudyReminderTintLayer: View {
     let pulse: StudyReminderPulse
+    let cueBounds: CGRect?
+    let fixedElapsed: TimeInterval?
     @State private var start = ProcessInfo.processInfo.systemUptime
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-            Image(systemName: "person.crop.rectangle")
-                .opacity(pulse.opacity(elapsed: ProcessInfo.processInfo.systemUptime - start))
+            let elapsed = fixedElapsed ?? (ProcessInfo.processInfo.systemUptime - start)
+            StudyReminderTintShape(cueBounds: cueBounds)
+                .fill(Color(red: 0.92, green: 0.64, blue: 0.23), style: FillStyle(eoFill: true))
+                .opacity(pulse.opacity(elapsed: elapsed))
         }
+    }
+}
+
+private nonisolated struct StudyReminderTintShape: Shape {
+    let cueBounds: CGRect?
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(rect)
+        if let cueBounds {
+            let bounds = cueBounds.insetBy(dx: -1, dy: -1)
+            path.addRoundedRect(in: bounds,
+                                cornerSize: CGSize(width: bounds.height / 2, height: bounds.height / 2))
+        }
+        return path
     }
 }
 
@@ -206,7 +245,7 @@ struct StudyReminderSetting: View {
                     .foregroundStyle(Theme.quiet)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Picker("Reminder icon pulse", selection: $pulseEnabled) {
+            Picker("Study window pulse", selection: $pulseEnabled) {
                 Text("Off").tag(false)
                 Text("On").tag(true)
             }
