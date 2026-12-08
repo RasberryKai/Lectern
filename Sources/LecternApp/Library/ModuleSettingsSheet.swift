@@ -3,8 +3,7 @@ import LecternCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Draft-based module settings. Cancel writes nothing; Save uses the narrow settings API;
-/// Archive/Unarchive is a separate, immediate and reversible action.
+/// General fields use a draft. Study overrides and archive actions are saved independently.
 struct ModuleSettingsSheet: View {
     private enum Section { case general, study, export }
     private enum ExportStatus: Equatable { case exporting, saved(URL), failed(String) }
@@ -28,8 +27,8 @@ struct ModuleSettingsSheet: View {
     @State private var runningJobCount = 0
     @State private var confirmCancelJobs = false
     @State private var section: Section = .general
-    @State private var studyDraft = StudyOverrides()
-    @State private var savedStudy = StudyOverrides()
+    @State private var studyDraft: StudyOverrides?
+    @State private var initialStudy = StudyOverrides()
     @State private var exportContents: ModuleExportContents = .lectures
     @State private var exportStatus: ExportStatus?
 
@@ -49,7 +48,12 @@ struct ModuleSettingsSheet: View {
                     switch section {
                     case .general: form
                     case .study:
-                        ModuleStudySettings(moduleID: moduleID, archived: archived, draft: $studyDraft, saved: $savedStudy)
+                        if let draft = Binding($studyDraft) {
+                            ModuleStudySettings(moduleID: moduleID, archived: archived, draft: draft,
+                                                initial: initialStudy, autosave: model.moduleStudyAutosave(for: moduleID))
+                        } else {
+                            ErrorBanner(message: error ?? "This module’s study settings couldn't be loaded.")
+                        }
                         Button("Back", action: close).buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
                     case .export: exportForm
                     }
@@ -248,7 +252,29 @@ struct ModuleSettingsSheet: View {
     }
 
     private func close() {
+        guard model.hasPendingModuleStudySettings(for: moduleID) else {
+            dismissSettings()
+            return
+        }
+        Task {
+            saving = true
+            defer { saving = false }
+            if await flushStudy() { dismissSettings() }
+        }
+    }
+
+    private func dismissSettings() {
         if let onClose { onClose() } else { dismiss() }
+    }
+
+    private func flushStudy() async -> Bool {
+        do {
+            try await model.flushModuleStudySettings(for: moduleID)
+            return true
+        } catch {
+            section = .study
+            return false
+        }
     }
 
     private func load() async {
@@ -261,14 +287,16 @@ struct ModuleSettingsSheet: View {
             planned = module.plannedLectureCount
             archived = module.isArchived
             if let exam = module.examDate { hasExam = true; examDate = exam.date(in: .current) }
-            savedStudy = try await model.store.studyOverrides(moduleID: moduleID)
-            studyDraft = savedStudy
+            try await model.flushModuleStudySettings(for: moduleID)
+            initialStudy = try await model.store.studyOverrides(moduleID: moduleID)
+            studyDraft = initialStudy
             loaded = true
         } catch { self.error = error.localizedDescription; loaded = true }
     }
 
     private func save() async {
         saving = true; defer { saving = false }
+        guard await flushStudy() else { return }
         do {
             let exam = hasExam ? try ExamDate(date: examDate, timeZone: .current) : nil
             try await model.store.updateModuleSettings(moduleID: moduleID, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -276,7 +304,7 @@ struct ModuleSettingsSheet: View {
                                                        instructions: instructions == originalInstructions ? nil : instructions,
                                                        expectedInstructions: originalInstructions)
             try await model.reloadNow()
-            close()
+            dismissSettings()
         } catch {
             // An import may have raced this draft; show the new minimum.
             if let module = try? await model.store.loadModule(moduleID: moduleID) {
@@ -295,6 +323,7 @@ struct ModuleSettingsSheet: View {
     }
 
     private func archive(cancellingJobs: Bool) async {
+        guard await flushStudy() else { return }
         do {
             try await model.archive(moduleID: moduleID, cancellingJobs: cancellingJobs)
             archived = true
