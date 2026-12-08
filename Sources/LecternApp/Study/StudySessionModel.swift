@@ -43,6 +43,8 @@ final class StudySessionModel {
         var entry: StudyCard
         var isRetry = false
         var isLiveDue = false
+        var isTimerRepeat = false
+        var isPlannedRepeat = false
         var solvePresentationID: UUID?
     }
 
@@ -84,6 +86,7 @@ final class StudySessionModel {
     let extraNewPerModule: Int
     let scopeLabel: String
     private let plan: StudyPlan
+    private let timer: StudySessionTimer?
     private let planDate: Date
     private let clock = ContinuousClock()
     private let startedAt: ContinuousClock.Instant
@@ -111,13 +114,13 @@ final class StudySessionModel {
     private(set) var currentSolveCase: SolveCase?
     private(set) var currentSolveAnswers: [SolveAnswer]?
     private(set) var sourceIndex = 0
-    private(set) var pane: Pane?
+    private(set) var pane: Pane? { didSet { timer?.setSidebarOpen(pane != nil) } }
     private(set) var chatModel: LectureWindowModel?
     private(set) var chatError: String?
     private(set) var toast: String?
     private(set) var canSkipCurrent = false
     var error: String?
-    var editDraft: EditDraft?
+    var editDraft: EditDraft? { didSet { timer?.setEditing(editDraft != nil) } }
 
     init(app: AppModel, scope: StudyScope, options: StudySessionOptions, includeFuture: Bool,
          extraNewPerModule: Int, plan: StudyPlan) {
@@ -127,6 +130,12 @@ final class StudySessionModel {
         self.includeFuture = includeFuture
         self.extraNewPerModule = extraNewPerModule
         self.plan = plan
+        let timerSettings = app.studyCatalog.preferences.sessionTimer
+        let timerPlan = StudyTimerPlan(plan: plan, catalog: app.studyCatalog, settings: timerSettings)
+        let plannedEntries = Array(plan.cards.prefix(plan.startingCount))
+        let plannedRepeatEntries = plannedEntries.filter { StudyTimerPlan.plansRepeat(for: $0, in: app.studyCatalog) }
+        timer = timerPlan.workSeconds > 0 ? StudySessionTimer(plan: timerPlan, settings: timerSettings,
+                                                               entries: plannedEntries, reservedRepeatEntries: plannedRepeatEntries) : nil
         planDate = app.studyNow
         scopeLabel = Self.scopeLabel(for: scope, in: app)
         let now = ContinuousClock().now
@@ -135,9 +144,11 @@ final class StudySessionModel {
         queue = plan.cards.map { Attempt(entry: $0) }
         status = plan.cards.isEmpty ? .empty : .studying
         if status == .empty { finishedAt = now }
+        if let first = plan.cards.first { timer?.beginAttempt(first, isRetry: false) }
     }
 
     var current: StudyCard? { status == .studying && queue.indices.contains(position) ? queue[position].entry : nil }
+    var timerSnapshot: StudySessionTimer.Snapshot? { timer?.snapshot }
     var turnID: UUID { attemptID }
     var isRetry: Bool { current != nil && queue[position].isRetry }
     var sourcePage: Int? {
@@ -213,6 +224,14 @@ final class StudySessionModel {
         app.studyCatalog.plan(scope: scope, options: options, limitNewInSession: 0, now: app.studyNow).cards.count
     }
 
+    func setTimerPopoverPresented(_ presented: Bool) { timer?.setPopoverPresented(presented) }
+    func pauseTimer() { timer?.pause() }
+    func resumeTimer() { timer?.resume() }
+    func setTimerEnabledForSession(_ enabled: Bool) { timer?.setEnabledForSession(enabled) }
+    func adjustTimerTotal(by seconds: Int) { timer?.adjustTotal(by: seconds) }
+    func resetTimerTotal() { timer?.resetTotal() }
+    func setTimerWorkspaceObscured(_ obscured: Bool) { timer?.setWorkspaceObscured(obscured) }
+
     var cramCount: Int {
         guard unseenCount > 0 else { return 0 }
         let extended = app.studyCatalog.plan(scope: scope, options: options, includeFuture: false,
@@ -255,14 +274,18 @@ final class StudySessionModel {
         let due = duePlan.cards.compactMap { entry -> Attempt? in
             let key = CardKey(entry)
             guard let memory = entry.memory, memory.due > planDate, !queued.contains(key) else { return nil }
+            if timer?.isEnabled == true, gradedIDs[key] == nil { return nil }
             if let previous = completed[key], previous.card.studyScheduleID == entry.card.studyScheduleID,
                let reviewed = previous.memory, memory.lastReview <= reviewed.lastReview { return nil }
-            return Attempt(entry: entry, isLiveDue: true)
+            let isTimerRepeat = timer?.isEnabled == true
+            let isPlannedRepeat = isTimerRepeat && timer?.isReservedRepeat(entry) == true
+            return Attempt(entry: entry, isLiveDue: true, isTimerRepeat: isTimerRepeat, isPlannedRepeat: isPlannedRepeat)
         }
         if !due.isEmpty {
             let upcoming = queue.dropFirst(position + 1)
             let insertion = upcoming.firstIndex { !$0.isLiveDue } ?? queue.endIndex
             queue.insert(contentsOf: due, at: insertion)
+            syncTimerRepeatCount()
         }
         return duePlan.nextDue
     }
@@ -427,6 +450,7 @@ final class StudySessionModel {
         guard let updated = cards[entry.id],
               updated.verdict == .good, !updated.isSuperseded, !lecture.isArchived else {
             undo = nil
+            timer?.completeCurrent(.disable)
             toast = "This card has changed in Review. Its study schedule is saved."
             advance()
             Task { await app.refreshStudy() }
@@ -438,6 +462,7 @@ final class StudySessionModel {
             let remaining = queue.dropFirst(position + 1).filter { CardKey($0.entry) != key }
             queue.replaceSubrange((position + 1)..<queue.endIndex, with: remaining)
             undo = nil
+            timer?.completeCurrent(.disable)
             toast = "This card’s study schedule changed. It will be queued in a future session."
             advance()
             Task { await app.refreshStudy() }
@@ -509,6 +534,7 @@ final class StudySessionModel {
         let request = pendingGrade ?? PendingGrade(rating: rating, answeredAt: Date(),
                                                   answeringTime: seconds(from: cardStartedAt, to: clock.now),
                                                   retryAfterMiss: configuration.retryAfterMiss)
+        timer?.setGradePending(true)
         await perform {
             try await flushChatDraft(beforeCardChange: true)
             pendingGrade = request
@@ -527,6 +553,7 @@ final class StudySessionModel {
                 throw error
             }
             pendingGrade = nil
+            timer?.completeCurrent(.grade)
             if rating == .again && request.retryAfterMiss {
                 var next = entry
                 next.memory = state
@@ -545,6 +572,7 @@ final class StudySessionModel {
             advance()
             if status == .limited { await app.refreshStudy() }
         }
+        timer?.setGradePending(hasPendingGrade)
     }
 
     func retrySavingGrade() async {
@@ -557,6 +585,7 @@ final class StudySessionModel {
         await perform {
             try await flushChatDraft(beforeCardChange: true)
             let updated = try await app.store.setStudyCardDisabled(entry, disabled: true)
+            timer?.completeCurrent(.disable)
             var disabledEntry = entry
             disabledEntry.card = updated
             undo = Undo(position: position, action: .disable(updated: disabledEntry))
@@ -595,6 +624,7 @@ final class StudySessionModel {
                 queue.insert(skipped, at: undo.position)
                 revealFlip = wasRevealed
             }
+            timer?.undoLastAction()
             position = undo.position
             self.undo = nil
             status = .studying
@@ -729,6 +759,7 @@ final class StudySessionModel {
         guard canSkipCurrent, current != nil, editDraft == nil, !hasPendingGrade else { return }
         await perform {
             try await flushChatDraft(beforeCardChange: true)
+            timer?.completeCurrent(.disable)
             // No grade was applied. Keep the durable due date and back out only of this attempt.
             undo = nil
             toast = nil
@@ -741,6 +772,7 @@ final class StudySessionModel {
         guard canSkip else { return }
         await perform {
             try await flushChatDraft(beforeCardChange: true)
+            timer?.completeCurrent(.skip)
             let destination = retryIndex - 1
             var attempt = queue.remove(at: position)
             if currentSolveCase != nil { attempt.solvePresentationID = solvePresentationID }
@@ -794,10 +826,24 @@ final class StudySessionModel {
         revealed = false
         sourceIndex = 0
         editDraft = nil
+        syncTimerRepeatCount()
+        if let current {
+            timer?.beginAttempt(current, isRetry: isRetry, isTimerRepeat: queue[position].isTimerRepeat,
+                                isPlannedRepeat: queue[position].isPlannedRepeat)
+        }
         updateAskContext()
     }
 
+    private func syncTimerRepeatCount() {
+        guard let timer else { return }
+        let count = queue[position...].count {
+            $0.entry.card.solve == nil && ($0.isRetry || $0.isTimerRepeat) && !$0.isPlannedRepeat
+        }
+        timer.setQueuedRepeatCount(count)
+    }
+
     private func finish(_ status: Status) {
+        timer?.stop()
         self.status = status
         finishedAt = clock.now
         pane = nil

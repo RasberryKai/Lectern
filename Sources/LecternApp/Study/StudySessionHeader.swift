@@ -13,6 +13,10 @@ struct StudySessionHeader: View {
     let goBack: () -> Void
     let togglePane: () -> Void
     let endSession: () -> Void
+    var timeControl: StudyTimerHeaderControl?
+    var paceTick: Double?
+    var isBehindPace = false
+    var isTimerManuallyPaused = false
 
     var body: some View {
         HStack(spacing: 16) {
@@ -52,18 +56,20 @@ struct StudySessionHeader: View {
 
     private var progressGroup: some View {
         HStack(spacing: 10) {
-            ProgressView(value: Double(completedCount), total: Double(totalCount))
-                .tint(Theme.accent)
+            progressTrack
                 .frame(minWidth: 72, maxWidth: 220)
                 .accessibilityHidden(true)
-            Text("\(totalCount) of \(totalCount)")
-                .fixedSize()
-                .hidden()
-                .overlay(alignment: .trailing) {
-                    Text("\(completedCount) of \(totalCount)")
-                        .accessibilityLabel("\(completedCount) of \(totalCount) cards completed")
-                }
-                .font(Theme.body.monospacedDigit())
+            HStack(spacing: 0) {
+                Text("\(totalCount) of \(totalCount)")
+                    .fixedSize()
+                    .hidden()
+                    .overlay(alignment: .trailing) {
+                        Text("\(completedCount) of \(totalCount)")
+                            .accessibilityLabel("\(completedCount) of \(totalCount) cards completed")
+                    }
+                    .font(Theme.body.monospacedDigit())
+                timeControl
+            }
             studyBadge("\(totalCount) again", fill: Theme.amberWash, text: Theme.amber)
                 .hidden()
                 .overlay(alignment: .trailing) {
@@ -71,6 +77,30 @@ struct StudySessionHeader: View {
                         studyBadge("\(againCount) again", fill: Theme.amberWash, text: Theme.amber)
                     }
                 }
+        }
+    }
+
+    @ViewBuilder private var progressTrack: some View {
+        if let paceTick {
+            GeometryReader { geometry in
+                let width = geometry.size.width
+                let fill = width * (Double(completedCount) / Double(totalCount))
+                let tick = width * paceTick
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Theme.inset)
+                    Rectangle().fill(Theme.accent).frame(width: fill)
+                    if isBehindPace && tick > fill {
+                        Rectangle().fill(Theme.amber).frame(width: tick - fill).offset(x: fill)
+                    }
+                    Rectangle().fill(Theme.ink).frame(width: 2)
+                        .offset(x: min(max(0, width - 2), max(0, tick - 1)))
+                }
+                .clipShape(Capsule())
+                .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 0.5))
+            }
+            .frame(height: 6)
+        } else {
+            ProgressView(value: Double(completedCount), total: Double(totalCount)).tint(Theme.accent)
         }
     }
 
@@ -88,7 +118,7 @@ struct StudySessionHeader: View {
             .buttonStyle(SecondaryButtonStyle())
             .accessibilityLabel(isPaneOpen ? "Hide right pane" : "Show right pane")
             .help("Toggle right pane · ⌘⌥B")
-            .disabled(isEditing)
+            .disabled(isEditing || isTimerManuallyPaused)
         }
     }
 }

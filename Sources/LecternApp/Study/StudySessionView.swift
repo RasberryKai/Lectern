@@ -19,6 +19,7 @@ struct StudySessionView: View {
                 StudyReminderCueView(cue: reminder.cue)
             }
             if let entry = session.current {
+                let paused = session.timerSnapshot?.isManuallyPaused == true
                 GeometryReader { geometry in
                     let maxSidebarWidth = min(680, geometry.size.width - 366)
                     let displayedWidth = min(sidebarWidth, maxSidebarWidth)
@@ -42,6 +43,13 @@ struct StudySessionView: View {
                                 .frame(width: displayedWidth)
                         }
                     }
+                    .opacity(paused ? 0 : 1)
+                    .accessibilityHidden(paused)
+                    .allowsHitTesting(!paused)
+                    .disabled(paused)
+                    .overlay {
+                        if paused { StudyTimerPausePanel(session: session) }
+                    }
                 }
             } else {
                 completion
@@ -51,6 +59,10 @@ struct StudySessionView: View {
         .modifier(StudyReminderTint(cue: reminderEligible ? reminder.cue : .hidden))
         .navigationTitle("Study")
         .navigationSubtitle(session.scopeLabel)
+        .onChange(of: timerWorkspaceObscured, initial: true) { _, obscured in
+            session.setTimerWorkspaceObscured(obscured)
+        }
+        .onDisappear { session.setTimerWorkspaceObscured(true) }
         .onChange(of: session.chatModel?.lecture.cards, initial: true) { _, _ in
             if let lecture = session.chatModel?.lecture { session.updateChatCards(lecture) }
         }
@@ -81,28 +93,45 @@ struct StudySessionView: View {
 
     private var reminderEligible: Bool {
         reminderEnabled && !isSettingsOpen && session.current != nil && session.editDraft == nil
-            && enlargedSource == nil && caseToRemove == nil
+            && enlargedSource == nil && caseToRemove == nil && session.timerSnapshot?.isManuallyPaused != true
+    }
+
+    private var timerWorkspaceObscured: Bool {
+        isSettingsOpen || enlargedSource != nil || caseToRemove != nil
     }
 
     private var topBar: some View {
         let progress = session.queueProgress
-        return StudySessionHeader(
-            scopeLabel: session.scopeLabel,
-            backLabel: session.backLabel,
-            totalCount: progress.total,
-            completedCount: progress.completed,
-            againCount: session.status == .studying ? session.againCount : 0,
-            isStudying: session.status == .studying,
-            isEditing: session.editDraft != nil,
-            isPaneOpen: session.pane != nil,
-            cannotEndSession: !session.isBusy && session.hasPendingGrade,
-            goBack: { Task { await session.back() } },
-            togglePane: {
-                if session.pane == nil { session.showSlide() }
-                else { closePane() }
-            },
-            endSession: { Task { await session.stop() } }
-        )
+        let fraction = Double(progress.completed) / Double(max(1, progress.total))
+        let clockRunning = session.status == .studying && session.timerSnapshot?.isPaused == false
+        return TimelineView(.animation(minimumInterval: 0.25, paused: !clockRunning)) { _ in
+            let timer = session.timerSnapshot
+            let paceTick = timer.flatMap { timer -> Double? in
+                guard timer.isEnabled, session.status == .studying else { return nil }
+                return min(1, max(0, fraction - timer.paceSeconds / Double(timer.totalSeconds)))
+            }
+            StudySessionHeader(
+                scopeLabel: session.scopeLabel,
+                backLabel: session.backLabel,
+                totalCount: progress.total,
+                completedCount: progress.completed,
+                againCount: session.status == .studying ? session.againCount : 0,
+                isStudying: session.status == .studying,
+                isEditing: session.editDraft != nil,
+                isPaneOpen: session.pane != nil,
+                cannotEndSession: !session.isBusy && session.hasPendingGrade,
+                goBack: { Task { await session.back() } },
+                togglePane: {
+                    if session.pane == nil { session.showSlide() }
+                    else { closePane() }
+                },
+                endSession: { Task { await session.stop() } },
+                timeControl: timer.map { _ in StudyTimerHeaderControl(session: session, isAtStart: progress.completed == 0) },
+                paceTick: paceTick,
+                isBehindPace: timer.map { $0.paceSeconds <= -$0.paceBandSeconds } ?? false,
+                isTimerManuallyPaused: timer?.isManuallyPaused == true
+            )
+        }
     }
 
     private func studyStage(_ entry: StudyCard) -> some View {
@@ -202,27 +231,57 @@ struct StudySessionView: View {
             } else if session.revealed {
                 RenderedCardText(text: entry.card.back, size: 17, emphasized: false, showsListBullets: true)
                     .accessibilityLabel("Back, \(entry.card.back)")
+                TimelineView(.animation(minimumInterval: 0.25, paused: session.timerSnapshot?.isPaused != false)) { _ in
+                    if let timer = session.timerSnapshot, timer.isFuseVisible, timer.isOverFuse, !timer.isPaused {
+                        fuseHint("Over time. Grade it honestly and go on.")
+                    }
+                }
                 Divider()
                 gradeActions
             } else {
-                VStack(spacing: 10) {
-                    Text("Answer it in your head first.").font(Theme.body).foregroundStyle(Theme.quiet)
-                    Button(action: session.reveal) {
-                        HStack(spacing: 6) {
-                            Text("Show answer")
-                            ShortcutKey(text: "Space").accessibilityHidden(true)
-                        }
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .disabled(session.isBusy || session.editDraft != nil)
-                }
-                .frame(maxWidth: .infinity, minHeight: 96)
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [5, 4])))
+                answerPrompt
             }
         }
         .panel(padding: 26)
+        .overlay(alignment: .top) { StudyTimerFuse(session: session) }
+        .clipShape(RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Flashcard")
+    }
+
+    private var answerPrompt: some View {
+        TimelineView(.animation(minimumInterval: 0.25, paused: session.timerSnapshot?.isPaused != false)) { _ in
+            let timer = session.timerSnapshot
+            let over = timer.map { $0.isFuseVisible && $0.isOverFuse && !$0.isPaused } ?? false
+            VStack(spacing: 10) {
+                if over, let timer {
+                    let seconds = timer.currentFuseSeconds.formatted(.number.precision(.fractionLength(0...1)))
+                    fuseHint("\(seconds) s is up. Not coming? Show the answer.")
+                } else {
+                    Text("Answer it in your head first.").font(Theme.body).foregroundStyle(Theme.quiet)
+                }
+                Button(action: session.reveal) {
+                    HStack(spacing: 6) {
+                        Text("Show answer")
+                        ShortcutKey(text: "Space").accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(session.isBusy || session.editDraft != nil)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 96)
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(over ? Theme.amber : Theme.borderStrong, style: StrokeStyle(dash: [5, 4])))
+        }
+    }
+
+    private func fuseHint(_ text: String) -> some View {
+        HStack(spacing: 7) {
+            Circle().fill(Theme.amber).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(text).font(Theme.body)
+        }
+        .foregroundStyle(Theme.amber)
     }
 
     private func draftText(_ side: WritableKeyPath<StudySessionModel.EditDraft, String>) -> Binding<String> {
@@ -356,7 +415,8 @@ struct StudySessionView: View {
     }
 
     private var navigationHints: some View {
-        Text(session.current?.card.solve == nil ? "E edit · D disable · Esc end" : "D disable · Esc end")
+        let timeHint = session.timerSnapshot == nil ? "" : "T time · "
+        return Text("\(session.current?.card.solve == nil ? "E edit · " : "")D disable · \(timeHint)Esc end")
     }
 
     private func toast(_ message: String) -> some View {
@@ -426,18 +486,21 @@ struct StudySessionView: View {
 
     private var completionTitle: String {
         switch session.status {
-        case .studying: "Study"
+        case .studying: return "Study"
         case .empty:
-            if session.continuationDueCount > 0 || session.readySolveCount > 0 { "Cards ready to review" }
-            else if session.deferredSolveCount > 0 { "Waiting for fresh cases" }
-            else if session.approvedCount == 0 { "Ready when you are" }
-            else { "Nothing due" }
+            if session.continuationDueCount > 0 || session.readySolveCount > 0 { return "Cards ready to review" }
+            if session.deferredSolveCount > 0 { return "Waiting for fresh cases" }
+            if session.approvedCount == 0 { return "Ready when you are" }
+            return "Nothing due"
         case .done:
-            session.continuationDueCount > 0 || session.readySolveCount > 0 || session.deferredSolveCount > 0
+            if let timer = session.timerSnapshot, timer.isEnabled {
+                return "\(Format.count(session.distinctGradeCount, "card")) in \(durationLabel(timer.elapsedSeconds))."
+            }
+            return session.continuationDueCount > 0 || session.readySolveCount > 0 || session.deferredSolveCount > 0
                 ? "Session complete" : "Done for today"
-        case .ended: "Session ended"
+        case .ended: return "Session ended"
         case .limited:
-            switch session.options.stop {
+            return switch session.options.stop {
             case .minutes(let minutes): "\(Format.count(minutes, "minute")), done"
             case .cards(let count): "\(Format.count(count, "card")), done"
             case .complete: "Session paused"
@@ -447,19 +510,27 @@ struct StudySessionView: View {
 
     private var completionDetail: String {
         switch session.status {
-        case .studying: ""
+        case .studying: return ""
         case .empty:
-            if session.continuationDueCount > 0 { "\(Format.count(session.continuationDueCount, "card")) due now." }
-            else if session.readySolveCount > 0 { "\(Format.count(session.readySolveCount, "solve card")) ready." }
-            else if session.deferredSolveCount > 0 { deferredSolveDetail }
-            else if session.approvedCount == 0 { "Approve cards in Review first." }
-            else if session.nextDue != nil { "Your scheduled cards are up to date." }
-            else if session.unseenCount > 0 { "You’ve reached your new-card limit for today." }
-            else { "Your scheduled cards are up to date." }
-        case .done, .ended:
-            "\(Format.count(session.distinctGradeCount, "card")) in \(elapsedLabel). \(session.missCount) missed."
+            if session.continuationDueCount > 0 { return "\(Format.count(session.continuationDueCount, "card")) due now." }
+            if session.readySolveCount > 0 { return "\(Format.count(session.readySolveCount, "solve card")) ready." }
+            if session.deferredSolveCount > 0 { return deferredSolveDetail }
+            if session.approvedCount == 0 { return "Approve cards in Review first." }
+            if session.nextDue == nil && session.unseenCount > 0 { return "You’ve reached your new-card limit for today." }
+            return "Your scheduled cards are up to date."
+        case .done:
+            if let timer = session.timerSnapshot, timer.isEnabled {
+                let difference = timer.remainingSeconds
+                let total = Format.count(timer.totalSeconds / 60, "min", "min")
+                let result = abs(difference) < 1 ? "On your \(total) plan."
+                    : "\(durationLabel(abs(difference))) \(difference > 0 ? "under" : "over") your \(total)."
+                return "\(result) \(session.missCount) missed."
+            }
+            return "\(Format.count(session.distinctGradeCount, "card")) in \(elapsedLabel). \(session.missCount) missed."
+        case .ended:
+            return "\(Format.count(session.distinctGradeCount, "card")) in \(elapsedLabel). \(session.missCount) missed."
         case .limited:
-            "\(Format.count(session.gradeCount, "grade")) in \(elapsedLabel). \(session.missCount) missed. \(Format.count(session.dueRemaining, "due card")) left for today."
+            return "\(Format.count(session.gradeCount, "grade")) in \(elapsedLabel). \(session.missCount) missed. \(Format.count(session.dueRemaining, "due card")) left for today."
         }
     }
 
@@ -472,6 +543,11 @@ struct StudySessionView: View {
         let seconds = session.elapsedSeconds
         if seconds < 60 { return Format.count(seconds, "second") }
         return Format.count(seconds / 60, "minute")
+    }
+
+    private func durationLabel(_ seconds: Double) -> String {
+        if seconds < 60 { return Format.count(Int(seconds.rounded()), "second") }
+        return Format.count(Int((seconds / 60).rounded()), "min", "min")
     }
 
     private var completionActions: some View {
@@ -659,6 +735,28 @@ struct StudySessionView: View {
         guard !session.app.showSettings else { return false }
         let mods = Key.modifiers(event)
         let letter = Key.letter(event)
+        if let timer = session.timerSnapshot, session.status == .studying {
+            if timer.isPopoverPresented {
+                if mods.isEmpty, !event.isARepeat, letter == "t" || event.keyCode == Key.escape {
+                    session.setTimerPopoverPresented(false)
+                    return true
+                }
+                return false
+            }
+            if mods.isEmpty, letter == "t", !session.isBusy, session.editDraft == nil,
+               !editing || timer.isManuallyPaused {
+                if !event.isARepeat {
+                    if timer.isManuallyPaused { session.resumeTimer() }
+                    else { session.setTimerPopoverPresented(true) }
+                }
+                return true
+            }
+            if timer.isManuallyPaused {
+                guard mods.isEmpty, event.keyCode == Key.escape else { return false }
+                Task { await session.stop() }
+                return true
+            }
+        }
         if event.keyCode == Key.escape, mods.isEmpty, SolveOrderingDragCancellation.cancel(in: event.window) {
             return true
         }

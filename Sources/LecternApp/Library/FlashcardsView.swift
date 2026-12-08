@@ -56,7 +56,7 @@ struct FlashcardsView: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 8) {
-                workload(plan.cards.count)
+                workload(plan, catalog: catalog)
                 exportButton(catalog.decks.map(\.module))
                 Button {
                     sessionOptions = catalog.preferences.defaults.session
@@ -79,9 +79,13 @@ struct FlashcardsView: View {
         .padding(.bottom, 6)
     }
 
-    private func workload(_ count: Int) -> some View {
-        let minutes = max(1, Int((Double(count) * 16 / 60).rounded()))
-        return Text(count == 0 ? "0 today" : "\(count) today · about \(minutes) min")
+    private func workload(_ plan: StudyPlan, catalog: StudyCatalog) -> some View {
+        let count = plan.startingCount
+        let timer = StudyTimerPlan(plan: plan, catalog: catalog, settings: catalog.preferences.sessionTimer)
+        let estimate = catalog.preferences.sessionTimer.enabled && timer.workSeconds > 0
+            ? "\(count) today · about \(timer.totalSeconds / 60) min"
+            : "\(count) today"
+        return Text(estimate)
             .font(Theme.small).foregroundStyle(Theme.quiet).monospacedDigit()
             .padding(.trailing, 5)
     }

@@ -66,9 +66,9 @@ struct StudySessionProgressTests {
         expectProgress(session, 2, of: 2)
     }
 
-    @Test
-    func liveDueAdmissionGrowsTheTotalOnlyForNewCards() async throws {
-        let fixture = try await Fixture(cardCount: 3)
+    @Test(arguments: [false, true])
+    func liveDueAdmissionPreservesLearningRepeats(timerEnabled: Bool) async throws {
+        let fixture = try await Fixture(cardCount: 3, timerEnabled: timerEnabled)
         defer { fixture.remove() }
         let dueLater = try #require(try await fixture.app.store.studyCatalog().decks.first?.approvedCards.last)
         _ = try await fixture.app.store.gradeStudyCard(dueLater, rating: .again, eventID: UUID(), now: Date(),
@@ -83,12 +83,13 @@ struct StudySessionProgressTests {
         let catalog = try await fixture.app.store.studyCatalog(now: later)
         session.admitDueCards(from: catalog, at: later)
         session.admitDueCards(from: catalog, at: later)
-        expectProgress(session, 1, of: 3)
+        let total = timerEnabled ? 2 : 3
+        expectProgress(session, 1, of: total)
 
         let afterLearningStep = later.addingTimeInterval(600)
         session.admitDueCards(from: catalog, at: afterLearningStep)
         // The first card is due again, so it is pending but still represents the same card.
-        expectProgress(session, 0, of: 3)
+        expectProgress(session, 0, of: total)
     }
 
     @Test
@@ -145,11 +146,12 @@ struct StudySessionProgressTests {
         let moduleID: UUID
         let lectureID: UUID
 
-        init(cardCount: Int = 2, retryAfterMiss: Bool = true) async throws {
+        init(cardCount: Int = 2, retryAfterMiss: Bool = true, timerEnabled: Bool = true) async throws {
             let store = LibraryStore(rootURL: root)
             let module = try await store.createModule(name: "Progress fixture")
             var preferences = StudyPreferences()
             preferences.defaults.retryAfterMiss = retryAfterMiss
+            preferences.sessionTimer.enabled = timerEnabled
             try await store.saveStudyPreferences(preferences)
             let cards = (1...cardCount).map {
                 Card(front: "Question \($0)", back: "Answer \($0)", verdict: .good)

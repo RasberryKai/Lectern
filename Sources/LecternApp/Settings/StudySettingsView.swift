@@ -75,6 +75,7 @@ struct StudySettingsTab: View {
                 studyBlock("Session defaults") {
                     StudySessionControls(options: preferences.defaults.session)
                 }
+                sessionTimerSettings
                 studyBlock("Advanced") {
                     studyRow("Maximum review interval") { maximumInterval(preferences.defaults.maximumInterval) }
                     Divider()
@@ -109,6 +110,124 @@ struct StudySettingsTab: View {
             timingChanged = timingChanged || !sameSchedule(value.defaults, saved.defaults)
             saved = value
         }
+    }
+
+    private var sessionTimerSettings: some View {
+        studyBlock("Session timer") {
+            studyRow("Use session timer", detail: "Get a time budget and see your pace in Study. Press T to change the current session.") {
+                Toggle("Use session timer", isOn: timerPreference(\.enabled)).labelsHidden().toggleStyle(.switch)
+            }
+            if draft.sessionTimer.enabled {
+                Divider()
+                Text("Time per flip card")
+                    .font(Theme.body.weight(.semibold))
+                Text("Fixed times. Lectern does not change them from how fast you answer. Each card's fuse uses the time for its kind.")
+                    .font(Theme.small).foregroundStyle(Theme.quiet)
+                timerRow("New card", detail: "Never graded before.", keyPath: \.newSeconds, unit: " s")
+                Divider()
+                timerRow("Review", detail: "Graded before and due today.", keyPath: \.reviewSeconds, unit: " s")
+                Divider()
+                timerRow("Repeat", detail: "Back in this session after Missed or the short repeat of a new card.", keyPath: \.repeatSeconds, unit: " s")
+                Divider()
+                timerRow("Buffer for misses", detail: "Added once when the session starts, for missed cards that come back. The session time never changes after that.", keyPath: \.bufferPercent, unit: "%", range: 0...50, step: 5, prefix: "+")
+                Divider()
+                timerRow("On track margin", detail: "Share of the session time, at least 20 s and at most 2 min.", keyPath: \.marginPercent, unit: "%", range: 1...10, prefix: "±")
+                Divider()
+                studyRow("Card fuse", detail: "The line on each flip card and the one hint when it runs out. Off keeps only the pace in the header.") {
+                    Toggle("Card fuse", isOn: timerPreference(\.fuseEnabled)).labelsHidden().toggleStyle(.switch)
+                }
+                timerPreview
+            }
+        }
+    }
+
+    private func timerRow(_ title: String, detail: String, keyPath: WritableKeyPath<StudyTimerSettings, Int>,
+                          unit: String, range: ClosedRange<Int> = StudyTimerSettings.fuseRange,
+                          step: Int = 1, prefix: String = "") -> some View {
+        studyRow(title, detail: detail) {
+            let value = timerPreference(keyPath)
+            HStack(spacing: 0) {
+                timerStep("minus", title: "Decrease \(title)") { value.wrappedValue = max(range.lowerBound, value.wrappedValue - step) }
+                    .disabled(value.wrappedValue <= range.lowerBound)
+                Divider()
+                Text("\(prefix)\(value.wrappedValue)\(unit)")
+                    .font(Theme.small.monospacedDigit().weight(.semibold))
+                    .frame(minWidth: 52)
+                    .accessibilityLabel("\(title), \(prefix)\(value.wrappedValue)\(unit)")
+                Divider()
+                timerStep("plus", title: "Increase \(title)") { value.wrappedValue = min(range.upperBound, value.wrappedValue + step) }
+                    .disabled(value.wrappedValue >= range.upperBound)
+            }
+            .frame(height: 27)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.borderStrong).allowsHitTesting(false))
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private func timerStep(_ image: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: image).font(.system(size: 10, weight: .semibold))
+                .frame(width: 27, height: 27).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .help(title)
+    }
+
+    private func timerPreference<Value>(_ keyPath: WritableKeyPath<StudyTimerSettings, Value>) -> Binding<Value> {
+        Binding(get: { draft.sessionTimer[keyPath: keyPath] }, set: { value in
+            var updated = draft
+            updated.sessionTimer[keyPath: keyPath] = value
+            preferences.wrappedValue = updated
+        })
+    }
+
+    private var timerPreview: some View {
+        let catalog = model.studyCatalog
+        let plan = model.studyPlan
+        let timer = StudyTimerPlan(plan: plan, catalog: catalog, settings: draft.sessionTimer)
+        return Group {
+            if timer.workSeconds > 0 {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        Text("Today").font(Theme.small.weight(.semibold)).foregroundStyle(Theme.quiet)
+                        Text("\(timer.newCount) new, \(timer.reviewCount) reviews, \(timer.solveCount) solve cards")
+                            .font(Theme.small).foregroundStyle(Theme.ink)
+                        Spacer(minLength: 0)
+                        Text("\(timer.totalSeconds / 60) min")
+                            .font(Theme.body.weight(.semibold).monospacedDigit())
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(Theme.inset, in: RoundedRectangle(cornerRadius: 9))
+                    }
+                    HStack(spacing: 8) {
+                        Text("\(studyTimerDuration(Double(timer.workSeconds))) cards + \(studyTimerDuration(Double(timer.bufferSeconds))) buffer")
+                            .font(Theme.small).foregroundStyle(Theme.quiet)
+                        Spacer(minLength: 0)
+                        Text("±\(Int(draft.sessionTimer.marginSeconds(totalSeconds: timer.totalSeconds))) s")
+                            .font(Theme.small.monospacedDigit()).foregroundStyle(Theme.quiet)
+                    }
+                    HStack(spacing: 8) {
+                        Text("Header")
+                            .font(Theme.small.weight(.semibold)).foregroundStyle(Theme.quiet)
+                        let margin = draft.sessionTimer.marginSeconds(totalSeconds: timer.totalSeconds)
+                        timerState(StudyTimerPace(seconds: margin + 16, margin: margin))
+                        timerState(StudyTimerPace(seconds: 0, margin: margin))
+                        timerState(StudyTimerPace(seconds: -margin - 12, margin: margin))
+                    }
+                    Text("Always paused: sidebar open, time popover (T) or Pause, editing a card, and solve cards. Solve cards have no fuse and no time.")
+                        .font(Theme.small).foregroundStyle(Theme.quiet)
+                }
+                .padding(12)
+                .background(Theme.inset, in: RoundedRectangle(cornerRadius: 9))
+            }
+        }
+    }
+
+    private func timerState(_ pace: StudyTimerPace) -> some View {
+        Text(pace.label).font(Theme.small.weight(.semibold)).foregroundStyle(pace.color)
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
