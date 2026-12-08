@@ -53,11 +53,11 @@ struct StudyReminderTests {
     func pulseRepeatsSmoothlyAtSelectedInterval(_ milliseconds: Int) {
         let pulse = StudyReminderPulse(milliseconds: milliseconds)
         let period = Double(milliseconds) / 1_000
-        #expect(pulse.opacity(elapsed: 0) == 0)
-        #expect(abs(pulse.opacity(elapsed: period / 4) - StudyReminderPulse.peakOpacity / 2) < 0.0001)
-        #expect(pulse.opacity(elapsed: period / 2) == StudyReminderPulse.peakOpacity)
-        #expect(pulse.opacity(elapsed: period) == 0)
-        #expect(pulse.opacity(elapsed: period * 1.5) == StudyReminderPulse.peakOpacity)
+        #expect(pulse.opacity(elapsed: 0) == 1)
+        #expect(abs(pulse.opacity(elapsed: period / 4) - 0.875) < 0.0001)
+        #expect(pulse.opacity(elapsed: period / 2) == 0.75)
+        #expect(pulse.opacity(elapsed: period) == 1)
+        #expect(pulse.opacity(elapsed: period * 1.5) == 0.75)
     }
 
     @Test func pulseBoundsAndMotionPreference() {

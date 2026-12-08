@@ -3,12 +3,26 @@ import SwiftUI
 
 struct StudyReminderCueView: View {
     let cue: StudyReminderCue
+    @AppStorage(StudyReminderPulse.enabledKey) private var pulseEnabled = false
+    @AppStorage(StudyReminderPulse.intervalKey) private var pulseMilliseconds = StudyReminderPulse.defaultInterval
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if cue != .hidden {
             let prominent = cue == .prominent
-            Label(prominent ? "Turn back toward the screen" : "Face the screen when you’re ready",
-                  systemImage: "person.crop.rectangle")
+            Label {
+                Text(prominent ? "Turn back toward the screen" : "Face the screen when you’re ready")
+            } icon: {
+                let pulse = StudyReminderPulse(milliseconds: pulseMilliseconds)
+                if pulse.isActive(cue: cue, enabled: pulseEnabled, reduceMotion: reduceMotion) {
+                    StudyReminderPulseIcon(pulse: pulse)
+                        .id(pulse.milliseconds)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "person.crop.rectangle")
+                        .accessibilityHidden(true)
+                }
+            }
                 .font(prominent ? Theme.body.weight(.semibold) : Theme.small)
                 .foregroundStyle(prominent ? Theme.amber : Theme.quiet)
                 .padding(.horizontal, 12)
@@ -23,33 +37,13 @@ struct StudyReminderCueView: View {
     }
 }
 
-struct StudyReminderPulseOverlay: View {
-    let cue: StudyReminderCue
-    @AppStorage(StudyReminderPulse.enabledKey) private var enabled = false
-    @AppStorage(StudyReminderPulse.intervalKey) private var milliseconds = StudyReminderPulse.defaultInterval
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let pulse = StudyReminderPulse(milliseconds: milliseconds)
-        if pulse.isActive(cue: cue, enabled: enabled, reduceMotion: reduceMotion) {
-            StudyReminderPulseFill(pulse: pulse)
-                .id(pulse.milliseconds)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .transition(.identity)
-                .transaction { $0.animation = nil }
-        }
-    }
-}
-
-private struct StudyReminderPulseFill: View {
+private struct StudyReminderPulseIcon: View {
     let pulse: StudyReminderPulse
     @State private var start = ProcessInfo.processInfo.systemUptime
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-            Color(red: 1, green: 0.86, blue: 0.42)
+            Image(systemName: "person.crop.rectangle")
                 .opacity(pulse.opacity(elapsed: ProcessInfo.processInfo.systemUptime - start))
         }
     }
@@ -212,7 +206,7 @@ struct StudyReminderSetting: View {
                     .foregroundStyle(Theme.quiet)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Picker("Full-screen reminder pulse", selection: $pulseEnabled) {
+            Picker("Reminder icon pulse", selection: $pulseEnabled) {
                 Text("Off").tag(false)
                 Text("On").tag(true)
             }
