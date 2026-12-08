@@ -14,15 +14,19 @@ struct ChatSourcesPicker: View {
     @State private var loading = true
     @State private var saving = false
     @State private var error: String?
-    var onSaved: () -> Void
+    private let onSaved: () -> Void
+    private let onSupportingSelection: ((ChatSources) -> Void)?
+    private var isForGeneration: Bool { onSupportingSelection != nil }
 
     init(model: LectureWindowModel, isPresented: Binding<Bool>, catalog: Binding<[ChatSourceModule]>,
-         initialSelection: ChatSources?, onSaved: @escaping () -> Void) {
+         initialSelection: ChatSources?, onSaved: @escaping () -> Void = {},
+         onSupportingSelection: ((ChatSources) -> Void)? = nil) {
         self.model = model
         self._isPresented = isPresented
         self._catalog = catalog
         self._selection = State(initialValue: initialSelection ?? ChatSources())
         self.onSaved = onSaved
+        self.onSupportingSelection = onSupportingSelection
     }
 
     private var archivedModules: [ChatSourceModule] { catalog.filter(\.isArchived) }
@@ -47,6 +51,13 @@ struct ChatSourcesPicker: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
             .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
             .padding(10)
+
+            if isForGeneration {
+                Text("Supporting lectures can clarify material on the selected slides or guide question style.")
+                    .font(Theme.small).foregroundStyle(Theme.quiet)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.bottom, 10)
+            }
 
             if loading {
                 ProgressView("Loading lectures…").font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,8 +111,9 @@ struct ChatSourcesPicker: View {
 
     private func moduleSection(_ module: ChatSourceModule) -> some View {
         let isExpanded = expandedModules.contains(module.id) || (!query.isEmpty && searchableModules.contains(where: { $0.id == module.id }))
-        let selectedCount = module.lectures.filter(isSelected).count
-        let isAllSelected = !module.lectures.isEmpty && selectedCount == module.lectures.count
+        let selectable = selectableLectures(in: module)
+        let selectedCount = selectable.filter(isSelected).count
+        let isAllSelected = !selectable.isEmpty && selectedCount == selectable.count
         let isPartiallySelected = selectedCount > 0 && !isAllSelected
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -120,7 +132,7 @@ struct ChatSourcesPicker: View {
                         .frame(width: 20, height: 24)
                 }
                 .buttonStyle(.plain)
-                .disabled(saving || module.lectures.isEmpty)
+                .disabled(saving || selectable.isEmpty)
                 .accessibilityLabel("Select all lectures in \(module.name)")
                 .accessibilityValue(isAllSelected ? "Selected" : isPartiallySelected ? "Partially selected" : "Not selected")
                 .accessibilityAddTraits(.isToggle)
@@ -131,10 +143,10 @@ struct ChatSourcesPicker: View {
                 }
                 .buttonStyle(.plain)
 
-                if module.id == model.ref.moduleID {
+                if module.id == model.ref.moduleID && !isForGeneration {
                     Text("this lecture, always on").font(.system(size: 10.5)).foregroundStyle(Theme.quiet)
                 } else {
-                    Text("\(selectedCount) of \(module.lectures.count)").font(.system(size: 10.5)).foregroundStyle(Theme.quiet)
+                    Text("\(selectedCount) of \(selectable.count)").font(.system(size: 10.5)).foregroundStyle(Theme.quiet)
                 }
             }
             .padding(.horizontal, 5).padding(.vertical, 3)
@@ -153,9 +165,10 @@ struct ChatSourcesPicker: View {
 
     private func lectureRow(_ lecture: ChatSourceLecture, module: ChatSourceModule) -> some View {
         let isCurrent = lecture.id == model.ref.lectureID
-        let chosen = isCurrent || isSelected(lecture)
+        let selectable = canSelect(lecture)
+        let chosen = isCurrent ? !isForGeneration : selectable && isSelected(lecture)
+        let summary = isCurrent && isForGeneration ? "Primary lecture" : lectureSummary(lecture)
         return Button {
-            guard !isCurrent else { return }
             toggleLecture(lecture)
         } label: {
             HStack(spacing: 8) {
@@ -169,18 +182,18 @@ struct ChatSourcesPicker: View {
                 Text(lecture.name).font(.system(size: 12.5)).lineLimit(1)
                     .foregroundStyle(Theme.ink)
                 Spacer(minLength: 4)
-                Text(lectureSummary(lecture))
+                Text(summary)
                     .font(.system(size: 10.5)).foregroundStyle(Theme.quiet).lineLimit(1)
             }
             .padding(.leading, 36).padding(.trailing, 7).padding(.vertical, 6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(isCurrent || saving)
-        .accessibilityLabel(isCurrent ? "\(lecture.name), current lecture, always included" : "\(lecture.name), \(lectureSummary(lecture))")
+        .disabled(!selectable || saving)
+        .accessibilityLabel("\(lecture.name), \(isCurrent && !isForGeneration ? "current lecture, always included" : summary)")
         .accessibilityValue(chosen ? "Selected" : "Not selected")
         .accessibilityAddTraits(.isToggle)
-        .help(isCurrent ? "The current lecture is always included." : lecture.name)
+        .help(isCurrent ? (isForGeneration ? "Use the slide checkboxes to choose primary slides." : "The current lecture is always included.") : lecture.name)
     }
 
     private func visibleLectures(in module: ChatSourceModule) -> [ChatSourceLecture] {
@@ -206,11 +219,17 @@ struct ChatSourcesPicker: View {
         let slideText = "\(lecture.slideCount) slides"
         let cards = lecture.approvedCardCount == 0 ? "no approved cards" : "\(lecture.approvedCardCount) approved cards"
         let textState = lecture.hasSearchableSlideText == false ? " · no text" : ""
+        if isForGeneration, !canSelect(lecture) { return "No readable text or approved cards" }
         return "\(slideText) · \(cards)\(textState)"
     }
 
+    private var selectedLectures: [ChatSourceLecture] {
+        let chosen = selection.selectedLectures(in: catalog, excluding: model.ref.lectureID)
+        return isForGeneration ? chosen.filter(canSelect) : chosen
+    }
+
     private var footer: some View {
-        let selected = selection.selectedLectures(in: catalog, excluding: model.ref.lectureID)
+        let selected = selectedLectures
         let slides = selected.reduce(0) { $0 + $1.slideCount }
         let cards = selected.reduce(0) { $0 + $1.approvedCardCount }
         return VStack(alignment: .leading, spacing: 7) {
@@ -246,13 +265,19 @@ struct ChatSourcesPicker: View {
     }
 
     private func saveSelection() {
-        guard !loading, !saving, model.pendingNewChat == nil else { return }
+        guard !loading, !saving else { return }
+        if let onSupportingSelection {
+            onSupportingSelection(ChatSources(lectureIDs: selectedLectures.map(\.id)))
+            isPresented = false
+            return
+        }
+        guard model.pendingNewChat == nil else { return }
         saving = true
         error = nil
         let chatID = model.displayedChat.id
         Task {
             do {
-                let selected = selection.selectedLectures(in: catalog, excluding: model.ref.lectureID)
+                let selected = selectedLectures
                 try await model.app.store.prepareChatSources(selected)
                 try await model.session.setChatSources(selection, chatID: chatID)
                 model.app.scheduleReload()
@@ -274,9 +299,19 @@ struct ChatSourcesPicker: View {
         selection.wholeModuleIDs.contains(lecture.moduleID) || selection.lectureIDs.contains(lecture.id)
     }
 
+    private func canSelect(_ lecture: ChatSourceLecture) -> Bool {
+        guard lecture.id != model.ref.lectureID else { return false }
+        return !isForGeneration || lecture.hasSearchableSlideText != false || lecture.approvedCardCount > 0
+    }
+
+    private func selectableLectures(in module: ChatSourceModule) -> [ChatSourceLecture] {
+        isForGeneration ? module.lectures.filter(canSelect) : module.lectures
+    }
+
     private func toggleModule(_ module: ChatSourceModule) {
-        let selectedCount = module.lectures.filter(isSelected).count
-        if !module.lectures.isEmpty && selectedCount == module.lectures.count {
+        let selectable = selectableLectures(in: module)
+        let selectedCount = selectable.filter(isSelected).count
+        if !selectable.isEmpty && selectedCount == selectable.count {
             selection.wholeModuleIDs.removeAll { $0 == module.id }
             selection.lectureIDs.removeAll { id in module.lectures.contains(where: { $0.id == id }) }
         } else {
@@ -295,7 +330,7 @@ struct ChatSourcesPicker: View {
     }
 
     private func selectRange(from start: UUID, through end: UUID) {
-        let ids = displayedLectureRows.map(\.id).filter { $0 != model.ref.lectureID }
+        let ids = displayedLectureRows.filter(canSelect).map(\.id)
         guard let first = ids.firstIndex(of: start), let last = ids.firstIndex(of: end) else {
             if let lecture = displayedLectureRows.first(where: { $0.id == end }) { setLecture(lecture, selected: true) }
             return

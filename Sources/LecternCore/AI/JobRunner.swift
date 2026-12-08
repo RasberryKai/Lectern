@@ -178,10 +178,15 @@ public actor JobRunner {
     @discardableResult
     public func generate(moduleID: UUID, lectureID: UUID, backend: AIBackend = .claudeCLI,
                          model: String = "opus", regenerateAll: Bool = false,
-                         additionalInstructions: String = "", createNewSet: Bool = false) async throws -> UUID {
+                         additionalInstructions: String = "", createNewSet: Bool = false,
+                         supportingSources: ChatSources = .init(),
+                         supportingFiles: [GenerationSupportingFile] = [],
+                         expectedPrimaryPages: [Int]? = nil) async throws -> UUID {
         try await enqueue(kind: .generate, moduleID: moduleID, lectureID: lectureID, backend: backend,
                           model: model, regenerateAll: regenerateAll,
-                          additionalInstructions: additionalInstructions, createNewSet: createNewSet)
+                          additionalInstructions: additionalInstructions, createNewSet: createNewSet,
+                          supportingSources: supportingSources, supportingFiles: supportingFiles,
+                          expectedPrimaryPages: expectedPrimaryPages?.sorted())
     }
     @discardableResult
     public func revise(moduleID: UUID, lectureID: UUID, cardID: UUID, feedback: String,
@@ -251,7 +256,8 @@ public actor JobRunner {
                          regenerateAll: Bool = false, cardID: UUID? = nil, feedback: String = "",
                          anchorPage: Int? = nil, context: ThreadContext = .neighbours(1), question: String = "",
                          additionalInstructions: String = "", createNewSet: Bool = false,
-                         flashcardContext: FlashcardContext? = nil) async throws -> UUID {
+                         flashcardContext: FlashcardContext? = nil, supportingSources: ChatSources = .init(),
+                         supportingFiles: [GenerationSupportingFile] = [], expectedPrimaryPages: [Int]? = nil) async throws -> UUID {
         try requireStartupReady()
         try Task.checkCancellation()
         try await store.assertModuleEditable(moduleID: moduleID)
@@ -278,9 +284,11 @@ public actor JobRunner {
         let anchor = anchorPage
         var thread: SlideThread?
         var pages: [Int]
+        let includeCovered = regenerateAll || createNewSet
         switch kind {
         case .generate:
-            pages = regenerateAll || createNewSet ? initial.slides.filter(\.isSelected).map { $0.pageIndex + 1 } : initial.uncoveredSelectedPages
+            pages = initial.generationPages(includeCovered: includeCovered)
+            if let expectedPrimaryPages, pages != expectedPrimaryPages { throw Self.generationSelectionChanged }
             guard !pages.isEmpty else { throw AIError.configuration("No selected slides without cards. Choose Regenerate all explicitly to include covered slides.") }
         case .revise:
             guard let card, card.proposal == nil else { throw AIError.configuration("Resolve this card's existing proposal first.") }
@@ -308,11 +316,18 @@ public actor JobRunner {
         pages = Array(Set(pages)).sorted()
         guard pages.count <= 100 else { throw AIError.limit("v1 supports up to 100 slides per call. Reduce the selected context.") }
         guard pages.allSatisfy({ $0 > 0 && $0 <= initial.pageCount }) else { throw AIError.configuration("Repair invalid source slide links before sending this request.") }
-        let allLectures = try await store.lectures(in: moduleID)
-        let fronts = allLectures.filter { !createNewSet || $0.id != lectureID }
-            .flatMap(\.cards).filter { $0.verdict != .bad && !$0.isSuperseded }.map(\.front)
+        let fronts = kind == .generate
+            ? try await store.generationCoveredFronts(moduleID: moduleID, excludingLectureID: createNewSet ? lectureID : nil)
+            : []
         let cardRules = kind == .generate || kind == .revise ? try await store.loadCardRules() : nil
         let rules = cardRules?.rules ?? ""
+        let material = kind == .generate
+            ? try await store.generationSupportingMaterial(supportingSources, excludingLectureID: lectureID)
+                + supportingFiles.map(\.material)
+            : []
+        guard material.reduce(0, { $0 + $1.name.utf8.count + $1.text.utf8.count }) <= GenerationSupportingMaterial.combinedByteLimit else {
+            throw AIError.limit("The supporting excerpts are too large. Remove some supporting sources or files and try again.")
+        }
         let contextCards: [Card]?
         if kind == .ask || kind == .chat {
             switch thread?.flashcardContext ?? .none {
@@ -328,7 +343,7 @@ public actor JobRunner {
                                              card: (kind == .ask || kind == .chat) && thread?.flashcardContext != .current ? nil : card, feedback: feedback,
                                              thread: thread, question: question, generationInstructions: additionalInstructions,
                                              contextCards: contextCards, includeLinkedDrafts: createNewSet,
-                                             cardRulesPreset: cardRules?.preset ?? .v2)
+                                             cardRulesPreset: cardRules?.preset ?? .v2, supportingMaterial: material)
         let generationDrafts = kind == .generate
             ? PromptBuilder.chatCardDrafts(lecture: initial, pages: pages, includeLinkedDrafts: createNewSet).map(GenerationDraftSnapshot.init)
             : []
@@ -356,6 +371,10 @@ public actor JobRunner {
         try Task.checkCancellation()
         let pointIDs = (initial.learningPoints + initial.threads.flatMap(\.learningPoints)).filter { $0.included && $0.pages.contains(where: pages.contains) }.map(\.id)
         var request = AIRequest(jobID: job.id, kind: kind, model: resolvedModel, prompt: prompt, pdf: pdf, workingDirectory: directory)
+        if !material.isEmpty {
+            request.generationUsesSupportingMaterial = true
+            request.systemPrompt += "\n\n" + PromptBuilder.supportingMaterialPolicy
+        }
         request.diagnosticContext = [
             "moduleID": moduleID.uuidString,
             "lectureID": lectureID.uuidString,
@@ -371,6 +390,9 @@ public actor JobRunner {
         _ = try await store.updateLecture(moduleID: moduleID, lectureID: lectureID) { lecture in
             try Task.checkCancellation()
             guard lecture.pdfLayoutRevision == frozenJob.pdfLayoutRevision else { throw LectureError.staleSnapshot }
+            if let expectedPrimaryPages, lecture.generationPages(includeCovered: includeCovered) != expectedPrimaryPages {
+                throw Self.generationSelectionChanged
+            }
             if lecture.jobs.contains(where: { existing in
                 existing.state == .running && (kind == .generate ? existing.kind == .generate :
                     (cardID != nil && kind == .revise ? existing.kind == .revise && existing.targetCardID == cardID :
@@ -406,6 +428,10 @@ public actor JobRunner {
         schedule()
         return job.id
     }
+
+    private static let generationSelectionChanged = AIError.configuration(
+        "Your slide selection changed while preparing generation. Review the selected slides and try again."
+    )
 
     private static func codexModel(_ model: String) -> String {
         model.isEmpty || model == "opus" ? AISettings.defaultCodexModel : model
@@ -487,10 +513,14 @@ public actor JobRunner {
     }
 
     static func inputHash(_ request: AIRequest) throws -> String {
-        struct Input: Encodable { var kind: JobKind; var model: String; var systemPrompt: String; var prompt: String; var pdf: Data?; var chatSnapshot: ChatSnapshot? }
+        struct Input: Encodable {
+            var kind: JobKind; var model: String; var systemPrompt: String; var prompt: String; var pdf: Data?
+            var chatSnapshot: ChatSnapshot?; var generationUsesSupportingMaterial: Bool?
+        }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         return PromptBuilder.hash(try encoder.encode(Input(kind: request.kind, model: request.model,
-            systemPrompt: request.systemPrompt, prompt: request.prompt, pdf: request.pdf, chatSnapshot: request.chatSnapshot)))
+            systemPrompt: request.systemPrompt, prompt: request.prompt, pdf: request.pdf, chatSnapshot: request.chatSnapshot,
+            generationUsesSupportingMaterial: request.generationUsesSupportingMaterial)))
     }
 
     func schedule() {
@@ -680,7 +710,12 @@ public actor JobRunner {
                 var linkedCards: [CardDraft] = []
                 var unlinkedCards: [CardDraft] = []
                 var invalidSolvePages = Set<Int>()
+                let primaryPages = Set(work.job.pages)
                 for wire in output.cards {
+                    if work.request.generationUsesSupportingMaterial == true,
+                       wire.sourceSlides.isEmpty || !wire.sourceSlides.allSatisfy(primaryPages.contains) {
+                        continue
+                    }
                     if let solve = wire.solve, solve.validated == nil {
                         invalidSolvePages.formUnion(wire.sourceSlides)
                         continue

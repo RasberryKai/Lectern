@@ -119,7 +119,6 @@ struct LectureWorkspace: View {
         .background(Theme.canvasGrid)
         .navigationTitle(model.lecture.name)
         .navigationSubtitle(model.moduleName)
-        .sheet(isPresented: $model.showGenerateSheet) { GenerateSheet(model: model) }
         .sheet(item: Binding(get: { model.enlargedPage.map(EnlargedPage.init) }, set: { model.enlargedPage = $0?.page })) { item in
             EnlargedSlideSheet(model: model, page: item.page)
         }
@@ -178,6 +177,12 @@ struct LectureWorkspace: View {
         if event.keyCode == Key.escape, modifiers.isEmpty, SolveOrderingDragCancellation.cancel(in: event.window) {
             return true
         }
+        if model.showsGeneratePane, !model.isPickingGenerationSources, model.showsRightPane(at: workspaceWidth),
+           Key.isReturn(event), [.shift, .command].contains(modifiers),
+           (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true {
+            if !event.isARepeat { Task { await model.submitGeneration() } }
+            return true
+        }
         let askActivityVisible = model.isAskVisible && model.showsRightPane(at: workspaceWidth) && !generationOverlayVisible
         if askActivityVisible, !editing || ChatComposerTextView.owns(NSApp.keyWindow?.firstResponder),
            model.handleWaitTowerKey(event) { return true }
@@ -213,8 +218,8 @@ struct LectureWorkspace: View {
         if model.panes.focusedDivider != nil && (event.keyCode == Key.left || event.keyCode == Key.right) { return false }
         if modifiers == [.command, .option], letter == "b" {
             guard !generationOverlayVisible, model.mode != .coverage else { return true }
-            model.rightPaneVisible.toggle()
-            if !model.rightPaneVisible { clearAskFocus() }
+            model.toggleRightPane()
+            if !model.isAskVisible { clearAskFocus() }
             return true
         }
 
@@ -225,8 +230,7 @@ struct LectureWorkspace: View {
             case "2": model.setMode(.coverage); return true
             case "3": model.setMode(.review); return true
             case "g":
-                guard !model.readOnly, model.lecture.pageCount > 0 else { return false }
-                model.showGenerateSheet = true; return true
+                return model.openGenerationComposer()
             case "j":
                 guard model.mode == .prepare else { return false }
                 model.notesVisible.toggle()
@@ -456,13 +460,13 @@ struct LectureTopBar: View {
             .accessibilityLabel(leftVisible ? "Hide \(leftName)" : "Show \(leftName)")
             .help(model.mode == .prepare ? "Toggle slides · ⌘B" : "Toggle card list")
             Button {
-                model.rightPaneVisible.toggle()
-                if !model.rightPaneVisible, focus.wrappedValue == .ask { focus.wrappedValue = nil }
+                model.toggleRightPane()
+                if !model.isAskVisible, focus.wrappedValue == .ask { focus.wrappedValue = nil }
             } label: {
                 Image(systemName: "sidebar.right").frame(width: 14, height: 16)
             }
             .buttonStyle(SecondaryButtonStyle())
-            .accessibilityLabel(model.rightPaneVisible ? "Hide right pane" : "Show right pane")
+            .accessibilityLabel(model.hasVisibleRightPane ? "Hide right pane" : "Show right pane")
             .help("Toggle right pane · ⌘⌥B")
         }
     }
@@ -519,9 +523,9 @@ struct LectureTopBar: View {
             Button("Generating…") {}.buttonStyle(SecondaryButtonStyle(foreground: Theme.quiet, fill: Theme.inset)).disabled(true)
                 .help("Writing cards from \(Format.count(running.pages.count, "slide"))")
         } else {
-            Button { model.showGenerateSheet = true } label: { Label("Generate cards", systemImage: "sparkles") }
+            Button { _ = model.openGenerationComposer() } label: { Label("Generate cards", systemImage: "sparkles") }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(model.readOnly)
+                .disabled(model.readOnly || model.lecture.pageCount == 0)
                 .help("⌘G")
         }
     }
