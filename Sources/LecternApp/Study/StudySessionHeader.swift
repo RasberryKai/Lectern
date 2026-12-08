@@ -12,30 +12,31 @@ struct StudySessionHeader: View {
     let togglePane: () -> Void
 
     var body: some View {
-        HStack(spacing: 16) {
-            HStack(spacing: 10) {
-                WorkspaceBackButton(label: "Back to \(backLabel)", action: goBack)
-                    .disabled(isEditing)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Study").font(Theme.heading(17))
-                    Text(scopeLabel).font(Theme.body).foregroundStyle(Theme.quiet).lineLimit(1)
+        GeometryReader { geometry in
+            let spacing: CGFloat = 16
+            let columnWidth = max(0, (geometry.size.width - 2 * spacing) / 3)
+
+            HStack(spacing: spacing) {
+                sessionTitle.frame(width: columnWidth, alignment: .leading)
+                Group {
+                    if totalCount > 0 { progressGroup }
+                    else { Color.clear.frame(height: 0) }
                 }
-                .accessibilityElement(children: .combine)
-            }
+                .frame(width: columnWidth)
 
-            Spacer(minLength: 0)
-            if totalCount > 0 { progressGroup }
-            Spacer(minLength: 0)
-
-            // Keep the progress proposal and position stable after the pane toggle disappears.
-            if isStudying {
-                paneToggle
-            } else {
-                paneToggle
-                    .hidden()
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityHidden(true)
+                Group {
+                    if isStudying {
+                        paneToggle
+                    } else {
+                        paneToggle
+                            .hidden()
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(width: columnWidth, alignment: .trailing)
             }
+            .frame(maxHeight: .infinity)
         }
         .padding(.horizontal, 16)
         .frame(height: 56)
@@ -47,11 +48,25 @@ struct StudySessionHeader: View {
         }
     }
 
+    private var sessionTitle: some View {
+        HStack(spacing: 10) {
+            WorkspaceBackButton(label: "Back to \(backLabel)", action: goBack)
+                .disabled(isEditing)
+                .fixedSize()
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Study").font(Theme.heading(17)).layoutPriority(1)
+                Text(scopeLabel).font(Theme.body).foregroundStyle(Theme.quiet).truncationMode(.tail)
+            }
+            .lineLimit(1)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
     private var progressGroup: some View {
         HStack(spacing: 10) {
             ProgressView(value: Double(completedCount), total: Double(totalCount))
                 .tint(Theme.accent)
-                .frame(minWidth: 72, maxWidth: 220)
+                .frame(minWidth: 0, maxWidth: 220)
                 .accessibilityHidden(true)
             Text("\(totalCount) of \(totalCount)")
                 .fixedSize()
