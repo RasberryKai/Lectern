@@ -49,6 +49,13 @@ enum Format {
         "\(value) \(value == 1 ? singular : (plural ?? singular + "s"))"
     }
 
+    static func moduleLectureCardCount(_ lecture: LectureRowSummary) -> String {
+        if lecture.scopedApprovedCardCount > 0 {
+            return count(lecture.scopedApprovedCardCount, "approved card")
+        }
+        return count(lecture.activeCardCount, "card")
+    }
+
     // MARK: Dates
 
     static func dayMonth(_ date: Date) -> String {

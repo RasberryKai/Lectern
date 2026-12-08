@@ -188,7 +188,7 @@ struct ModuleView: View {
             HStack(spacing: 0) {
                 Text("Lecture").frame(maxWidth: .infinity, alignment: .leading)
                 Text("Slides").frame(width: 75, alignment: .leading)
-                Text("Approved cards").frame(width: 150, alignment: .leading)
+                Text("Cards").frame(width: 150, alignment: .leading)
                 Text("Progress").frame(width: 170, alignment: .leading)
                 Color.clear.frame(width: 76)
             }
@@ -390,7 +390,7 @@ private struct LectureRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(lecture.pageCount > 0 ? "\(lecture.progress.selectedPageCount) / \(lecture.pageCount)" : "No slides")
                 .foregroundStyle(Theme.quiet).frame(width: 75, alignment: .leading)
-            Text(cardsText).frame(width: 150, alignment: .leading)
+            Text(Format.moduleLectureCardCount(lecture)).frame(width: 150, alignment: .leading)
             status.frame(width: 170, alignment: .leading)
             rowAction.frame(width: 76, alignment: .trailing)
         }
@@ -436,11 +436,6 @@ private struct LectureRow: View {
         .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
         .padding(.horizontal, 10).padding(.vertical, 4)
-    }
-
-    private var cardsText: String {
-        let count = lecture.scopedApprovedCardCount
-        return count == 0 ? "No approved cards" : Format.count(count, "card")
     }
 
     @ViewBuilder private var rowAction: some View {
