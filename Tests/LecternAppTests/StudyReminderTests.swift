@@ -15,10 +15,16 @@ struct StudyReminderTests {
         #expect(policy.receive(.pose(yaw: 43, pitch: 3), at: 6) == .hidden)
         #expect(policy.receive(.pose(yaw: 43, pitch: 3), at: 6.25) == .hidden)
         for time in stride(from: 6.5, to: 9, by: 0.25) {
-            #expect(policy.receive(.pose(yaw: 43, pitch: 3), at: time) == .gentle)
+            let cue = policy.receive(.pose(yaw: 43, pitch: 3), at: time)
+            #expect(cue == .gentle)
+            #expect(!pulseIsActive(cue))
         }
-        #expect(policy.receive(.pose(yaw: 43, pitch: 3), at: 9) == .prominent)
-        #expect(policy.receive(.pose(yaw: 10, pitch: 3), at: 9.2) == .hidden)
+        let prominent = policy.receive(.pose(yaw: 43, pitch: 3), at: 9)
+        #expect(prominent == .prominent)
+        #expect(pulseIsActive(prominent))
+        let returned = policy.receive(.pose(yaw: 10, pitch: 3), at: 9.2)
+        #expect(returned == .hidden)
+        #expect(!pulseIsActive(returned))
         #expect(policy.receive(.pose(yaw: 10, pitch: -26), at: 9.4) == .hidden)
         #expect(policy.receive(.pose(yaw: 10, pitch: -26), at: 9.9) == .gentle)
     }
@@ -35,6 +41,31 @@ struct StudyReminderTests {
         #expect(policy.receive(away, at: 3.5) == .hidden)
         #expect(policy.receive(away, at: 4) == .gentle)
         #expect(policy.receive(.pose(yaw: .infinity, pitch: 0), at: 4.2) == .hidden)
+
+        for time in stride(from: 5.0, through: 8.0, by: 0.5) {
+            _ = policy.receive(away, at: time)
+        }
+        #expect(pulseIsActive(policy.receive(away, at: 8.1)))
+        #expect(!pulseIsActive(policy.receive(.unknown, at: 8.2)))
+    }
+
+    @Test(arguments: [2_000, 2_250, 3_000, 4_000])
+    func pulseRepeatsSmoothlyAtSelectedInterval(_ milliseconds: Int) {
+        let pulse = StudyReminderPulse(milliseconds: milliseconds)
+        let period = Double(milliseconds) / 1_000
+        #expect(pulse.opacity(elapsed: 0) == 0)
+        #expect(abs(pulse.opacity(elapsed: period / 4) - 0.03) < 0.0001)
+        #expect(pulse.opacity(elapsed: period / 2) == 0.06)
+        #expect(pulse.opacity(elapsed: period) == 0)
+        #expect(pulse.opacity(elapsed: period * 1.5) == 0.06)
+    }
+
+    @Test func pulseBoundsAndMotionPreference() {
+        #expect(StudyReminderPulse(milliseconds: .min).milliseconds == 2_000)
+        #expect(StudyReminderPulse(milliseconds: .max).milliseconds == 4_000)
+        let pulse = StudyReminderPulse(milliseconds: StudyReminderPulse.defaultInterval)
+        #expect(!pulse.isActive(cue: .prominent, enabled: false, reduceMotion: false))
+        #expect(!pulse.isActive(cue: .prominent, enabled: true, reduceMotion: true))
     }
 
     @Test func alternatingTurnsDoNotCountAsOneConfidentTurn() {
@@ -64,6 +95,7 @@ struct StudyReminderTests {
         reminder.update(eligible: false)
         #expect(input.stops == 1)
         #expect(reminder.cue == .hidden)
+        #expect(!pulseIsActive(reminder.cue))
 
         reminder.update(eligible: true)
         #expect(input.deliveries.count == 2)
@@ -72,6 +104,10 @@ struct StudyReminderTests {
         reminder.update(eligible: true)
         #expect(input.stops == 2)
         #expect(reminder.cue == .hidden)
+    }
+
+    private func pulseIsActive(_ cue: StudyReminderCue) -> Bool {
+        StudyReminderPulse(milliseconds: 3_000).isActive(cue: cue, enabled: true, reduceMotion: false)
     }
 
     private func calibrate(_ policy: inout StudyFacingPolicy, yaw: Double = 0, pitch: Double = 0, at start: Double) {

@@ -6,6 +6,30 @@ enum StudyReminderCue: Equatable {
     case hidden, gentle, prominent
 }
 
+struct StudyReminderPulse {
+    static let enabledKey = "v2.study.reminderTintEnabled"
+    static let intervalKey = "v2.study.reminderPulseMilliseconds"
+    static let intervalRange = 2_000...4_000
+    static let defaultInterval = 4_000
+    static let maximumOpacity = 0.06
+
+    let milliseconds: Int
+
+    init(milliseconds: Int) {
+        self.milliseconds = min(max(milliseconds, Self.intervalRange.lowerBound), Self.intervalRange.upperBound)
+    }
+
+    func isActive(cue: StudyReminderCue, enabled: Bool, reduceMotion: Bool) -> Bool {
+        cue == .prominent && enabled && !reduceMotion
+    }
+
+    func opacity(elapsed: TimeInterval) -> Double {
+        let period = Double(milliseconds) / 1_000
+        let phase = elapsed.truncatingRemainder(dividingBy: period) / period
+        return Self.maximumOpacity * (1 - cos(2 * .pi * phase)) / 2
+    }
+}
+
 struct StudyFacingPolicy {
     static let maximumSampleGap = 0.75
     private var calibration: [(yaw: Double, pitch: Double)] = []
