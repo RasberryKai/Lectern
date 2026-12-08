@@ -182,7 +182,7 @@ struct StudySidebarTests {
         #expect(model.resolvedChatContext == [.card(nextID), .slide(4)])
     }
 
-    @Test func aLectureBoundaryKeepsTheConversationUntilTheLearnerSwitchesIt() async throws {
+    @Test func aLectureBoundaryKeepsTheSelectedConversation() async throws {
         let fixture = try await Fixture(firstLectureCount: 1)
         defer { fixture.remove() }
         let study = try await fixture.startStudy()
@@ -190,6 +190,7 @@ struct StudySidebarTests {
         study.showAsk()
         await study.loadAsk(for: first)
         let model = try #require(study.chatModel)
+        await model.resumeChat(fixture.selectedChatID)
         model.setChatDraft("Explain this lecture.")
         await model.sendChat()
         let jobID = try #require(model.runningChat?.id)
@@ -199,21 +200,22 @@ struct StudySidebarTests {
         await study.grade(.good)
         let next = try #require(study.current)
         #expect(next.lectureID != first.lectureID)
+        #expect(study.sourcePage == next.card.sourcePages.first)
         await study.loadAsk(for: next)
-        await study.loadAsk(for: next, switchingLecture: true)
         #expect(study.pane == .ask)
         #expect(study.chatModel === model)
         #expect(model.runningChat?.id == jobID)
-        #expect(model.displayedChat.id == fixture.latestFinishedChatID)
+        #expect(model.displayedChat.id == fixture.selectedChatID)
 
         await fixture.provider.release()
         await fixture.app.runner.waitUntilIdle()
         try await waitFor { model.chatMessages.last?.text == "One complete reply" }
-        #expect(study.chatModel === model)
-        await study.loadAsk(for: next, switchingLecture: true)
+        study.closePane()
+        study.showAsk()
+        await study.loadAsk(for: next)
         #expect(study.pane == .ask)
-        #expect(study.chatModel?.ref.lectureID == next.lectureID)
-        #expect(study.chatModel?.resolvedChatContext == [.card(next.id)])
+        #expect(study.chatModel === model)
+        #expect(model.displayedChat.id == fixture.selectedChatID)
     }
 
     private func waitFor(_ condition: () -> Bool) async throws {
@@ -228,7 +230,7 @@ struct StudySidebarTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-study-sidebar-\(UUID())")
         let provider = DelayedStudyProvider()
         let app: AppModel
-        let moduleID: UUID
+        let scope: StudyScope
         let selectedChatID: UUID
         let latestFinishedChatID: UUID
 
@@ -245,7 +247,7 @@ struct StudySidebarTests {
             pdf.closePDF()
             let store = LibraryStore(rootURL: root.appendingPathComponent("Library"))
             let module = try await store.createModule(name: "Study sidebar fixture")
-            moduleID = module.id
+            let moduleID = module.id
             let previous = LectureChat(title: "Previously selected", messages: [
                 ChatMessage(role: .user, text: "Earlier question"),
                 ChatMessage(role: .assistant, text: "Earlier answer")
@@ -275,6 +277,9 @@ struct StudySidebarTests {
             if firstLectureCount < cards.count {
                 let next = Lecture(moduleID: moduleID, name: "Second lecture", pageCount: 4, cards: Array(cards.dropFirst(firstLectureCount)))
                 _ = try await store.createLecture(next, sourceURL: source, slot: 2)
+                scope = .lectures(moduleID: moduleID, lectureIDs: [lecture.id, next.id])
+            } else {
+                scope = .lectures(moduleID: moduleID, lectureIDs: [lecture.id])
             }
             app = AppModel(store: store, fixtureProviders: [provider])
         }
@@ -283,7 +288,7 @@ struct StudySidebarTests {
         func startStudy() async throws -> StudySessionModel {
             var options = StudySessionOptions()
             options.spaceRelatedCards = false
-            await app.startStudy(scope: .module(moduleID), options: options)
+            await app.startStudy(scope: scope, options: options)
             return try #require(app.studySession)
         }
 

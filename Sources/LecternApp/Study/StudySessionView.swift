@@ -572,19 +572,6 @@ struct StudySessionView: View {
     private func askPane(_ entry: StudyCard, model: LectureWindowModel?) -> some View {
         VStack(spacing: 0) {
             if let model {
-                if model.ref.moduleID != entry.moduleID || model.ref.lectureID != entry.lectureID {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("AI conversation for \(model.lecture.name)")
-                            .font(Theme.caption).foregroundStyle(Theme.quiet)
-                        Button("Ask about the current lecture") {
-                            Task { await session.loadAsk(for: entry, switchingLecture: true) }
-                        }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .disabled(!session.canSwitchAskLecture)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                }
                 if let error = session.chatError { ErrorBanner(message: error).padding(10) }
                 AskPanel(model: model, page: model.focusedPage ?? 0, cardID: model.selectedCardID, focus: $focus)
                     .onChange(of: model.enlargedPage) { _, page in
