@@ -121,6 +121,8 @@ final class LectureWindowModel {
     var proposeResult: String? = nil
     let isStudyChat: Bool
     var studySolveContext: String? = nil
+    var currentStudyFocus: (() -> StudyChatFocus?)?
+    var studyAutomaticCardID: UUID?
 
     // Note buffer (zero-based page index).
     private(set) var noteDraftPage: Int? = nil

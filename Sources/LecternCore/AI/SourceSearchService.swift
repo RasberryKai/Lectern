@@ -123,12 +123,13 @@ public final class SourceSearchService: @unchecked Sendable {
     private init(index: SourceSearchIndex, jobDirectory: URL, manifest: SourceSearchManifest) {
         self.index = index
         self.jobDirectory = jobDirectory.standardizedFileURL
-        promptLegend = Self.makePromptLegend(manifest.lectures)
+        promptLegend = Self.makePromptLegend(manifest.lectures, focusOnlyLectureID: manifest.focusOnlyLectureID)
     }
 
     /// Freeze the selected IDs and the current indexed PDF/card versions into the
     /// immutable job folder. Call after `LibraryStore.prepareChatSources` succeeds.
-    public static func freeze(index: SourceSearchIndex, jobDirectory: URL, lectures: [ChatSourceLecture]) throws -> SourceSearchService {
+    public static func freeze(index: SourceSearchIndex, jobDirectory: URL, lectures: [ChatSourceLecture],
+                              focusOnlyLectureID: UUID? = nil) throws -> SourceSearchService {
         guard Set(lectures.map(\.id)).count == lectures.count else {
             throw AIError.invalidResponse("The selected source list contains a duplicate lecture.")
         }
@@ -159,7 +160,7 @@ public final class SourceSearchService: @unchecked Sendable {
         let manifest = SourceSearchManifest(version: 1,
                                             libraryRootRelativePath: relativePath(from: jobDirectory, to: index.rootURL),
                                             lectures: frozen, references: [:], searchCount: 0,
-                                            fullReadCount: 0, readReferences: [])
+                                            fullReadCount: 0, readReferences: [], focusOnlyLectureID: focusOnlyLectureID)
         try writeInitialManifest(manifest, jobDirectory: jobDirectory)
         return try SourceSearchService(index: index, jobDirectory: jobDirectory)
     }
@@ -258,6 +259,46 @@ public final class SourceSearchService: @unchecked Sendable {
             }
         }
         return output
+    }
+
+    /// Attach known Study references directly, without guessing search terms or changing the saved Sources selection.
+    func readStudyFocus(_ focus: StudyChatFocus) throws -> [ChatSourceRead] {
+        let entry = focus.entry
+        let refs = try Self.mutateManifest(jobDirectory: jobDirectory) { manifest -> [String] in
+            guard let source = manifest.lectures.first(where: { $0.catalog.id == entry.lectureID && $0.catalog.moduleID == entry.moduleID }),
+                  let card = source.cardVersions[entry.id],
+                  card.revisionID == entry.card.currentRevisionID else { throw LectureError.staleSnapshot }
+            let moduleTag = Self.tags(for: manifest.lectures)[entry.moduleID]
+            let tagRequired = Set(manifest.lectures.map(\.catalog.moduleID)).count > 1
+            guard let cardRef = Self.referenceString(source: source.catalog, kind: .card, moduleTag: moduleTag,
+                                                     tagRequired: tagRequired, page: nil, cardNumber: card.displayNumber) else {
+                throw LectureError.staleSnapshot
+            }
+            manifest.references[cardRef] = ChatSourceReference(
+                moduleID: entry.moduleID, lectureID: entry.lectureID, kind: .card, cardID: entry.id,
+                displayCardNumber: card.displayNumber, sourcePages: entry.card.sourcePages,
+                pdfLayoutRevision: source.pdfLayoutRevision, pdfIdentity: source.pdfIdentity,
+                cardRevisionID: card.revisionID, cardContentHash: card.contentHash)
+            var refs = [cardRef]
+            if let page = focus.page {
+                guard entry.card.sourcePages.contains(page), page <= source.pageCount,
+                      let slideRef = Self.referenceString(source: source.catalog, kind: .slide, moduleTag: moduleTag,
+                                                          tagRequired: tagRequired, page: page, cardNumber: nil) else {
+                    throw LectureError.staleSnapshot
+                }
+                manifest.references[slideRef] = Self.slideReference(source: source, page: page)
+                refs.append(slideRef)
+            }
+            manifest.studyFocusRefs = refs
+            return refs
+        }
+        let reads = try read(refs: refs)
+        guard let card = reads.first?.card, card.front == entry.card.front, card.back == entry.card.back,
+              card.sourcePages == entry.card.sourcePages, card.solveSample == entry.card.solve?.draft.sample else {
+            throw LectureError.staleSnapshot
+        }
+        try resetUsage()
+        return reads
     }
 
     public func read(refs: [String]) throws -> [ChatSourceRead] {
@@ -369,7 +410,7 @@ public final class SourceSearchService: @unchecked Sendable {
     public func resetUsage() throws {
         try Self.mutateManifest(jobDirectory: jobDirectory) { manifest in
             manifest.searchCount = 0
-            manifest.readReferences = []
+            manifest.readReferences = manifest.studyFocusRefs ?? []
             manifest.fullReadCount = 0
         }
     }
@@ -525,7 +566,7 @@ public final class SourceSearchService: @unchecked Sendable {
         return tags
     }
 
-    private static func makePromptLegend(_ lectures: [FrozenSourceLecture]) -> String {
+    private static func makePromptLegend(_ lectures: [FrozenSourceLecture], focusOnlyLectureID: UUID?) -> String {
         guard !lectures.isEmpty else { return "" }
         let tagMap = tags(for: lectures)
         let tagRequired = Set(lectures.map { $0.catalog.moduleID }).count > 1
@@ -543,6 +584,9 @@ public final class SourceSearchService: @unchecked Sendable {
             let heading = tagRequired ? "[\(tag ?? "")] \(first.catalog.moduleName)" : first.catalog.moduleName
             let lectureLines = moduleLectures.sorted { $0.catalog.number < $1.catalog.number }.map { source in
                 let label = tagRequired ? "\(tag ?? "") L\(source.catalog.number)" : "L\(source.catalog.number)"
+                if source.catalog.id == focusOnlyLectureID {
+                    return "  - \(label) \"\(source.catalog.name)\" (attached Study context only)"
+                }
                 let language = source.language.map { "; language: \(languageName($0))" } ?? ""
                 return "  - \(label) \"\(source.catalog.name)\" (\(source.pageCount) slides, \(source.catalog.approvedCardCount) approved cards\(language))"
             }
@@ -551,7 +595,7 @@ public final class SourceSearchService: @unchecked Sendable {
         return """
         SOURCES (frozen, read-only):
         \(lines.joined(separator: "\n"))
-        Search within these selected lectures. Group alternate keywords and phrases by idea, and include each lecture's language when it differs from the question. Cite returned refs exactly, such as [L6 S14], [L5 C9], or [FA L6 S14] when multiple modules are selected. Search hits are snippets; call read_source for the full slide (text and image) or card (with source-slide refs). Source lectures are read-only: never suggest edits or deletions to them.
+        Search within explicitly selected lectures. Group alternate keywords and phrases by idea, and include each lecture's language when it differs from the question. Cite returned refs exactly, such as [L6 S14], [L5 C9], or [FA L6 S14] when multiple modules are selected. Search hits are snippets; call read_source for the full slide (text and image) or card (with source-slide refs). Source lectures are read-only: never suggest edits or deletions to them.
         """
     }
 
@@ -657,6 +701,8 @@ private struct SourceSearchManifest: Codable, Equatable, Sendable {
     var searchCount: Int
     var fullReadCount: Int
     var readReferences: [String]
+    var focusOnlyLectureID: UUID? = nil
+    var studyFocusRefs: [String]? = nil
 }
 
 private extension JSONEncoder {

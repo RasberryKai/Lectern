@@ -2,9 +2,9 @@ import Foundation
 
 extension LectureSession {
     @discardableResult
-    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, cardScope: ReviewCardScope = .all, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false) async throws -> UUID {
+    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, cardScope: ReviewCardScope = .all, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false, studyFocus: StudyChatFocus? = nil) async throws -> UUID {
         try await flushEdits()
-        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, sources: sources, messageID: messageID, expectedChatID: expectedChatID, draftSubmission: draftSubmission, backend: backend, model: model, allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyExerciseContext, preservesCardApproval: preservesCardApproval)
+        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, sources: sources, messageID: messageID, expectedChatID: expectedChatID, draftSubmission: draftSubmission, backend: backend, model: model, allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyExerciseContext, preservesCardApproval: preservesCardApproval, studyFocus: studyFocus)
         try await refresh(); return id
     }
     public func setChatDraft(_ text: String, attachments: [ChatAttachment]? = nil, chatID expectedChatID: UUID? = nil) async throws {

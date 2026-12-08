@@ -29,8 +29,9 @@ struct ChatMessageView: View {
         HStack {
             Spacer(minLength: 28)
             VStack(alignment: .trailing, spacing: 5) {
-                if !message.context.isEmpty || message.sourceLectures?.isEmpty == false {
+                if message.studyFocusLabel != nil || !message.context.isEmpty || message.sourceLectures?.isEmpty == false {
                     HStack(spacing: 5) {
+                        if let label = message.studyFocusLabel { Text("on " + label) }
                         if !message.context.isEmpty { Text("on " + model.chatContextLabel(message.context)) }
                         if message.sourceLectures?.isEmpty == false { Text("with " + ChatSourceLabel.messages(message.sourceLectures ?? [])) }
                     }.font(.system(size: 10.5)).foregroundStyle(Theme.faint)

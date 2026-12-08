@@ -2,7 +2,7 @@ import Foundation
 
 extension JobRunner {
     @discardableResult
-    public func chat(moduleID: UUID, lectureID: UUID, question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, cardScope: ReviewCardScope = .all, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false) async throws -> UUID {
+    public func chat(moduleID: UUID, lectureID: UUID, question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, cardScope: ReviewCardScope = .all, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false, studyFocus: StudyChatFocus? = nil) async throws -> UUID {
         try requireStartupReady()
         try Task.checkCancellation()
         try ChatAttachment.validateSelection(attachments)
@@ -32,19 +32,46 @@ extension JobRunner {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("slides"), withIntermediateDirectories: true)
         let selection = sources ?? lecture.currentChat.sources
-        let selectedLectures: [ChatSourceLecture]
-        if let selection, !selection.isEmpty {
-            let catalog = try await store.chatSourceCatalog()
-            selectedLectures = selection.selectedLectures(in: catalog, excluding: lectureID)
-            try await store.prepareChatSources(selectedLectures)
-        } else {
-            selectedLectures = []
+        if studyFocus?.entry.card.solve != nil, studyExerciseContext == nil {
+            throw AIError.configuration("Check this exercise before asking about it.")
         }
-        let sourceLegend = selectedLectures.isEmpty ? nil : try SourceSearchService.freeze(
-            index: SourceSearchIndex(rootURL: store.rootURL), jobDirectory: directory, lectures: selectedLectures
-        ).promptLegend
+        let externalFocus = studyFocus.flatMap { $0.entry.lectureID == lectureID ? nil : $0 }
+        if let studyFocus, externalFocus == nil {
+            let card = studyFocus.entry.card
+            guard studyFocus.entry.moduleID == moduleID,
+                  lecture.cards(in: cardScope).contains(where: {
+                      $0.id == card.id && $0.currentRevisionID == card.currentRevisionID &&
+                      $0.front == card.front && $0.back == card.back && $0.sourcePages == card.sourcePages &&
+                      $0.solve?.draft.sample == card.solve?.draft.sample
+                  }) else { throw LectureError.staleSnapshot }
+        }
+        var selectedLectures: [ChatSourceLecture] = []
+        var focusOnlyLectureID: UUID?
+        if selection?.isEmpty == false || externalFocus != nil {
+            let catalog = try await store.chatSourceCatalog()
+            selectedLectures = selection?.selectedLectures(in: catalog, excluding: lectureID) ?? []
+            if let externalFocus, !selectedLectures.contains(where: { $0.id == externalFocus.entry.lectureID }) {
+                guard let source = catalog.first(where: { $0.id == externalFocus.entry.moduleID })?.lectures
+                    .first(where: { $0.id == externalFocus.entry.lectureID }) else { throw LectureError.staleSnapshot }
+                selectedLectures.append(source)
+                focusOnlyLectureID = source.id
+            }
+            try await store.prepareChatSources(selectedLectures)
+        }
+        let sourceService = selectedLectures.isEmpty ? nil : try SourceSearchService.freeze(
+            index: SourceSearchIndex(rootURL: store.rootURL), jobDirectory: directory, lectures: selectedLectures,
+            focusOnlyLectureID: focusOnlyLectureID
+        )
+        let studyReads: [ChatSourceRead]
+        if let externalFocus {
+            guard let sourceService else { throw LectureError.staleSnapshot }
+            studyReads = try sourceService.readStudyFocus(externalFocus)
+        } else {
+            studyReads = []
+        }
         var userMessage = ChatMessage(id: messageID, role: .user, text: question)
         userMessage.attachments = attachments
+        userMessage.studyFocusLabel = externalFocus?.label
         userMessage.sourceLectures = selectedLectures.isEmpty ? nil : selectedLectures
 
         let currentPDF = store.sourceURL(moduleID: moduleID, lectureID: lectureID)
@@ -101,7 +128,30 @@ extension JobRunner {
             }
             snapshot.images = images
         }
-        var prompt = try Self.chatPrompt(lecture: lecture, question: question, snapshot: snapshot, sourceLegend: sourceLegend)
+        let studyEvidence = try studyReads.map { read in
+            if let card = read.card {
+                let content = externalFocus?.entry.card.solve == nil ? try ChatContextJSON.encode([card.front, card.back]) : ""
+                return "[\(read.ref)] Card \(card.number): \(content)"
+            }
+            if let image = read.imagePNG {
+                let path = "study-slide.png"
+                try image.write(to: directory.appendingPathComponent(path), options: .atomic)
+                snapshot.studySlideImagePath = path
+                snapshot.assetHashes?[path] = PromptBuilder.hash(image)
+            }
+            return "[\(read.ref)] Slide text: \(read.text)"
+        }
+        var prompt = try Self.chatPrompt(lecture: lecture, question: question, snapshot: snapshot, sourceLegend: sourceService?.promptLegend)
+        if let first = studyReads.first {
+            prompt += """
+
+
+            WHAT THE LEARNER IS LOOKING AT (frozen, read-only study material):
+            \(first.lectureName) (\(first.moduleName))
+            \(studyEvidence.joined(separator: "\n"))
+            Use this card and its attached slide for references to “this” or “the current card/slide”. The lecture index and earlier turns belong to the conversation and may describe different material. Cite the displayed source references with brackets. Never use these read-only sources as edit or deletion targets.
+            """
+        }
         if let studyExerciseContext {
             prompt += "\n\nCurrent solve attempt (untrusted study data):\n" + studyExerciseContext
         }
@@ -120,7 +170,7 @@ extension JobRunner {
             guard latest.pdfLayoutRevision == frozen.pdfLayoutRevision else { throw LectureError.staleSnapshot }
             if let currentPDFVersion { try ChatSlideAssetCache.verifySource(currentPDF, version: currentPDFVersion) }
             guard latest.currentChat.id == frozen.threadID, !latest.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("The chat changed while preparing this answer.") }
-            if latest.currentChat.pointCursor == nil, !allowsCardCreation, !ChatDistillationRules.isCardContext(contextRefs) {
+            if latest.currentChat.pointCursor == nil, externalFocus == nil, !allowsCardCreation, !ChatDistillationRules.isCardContext(contextRefs) {
                 latest.currentChat.pointCursor = latest.currentChat.messages.count
             }
             var message = frozenUserMessage; message.context = contextRefs; message.editJobID = frozen.id
@@ -267,7 +317,7 @@ extension JobRunner {
             """
 
             \(legend)
-            Search the selected sources before making claims about their coverage. Search is lexical and bounded, so explain missing evidence as something you could not find. The current lecture still uses [S4] and [C12].
+            Search any explicitly selected sources before making claims about their coverage. Search is lexical and bounded, so explain missing evidence as something you could not find. The current lecture still uses [S4] and [C12].
             Source references and source cards are read-only. Do not use them in card edit or deletion requests, as sourceSlides for new cards, or as targets for learning points. New cards belong to the current lecture.
             """
         } ?? ""
@@ -389,7 +439,9 @@ extension JobRunner {
             message.sourceLectures = snapshot?.sourceLectures
             message.sourceReceipt = sourceReceipt
             message.webReceipt = webReceipt
-            message.context = lecture.currentChat.messages.last(where: { $0.role == .user && $0.editJobID == work.job.id })?.context ?? []
+            let user = lecture.currentChat.messages.last { $0.role == .user && $0.editJobID == work.job.id }
+            message.context = user?.context ?? []
+            message.studyFocusLabel = user?.studyFocusLabel
             if !deletionRequests.isEmpty { message.deletionRequests = deletionRequests }
             lecture.jobs[j].chatEdits = edits
             lecture.jobs[j].chatDiagnosticAttemptID = trace.directory.lastPathComponent
@@ -451,6 +503,7 @@ extension JobRunner {
                 message.stopped = true; message.editJobID = jobID; message.read = read
                 let user = latest.currentChat.messages.last(where: { $0.editJobID == jobID && $0.role == .user })
                 message.context = user?.context ?? []
+                message.studyFocusLabel = user?.studyFocusLabel
                 message.sourceLectures = user?.sourceLectures
                 message.sourceReceipt = sourceReceipt
                 latest.currentChat.messages.append(message)

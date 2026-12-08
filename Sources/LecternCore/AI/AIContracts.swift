@@ -311,6 +311,22 @@ public struct ChatSlide: Codable, Equatable, Sendable {
     public var imagePath: String?
     public init(page: Int, text: String, note: String, imagePath: String?) { self.page = page; self.text = text; self.note = note; self.imagePath = imagePath }
 }
+/// The Study card and source page visible when a follow-screen question is sent.
+public struct StudyChatFocus: Equatable, Sendable {
+    public let entry: StudyCard
+    public let page: Int?
+    public let checkedExerciseContext: String?
+
+    public init(entry: StudyCard, page: Int?, checkedExerciseContext: String?) {
+        self.entry = entry
+        self.page = page
+        self.checkedExerciseContext = checkedExerciseContext
+    }
+
+    public var label: String {
+        [entry.lectureName, page.map { "Slide \($0)" }].compactMap { $0 }.joined(separator: " · ")
+    }
+}
 public struct ChatSnapshot: Codable, Equatable, Sendable {
     /// Nil preserves the original model payload and asset paths for frozen retries.
     public var cardContextVersion: Int? = nil
@@ -320,6 +336,7 @@ public struct ChatSnapshot: Codable, Equatable, Sendable {
     public var assetHashes: [String: String]? = nil
     /// Upload metadata only; image bytes live in immutable, hash-verified job assets.
     public var images: [ChatSnapshotImage]? = nil
+    var studySlideImagePath: String? = nil
     public var pastedText: [String]? = nil
     public var priorPastedText: [String]? = nil
     public var sourceLectures: [ChatSourceLecture]? = nil

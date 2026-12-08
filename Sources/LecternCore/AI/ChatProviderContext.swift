@@ -18,6 +18,7 @@ struct ChatProviderContext {
             [String(format: "slides/%03d.png", slide.page), String(format: "slides/%03d.txt", slide.page)]
         }
         let files = (snapshot.images ?? []).map(\.relativePath) + ["cards.json"]
+            + [snapshot.studySlideImagePath].compactMap { $0 }
             + [snapshot.allSetsCardPath].compactMap { $0 }
             + snapshot.cards.indices.map { snapshot.cardPath(at: $0) } + solveCasePaths + slidePaths
         allowedFiles = files
@@ -208,6 +209,10 @@ struct ChatProviderContext {
                 }
                 record(ref)
             }
+        }
+        if let path = snapshot.studySlideImagePath {
+            let image = try data(path)
+            blocks.append(["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": image.base64EncodedString()]])
         }
         blocks += try uploadedImages((snapshot.images ?? []).filter(\.isCurrent).map { $0.attachment.id })
         return (blocks, refs)

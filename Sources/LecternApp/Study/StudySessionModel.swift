@@ -101,7 +101,6 @@ final class StudySessionModel {
     private var solvePresentationID = UUID()
     private var pendingGrade: PendingGrade?
     @ObservationIgnored private var needsChatRefresh = false
-    @ObservationIgnored private var studyAskCardID: UUID?
 
     private(set) var gradeCount = 0
     private(set) var missCount = 0
@@ -370,7 +369,7 @@ final class StudySessionModel {
             session.startObserving()
             chatModel = LectureWindowModel(ref: ref, session: session, app: app, isStudyChat: true)
             chatModel?.chatContext.followsScreen = false
-            studyAskCardID = nil
+            chatModel?.currentStudyFocus = { [weak self] in self?.askFocus }
             updateAskContext()
         } catch {
             guard !Task.isCancelled, pane == .ask, turnID == turn else { return }
@@ -383,16 +382,17 @@ final class StudySessionModel {
     }
 
     private func updateAskContext() {
-        guard let entry = current, let chatModel, chatModel.ref == lectureRef(for: entry) else { return }
-        guard entry.card.solve == nil || revealed else { return }
-        if studyAskCardID != entry.id {
-            let previousCard = studyAskCardID.map(ContextRef.card)
+        guard let chatModel else { return }
+        chatModel.studySolveContext = nil
+        guard let entry = current, chatModel.ref == lectureRef(for: entry), entry.card.solve == nil || revealed else { return }
+        if chatModel.studyAutomaticCardID != entry.id {
+            let previousCard = chatModel.studyAutomaticCardID.map(ContextRef.card)
             chatModel.showReviewCard(entry.id)
             chatModel.chatContext.pins.removeAll { $0 == previousCard }
             if !chatModel.chatContext.followsScreen && !chatModel.chatContext.pins.contains(.allCards) {
                 chatModel.chatContext.pin(.card(entry.id))
             }
-            studyAskCardID = entry.id
+            chatModel.studyAutomaticCardID = entry.id
         }
         chatModel.sourceIndex = sourceIndex
         chatModel.studySolveContext = solveAskContext
@@ -804,7 +804,13 @@ final class StudySessionModel {
         chatModel = nil
     }
 
+    private var askFocus: StudyChatFocus? {
+        guard let current, current.card.solve == nil || revealed else { return nil }
+        return StudyChatFocus(entry: current, page: sourcePage, checkedExerciseContext: solveAskContext)
+    }
+
     private var solveAskContext: String? {
+        guard revealed else { return nil }
         guard let exercise = currentSolveCase, let answers = currentSolveAnswers else { return nil }
         let answerData = try? JSONEncoder().encode(answers)
         let submission = answerData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
