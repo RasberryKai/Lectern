@@ -21,14 +21,20 @@ struct StudySessionHeaderTests {
         #expect(!completed.hasAgainBadge)
     }
 
-    private func render(width: Int, isStudying: Bool, againCount: Int) throws -> HeaderRendering {
+    @Test
+    func fillUsesTheFractionOfCardsCompleted() throws {
+        let half = try render(width: 1000, isStudying: true, againCount: 1, completedCount: 14)
+        let full = try render(width: 1000, isStudying: false, againCount: 0)
+        #expect(half.progressBounds.lowerBound == full.progressBounds.lowerBound)
+        #expect(abs(half.progressBounds.count * 2 - full.progressBounds.count) <= 1)
+    }
+
+    private func render(width: Int, isStudying: Bool, againCount: Int, completedCount: Int = 28) throws -> HeaderRendering {
         let header = StudySessionHeader(
             scopeLabel: "A long lecture title for the narrow study header",
             backLabel: "Review",
             totalCount: 28,
-            cardNumber: 28,
-            // Fill the track in each state so its rendered endpoints measure the whole bar.
-            progress: 1,
+            completedCount: completedCount,
             againCount: againCount,
             isStudying: isStudying,
             isEditing: false,
@@ -69,10 +75,14 @@ struct StudySessionHeaderTests {
         let hasAgainBadge: Bool
     }
 
-    // ImageRenderer cannot render AppKit's native progress track. Mark the full proposal in green.
+    // ImageRenderer cannot render AppKit's native progress track. Draw the proposed fill in green.
     private struct ProgressBoundsStyle: ProgressViewStyle {
         func makeBody(configuration: Configuration) -> some View {
-            Color(red: 0, green: 1, blue: 0).frame(height: 4)
+            GeometryReader { proxy in
+                Color(red: 0, green: 1, blue: 0)
+                    .frame(width: proxy.size.width * (configuration.fractionCompleted ?? 0))
+            }
+            .frame(height: 4)
         }
     }
 }
