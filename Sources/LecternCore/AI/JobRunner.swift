@@ -323,10 +323,13 @@ public actor JobRunner {
         let rules = cardRules?.rules ?? ""
         let material = kind == .generate
             ? try await store.generationSupportingMaterial(supportingSources, excludingLectureID: lectureID)
-                + supportingFiles.map(\.material)
+                + supportingFiles.compactMap(\.material)
             : []
         guard material.reduce(0, { $0 + $1.name.utf8.count + $1.text.utf8.count }) <= GenerationSupportingMaterial.combinedByteLimit else {
             throw AIError.limit("The supporting excerpts are too large. Remove some supporting sources or files and try again.")
+        }
+        guard supportingFiles.reduce(0, { $0 + $1.imageByteCount }) <= GenerationSupportingFile.maximumImageSelectionBytes else {
+            throw AIError.limit("Supporting images must total at most 10 MiB. Remove some images and try again.")
         }
         let contextCards: [Card]?
         if kind == .ask || kind == .chat {
@@ -371,7 +374,9 @@ public actor JobRunner {
         try Task.checkCancellation()
         let pointIDs = (initial.learningPoints + initial.threads.flatMap(\.learningPoints)).filter { $0.included && $0.pages.contains(where: pages.contains) }.map(\.id)
         var request = AIRequest(jobID: job.id, kind: kind, model: resolvedModel, prompt: prompt, pdf: pdf, workingDirectory: directory)
-        if !material.isEmpty {
+        let images = kind == .generate ? try supportingFiles.compactMap { try $0.freezeImage(in: directory) } : []
+        if !images.isEmpty { request.generationImages = images }
+        if !material.isEmpty || !images.isEmpty {
             request.generationUsesSupportingMaterial = true
             request.systemPrompt += "\n\n" + PromptBuilder.supportingMaterialPolicy
         }
@@ -516,11 +521,12 @@ public actor JobRunner {
         struct Input: Encodable {
             var kind: JobKind; var model: String; var systemPrompt: String; var prompt: String; var pdf: Data?
             var chatSnapshot: ChatSnapshot?; var generationUsesSupportingMaterial: Bool?
+            var generationImages: [GenerationImageAsset]?
         }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         return PromptBuilder.hash(try encoder.encode(Input(kind: request.kind, model: request.model,
             systemPrompt: request.systemPrompt, prompt: request.prompt, pdf: request.pdf, chatSnapshot: request.chatSnapshot,
-            generationUsesSupportingMaterial: request.generationUsesSupportingMaterial)))
+            generationUsesSupportingMaterial: request.generationUsesSupportingMaterial, generationImages: request.generationImages)))
     }
 
     func schedule() {
@@ -858,6 +864,7 @@ public actor JobRunner {
         let pdfURL = directory.appendingPathComponent("input.pdf")
         request.pdf = FileManager.default.fileExists(atPath: pdfURL.path) ? try Data(contentsOf: pdfURL) : nil
         guard request.jobID == jobID, request.kind == job.kind, try Self.inputHash(request) == job.inputHash else { throw AIError.invalidResponse("The immutable job snapshot is missing or changed. Start a new job instead.") }
+        for image in request.generationImages ?? [] { _ = try image.verifiedData(in: directory) }
         job.state = .running; job.error = nil; job.finishedAt = nil
         let frozen = job
         try Task.checkCancellation()
