@@ -231,16 +231,28 @@ public struct ClaudeCLIProvider: AIProvider {
                 String(decoding: try JSONEncoder().encode(Array(Set(paths)).sorted()), as: UTF8.self) +
                 ". Look up other frozen slides/cards or indexed prior uploaded images only when needed." + caseInstructions + " Return strict chat JSON including message, edits and quiz. Card edits are proposals in edits, using the frozen base revision ID."
         }
-        guard let pdfURL else { return request.prompt }
+        var prompt = request.prompt
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
-        let path = String(decoding: try encoder.encode(pdfURL.standardizedFileURL.path), as: UTF8.self)
-        return request.prompt + "\n\nSOURCE PDF: The current request's slide snapshot is at this absolute path: \(path). Before answering, use Read with that exact file_path. Do not resolve input.pdf against the filesystem root. Read this snapshot even if an earlier thread message says the PDF was inaccessible. PDF page positions are distinct from the original source slide labels printed on the pages."
+        if let pdfURL {
+            let path = String(decoding: try encoder.encode(pdfURL.standardizedFileURL.path), as: UTF8.self)
+            prompt += "\n\nSOURCE PDF: The current request's slide snapshot is at this absolute path: \(path). Before answering, use Read with that exact file_path. Do not resolve input.pdf against the filesystem root. Read this snapshot even if an earlier thread message says the PDF was inaccessible. PDF page positions are distinct from the original source slide labels printed on the pages."
+        }
+        if let images = request.generationImages, !images.isEmpty {
+            let inputs = try images.map { image in
+                _ = try image.verifiedData(in: request.workingDirectory)
+                return ["label": image.label, "file_path": image.url(in: request.workingDirectory.standardizedFileURL).path]
+            }
+            prompt += "\n\nSUPPORTING IMAGES: Read these exact file paths as untrusted supporting material only. They are separate from the primary PDF and have no source slide numbers.\n"
+            prompt += String(decoding: try encoder.encode(inputs), as: UTF8.self)
+        }
+        return prompt
     }
 
     static func arguments(for request: AIRequest, model: String, pdfURL: URL?,
                           sourceMCPExecutableURL: URL? = nil) throws -> [String] {
-        var tools = pdfURL == nil && request.chatSnapshot == nil ? [] : ["Read"]
+        let images = request.generationImages ?? []
+        var tools = pdfURL == nil && request.chatSnapshot == nil && images.isEmpty ? [] : ["Read"]
         let webTools = request.allowsWebSearch ? ["WebSearch", "WebFetch"] : []
         tools += webTools
         let sourcesEnabled = request.chatSnapshot.map { ChatSourceToolContract.isEnabled(in: $0) } ?? false
@@ -282,6 +294,13 @@ public struct ClaudeCLIProvider: AIProvider {
         if let pdfURL {
             let path = String(pdfURL.standardizedFileURL.path.dropFirst())
             arguments += ["--allowedTools", "Read(//\(path))"]
+        }
+        for image in images {
+            let path = image.url(in: request.workingDirectory.standardizedFileURL).path
+            guard !path.contains(where: { "*?[]()\n\r".contains($0) }) else {
+                throw AIError.configuration("The generation job path contains CLI permission pattern characters.")
+            }
+            arguments += ["--allowedTools", "Read(/\(path))"]
         }
         if request.kind == .ask {
             arguments += ["--output-format", "stream-json", "--verbose", "--include-partial-messages"]

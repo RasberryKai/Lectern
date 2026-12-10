@@ -1,5 +1,4 @@
 import AppKit
-import ImageIO
 import LecternCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -32,8 +31,7 @@ nonisolated enum ChatImageInput: Sendable {
         return []
     }
 
-    /// Decode one frame, apply orientation, and bound the upload independently of
-    /// the source format. Each provider accepts the resulting PNG/JPEG.
+    /// Read and validate a chat attachment before storing it in the draft.
     func normalized() throws -> (data: Data, filename: String, mediaType: String) {
         let bytes: Data
         let filename: String
@@ -55,35 +53,14 @@ nonisolated enum ChatImageInput: Sendable {
                 }
                 return (data, url.lastPathComponent, "text/plain")
             }
-            guard size <= 25 * 1_024 * 1_024 else { throw LibraryError.invalid("Choose an image smaller than 25 MB.") }
+            guard size <= AttachmentImage.maximumFileBytes else { throw LibraryError.invalid("Choose an image smaller than 25 MB.") }
             bytes = try Data(contentsOf: url, options: .mappedIfSafe)
             filename = url.lastPathComponent
         case .data(let data, let name): bytes = data; filename = name
         }
-        guard bytes.count <= 25 * 1_024 * 1_024,
-              let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-              let sourceType = CGImageSourceGetType(source) as String?, UTType(sourceType)?.conforms(to: .image) == true,
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 2_048,
-                kCGImageSourceShouldCacheImmediately: true
-              ] as CFDictionary) else { throw LibraryError.invalid("This image couldn’t be opened. Choose a valid image file.") }
-        func encode(_ type: UTType, quality: Double? = nil) -> Data? {
-            let output = NSMutableData()
-            guard let destination = CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil) else { return nil }
-            let options = quality.map { [kCGImageDestinationLossyCompressionQuality: $0] as CFDictionary }
-            CGImageDestinationAddImage(destination, image, options)
-            return CGImageDestinationFinalize(destination) ? output as Data : nil
-        }
+        let image = try AttachmentImage.normalize(bytes)
         let base = (filename as NSString).deletingPathExtension
-        if let png = encode(.png), png.count <= 5 * 1_024 * 1_024 {
-            return (png, base + ".png", "image/png")
-        }
-        guard let jpeg = encode(.jpeg, quality: 0.85), jpeg.count <= 5 * 1_024 * 1_024 else {
-            throw LibraryError.invalid("This image is too large to attach. Try a smaller image.")
-        }
-        return (jpeg, base + ".jpg", "image/jpeg")
+        return (image.data, base + "." + image.fileExtension, image.mediaType)
     }
 }
 

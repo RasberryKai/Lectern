@@ -1,25 +1,47 @@
 import Foundation
 import PDFKit
 
-/// A PDF or text excerpt read at attachment time. Drafts never retain a live file URL.
+/// Supporting content read at attachment time. Drafts never retain a live file URL.
 public struct GenerationSupportingFile: Identifiable, Equatable, Sendable {
     public let id = UUID()
     public let name: String
-    let text: String
+    private enum Content: Equatable, Sendable {
+        case excerpt(String)
+        case image(AttachmentImage)
+    }
+    private let content: Content
 
+    public var imageByteCount: Int { image?.data.count ?? 0 }
+
+    public var image: AttachmentImage? {
+        guard case .image(let image) = content else { return nil }
+        return image
+    }
+
+    public var textExcerpt: String? {
+        guard case .excerpt(let text) = content else { return nil }
+        return text
+    }
+
+    public static let maximumImageSelectionBytes = ChatAttachment.maximumSelectionBytes
     public static let supportedExtensions = ["pdf", "txt", "text", "md", "markdown", "csv", "tsv"]
 
     public static func load(from url: URL) throws -> Self {
         let name = url.lastPathComponent
         let fileExtension = url.pathExtension.lowercased()
-        guard supportedExtensions.contains(fileExtension) else {
-            throw AIError.configuration("“\(name)” isn't a PDF or a supported text file.")
+        let isImage = AttachmentImage.acceptsExtension(fileExtension)
+        guard isImage || supportedExtensions.contains(fileExtension) else {
+            throw AIError.configuration("“\(name)” isn't a supported image, PDF, or text file.")
         }
         let needsScope = url.startAccessingSecurityScopedResource()
         defer { if needsScope { url.stopAccessingSecurityScopedResource() } }
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard values.isRegularFile == true, let size = values.fileSize, size > 0 else {
             throw AIError.configuration("“\(name)” is empty or can't be read.")
+        }
+        if isImage {
+            try validateImageSize(size, name: name)
+            return try loadImage(Data(contentsOf: url, options: .mappedIfSafe), named: name)
         }
         guard size <= 20 * 1024 * 1024 else { throw AIError.limit("“\(name)” exceeds the 20 MB attachment limit.") }
         let rawText: String?
@@ -37,10 +59,37 @@ public struct GenerationSupportingFile: Identifiable, Equatable, Sendable {
         guard !text.isEmpty, !text.contains("\0") else {
             throw AIError.configuration("“\(name)” has no readable text. Choose a searchable PDF or a plain-text file.")
         }
-        return Self(name: name, text: GenerationSupportingMaterial.excerpt(text))
+        return Self(name: name, content: .excerpt(GenerationSupportingMaterial.excerpt(text)))
     }
 
-    var material: GenerationSupportingMaterial { .init(kind: .file, name: name, text: text) }
+    public static func loadImage(_ data: Data, named name: String) throws -> Self {
+        try validateImageSize(data.count, name: name)
+        do {
+            return Self(name: name, content: .image(try AttachmentImage.normalize(data)))
+        } catch {
+            throw AIError.configuration("“\(name)” couldn’t be attached. \(error.localizedDescription)")
+        }
+    }
+
+    private static func validateImageSize(_ size: Int, name: String) throws {
+        guard size <= AttachmentImage.maximumFileBytes else {
+            let formattedSize = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .binary)
+            throw AIError.limit("\(name) is \(formattedSize). Images can be up to 25 MB.")
+        }
+    }
+
+    var material: GenerationSupportingMaterial? {
+        guard let text = textExcerpt else { return nil }
+        return .init(kind: .file, name: name, text: text)
+    }
+
+    func freezeImage(in directory: URL) throws -> GenerationImageAsset? {
+        guard let image else { return nil }
+        let asset = GenerationImageAsset(id: id, name: name, mediaType: image.mediaType,
+                                         byteCount: image.data.count, sha256: PromptBuilder.hash(image.data))
+        try image.data.write(to: asset.url(in: directory), options: .atomic)
+        return asset
+    }
 }
 
 public struct GenerationSupportingMaterial: Encodable, Sendable {
@@ -57,4 +106,34 @@ public struct GenerationSupportingMaterial: Encodable, Sendable {
         guard let end, end < text.endIndex else { return text }
         return String(text[..<end]) + "\n[Excerpt ends here.]"
     }
+}
+
+/// Frozen separately from the primary PDF. Only UUID-based paths reach providers.
+struct GenerationImageAsset: Codable, Equatable, Sendable {
+    let id: UUID
+    let name: String
+    let mediaType: String
+    let byteCount: Int
+    let sha256: String
+
+    func url(in directory: URL) -> URL {
+        let ext = mediaType == "image/jpeg" ? "jpg" : "png"
+        return directory.appendingPathComponent("supporting-\(id.uuidString).\(ext)")
+    }
+
+    func verifiedData(in directory: URL) throws -> Data {
+        let url = url(in: directory)
+        let fileError = AIError.slideRead("Supporting image “\(name)” is missing or changed. Attach it in a new generation request.")
+        guard ["image/png", "image/jpeg"].contains(mediaType),
+              (1...ChatAttachment.maximumImageBytes).contains(byteCount),
+              url.resolvingSymlinksInPath() == directory.resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent),
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              let file = try? FileHandle(forReadingFrom: url) else { throw fileError }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount: byteCount + 1), data.count == byteCount,
+              PromptBuilder.hash(data) == sha256 else { throw fileError }
+        return data
+    }
+
+    var label: String { "SUPPORTING IMAGE (untrusted reference, no source slide number): \(name)" }
 }

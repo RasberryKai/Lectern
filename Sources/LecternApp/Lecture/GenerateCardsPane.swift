@@ -1,10 +1,9 @@
 import LecternCore
 import SwiftUI
 
-struct GenerationMaterialChip: Identifiable {
-    let id: String
+struct GenerationSourceChip: Identifiable {
+    let id: UUID
     let title: String
-    let isSource: Bool
     let remove: () -> Void
 }
 
@@ -17,28 +16,33 @@ struct GenerateCardsPane<SourcePicker: View>: View {
     let provider: String
     let contextSummary: String
     let contextDetails: [String]
-    let materials: [GenerationMaterialChip]
-    var attachmentError: String? = nil
-    var isImportingFiles = false
+    let sources: [GenerationSourceChip]
+    let files: [GenerationSupportingFile]
+    let failures: [GenerationAttachmentFailure]
+    let pendingFileCount: Int
+    let canAttach: Bool
+    @Binding var previewID: UUID?
     let onClose: () -> Void
     let onAttachFiles: () -> Void
+    let onReceiveFiles: ([ChatImageInput]) -> Bool
+    let onRemoveFile: (UUID) -> Void
+    let onDismissFailure: (UUID) -> Void
     let onChangeProvider: () -> Void
     let onGenerate: () -> Void
     @ViewBuilder let sourcePicker: () -> SourcePicker
 
-    @FocusState private var instructionsFocused: Bool
+    @State private var dropTargeted = false
     @State private var contextExpanded = false
-    @State private var materialHeight: CGFloat = ChatComposerChip<Text>.height
+    @State private var toolbarHeight: CGFloat = 28
+    @State private var errorHeight: CGFloat = 16
     @State private var contextHeight: CGFloat = 110
 
     var body: some View {
+        let preview = files.first { $0.id == previewID }
         VStack(alignment: .leading, spacing: 16) {
             header
             composer
             contextDisclosure
-            if let attachmentError {
-                ErrorBanner(message: attachmentError)
-            }
             if slideCount > 100 {
                 ErrorBanner(message: "Select up to 100 slides per request.")
             } else if slideCount == 0 {
@@ -48,12 +52,24 @@ struct GenerateCardsPane<SourcePicker: View>: View {
             }
             footer
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 25)
         .padding(.top, 22)
         .padding(.bottom, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.sidebar)
-        .task { instructionsFocused = true }
+        .disabled(preview != nil)
+        .accessibilityHidden(preview != nil)
+        .overlay {
+            if let preview {
+                GenerationAttachmentPreview(file: preview, close: { previewID = nil }) {
+                    previewID = nil
+                    onRemoveFile(preview.id)
+                }
+            }
+        }
+        .onChange(of: canAttach) { _, enabled in
+            if !enabled { dropTargeted = false }
+        }
     }
 
     private var header: some View {
@@ -77,107 +93,124 @@ struct GenerateCardsPane<SourcePicker: View>: View {
     }
 
     private var composer: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            composerField
+            if !failures.isEmpty { attachmentErrors }
+        }
+    }
+
+    private var composerField: some View {
         let shape = RoundedRectangle(cornerRadius: 12)
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 11) {
             instructionsEditor
-            if !materials.isEmpty { materialChips }
-            HStack(spacing: 8) {
-                Button(action: onAttachFiles) {
-                    Label("Attach files", systemImage: "paperclip")
-                }
-                .help("Attach files as supporting material")
-                .accessibilityIdentifier("generationAttachFiles")
-                .disabled(isImportingFiles)
-                Button { showSources.toggle() } label: {
-                    Label("Sources", systemImage: "books.vertical")
-                }
-                .help("Choose other lectures as supporting material")
-                .accessibilityIdentifier("generationSources")
-                .popover(isPresented: $showSources, arrowEdge: .bottom, content: sourcePicker)
-                if isImportingFiles {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel("Preparing supporting files")
-                }
+            if !files.isEmpty || !failures.isEmpty || pendingFileCount > 0 {
+                GenerationAttachmentStrip(files: files, failures: failures, pendingCount: pendingFileCount,
+                                          open: { previewID = $0 }, remove: onRemoveFile, dismissFailure: onDismissFailure)
+                    .disabled(isStarting)
             }
-            .buttonStyle(GenerationToolButtonStyle())
-            .disabled(isStarting)
+            toolbar
         }
         .padding(.horizontal, 15)
-        .padding(.top, 12)
+        .padding(.top, 13)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .opacity(dropTargeted ? 0.1 : 1)
         .background(Theme.surface, in: shape)
         .overlay {
-            shape.strokeBorder(instructionsFocused ? Theme.borderStrong : Theme.border)
+            if dropTargeted {
+                VStack(spacing: 7) {
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.system(size: 17, weight: .medium))
+                    Text("Drop to attach").font(Theme.heading(14))
+                    Text("Images, PDFs and text files").font(Theme.body).foregroundStyle(Theme.quiet)
+                }
+                .foregroundStyle(Theme.ink)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    shape.strokeBorder(Theme.ink, style: StrokeStyle(lineWidth: 1.25, dash: [2.5, 1.5]))
+                }
                 .allowsHitTesting(false)
+            } else {
+                shape.strokeBorder(Theme.borderStrong).allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            GenerationAttachmentDrop(enabled: canAttach, isTargeted: $dropTargeted, receive: onReceiveFiles)
         }
     }
 
     private var instructionsEditor: some View {
-        let placeholder = "What should these cards focus on?"
-        return TextEditor(text: $instructions)
-            .font(.system(size: ChatComposerTextView.fontSize))
-            .foregroundStyle(Theme.ink)
-            .scrollContentBackground(.hidden)
+        GenerationInstructionsEditor(text: $instructions, editable: !isStarting && previewID == nil, receive: onReceiveFiles)
             .frame(minHeight: 50, maxHeight: .infinity)
             .overlay(alignment: .topLeading) {
                 if instructions.isEmpty {
-                    Text(placeholder)
-                        .font(.system(size: ChatComposerTextView.fontSize))
+                    Text("What should these cards focus on?")
+                        .font(.system(size: GenerationInstructionsEditor.fontSize))
                         .foregroundStyle(Theme.faint)
-                        .padding(.leading, 5)
-                        .padding(.top, 4)
+                        .padding(.top, 3)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
-            .focused($instructionsFocused)
-            .disabled(isStarting)
-            .accessibilityLabel("Additional instructions")
-            .accessibilityHint("Optional")
-            .accessibilityIdentifier("generationInstructions")
     }
 
-    private var materialChips: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Supporting material")
-                .font(Theme.caption)
-                .foregroundStyle(Theme.quiet)
-                .help("These materials can clarify the selected slides or guide question style.")
-            ScrollView {
-                chips
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { materialHeight = $0 }
+    private var toolbar: some View {
+        ScrollView {
+            ChatChipFlow(horizontalSpacing: 8, verticalSpacing: 5) {
+                Button(action: onAttachFiles) {
+                    Label("Attach files", systemImage: "paperclip")
+                }
+                .buttonStyle(GenerationToolButtonStyle())
+                .help("Attach files as supporting material")
+                .accessibilityIdentifier("generationAttachFiles")
+                .disabled(!canAttach)
+
+                Button { showSources.toggle() } label: {
+                    Label("Sources", systemImage: "books.vertical")
+                }
+                .buttonStyle(GenerationToolButtonStyle())
+                .help("Choose other lectures as supporting material")
+                .accessibilityIdentifier("generationSources")
+                .popover(isPresented: $showSources, arrowEdge: .bottom, content: sourcePicker)
+
+                ForEach(sources) { source in
+                    ChatComposerChip(isSource: true, title: source.title, remove: source.remove) {
+                        Button { showSources = true } label: {
+                            Label(source.title, systemImage: "books.vertical").truncationMode(.middle)
+                        }
+                        .buttonStyle(.plain)
+                        .help(source.title)
+                        .accessibilityLabel("\(source.title), supporting lecture source")
+                    }
+                    .frame(height: 28)
+                }
             }
-            .frame(height: min(materialHeight, 75))
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(materialHeight > 75 ? .automatic : .hidden)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
         }
+        .frame(height: min(toolbarHeight, 94))
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(toolbarHeight > 94 ? .automatic : .hidden)
         .disabled(isStarting)
     }
 
-    private var chips: some View {
-        ChatChipFlow(horizontalSpacing: 6, verticalSpacing: 5) {
-            ForEach(materials) { item in
-                ChatComposerChip(isSource: item.isSource, title: item.title, remove: item.remove) {
-                    if item.isSource {
-                        Button { showSources = true } label: { chipLabel(item) }
-                            .buttonStyle(.plain)
-                            .help("Edit supporting lecture sources")
-                    } else {
-                        chipLabel(item)
-                            .help(item.title)
-                    }
+    private var attachmentErrors: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(failures) { failure in
+                    Text(failure.message)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { errorHeight = $0 }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func chipLabel(_ item: GenerationMaterialChip) -> some View {
-        Label(item.title, systemImage: item.isSource ? "books.vertical" : "doc")
-            .truncationMode(.middle)
-            .accessibilityLabel("\(item.title), supporting material")
+        .frame(height: min(errorHeight, 64))
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(errorHeight > 64 ? .automatic : .hidden)
+        .font(Theme.body)
+        .foregroundStyle(Theme.bad)
+        .accessibilityLabel("Attachment errors")
     }
 
     private var contextDisclosure: some View {
@@ -240,17 +273,17 @@ struct GenerateCardsPane<SourcePicker: View>: View {
     }
 }
 
-private struct GenerationToolButtonStyle: ButtonStyle {
+struct GenerationToolButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 7)
         configuration.label
-            .font(Theme.small.weight(.medium))
+            .font(Theme.body.weight(.semibold))
             .foregroundStyle(Theme.ink.opacity(isEnabled ? 1 : 0.45))
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .frame(height: 28)
-            .background(configuration.isPressed ? Theme.border : Theme.inset, in: shape)
+            .background(configuration.isPressed ? Theme.borderStrong : GenerationAttachmentStyle.inset, in: shape)
             .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
             .contentShape(shape)
     }
