@@ -109,12 +109,18 @@ final class LectureWindowModel {
     var chatEditErrorJob: Job? = nil
     var dismissedSessionError: String? = nil
     var showsGeneratePane = false {
-        didSet { if !showsGeneratePane { isPickingGenerationSources = false } }
+        didSet {
+            if !showsGeneratePane {
+                isPickingGenerationSources = false
+                generationPreviewID = nil
+            }
+        }
     }
     var isPickingGenerationSources = false
     var generationDraft = GenerationComposerDraft()
     var isStartingGeneration = false
-    var isImportingGenerationFiles = false
+    var pendingGenerationFileCount = 0
+    var generationPreviewID: UUID?
     var enlargedPage: Int? = nil
     var sourceIndex = 0
     var dismissedJobIDs: Set<UUID> = []
