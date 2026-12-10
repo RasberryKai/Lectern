@@ -171,6 +171,8 @@ struct GenerationAttachmentPreview: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let cardWidth = min(520, geometry.size.width - 44)
+            let previewHeight = min((cardWidth - 28) * 0.675, max(110, geometry.size.height - 185))
             ZStack {
                 Button(action: close) {
                     Color.black.opacity(0.58)
@@ -181,18 +183,17 @@ struct GenerationAttachmentPreview: View {
                 VStack(alignment: .leading, spacing: 10) {
                     previewContent
                         .frame(maxWidth: .infinity)
-                        .frame(height: min(330, max(110, geometry.size.height - 185)))
+                        .frame(height: previewHeight)
                         .background(GenerationAttachmentStyle.inset, in: RoundedRectangle(cornerRadius: 8))
                     HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(file.name)
-                                .font(Theme.body.weight(.semibold))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .help(file.name)
-                                .accessibilityFocused($focused)
-                            if let details {
-                                Text(details).font(Theme.small).foregroundStyle(Theme.quiet)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 10) {
+                                filename.fixedSize(horizontal: true, vertical: false)
+                                if let details { metadata(details).fixedSize() }
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                filename
+                                if let details { metadata(details) }
                             }
                         }
                         Spacer(minLength: 0)
@@ -205,7 +206,7 @@ struct GenerationAttachmentPreview: View {
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
                 .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.borderStrong).allowsHitTesting(false) }
                 .shadow(color: .black.opacity(0.32), radius: 25, y: 12)
-                .frame(maxWidth: 520)
+                .frame(width: cardWidth)
                 .padding(.horizontal, 22)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Attachment preview")
@@ -225,6 +226,19 @@ struct GenerationAttachmentPreview: View {
                 details = size
             }
         }
+    }
+
+    private var filename: some View {
+        Text(file.name)
+            .font(Theme.body.weight(.semibold))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(file.name)
+            .accessibilityFocused($focused)
+    }
+
+    private func metadata(_ details: String) -> some View {
+        Text(details).font(Theme.small).foregroundStyle(Theme.quiet)
     }
 
     @ViewBuilder private var previewContent: some View {
