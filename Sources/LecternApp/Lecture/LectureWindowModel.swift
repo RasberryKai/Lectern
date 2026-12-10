@@ -108,7 +108,19 @@ final class LectureWindowModel {
     }
     var chatEditErrorJob: Job? = nil
     var dismissedSessionError: String? = nil
-    var showGenerateSheet = false
+    var showsGeneratePane = false {
+        didSet {
+            if !showsGeneratePane {
+                isPickingGenerationSources = false
+                generationPreviewID = nil
+            }
+        }
+    }
+    var isPickingGenerationSources = false
+    var generationDraft = GenerationComposerDraft()
+    var isStartingGeneration = false
+    var pendingGenerationFileCount = 0
+    var generationPreviewID: UUID?
     var enlargedPage: Int? = nil
     var sourceIndex = 0
     var dismissedJobIDs: Set<UUID> = []
@@ -160,9 +172,23 @@ final class LectureWindowModel {
     var readOnly: Bool { app.isArchived(ref.moduleID) || isClosing }
     var moduleName: String { app.module(ref.moduleID)?.name ?? "" }
     var settings: AISettings { app.settings }
-    var isAskVisible: Bool { rightPaneVisible && (mode == .prepare || (mode == .review && activeReviewSidebarTab == .ask)) }
+    var hasVisibleRightPane: Bool { (mode == .prepare && showsGeneratePane) || rightPaneVisible }
+    var isAskVisible: Bool {
+        !showsGeneratePane && rightPaneVisible && (mode == .prepare || (mode == .review && activeReviewSidebarTab == .ask))
+    }
+
+    func closeRightPane() {
+        showsGeneratePane = false
+        rightPaneVisible = false
+    }
+
+    func toggleRightPane() {
+        if hasVisibleRightPane { closeRightPane() }
+        else { rightPaneVisible = true }
+    }
 
     func showAsk() {
+        showsGeneratePane = false
         if mode == .review { reviewSidebarTab = .ask }
         rightPaneVisible = true
     }
@@ -308,6 +334,7 @@ final class LectureWindowModel {
         }
         Task { await flushAll() }
         mode = new
+        if new != .prepare { showsGeneratePane = false }
         if new == .review, selectedCardID == nil || selectedCard == nil { selectedCardID = visibleCards.first?.id; loadEditor() }
     }
 
@@ -741,18 +768,26 @@ final class LectureWindowModel {
         app.scheduleReload()
     }
 
-    func generate(additionalInstructions: String) async {
-        guard !readOnly else { return }
+    func submitGeneration() async {
+        guard canSubmitGeneration else { return }
+        let draft = generationDraft
+        let pages = generationPages
+        isStartingGeneration = true
+        errorMessage = nil
+        defer { isStartingGeneration = false }
         var startedJobID: UUID?
         await run {
             try await flushNoteNow()
             startedJobID = try await session.generate(backend: backend, model: model,
-                                                      additionalInstructions: additionalInstructions, createNewSet: true)
+                additionalInstructions: draft.instructions, createNewSet: true,
+                supportingSources: draft.sources, supportingFiles: draft.files, expectedPrimaryPages: pages)
             try await session.refresh()
         }
         app.scheduleReload()
-        // Review shows the generation overlay until the cards land, then reveals them.
         if let startedJobID {
+            generationDraft = GenerationComposerDraft()
+            showsGeneratePane = false
+            // Review shows the generation overlay until the cards land.
             setMode(.review)
             revealGenerated(startedJobID)
         }
@@ -875,7 +910,10 @@ final class LectureWindowModel {
         await run { try await session.refresh() }
         if lecture.pdfLayoutRevision != previousLayout {
             focusedPageIndex = lecture.pageCount > 0 ? (lecture.viewPreferences.focusedPageIndex ?? 0) : nil
-            if lecture.pageCount == 0 { mode = .review }
+            if lecture.pageCount == 0 {
+                mode = .review
+                showsGeneratePane = false
+            }
             coverageEntryPage = nil
             enlargedPage = nil
             sourceIndex = 0

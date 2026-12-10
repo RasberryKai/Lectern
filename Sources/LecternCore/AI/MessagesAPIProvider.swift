@@ -85,7 +85,8 @@ public struct MessagesAPIProvider: AIProvider {
                     apiVersion: apiVersion,
                     endpoint: endpoint,
                     maxOutputTokens: maxOutputTokens,
-                    outputSchema: request.outputSchema
+                    outputSchema: request.outputSchema,
+                    supportingImages: (request.generationImages ?? []).map { ($0, try $0.verifiedData(in: request.workingDirectory)) }
                 )
                 guard let bodySize = urlRequest.httpBody?.count, bodySize <= maximumRequestBytes else {
                     throw AIError.limit("The Messages API request exceeds Anthropic's 128 MB request limit.")
@@ -399,7 +400,8 @@ public struct MessagesAPIProvider: AIProvider {
                                endpoint: URL,
                                maxOutputTokens: Int,
                                allowsCardCreation: Bool = false,
-                               outputSchema: String? = nil) throws -> URLRequest {
+                               outputSchema: String? = nil,
+                               supportingImages: [(GenerationImageAsset, Data)] = []) throws -> URLRequest {
         var content: [[String: Any]] = []
         let segments = cachedPromptSegments(prompt)
         if let segments {
@@ -421,6 +423,13 @@ public struct MessagesAPIProvider: AIProvider {
                     "data": pdf.base64EncodedString()
                 ]
             ])
+        }
+
+        for (image, data) in supportingImages {
+            content.append(["type": "text", "text": image.label])
+            content.append(["type": "image", "source": [
+                "type": "base64", "media_type": image.mediaType, "data": data.base64EncodedString()
+            ]])
         }
 
         var body: [String: Any] = [

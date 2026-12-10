@@ -65,7 +65,7 @@ struct LecturePanes<Left: View, Stage: View, Right: View>: View {
         } focusChanged: { active in
             model.panes.focusedDivider = active ? side : nil
         } collapse: {
-            if side == .right { model.rightPaneVisible = false }
+            if side == .right { model.closeRightPane() }
             else if model.mode == .prepare { model.thumbnailsVisible = false }
             else { model.panes.reviewLeftVisible = false }
         }
@@ -78,7 +78,7 @@ extension LectureWindowModel {
     }
 
     func showsRightPane(at width: CGFloat) -> Bool {
-        rightPaneVisible && width >= (showsLeftPane(at: width) ? 822 : 666)
+        hasVisibleRightPane && width >= (showsLeftPane(at: width) ? 822 : 666)
     }
 }
 
