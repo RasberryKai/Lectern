@@ -281,7 +281,7 @@ struct GenerationToolButtonStyle: ButtonStyle {
         configuration.label
             .font(Theme.body.weight(.semibold))
             .foregroundStyle(Theme.ink.opacity(isEnabled ? 1 : 0.45))
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .frame(height: 28)
             .background(configuration.isPressed ? Theme.borderStrong : GenerationAttachmentStyle.inset, in: shape)
             .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
