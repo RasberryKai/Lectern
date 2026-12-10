@@ -13,9 +13,14 @@ public struct GenerationSupportingFile: Identifiable, Equatable, Sendable {
 
     public var imageByteCount: Int { image?.data.count ?? 0 }
 
-    private var image: AttachmentImage? {
+    public var image: AttachmentImage? {
         guard case .image(let image) = content else { return nil }
         return image
+    }
+
+    public var textExcerpt: String? {
+        guard case .excerpt(let text) = content else { return nil }
+        return text
     }
 
     public static let maximumImageSelectionBytes = ChatAttachment.maximumSelectionBytes
@@ -35,15 +40,8 @@ public struct GenerationSupportingFile: Identifiable, Equatable, Sendable {
             throw AIError.configuration("“\(name)” is empty or can't be read.")
         }
         if isImage {
-            guard size <= AttachmentImage.maximumFileBytes else {
-                throw AIError.limit("“\(name)” exceeds the 25 MB image file limit.")
-            }
-            do {
-                let image = try AttachmentImage.normalize(Data(contentsOf: url))
-                return Self(name: name, content: .image(image))
-            } catch {
-                throw AIError.configuration("“\(name)” couldn’t be attached. \(error.localizedDescription)")
-            }
+            try validateImageSize(size, name: name)
+            return try loadImage(Data(contentsOf: url, options: .mappedIfSafe), named: name)
         }
         guard size <= 20 * 1024 * 1024 else { throw AIError.limit("“\(name)” exceeds the 20 MB attachment limit.") }
         let rawText: String?
@@ -64,8 +62,24 @@ public struct GenerationSupportingFile: Identifiable, Equatable, Sendable {
         return Self(name: name, content: .excerpt(GenerationSupportingMaterial.excerpt(text)))
     }
 
+    public static func loadImage(_ data: Data, named name: String) throws -> Self {
+        try validateImageSize(data.count, name: name)
+        do {
+            return Self(name: name, content: .image(try AttachmentImage.normalize(data)))
+        } catch {
+            throw AIError.configuration("“\(name)” couldn’t be attached. \(error.localizedDescription)")
+        }
+    }
+
+    private static func validateImageSize(_ size: Int, name: String) throws {
+        guard size <= AttachmentImage.maximumFileBytes else {
+            let formattedSize = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .binary)
+            throw AIError.limit("\(name) is \(formattedSize). Images can be up to 25 MB.")
+        }
+    }
+
     var material: GenerationSupportingMaterial? {
-        guard case .excerpt(let text) = content else { return nil }
+        guard let text = textExcerpt else { return nil }
         return .init(kind: .file, name: name, text: text)
     }
 

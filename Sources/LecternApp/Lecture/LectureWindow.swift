@@ -177,6 +177,10 @@ struct LectureWorkspace: View {
         if event.keyCode == Key.escape, modifiers.isEmpty, SolveOrderingDragCancellation.cancel(in: event.window) {
             return true
         }
+        if model.generationPreviewID != nil, event.keyCode == Key.escape, modifiers.isEmpty {
+            model.generationPreviewID = nil
+            return true
+        }
         if model.showsGeneratePane, !model.isPickingGenerationSources, model.showsRightPane(at: workspaceWidth),
            Key.isReturn(event), [.shift, .command].contains(modifiers),
            (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true {

@@ -97,7 +97,9 @@ struct GenerationSupportingMaterialTests {
     @Test func imageOnlyGenerationLabelsProviderInputsAndKeepsPrimarySlidePolicy() async throws {
         let fixture = try await Fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let imageFile = try GenerationSupportingFile.load(from: fixture.imageURL)
+        let imageData = try Data(contentsOf: fixture.imageURL)
+        let imageFile = try GenerationSupportingFile.loadImage(imageData, named: "Pasted diagram.jpg")
+        #expect(imageFile.image?.data.count == imageFile.imageByteCount)
         let provider = FakeAIProvider(responses: [try Self.response(cards: [
             WireCard(front: "Current lecture objective", back: "Current lecture answer", sourceSlides: [1]),
             WireCard(front: "Image objective", back: "Image-only answer", sourceSlides: [])
@@ -117,7 +119,7 @@ struct GenerationSupportingMaterialTests {
         let pdfURL = request.workingDirectory.appendingPathComponent("input.pdf")
         let claudePrompt = try ClaudeCLIProvider.inputPrompt(for: request, pdfURL: pdfURL)
         #expect(claudePrompt.contains("SUPPORTING IMAGES"))
-        #expect(claudePrompt.contains("Diagram.jpg"))
+        #expect(claudePrompt.contains("Pasted diagram.jpg"))
         #expect(claudePrompt.contains(asset.url(in: request.workingDirectory).path))
         let claudeArgs = try ClaudeCLIProvider.arguments(for: request, model: "fixture", pdfURL: pdfURL)
         #expect(claudeArgs.filter { $0.hasPrefix("Read(") }.count == 2)

@@ -8,7 +8,7 @@ struct GenerationComposerDraft {
     var sources = ChatSources()
     var sourceCatalog: [ChatSourceModule] = []
     var files: [GenerationSupportingFile] = []
-    var attachmentError: String?
+    var failedFiles: [GenerationAttachmentFailure] = []
 }
 
 extension LectureWindowModel {
@@ -17,8 +17,8 @@ extension LectureWindowModel {
     }
 
     var canSubmitGeneration: Bool {
-        showsGeneratePane && !isPickingGenerationSources && !readOnly && runningGenerate == nil && !isStartingGeneration &&
-            !isImportingGenerationFiles && (1...100).contains(generationPages.count)
+        showsGeneratePane && generationPreviewID == nil && !isPickingGenerationSources && !readOnly && runningGenerate == nil && !isStartingGeneration &&
+            pendingGenerationFileCount == 0 && (1...100).contains(generationPages.count)
     }
 
     @discardableResult
@@ -34,7 +34,7 @@ extension LectureWindowModel {
     }
 
     func chooseGenerationFiles() {
-        guard !readOnly, !isStartingGeneration, !isImportingGenerationFiles else { return }
+        guard canImportGenerationFiles else { return }
         let panel = NSOpenPanel()
         panel.title = "Attach supporting files"
         panel.message = "Choose images, searchable PDFs, or text files. Images must total at most 10 MiB after resizing."
@@ -44,37 +44,47 @@ extension LectureWindowModel {
         panel.allowsMultipleSelection = true
         panel.begin { [weak self] response in
             guard response == .OK, let self else { return }
-            Task { await self.importGenerationFiles(panel.urls) }
+            self.attachGenerationFiles(panel.urls.map(ChatImageInput.file))
         }
     }
 
-    private func importGenerationFiles(_ urls: [URL]) async {
-        guard !readOnly, showsGeneratePane, !isStartingGeneration, !isImportingGenerationFiles else { return }
-        isImportingGenerationFiles = true
-        generationDraft.attachmentError = nil
-        defer { isImportingGenerationFiles = false }
+    var canImportGenerationFiles: Bool {
+        !readOnly && showsGeneratePane && !isStartingGeneration && generationPreviewID == nil && pendingGenerationFileCount == 0
+    }
+
+    @discardableResult
+    func attachGenerationFiles(_ inputs: [ChatImageInput]) -> Bool {
+        guard canImportGenerationFiles, !inputs.isEmpty else { return false }
+        pendingGenerationFileCount = inputs.count
+        generationDraft.failedFiles = []
+        Task { await importGenerationFiles(inputs) }
+        return true
+    }
+
+    private func importGenerationFiles(_ inputs: [ChatImageInput]) async {
+        defer { pendingGenerationFileCount = 0 }
         let attachedImageBytes = generationDraft.files.reduce(0) { $0 + $1.imageByteCount }
         let (files, errors) = await Task.detached {
             var files: [GenerationSupportingFile] = []
-            var errors: [String] = []
+            var errors: [GenerationAttachmentFailure] = []
             var imageBytes = attachedImageBytes
-            for url in urls {
+            for input in inputs {
                 do {
-                    let file = try GenerationSupportingFile.load(from: url)
+                    let file = try input.loadForGeneration()
                     guard imageBytes + file.imageByteCount <= GenerationSupportingFile.maximumImageSelectionBytes else {
                         throw AIError.limit("“\(file.name)” exceeds the 10 MiB total for supporting images.")
                     }
                     imageBytes += file.imageByteCount
                     files.append(file)
                 } catch {
-                    errors.append(error.localizedDescription)
+                    errors.append(.init(name: input.generationFilename, message: error.localizedDescription))
                 }
             }
             return (files, errors)
         }.value
         guard !isClosing else { return }
         generationDraft.files.append(contentsOf: files)
-        generationDraft.attachmentError = errors.isEmpty ? nil : errors.joined(separator: "\n")
+        generationDraft.failedFiles = errors
     }
 
     func removeGenerationSources(in moduleID: UUID) {
@@ -110,11 +120,17 @@ struct GenerationComposer: View {
             provider: "\(model.settings.backend.displayName) · \(model.settings.selectedModel)",
             contextSummary: context.map(\.summary).joined(separator: ", "),
             contextDetails: context.map(\.detail),
-            materials: materials,
-            attachmentError: model.generationDraft.attachmentError,
-            isImportingFiles: model.isImportingGenerationFiles,
+            sources: sourceChips,
+            files: model.generationDraft.files,
+            failures: model.generationDraft.failedFiles,
+            pendingFileCount: model.pendingGenerationFileCount,
+            canAttach: model.canImportGenerationFiles,
+            previewID: $model.generationPreviewID,
             onClose: { model.showsGeneratePane = false },
             onAttachFiles: { model.chooseGenerationFiles() },
+            onReceiveFiles: { model.attachGenerationFiles($0) },
+            onRemoveFile: { id in model.generationDraft.files.removeAll { $0.id == id } },
+            onDismissFailure: { id in model.generationDraft.failedFiles.removeAll { $0.id == id } },
             onChangeProvider: { model.app.showSettings = true },
             onGenerate: { Task { await model.submitGeneration() } }
         ) {
@@ -128,19 +144,14 @@ struct GenerationComposer: View {
         }
     }
 
-    private var materials: [GenerationMaterialChip] {
+    private var sourceChips: [GenerationSourceChip] {
         let draft = model.generationDraft
-        let sourceChips = ChatSourceLabel.groups(draft.sources, catalog: draft.sourceCatalog, currentLectureID: model.ref.lectureID)
+        return ChatSourceLabel.groups(draft.sources, catalog: draft.sourceCatalog, currentLectureID: model.ref.lectureID)
             .map { group in
-                GenerationMaterialChip(id: "source-\(group.id)", title: "\(group.moduleName) \(group.range)", isSource: true) {
+                GenerationSourceChip(id: group.id, title: "\(group.moduleName) \(group.range)") {
                     model.removeGenerationSources(in: group.id)
                 }
             }
-        return sourceChips + draft.files.map { file in
-            GenerationMaterialChip(id: "file-\(file.id)", title: file.name, isSource: false) {
-                model.generationDraft.files.removeAll { $0.id == file.id }
-            }
-        }
     }
 
     private var generationContext: [(summary: String, detail: String)] {
