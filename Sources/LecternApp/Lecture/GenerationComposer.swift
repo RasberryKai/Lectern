@@ -37,9 +37,9 @@ extension LectureWindowModel {
         guard !readOnly, !isStartingGeneration, !isImportingGenerationFiles else { return }
         let panel = NSOpenPanel()
         panel.title = "Attach supporting files"
-        panel.message = "Choose searchable PDFs or text files of up to 20 MB each. Lectern sends text excerpts."
+        panel.message = "Choose images, searchable PDFs, or text files. Images must total at most 10 MiB after resizing."
         panel.prompt = "Attach"
-        panel.allowedContentTypes = GenerationSupportingFile.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = [.image] + GenerationSupportingFile.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         panel.begin { [weak self] response in
@@ -53,12 +53,22 @@ extension LectureWindowModel {
         isImportingGenerationFiles = true
         generationDraft.attachmentError = nil
         defer { isImportingGenerationFiles = false }
+        let attachedImageBytes = generationDraft.files.reduce(0) { $0 + $1.imageByteCount }
         let (files, errors) = await Task.detached {
             var files: [GenerationSupportingFile] = []
             var errors: [String] = []
+            var imageBytes = attachedImageBytes
             for url in urls {
-                do { files.append(try GenerationSupportingFile.load(from: url)) }
-                catch { errors.append(error.localizedDescription) }
+                do {
+                    let file = try GenerationSupportingFile.load(from: url)
+                    guard imageBytes + file.imageByteCount <= GenerationSupportingFile.maximumImageSelectionBytes else {
+                        throw AIError.limit("“\(file.name)” exceeds the 10 MiB total for supporting images.")
+                    }
+                    imageBytes += file.imageByteCount
+                    files.append(file)
+                } catch {
+                    errors.append(error.localizedDescription)
+                }
             }
             return (files, errors)
         }.value

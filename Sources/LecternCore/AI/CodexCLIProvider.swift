@@ -373,6 +373,12 @@ private struct CodexStudyContext {
                               ["type": "image", "url": "data:image/png;base64," + png.base64EncodedString()]]
                 }
             }
+            for image in request.generationImages ?? [] {
+                try Task.checkCancellation()
+                let data = try image.verifiedData(in: request.workingDirectory)
+                input += [["type": "text", "text": image.label],
+                          ["type": "image", "url": "data:\(image.mediaType);base64," + data.base64EncodedString()]]
+            }
         }
     }
 

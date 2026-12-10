@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import CoreGraphics
 import CoreText
@@ -21,8 +22,16 @@ import Testing
         pdfContext.closePDF()
         let provider = CodexCLIProvider(executableURL: executable,
             settings: AISettings(codexModel: "gpt-fixture"), timeout: 5, codexHomeURL: root.appendingPathComponent("codex-home"))
-        let request = AIRequest(jobID: UUID(), kind: .generate, model: "gpt-fixture",
+        var request = AIRequest(jobID: UUID(), kind: .generate, model: "gpt-fixture",
             prompt: "Generate one card.", pdf: try Data(contentsOf: pdfURL), workingDirectory: job)
+
+        let page = try #require(PDFDocument(url: pdfURL)?.page(at: 0))
+        let tiff = try #require(page.thumbnail(of: CGSize(width: 80, height: 60), for: .cropBox).tiffRepresentation)
+        let bytes = try #require(NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+        let image = GenerationImageAsset(id: UUID(), name: "Synthetic diagram.png", mediaType: "image/png",
+                                         byteCount: bytes.count, sha256: PromptBuilder.hash(bytes))
+        try bytes.write(to: image.url(in: job))
+        request.generationImages = [image]
 
         let response = try await provider.execute(request, onEvent: { _ in })
         let output = try JSONDecoder().decode(GeneratedCards.self, from: Data(response.content.utf8))
@@ -43,7 +52,8 @@ import Testing
         #expect(requestLog.contains(root.appendingPathComponent("codex-home").path))
         #expect(requestLog.contains("gpt-fixture"))
         #expect(requestLog.contains("Snapshot PDF page 1."))
-        #expect(requestLog.contains("data:image/png;base64,"))
+        #expect(requestLog.contains(image.label))
+        #expect(requestLog.contains("data:image/png;base64," + bytes.base64EncodedString()))
     }
 
     @Test(arguments: [
