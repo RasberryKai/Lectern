@@ -198,7 +198,6 @@ struct ChatSourcesPicker: View {
         let selectable = canSelect(lecture)
         let chosen = isCurrent ? !isForGeneration : selectable && isSelected(lecture)
         let summary = isCurrent && isForGeneration ? "Primary lecture" : lectureSummary(lecture)
-        let isFull = selection.fullLectures[lecture.id] != nil
         return HStack(spacing: 0) {
             Button {
                 toggleLecture(lecture)
