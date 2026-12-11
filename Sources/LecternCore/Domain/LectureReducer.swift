@@ -61,7 +61,10 @@ public extension Lecture {
     }
     func issues(for card: Card) -> [CardIssue] {
         var result = card.issue.map { [$0] } ?? []
-        if (card.solve != nil || card.requiresSourcePages || card.origin != .manual && pageCount > 0) && card.sourcePages.isEmpty { result.append(CardIssue(kind: .invalidSource, message: "This card needs a source page.")) }
+        if card.sourcePages.isEmpty,
+           card.requiresSourcePages || (card.solve == nil && card.origin != .manual && pageCount > 0) {
+            result.append(CardIssue(kind: .invalidSource, message: "This card needs a source page."))
+        }
         if card.front.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || card.back.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.append(CardIssue(kind: .emptySide, message: "Both sides need text.")) }
         if card.sourcePages.contains(where: { $0 < 1 || $0 > pageCount }) { result.append(CardIssue(kind: .invalidSource, message: "Source pages must belong to the document and job scope.")) }
         if let allowed = card.allowedSourcePages, card.sourcePages.contains(where: { !allowed.contains($0) }), !result.contains(where: { $0.kind == .invalidSource }) { result.append(CardIssue(kind: .invalidSource, message: "Source pages are outside the job scope.")) }

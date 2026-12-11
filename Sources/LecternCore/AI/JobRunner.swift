@@ -654,7 +654,7 @@ public actor JobRunner {
                 let primaryPages = Set(work.job.pages)
                 for wire in output.cards {
                     if work.request.generationUsesSupportingMaterial == true,
-                       wire.sourceSlides.isEmpty || !wire.sourceSlides.allSatisfy(primaryPages.contains) {
+                       (wire.solve == nil && wire.sourceSlides.isEmpty) || !wire.sourceSlides.allSatisfy(primaryPages.contains) {
                         continue
                     }
                     if let solve = wire.solve, solve.validated == nil {
