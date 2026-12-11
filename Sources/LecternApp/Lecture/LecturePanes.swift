@@ -244,9 +244,18 @@ struct WorkspaceSidebar<Header: View, Content: View>: View {
         }
         .overlay {
             if imageDropTargeted && chatImageHandler != nil {
-                RoundedRectangle(cornerRadius: 10).fill(Theme.aiWash.opacity(0.4))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.ai, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
-                    .padding(6).allowsHitTesting(false)
+                let shape = RoundedRectangle(cornerRadius: 10)
+                VStack(spacing: 7) {
+                    Image(systemName: "arrow.down.to.line").font(.system(size: 17, weight: .medium))
+                    Text("Drop to attach").font(Theme.heading(14))
+                    Text("Images and text files").font(Theme.small).foregroundStyle(Theme.quiet)
+                }
+                .foregroundStyle(Theme.ink)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.surface.opacity(0.92), in: shape)
+                .overlay { shape.strokeBorder(Theme.ai, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])) }
+                .padding(6)
+                .allowsHitTesting(false)
             }
         }
     }

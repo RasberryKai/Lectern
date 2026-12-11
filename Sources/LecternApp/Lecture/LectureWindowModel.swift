@@ -70,7 +70,9 @@ final class LectureWindowModel {
     var chatDraft = ""
     var chatDraftAttachments: [ChatAttachment] = []
     var chatAttachmentError: String?
-    var isImportingChatImages = false
+    var chatAttachmentPreview: ChatAttachmentPreviewSelection?
+    var pendingChatAttachmentCount = 0
+    var isImportingChatImages: Bool { pendingChatAttachmentCount > 0 }
     var chatPreparationFailure: ChatPreparationFailure?
     var pendingChatMessage: PendingChatMessage?
     var isStartingChat = false

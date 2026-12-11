@@ -1,6 +1,5 @@
 import AppKit
 import LecternCore
-import SwiftUI
 import UniformTypeIdentifiers
 
 nonisolated enum ChatImageInput: Sendable {
@@ -82,9 +81,9 @@ extension LectureWindowModel {
     func importChatText(_ text: String) async -> Bool {
         guard canAttachChatImages, text.count > 500 else { return false }
         let chatID = lecture.currentChat.id
-        isImportingChatImages = true
+        pendingChatAttachmentCount = 1
         chatAttachmentError = nil
-        defer { isImportingChatImages = false }
+        defer { pendingChatAttachmentCount = 0 }
         do {
             let data = Data(text.utf8)
             guard data.count <= ChatAttachment.maximumTextBytes else {
@@ -112,9 +111,9 @@ extension LectureWindowModel {
     func importChatImages(_ inputs: [ChatImageInput]) async -> Bool {
         guard canAttachChatImages, !inputs.isEmpty else { return false }
         let chatID = lecture.currentChat.id
-        isImportingChatImages = true
+        pendingChatAttachmentCount = inputs.count
         chatAttachmentError = nil
-        defer { isImportingChatImages = false }
+        defer { pendingChatAttachmentCount = 0 }
         do {
             let existing = chatDraftAttachments
             let normalized = try await Task.detached(priority: .userInitiated) {
@@ -159,150 +158,5 @@ extension LectureWindowModel {
         chatDraftAttachments.removeAll { $0.id == id }
         chatAttachmentError = nil
         setChatDraft(chatDraft)
-    }
-}
-
-struct ChatAttachmentStrip: View {
-    let model: LectureWindowModel
-    let attachments: [ChatAttachment]
-    var remove: ((UUID) -> Void)?
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(attachments) { attachment in
-                    if attachment.isText {
-                        ChatTextAttachmentChip(model: model, attachment: attachment, remove: remove)
-                    } else {
-                        ChatAttachmentThumbnail(model: model, attachment: attachment, remove: remove)
-                    }
-                }
-            }.padding(3)
-        }
-        .defaultScrollAnchor(.trailing, for: .alignment)
-    }
-}
-
-struct ChatComposerAttachment: View {
-    let model: LectureWindowModel
-    let attachment: ChatAttachment
-    var remove: (() -> Void)?
-
-    var body: some View {
-        ChatComposerChip(title: attachment.filename, remove: remove) {
-            if attachment.isText {
-                ChatTextAttachmentChip(model: model, attachment: attachment, remove: nil, compact: true)
-            } else {
-                ChatAttachmentThumbnail(model: model, attachment: attachment, remove: nil, compact: true)
-            }
-        }
-    }
-}
-
-private struct ChatTextAttachmentChip: View {
-    let model: LectureWindowModel
-    let attachment: ChatAttachment
-    let remove: ((UUID) -> Void)?
-    var compact = false
-    @State private var preview = false
-    @State private var text: String?
-    @State private var failed = false
-
-    var body: some View {
-        Button { preview = true } label: {
-            if compact {
-                Label(attachment.filename, systemImage: "doc.text")
-                    .lineLimit(1).truncationMode(.middle)
-            } else {
-                HStack(spacing: 8) {
-                    Image(systemName: "doc.text").frame(width: 28, height: 28)
-                        .background(Theme.inset, in: RoundedRectangle(cornerRadius: 6))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(attachment.filename).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
-                        Text("\(Format.count(attachment.wordCount ?? 0, "word"))")
-                            .font(.system(size: 10)).foregroundStyle(Theme.quiet)
-                    }
-                    if failed { Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.bad) }
-                }
-                .padding(6).frame(width: 190, alignment: .leading)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
-            }
-        }
-        .buttonStyle(.plain).help("Preview \(attachment.filename)").accessibilityLabel("\(attachment.filename), \(attachment.wordCount ?? 0) words")
-        .overlay(alignment: .topTrailing) {
-            if let remove {
-                Button { remove(attachment.id) } label: {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 22, height: 22)
-                        .background(Theme.surface.opacity(0.95), in: Circle()).contentShape(Circle())
-                }.buttonStyle(.plain).help("Remove \(attachment.filename)")
-                    .accessibilityLabel("Remove \(attachment.filename)").offset(x: 3, y: -3)
-            }
-        }
-        .popover(isPresented: $preview) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(attachment.filename).font(.system(size: 14, weight: .semibold))
-                ScrollView { Text(text ?? (failed ? "This text is unavailable." : "Loading…"))
-                    .font(Theme.small).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                    .frame(width: 440, height: 300)
-            }.padding(14)
-        }
-        .task(id: attachment.id) {
-            do {
-                let data = try await model.app.store.loadChatAttachment(moduleID: model.ref.moduleID, lectureID: model.ref.lectureID, attachment: attachment)
-                text = String(data: data, encoding: .utf8)
-                failed = text == nil
-            } catch { failed = true }
-        }
-    }
-}
-
-private struct ChatAttachmentThumbnail: View {
-    let model: LectureWindowModel
-    let attachment: ChatAttachment
-    let remove: ((UUID) -> Void)?
-    var compact = false
-    @State private var image: NSImage?
-    @State private var failed = false
-    @State private var preview = false
-    var body: some View {
-        Button { preview = true } label: {
-            if compact {
-                Label(attachment.filename, systemImage: "photo")
-                    .lineLimit(1).truncationMode(.middle)
-            } else {
-                Group {
-                    if let image { Image(nsImage: image).resizable().scaledToFill() }
-                    else { Image(systemName: failed ? "exclamationmark.triangle" : "photo").foregroundStyle(Theme.quiet) }
-                }.frame(width: 74, height: 64).background(Theme.inset).clipShape(RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.border))
-            }
-        }.buttonStyle(.plain).help(attachment.filename).accessibilityLabel("Preview \(attachment.filename)")
-            .onDrag {
-                guard image != nil else { return NSItemProvider() }
-                return NSItemProvider(contentsOf: model.app.store.chatAttachmentURL(moduleID: model.ref.moduleID, lectureID: model.ref.lectureID, attachment: attachment)) ?? NSItemProvider()
-            }
-            .overlay(alignment: .topTrailing) {
-                if let remove {
-                    Button { remove(attachment.id) } label: {
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 24, height: 24)
-                            .background(Theme.surface.opacity(0.95), in: Circle()).contentShape(Circle())
-                    }.buttonStyle(.plain).help("Remove \(attachment.filename)")
-                        .accessibilityLabel("Remove \(attachment.filename)").offset(x: 3, y: -3)
-                }
-            }
-            .popover(isPresented: $preview) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if let image { Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 640, maxHeight: 480) }
-                    else { Text("This image is unavailable.").font(Theme.body) }
-                    Text(attachment.filename).font(Theme.caption).foregroundStyle(Theme.quiet)
-                }.padding(14)
-            }
-            .task(id: attachment.id) {
-                do {
-                    let data = try await model.app.store.loadChatAttachment(moduleID: model.ref.moduleID, lectureID: model.ref.lectureID, attachment: attachment)
-                    image = NSImage(data: data)
-                    failed = image == nil
-                } catch { failed = true }
-            }
     }
 }

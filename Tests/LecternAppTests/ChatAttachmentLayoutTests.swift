@@ -75,7 +75,7 @@ struct ChatAttachmentLayoutTests {
         var geometry: ScrollGeometry?
         var scrollProxy: ScrollViewProxy?
         let row = ScrollViewReader { proxy in
-            ChatMessageView(model: model, message: sent, hasLaterUserMessage: false)
+            ChatMessageView(model: model, message: sent, hasLaterUserMessage: false, openAttachment: { _ in })
                 .frame(width: scenario.width)
                 .onAppear { scrollProxy = proxy }
         }.onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, value in

@@ -188,6 +188,7 @@ struct LectureWorkspace: View {
             return true
         }
         let askActivityVisible = model.isAskVisible && model.showsRightPane(at: workspaceWidth) && !generationOverlayVisible
+        if askActivityVisible, model.chatAttachmentPreview != nil { return false }
         if askActivityVisible, !editing || ChatComposerTextView.owns(NSApp.keyWindow?.firstResponder),
            model.handleWaitTowerKey(event) { return true }
         if modifiers == .command, letter == "n" {
