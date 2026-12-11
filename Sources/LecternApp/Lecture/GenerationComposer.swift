@@ -157,7 +157,7 @@ struct GenerationComposer: View {
     private var generationContext: [(summary: String, detail: String)] {
         let lecture = model.lecture
         let pages = Set(model.generationPages)
-        let drafts = PromptBuilder.chatCardDrafts(lecture: lecture, pages: pages.sorted(), includeLinkedDrafts: true)
+        let drafts = PromptBuilder.chatCardDrafts(lecture: lecture, pages: pages.sorted(), includeReplacementDrafts: true)
         let draftIDs = Set(drafts.map(\.point))
         let pointIDs = Set(lecture.learningPoints.map(\.id))
         let points = (lecture.learningPoints + lecture.threads.flatMap(\.learningPoints).filter { !pointIDs.contains($0.id) })
