@@ -659,6 +659,7 @@ struct StudySessionView: View {
 
     private func handleKey(_ event: NSEvent, editing: Bool) -> Bool {
         guard !session.app.showSettings else { return false }
+        if session.pane == .ask, session.chatModel?.chatAttachmentPreview != nil { return false }
         let mods = Key.modifiers(event)
         let letter = Key.letter(event)
         if event.keyCode == Key.escape, mods.isEmpty, SolveOrderingDragCancellation.cancel(in: event.window) {

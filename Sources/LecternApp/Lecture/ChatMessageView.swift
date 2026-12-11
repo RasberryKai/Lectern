@@ -10,6 +10,7 @@ struct ChatMessageView: View {
     let message: ChatMessage
     let hasLaterUserMessage: Bool
     var streaming = false
+    let openAttachment: (ChatAttachment) -> Void
     @State private var hovering = false
     var body: some View {
         content.onChange(of: streaming, initial: true) { _, isStreaming in
@@ -36,7 +37,9 @@ struct ChatMessageView: View {
                         if message.sourceLectures?.isEmpty == false { Text("with " + ChatSourceLabel.messages(message.sourceLectures ?? [])) }
                     }.font(.system(size: 10.5)).foregroundStyle(Theme.faint)
                 }
-                if !message.attachments.isEmpty { ChatAttachmentStrip(model: model, attachments: message.attachments) }
+                if !message.attachments.isEmpty {
+                    ChatAttachmentStrip(model: model, attachments: message.attachments, open: openAttachment)
+                }
                 if !message.text.isEmpty { Text(message.text).font(.system(size: 13.5)).lineSpacing(4).textSelection(.enabled)
                     .padding(.horizontal, 12).padding(.vertical, 9).background(Theme.inset, in: RoundedRectangle(cornerRadius: 12))
                 }
