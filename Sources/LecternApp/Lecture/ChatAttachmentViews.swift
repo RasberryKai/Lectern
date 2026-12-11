@@ -19,6 +19,19 @@ struct ChatAttachmentStrip: View {
     let open: (ChatAttachment) -> Void
     @State private var overflow = ScrollEdges()
 
+    init(model: LectureWindowModel, attachments: [ChatAttachment], isDraft: Bool = false,
+         pendingCount: Int = 0, error: String? = nil, remove: ((UUID) -> Void)? = nil,
+         dismissError: (() -> Void)? = nil, open: @escaping (ChatAttachment) -> Void) {
+        self.model = model
+        self.attachments = attachments
+        self.isDraft = isDraft
+        self.pendingCount = pendingCount
+        self.error = error
+        self.remove = remove
+        self.dismissError = dismissError
+        self.open = open
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
