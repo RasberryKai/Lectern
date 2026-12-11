@@ -149,17 +149,19 @@ private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding
         #expect(lecture.cards[0].front == "Better?"); #expect(lecture.cards[0].history.count == 2)
         #expect(lecture.cards[0].verdict == (preservesCardApproval ? .good : .unreviewed))
 
-        // Replacing every card brings chat-made cards back as drafts, plus the draft still waiting.
-        let drafts = PromptBuilder.chatCardDrafts(lecture: lecture, pages: [1, 2], includeLinkedDrafts: true)
-        #expect(Set(drafts.map(\.point)) == [add.id, improve.id, waiting.id])
-        #expect(PromptBuilder.chatCardDrafts(lecture: lecture, pages: [1, 2], includeLinkedDrafts: false).map(\.point) == [waiting.id])
-        let prompt = try PromptBuilder.build(kind: .generate, rules: "", module: Module(name: "M"), lecture: lecture, pages: [1, 2], existingFronts: [], includeLinkedDrafts: true)
+        // Saved cards stay available in their sets. Only the waiting draft is sent.
+        let drafts = PromptBuilder.chatCardDrafts(lecture: lecture, pages: [1, 2], includeReplacementDrafts: true)
+        #expect(drafts.map(\.point) == [waiting.id])
+        #expect(PromptBuilder.chatCardDrafts(lecture: lecture, pages: [1, 2], includeReplacementDrafts: false).map(\.point) == [waiting.id])
+        let prompt = try PromptBuilder.build(kind: .generate, rules: "", module: Module(name: "M"), lecture: lecture, pages: [1, 2], existingFronts: [], includeReplacementDrafts: true)
         #expect(prompt.contains("CHAT CARD DRAFTS")); #expect(prompt.contains(waiting.id.uuidString))
-        #expect(!prompt.contains("\"text\":\"New insight\""))
+        #expect(prompt.contains("\"text\":\"New insight\""))
+        #expect(!prompt.contains("Better?"))
+        #expect(!prompt.contains("New?"))
 
         try LectureReducer.reduce(&lecture, action: .skipLearningPoint(pointID: waiting.id))
         #expect(!lecture.learningPoints[2].included)
-        #expect(PromptBuilder.chatCardDrafts(lecture: lecture, pages: [2], includeLinkedDrafts: true).isEmpty)
+        #expect(PromptBuilder.chatCardDrafts(lecture: lecture, pages: [2], includeReplacementDrafts: true).isEmpty)
     }
 
     @Test func generateLinksDraftCardsAndAddsAnyTheModelDropped() async throws {

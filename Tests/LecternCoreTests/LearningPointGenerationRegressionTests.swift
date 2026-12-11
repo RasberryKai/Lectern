@@ -102,7 +102,7 @@ private actor PausedGenerationProvider: AIProvider {
         #expect(saved.cards.filter { $0.learningPointID == nil }.count == 1)
     }
 
-    @Test func splitDescendantsStayInTheirSetAndCanGuideASecondSet() async throws {
+    @Test func splitDescendantsStayInTheirSetWithoutGuidingGeneration() async throws {
         var point = LearningPoint(text: "A concept from chat.", pages: [1], reviewed: true)
         point.draft = LearningPointDraft(front: "Original?", back: "Original answer.")
         var parent = Card(sourcePages: [1], front: "Current parent?", back: "Current parent answer.",
@@ -124,27 +124,28 @@ private actor PausedGenerationProvider: AIProvider {
         #expect(children.allSatisfy { $0.learningPointID == point.id })
         #expect(children.allSatisfy { lecture.cardGenerationIDs[$0.id] == lecture.cardGenerationIDs[parent.id] })
         #expect(lecture.learningPoints[0].cardIDs == children.map(\.id))
-        let drafts = PromptBuilder.chatCardDrafts(lecture: lecture, pages: [1], includeLinkedDrafts: true)
-        #expect(drafts.map(\.point) == [point.id, point.id])
-        #expect(Set(drafts.map(\.wirePointID)) == Set(children.map(\.id)))
-        #expect(Set(drafts.map(\.front)) == Set(["Descendant A?", "Descendant B?"]))
-
         let (store, module, storedLecture, root) = try await fixture(cards: lecture.cards, learningPoints: lecture.learningPoints)
         defer { try? FileManager.default.removeItem(at: root) }
-        let childA = try #require(children.first { $0.front == "Descendant A?" })
         let output = AIResponse(content: try encodeGeneration(GeneratedCards(cards: [
-            WireCard(front: "Alternative A?", back: childA.back, sourceSlides: [1], point: childA.id.uuidString)
+            WireCard(front: "Independent question?", back: "Independent answer.", sourceSlides: [1])
         ])))
-        let runner = JobRunner(store: store, providers: [FakeAIProvider(responses: [output])])
+        let provider = FakeAIProvider(responses: [output])
+        let runner = JobRunner(store: store, providers: [provider])
 
         let newID = try await runner.generate(moduleID: module.id, lectureID: storedLecture.id, createNewSet: true)
         await runner.waitUntilIdle()
 
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: storedLecture.id)
         #expect(Array(saved.cards.prefix(lecture.cards.count)).map(\.id) == lecture.cards.map(\.id))
-        #expect(Set(saved.learningPoints[0].cardIDs ?? []).count == 3)
-        #expect(saved.cards.allSatisfy { $0.learningPointID == point.id })
-        #expect(saved.cards.filter { saved.cardGenerationIDs[$0.id] == newID }.map(\.front) == ["Alternative A?"])
+        #expect(saved.learningPoints[0].cardIDs == children.map(\.id))
+        let newCard = try #require(saved.cards.last)
+        #expect(newCard.learningPointID == nil)
+        #expect(saved.cardGenerationIDs[newCard.id] == newID)
+        let request = try #require(await provider.requests.first)
+        for card in lecture.cards {
+            #expect(!request.prompt.contains(card.front))
+            #expect(!request.prompt.contains(card.back))
+        }
     }
 
     @Test func generationWithNoCardsKeepsPendingEditSuggestions() throws {
@@ -191,71 +192,49 @@ private actor PausedGenerationProvider: AIProvider {
         #expect(saved.learningPoints[0].cardIDs == nil)
     }
 
-    @Test func inFlightGenerationPreservesLatestEditedLinkedDescendant() async throws {
-        var point = LearningPoint(text: "A linked concept.", pages: [1], reviewed: true)
-        point.draft = LearningPointDraft(front: "Original card?", back: "Original answer.")
-        var linkedCard = Card(sourcePages: [1], front: "Original card?", back: "Original answer.",
-                              origin: .generated(jobID: UUID()), allowedSourcePages: [1])
-        linkedCard.learningPointID = point.id
-        point.cardIDs = [linkedCard.id]
-        let card = linkedCard
-        let (store, module, lecture, root) = try await fixture(cards: [card], learningPoints: [point])
+    @Test(arguments: [false, true])
+    func standardGenerationOmitsCurrentCardsAndPreservesPageSelection(regenerateAll: Bool) async throws {
+        let oldCard = Card(sourcePages: [1], front: "CURRENT_FRONT", back: "CURRENT_BACK")
+        let (store, module, lecture, root) = try await fixture(pageCount: 2, cards: [oldCard])
         defer { try? FileManager.default.removeItem(at: root) }
-        let provider = PausedGenerationProvider()
+        let otherCard = Card(sourcePages: [], front: "OTHER_FRONT", back: "OTHER_BACK")
+        let other = Lecture(moduleID: module.id, name: "Other lecture", pageCount: 0, cards: [otherCard])
+        _ = try await store.createLecture(other)
+        let before = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        let provider = FakeAIProvider(responses: [AIResponse(content: #"{"cards":[],"skipped":[]}"#)])
         let runner = JobRunner(store: store, providers: [provider])
 
-        _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, createNewSet: true)
-        let request = await provider.nextRequest()
-        #expect(request.prompt.contains("Original card?"))
-        _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) { current in
-            try LectureReducer.reduce(&current, action: .commitEdit(cardID: card.id,
-                front: "Latest card?", back: "Latest answer.", sourcePages: [1]))
-        }
-        await provider.respond(AIResponse(content: try encodeGeneration(GeneratedCards(cards: [
-            WireCard(front: "Original card?", back: "Original answer.", sourceSlides: [1], point: card.id.uuidString)
-        ]))))
+        _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, regenerateAll: regenerateAll)
         await runner.waitUntilIdle()
 
+        let request = try #require(await provider.requests.first)
+        #expect(!request.prompt.contains(oldCard.front))
+        #expect(!request.prompt.contains(oldCard.back))
+        #expect(request.prompt.contains(otherCard.front))
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(saved.cards.count == 1)
-        #expect(saved.cards[0].id == card.id)
-        #expect(saved.cards[0].front == "Latest card?")
-        #expect(saved.cards[0].back == "Latest answer.")
-        #expect(saved.cards[0].learningPointID == point.id)
-        #expect(saved.learningPoints[0].cardIDs == [saved.cards[0].id])
+        #expect(saved.jobs.last?.pages == (regenerateAll ? [1, 2] : [2]))
+        #expect(saved.jobs.last?.state == .succeeded)
+        #expect(saved.cards == before.cards)
     }
 
-    @Test func inFlightGenerationPreservesLatestLinkedSourcePages() async throws {
-        var point = LearningPoint(text: "A linked concept.", pages: [1, 2], reviewed: true)
-        point.draft = LearningPointDraft(front: "Original card?", back: "Original answer.")
-        var linkedCard = Card(sourcePages: [1], front: "Original card?", back: "Original answer.",
-                              origin: .generated(jobID: UUID()), allowedSourcePages: [1, 2])
-        linkedCard.learningPointID = point.id
-        point.cardIDs = [linkedCard.id]
-        let card = linkedCard
-        let (store, module, lecture, root) = try await fixture(pageCount: 2, cards: [card], learningPoints: [point])
+    @Test func retryRejectsOlderGenerationSnapshotsBeforeCallingProvider() async throws {
+        let (store, module, lecture, root) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
-        #expect(PromptBuilder.chatCardDrafts(lecture: lecture, pages: [1, 2], includeLinkedDrafts: true).first?.pages == [1])
-        let provider = PausedGenerationProvider()
+        let provider = FakeAIProvider(responses: [AIResponse(content: "invalid")])
         let runner = JobRunner(store: store, providers: [provider])
-
-        _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, createNewSet: true)
-        let request = await provider.nextRequest()
-        #expect(request.prompt.contains("Original card?"))
-        _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) { current in
-            try LectureReducer.reduce(&current, action: .commitEdit(cardID: card.id,
-                front: "Original card?", back: "Original answer.", sourcePages: [2]))
-        }
-        await provider.respond(AIResponse(content: try encodeGeneration(GeneratedCards(cards: [
-            WireCard(front: "Original card?", back: "Original answer.", sourceSlides: [1], point: card.id.uuidString)
-        ]))))
+        let jobID = try await runner.generate(moduleID: module.id, lectureID: lecture.id)
         await runner.waitUntilIdle()
+        let request = try #require(await provider.requests.first)
+        let url = request.workingDirectory.appendingPathComponent("snapshot.json")
+        var snapshot = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        snapshot.removeValue(forKey: "pendingGenerationDrafts")
+        try JSONSerialization.data(withJSONObject: snapshot).write(to: url)
 
+        await #expect(throws: AIError.self) {
+            try await runner.retry(moduleID: module.id, lectureID: lecture.id, jobID: jobID)
+        }
+        #expect(await provider.requests.count == 1)
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(saved.cards.count == 1)
-        #expect(saved.cards[0].id == card.id)
-        #expect(saved.cards[0].sourcePages == [2])
-        #expect(saved.cards[0].learningPointID == point.id)
-        #expect(saved.learningPoints[0].cardIDs == [saved.cards[0].id])
+        #expect(saved.jobs.last?.state == .failed)
     }
 }

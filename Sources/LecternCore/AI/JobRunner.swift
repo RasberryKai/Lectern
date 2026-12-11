@@ -84,43 +84,27 @@ public actor JobRunner {
         var request: AIRequest
         var learningPointIDs: [UUID]
         var generationDrafts: [GenerationDraftSnapshot] = []
-        var generationDraftsFrozen = false
     }
-    struct GenerationDraftSnapshot: Codable, Equatable, Sendable {
-        var wirePointID: UUID
-        var learningPointID: UUID
-        var sourceCardID: UUID?
-        var sourceCardPages: [Int]?
-        var wasPendingDraft: Bool?
-        var draftReplacesCardID: UUID?
+    struct GenerationDraftSnapshot: Codable, Sendable {
+        var pointID: UUID
+        var replacesCardID: UUID?
         var front: String
         var back: String
         var pages: [Int]
-        var kind: String?
-        var solve: SolveDraft?
-
-        init(wirePointID: UUID, learningPointID: UUID, sourceCardID: UUID?, sourceCardPages: [Int]?, wasPendingDraft: Bool?,
-             draftReplacesCardID: UUID?, front: String, back: String, pages: [Int], kind: String?, solve: SolveDraft? = nil) {
-            self.wirePointID = wirePointID; self.learningPointID = learningPointID; self.sourceCardID = sourceCardID
-            self.sourceCardPages = sourceCardPages
-            self.wasPendingDraft = wasPendingDraft; self.draftReplacesCardID = draftReplacesCardID
-            self.front = front; self.back = back; self.pages = pages; self.kind = kind
-            self.solve = solve
-        }
 
         init(_ draft: PromptBuilder.ChatCardDraft) {
-            self.init(wirePointID: draft.wirePointID, learningPointID: draft.originPointID,
-                      sourceCardID: draft.sourceCardID, sourceCardPages: draft.sourceCardPages,
-                      wasPendingDraft: draft.wasPendingDraft,
-                      draftReplacesCardID: draft.draftReplacesCardID, front: draft.front,
-                      back: draft.back, pages: draft.pages, kind: draft.kind, solve: draft.solve)
+            pointID = draft.point
+            replacesCardID = draft.replacesCardID
+            front = draft.front
+            back = draft.back
+            pages = draft.pages
         }
     }
     struct Snapshot: Codable {
         var request: AIRequest
         var learningPointIDs: [UUID]
-        /// Missing in older snapshots; retry reconstructs these from the original prompt.
-        var generationDrafts: [GenerationDraftSnapshot]? = nil
+        // Older generation snapshots may include existing card content and cannot be replayed.
+        var pendingGenerationDrafts: [GenerationDraftSnapshot]? = nil
     }
     private let pdfExporter: any PDFSnapshotExporting
     private var startupReady: Bool
@@ -322,7 +306,7 @@ public actor JobRunner {
             ? try await store.generationSupportingMaterial(supportingSources, excludingLectureID: lectureID)
             : (material: [], fullSourceIDs: [])
         let fronts = kind == .generate
-            ? try await store.generationCoveredFronts(moduleID: moduleID, excludingLectureID: createNewSet ? lectureID : nil,
+            ? try await store.generationCoveredFronts(moduleID: moduleID, excludingLectureID: lectureID,
                                                       excludingFullSourceIDs: support.fullSourceIDs)
             : []
         let material = support.material + (kind == .generate ? supportingFiles.compactMap(\.material) : [])
@@ -347,10 +331,10 @@ public actor JobRunner {
                                              pages: pages, existingFronts: fronts,
                                              card: (kind == .ask || kind == .chat) && thread?.flashcardContext != .current ? nil : card, feedback: feedback,
                                              thread: thread, question: question, generationInstructions: additionalInstructions,
-                                             contextCards: contextCards, includeLinkedDrafts: createNewSet,
+                                             contextCards: contextCards, includeReplacementDrafts: createNewSet,
                                              cardRulesPreset: cardRules?.preset ?? .v2, supportingMaterial: material)
         let generationDrafts = kind == .generate
-            ? PromptBuilder.chatCardDrafts(lecture: initial, pages: pages, includeLinkedDrafts: createNewSet).map(GenerationDraftSnapshot.init)
+            ? PromptBuilder.chatCardDrafts(lecture: initial, pages: pages, includeReplacementDrafts: createNewSet).map(GenerationDraftSnapshot.init)
             : []
         var job = Job(kind: kind, pages: pages, rulesVersion: PromptBuilder.hash(rules), backend: backend,
                       targetCardID: cardID, threadID: thread?.id, baseRevisionID: card?.currentRevisionID, prompt: prompt, model: resolvedModel)
@@ -390,7 +374,7 @@ public actor JobRunner {
         job.inputHash = try Self.inputHash(request)
         job.pdfLayoutRevision = initial.pdfLayoutRevision
         var persistedRequest = request; persistedRequest.pdf = nil
-        try JSONEncoder().encode(Snapshot(request: persistedRequest, learningPointIDs: pointIDs, generationDrafts: generationDrafts)).write(to: directory.appendingPathComponent("snapshot.json"), options: .atomic)
+        try JSONEncoder().encode(Snapshot(request: persistedRequest, learningPointIDs: pointIDs, pendingGenerationDrafts: kind == .generate ? generationDrafts : nil)).write(to: directory.appendingPathComponent("snapshot.json"), options: .atomic)
         let frozenJob = job
         let frozenThread = thread
         try Task.checkCancellation()
@@ -430,7 +414,7 @@ public actor JobRunner {
             throw CancellationError()
         }
         pending.append(Work(moduleID: moduleID, lectureID: lectureID, job: job, request: request,
-                            learningPointIDs: pointIDs, generationDrafts: generationDrafts, generationDraftsFrozen: true))
+                            learningPointIDs: pointIDs, generationDrafts: generationDrafts))
         emit(moduleID: moduleID, lectureID: lectureID, jobID: job.id, event: .stage("Queued"))
         schedule()
         return job.id
@@ -455,60 +439,12 @@ public actor JobRunner {
         }
     }
 
-    private struct PromptDraftSnapshot: Decodable {
-        var point: UUID
-        var front: String
-        var back: String
-        var pages: [Int]
-        var kind: String?
-        var solve: SolveDraft?
-    }
-
-    /// Older immutable job snapshots did not persist draft expectations separately. Their
-    /// original prompt still contains the complete draft payload, keyed by the old root point ID.
-    private static func generationDraftsFromOriginalPrompt(_ prompt: String) -> [GenerationDraftSnapshot] {
-        guard let marker = prompt.range(of: "CHAT CARD DRAFTS"),
-              let separator = prompt[marker.upperBound...].range(of: ":\n") else { return [] }
-        let payload = prompt[separator.upperBound...]
-        let end = payload.range(of: "\n\n")?.lowerBound ?? payload.endIndex
-        guard let data = String(payload[..<end]).data(using: .utf8),
-              let drafts = try? JSONDecoder().decode([PromptDraftSnapshot].self, from: data) else { return [] }
-        return drafts.map { draft in
-            GenerationDraftSnapshot(wirePointID: draft.point, learningPointID: draft.point, sourceCardID: nil,
-                                    sourceCardPages: nil, wasPendingDraft: nil, draftReplacesCardID: nil,
-                                    front: draft.front, back: draft.back, pages: draft.pages, kind: draft.kind, solve: draft.solve)
-        }
-    }
-
     private static func generationDraftIsCurrent(_ draft: GenerationDraftSnapshot, in lecture: Lecture) -> Bool {
-        guard let point = lecture.learningPoints.first(where: { $0.id == draft.learningPointID }), point.included else { return false }
-        if let sourceCardID = draft.sourceCardID {
-            guard let card = lecture.cards.first(where: { $0.id == sourceCardID && !$0.isSuperseded }),
-                  (point.cardIDs ?? []).contains(sourceCardID) || card.learningPointID == point.id,
-                  card.front == draft.front, card.back == draft.back,
-                  card.solve?.draft == draft.solve,
-                  draft.sourceCardPages == nil || card.sourcePages == draft.sourceCardPages else { return false }
-            return true
-        }
-
-        func matchesPendingDraft() -> Bool {
-            guard point.isPendingDraft, let current = point.draft,
-                  current.front == draft.front, current.back == draft.back else { return false }
-            return draft.wasPendingDraft != true || current.replacesCardID == draft.draftReplacesCardID
-        }
-        func matchesLinkedCard() -> Bool {
-            let linkedIDs = Set(point.cardIDs ?? [])
-            return lecture.cards.contains { card in
-                !card.isSuperseded && (linkedIDs.contains(card.id) || card.learningPointID == point.id) &&
-                    card.front == draft.front && card.back == draft.back && card.solve?.draft == draft.solve
-            }
-        }
-
-        switch draft.wasPendingDraft {
-        case true: return matchesPendingDraft()
-        case false: return matchesLinkedCard()
-        case nil: return matchesPendingDraft() || matchesLinkedCard()
-        }
+        guard let point = lecture.learningPoints.first(where: { $0.id == draft.pointID }),
+              point.isPendingDraft, let current = point.draft else { return false }
+        return current.front == draft.front && current.back == draft.back &&
+            current.replacesCardID == draft.replacesCardID &&
+            !lecture.cards.contains { !$0.isSuperseded && $0.learningPointID == draft.pointID }
     }
 
     private static func normalizedCardKey(front: String, back: String, solve: SolveDraft?) -> String {
@@ -704,13 +640,10 @@ public actor JobRunner {
             case .generate:
                 guard let output = frozenGenerated else { throw AIError.invalidResponse("Missing generation payload.") }
                 guard output.skipped.allSatisfy({ work.job.pages.contains($0.slide) && !$0.reason.isEmpty }) else { throw AIError.invalidResponse("Invalid skipped-slide entry.") }
-                let snapshotDrafts = work.generationDraftsFrozen
-                    ? work.generationDrafts
-                    : Self.generationDraftsFromOriginalPrompt(work.request.prompt)
-                let expected = snapshotDrafts.filter { work.learningPointIDs.contains($0.learningPointID) }
-                let expectedByWireID = Dictionary(expected.map { ($0.wirePointID, $0) }, uniquingKeysWith: { first, _ in first })
+                let expected = work.generationDrafts
+                let expectedPointIDs = Set(expected.map(\.pointID))
                 let liveExpected = expected.filter { Self.generationDraftIsCurrent($0, in: lecture) }
-                let liveByWireID = Dictionary(liveExpected.map { ($0.wirePointID, $0) }, uniquingKeysWith: { first, _ in first })
+                let livePointIDs = Set(liveExpected.map(\.pointID))
 
                 // A repeated explicit point key is a duplicate model result, not another ordinary card.
                 var seenPointLabels = Set<String>()
@@ -732,15 +665,14 @@ public actor JobRunner {
                         let identity = UUID(uuidString: label)?.uuidString.lowercased() ?? label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                         guard seenPointLabels.insert(identity).inserted else { continue }
                         if let pointID = UUID(uuidString: label) {
-                            if let draft = expectedByWireID[pointID] {
+                            if expectedPointIDs.contains(pointID) {
                                 // The request's draft changed while the provider was running. Drop this stale
                                 // result instead of consuming the current point or restoring obsolete text.
-                                guard let current = liveByWireID[pointID] else { continue }
-                                guard (current.solve == nil) == (wire.solve == nil) else { continue }
+                                guard livePointIDs.contains(pointID), wire.solve == nil else { continue }
                                 var card = wire.draft
-                                card.learningPointID = current.learningPointID
+                                card.learningPointID = pointID
                                 linkedCards.append(card)
-                                linked.insert(draft.wirePointID)
+                                linked.insert(pointID)
                                 continue
                             }
                         }
@@ -748,7 +680,7 @@ public actor JobRunner {
                     unlinkedCards.append(wire.draft)
                 }
 
-                let expectedSignatures = Set(expected.map { Self.normalizedCardKey(front: $0.front, back: $0.back, solve: $0.solve) })
+                let expectedSignatures = Set(expected.map { Self.normalizedCardKey(front: $0.front, back: $0.back, solve: nil) })
                 let linkedSignatures = Set(linkedCards.map { Self.normalizedCardKey(front: $0.front, back: $0.back, solve: $0.solve) })
                 var unlinkedSignatures = Set<String>()
                 let uniqueUnlinked = unlinkedCards.filter { draft in
@@ -758,12 +690,9 @@ public actor JobRunner {
                 }
 
                 var cards = linkedCards + uniqueUnlinked
-                // Supply missing pending drafts. Linked cards already exist in an earlier set.
-                let pendingPointIDs = Set(lecture.learningPoints.filter(\.isPendingDraft).map(\.id))
-                for draft in liveExpected where draft.sourceCardID == nil
-                    && pendingPointIDs.contains(draft.learningPointID) && !linked.contains(draft.wirePointID) {
+                for draft in liveExpected where !linked.contains(draft.pointID) {
                     cards.append(CardDraft(front: draft.front, back: draft.back, sourcePages: draft.pages,
-                                           learningPointID: draft.learningPointID, solve: draft.solve))
+                                           learningPointID: draft.pointID))
                 }
                 let covered = Set(cards.flatMap(\.sourcePages) + output.skipped.map(\.slide))
                 let missing = work.job.pages.filter { !covered.contains($0) }.map { page in
@@ -861,6 +790,9 @@ public actor JobRunner {
         let directory = store.jobDirectory(moduleID: moduleID, lectureID: lectureID, jobID: jobID)
         guard FileManager.default.fileExists(atPath: directory.appendingPathComponent("snapshot.json").path) else { throw AIError.configuration("This job snapshot has expired or is missing. Start a new job instead.") }
         let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: directory.appendingPathComponent("snapshot.json")))
+        guard job.kind != .generate || snapshot.pendingGenerationDrafts != nil else {
+            throw AIError.configuration("This generation request used an older card-context format. Start a new Generate Cards request.")
+        }
         var request = snapshot.request
         request.workingDirectory = directory
         let pdfURL = directory.appendingPathComponent("input.pdf")
@@ -887,10 +819,9 @@ public actor JobRunner {
         }
         progress.removeValue(forKey: jobID)
         emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"))
-        let generationDrafts = snapshot.generationDrafts ?? Self.generationDraftsFromOriginalPrompt(request.prompt)
         pending.append(Work(moduleID: moduleID, lectureID: lectureID, job: job, request: request,
-                            learningPointIDs: snapshot.learningPointIDs, generationDrafts: generationDrafts,
-                            generationDraftsFrozen: true)); schedule()
+                            learningPointIDs: snapshot.learningPointIDs, generationDrafts: snapshot.pendingGenerationDrafts ?? []))
+        schedule()
     }
 
     /// Call once at app launch, before accepting commands. Never reruns an interrupted call automatically.
