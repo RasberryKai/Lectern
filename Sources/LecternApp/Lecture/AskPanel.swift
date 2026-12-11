@@ -68,7 +68,7 @@ struct AskPanel: View {
     }
     private var sourceSuggestion: ChatSources? {
         guard case let .resolved(sources, _)? = parsedSourceRange else { return nil }
-        return sources
+        return sources.inheritingFullSelections(from: model.displayedChat.sources)
     }
     private var hasUnresolvedSourceRange: Bool {
         if case .unresolved? = parsedSourceRange { return true }

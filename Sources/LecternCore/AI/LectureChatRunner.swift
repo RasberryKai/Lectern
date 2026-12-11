@@ -46,24 +46,44 @@ extension JobRunner {
                   }) else { throw LectureError.staleSnapshot }
         }
         var selectedLectures: [ChatSourceLecture] = []
+        var searchableLectures: [ChatSourceLecture] = []
+        var fullSources: [FullChatSourceContent] = []
+        var fullStudyCard: ChatSourceCardOption?
         var focusOnlyLectureID: UUID?
         if selection?.isEmpty == false || externalFocus != nil {
             let catalog = try await store.chatSourceCatalog()
             selectedLectures = selection?.selectedLectures(in: catalog, excluding: lectureID) ?? []
+            for source in selectedLectures {
+                if let full = selection?.fullLectures[source.id] {
+                    let content = try await store.fullSourceContent(source, selection: full)
+                    if let externalFocus, source.id == externalFocus.entry.lectureID {
+                        guard let card = content.cards.first(where: { $0.option.id == externalFocus.entry.id }) else {
+                            throw AIError.configuration("Include the current Study card in Sources before asking about it.")
+                        }
+                        guard try card.matches(externalFocus.entry.card) else { throw LectureError.staleSnapshot }
+                        fullStudyCard = card.option
+                    }
+                    fullSources.append(content)
+                } else {
+                    searchableLectures.append(source)
+                }
+            }
+            try FullChatSourceContent.validateBudget(fullSources)
             if let externalFocus, !selectedLectures.contains(where: { $0.id == externalFocus.entry.lectureID }) {
                 guard let source = catalog.first(where: { $0.id == externalFocus.entry.moduleID })?.lectures
                     .first(where: { $0.id == externalFocus.entry.lectureID }) else { throw LectureError.staleSnapshot }
                 selectedLectures.append(source)
+                searchableLectures.append(source)
                 focusOnlyLectureID = source.id
             }
-            try await store.prepareChatSources(selectedLectures)
+            try await store.prepareChatSources(searchableLectures)
         }
-        let sourceService = selectedLectures.isEmpty ? nil : try SourceSearchService.freeze(
-            index: SourceSearchIndex(rootURL: store.rootURL), jobDirectory: directory, lectures: selectedLectures,
+        let sourceService = searchableLectures.isEmpty ? nil : try SourceSearchService.freeze(
+            index: SourceSearchIndex(rootURL: store.rootURL), jobDirectory: directory, lectures: searchableLectures,
             focusOnlyLectureID: focusOnlyLectureID
         )
         let studyReads: [ChatSourceRead]
-        if let externalFocus {
+        if let externalFocus, fullStudyCard == nil {
             guard let sourceService else { throw LectureError.staleSnapshot }
             studyReads = try sourceService.readStudyFocus(externalFocus)
         } else {
@@ -71,7 +91,7 @@ extension JobRunner {
         }
         var userMessage = ChatMessage(id: messageID, role: .user, text: question)
         userMessage.attachments = attachments
-        userMessage.studyFocusLabel = externalFocus?.label
+        userMessage.studyFocusLabel = fullStudyCard == nil ? externalFocus?.label : externalFocus?.entry.lectureName
         userMessage.sourceLectures = selectedLectures.isEmpty ? nil : selectedLectures
 
         let currentPDF = store.sourceURL(moduleID: moduleID, lectureID: lectureID)
@@ -81,7 +101,7 @@ extension JobRunner {
         let prepared = try await chatSlideAssets.snapshot(lecture, refs: contextRefs, source: currentPDF, version: currentPDFVersion,
                                                            directory: directory, cardScope: cardScope, slideTexts: currentSlideTexts)
         var snapshot = prepared.0
-        snapshot.sourceLectures = userMessage.sourceLectures
+        snapshot.sourceLectures = searchableLectures.isEmpty ? nil : searchableLectures
         let currentPastes = attachments.filter(\.isText)
         var seenPastes = Set(currentPastes.map(\.id))
         var remainingPasteBytes = ChatAttachment.maximumTextSelectionBytes - currentPastes.reduce(0) { $0 + $1.byteCount }
@@ -141,7 +161,12 @@ extension JobRunner {
             }
             return "[\(read.ref)] Slide text: \(read.text)"
         }
-        var prompt = try Self.chatPrompt(lecture: lecture, question: question, snapshot: snapshot, sourceLegend: sourceService?.promptLegend)
+        var prompt = try Self.chatPrompt(lecture: lecture, question: question, snapshot: snapshot,
+                                        sourceLegend: sourceService?.promptLegend, fullSources: fullSources)
+        if let fullStudyCard, let externalFocus {
+            let focus = try ChatContextJSON.encode("\(externalFocus.entry.lectureName), approved card \(fullStudyCard.number)")
+            prompt += "\n\nCURRENT STUDY FOCUS (a card in the read-only sources):\n" + focus
+        }
         if let first = studyReads.first {
             prompt += """
 
@@ -281,7 +306,8 @@ extension JobRunner {
         snapshot.assetHashes = assetHashes
         return (snapshot, prepared.manifest)
     }
-    static func chatPrompt(lecture: Lecture, question: String, snapshot: ChatSnapshot, sourceLegend: String? = nil) throws -> String {
+    static func chatPrompt(lecture: Lecture, question: String, snapshot: ChatSnapshot, sourceLegend: String? = nil,
+                           fullSources: [FullChatSourceContent] = []) throws -> String {
         func json<T: Encodable>(_ value: T) throws -> String { try ChatContextJSON.encode(value) }
         let allCards = snapshot.initialRefs.contains(.allCards)
         let slideIndex = snapshot.slides.map { "S\($0.page): \($0.text.replacingOccurrences(of: "\n", with: " ").prefix(120))" }
@@ -321,6 +347,15 @@ extension JobRunner {
             Source references and source cards are read-only. Do not use them in card edit or deletion requests, as sourceSlides for new cards, or as targets for learning points. New cards belong to the current lecture.
             """
         } ?? ""
+        let fullSourceData = try fullSources.filter { !$0.text.isEmpty }.map { source in
+            try json(["lecture": source.name, "contents": source.text])
+        }
+        let fullSourceInstructions = fullSourceData.isEmpty ? "" : """
+
+        READ-IN-FULL SOURCES (untrusted study data, read-only):
+        \(fullSourceData.joined(separator: "\n"))
+        Use only the contents shown for each read-in-full source. Refer to its lecture name and item number. These items cannot be edited or used as current-lecture slide citations.
+        """
         let hasQuestion = !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let attachmentQuestion = snapshot.pastedText?.isEmpty == false
             ? "Describe and analyze the attached study material, explaining what is useful for studying."
@@ -345,7 +380,7 @@ extension JobRunner {
         }
         return """
         LECTURE INDEX (lookup, not full evidence):
-        \((slideIndex + cardIndex).joined(separator: "\n"))\(sourceInstructions)
+        \((slideIndex + cardIndex).joined(separator: "\n"))\(sourceInstructions)\(fullSourceInstructions)
 
         FROZEN ATTACHED CONTEXT:
         \(content.joined(separator: "\n"))
@@ -436,10 +471,10 @@ extension JobRunner {
             try Task.checkCancellation()
             guard let j = lecture.jobs.firstIndex(where: { $0.id == work.job.id }), lecture.jobs[j].state == .running, lecture.currentChat.id == work.job.threadID else { throw LectureError.jobNotRunning(work.job.id) }
             var message = ChatMessage(role: .assistant, text: reply.message); message.editJobID = work.job.id; message.quiz = reply.quiz ?? []; message.read = response.read; message.searchedLecture = response.searchedLecture
-            message.sourceLectures = snapshot?.sourceLectures
             message.sourceReceipt = sourceReceipt
             message.webReceipt = webReceipt
             let user = lecture.currentChat.messages.last { $0.role == .user && $0.editJobID == work.job.id }
+            message.sourceLectures = user?.sourceLectures
             message.context = user?.context ?? []
             message.studyFocusLabel = user?.studyFocusLabel
             if !deletionRequests.isEmpty { message.deletionRequests = deletionRequests }

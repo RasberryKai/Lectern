@@ -334,7 +334,7 @@ public struct CodexCLIProvider: AIProvider {
 
 /// Turns verified frozen assets into native Codex image/text inputs. Generate and
 /// revision PDFs are rendered locally because the RPC has no native PDF input.
-private struct CodexStudyContext {
+struct CodexStudyContext {
     let request: AIRequest
     var input: [[String: Any]]
     var read: [ContextRef] = []
