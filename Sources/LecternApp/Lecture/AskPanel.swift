@@ -491,7 +491,7 @@ struct AskPanel: View {
             }
             .padding(.leading, 13).padding(.trailing, 9).padding(.vertical, 9)
         }
-        .background(Theme.surface, in: shape)
+        .background { shape.fill(Theme.surface) }
         .overlay {
             if focused {
                 shape.strokeBorder(Theme.aiWash, lineWidth: 3).padding(-2)
