@@ -20,6 +20,21 @@ import Testing
         #expect(!prompt.contains("Excluded misconception")); #expect(!prompt.contains("Other slide only"))
         #expect(PromptBuilder.systemPrompt.contains("global rules < module instructions < slide text < chat card drafts and included learning points < explicit slide notes"))
     }
+    @Test func explicitGenerationRequestsMayGoBeyondTheSlides() throws {
+        let module = Module(name: "Math")
+        let lecture = Lecture(moduleID: module.id, name: "Integration", pageCount: 2)
+        let plain = try PromptBuilder.build(kind: .generate, rules: "Short.", module: module, lecture: lecture,
+                                            pages: [1, 2], existingFronts: [])
+        #expect(!plain.contains(PromptBuilder.requestedTopicPolicy))
+        let requested = try PromptBuilder.build(kind: .generate, rules: "Short.", module: module, lecture: lecture,
+                                                pages: [1, 2], existingFronts: [],
+                                                generationInstructions: "Cards on integration by parts only.")
+        #expect(requested.contains("Cards on integration by parts only."))
+        #expect(requested.contains(PromptBuilder.requestedTopicPolicy))
+        #expect(PromptBuilder.requestedTopicPolicy.contains("missing from the slides"))
+        #expect(PromptBuilder.requestedTopicPolicy.contains("Never drop a requested topic silently"))
+        #expect(PromptBuilder.systemPrompt.contains("except for topics the student explicitly requests in Generate instructions"))
+    }
     @Test func reviseDoesNotTellModelToAvoidItsOwnTargetAndIncludesOriginal() throws {
         let module = Module(name: "M")
         let card = Card(sourcePages: [1], front: "Current?", back: "Answer.", history: [CardRevision(front: "Original?", back: "Old.")])
