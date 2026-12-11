@@ -5,20 +5,38 @@ import WebKit
 
 /// Displays a card side as text, typesetting any TeX with the bundled MathJax runtime.
 struct RenderedCardText: View {
+    enum Style {
+        case card
+        case label(Color)
+    }
+
     private let text: String
     private let size: CGFloat
     private let emphasized: Bool
     private let analysis: MathPreviewAnalysis
+    private let style: Style
+    @Environment(\.self) private var environment
     @State private var contentHeight: CGFloat = 0
 
     var showsMathPreview: Bool { analysis.shouldShow }
 
-    init(text: String, size: CGFloat, emphasized: Bool, showsListBullets: Bool = false) {
+    init(text: String, size: CGFloat, emphasized: Bool, showsListBullets: Bool = false, style: Style = .card) {
         let displayText = showsListBullets ? Self.withListBullets(text) : text
         self.text = displayText
         self.size = size
         self.emphasized = emphasized
+        self.style = style
         analysis = MathPreviewAnalysis(text: displayText)
+    }
+
+    private var isLabel: Bool {
+        if case .label = style { return true }
+        return false
+    }
+
+    private var ink: Color {
+        if case let .label(color) = style { return color }
+        return Theme.ink
     }
 
     private static let listDash = try? NSRegularExpression(pattern: #"(?m)^[ \t]*(-)[ \t]+(?=\S)"#)
@@ -42,11 +60,13 @@ struct RenderedCardText: View {
                 VStack(alignment: .leading, spacing: 4) {
                     MathPreviewWebView(
                         previewText: analysis.previewText,
-                        size: size,
-                        emphasized: emphasized,
+                        appearance: .init(size: size, emphasized: emphasized, ink: ink.resolve(in: environment),
+                                          lineHeight: size + (isLabel ? 4 : 9)),
                         contentHeight: $contentHeight
                     )
                     .frame(height: max(contentHeight, ceil(size * 1.2)))
+                    .allowsHitTesting(!isLabel)
+                    .accessibilityLabel(text)
 
                     if let warning = analysis.warning {
                         Text(warning)
@@ -56,24 +76,34 @@ struct RenderedCardText: View {
                     }
                 }
             } else {
-                Text(verbatim: text.isEmpty ? "\u{200B}" : text)
+                let label = Text(verbatim: text.isEmpty ? "\u{200B}" : text)
                     .font(.system(size: size, weight: emphasized ? .semibold : .regular))
-                    .foregroundStyle(Theme.ink)
-                    .lineSpacing(5)
-                    .textSelection(.enabled)
+                    .foregroundStyle(ink)
+                    .lineSpacing(isLabel ? 0 : 5)
                     .fixedSize(horizontal: false, vertical: true)
+                if isLabel { label } else { label.textSelection(.enabled) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 4)
+        .padding(.vertical, isLabel ? 0 : 4)
     }
 }
 
 private struct MathPreviewWebView: NSViewRepresentable {
+    struct Appearance: Equatable {
+        let size: CGFloat
+        let emphasized: Bool
+        let ink: Color.Resolved
+        let lineHeight: CGFloat
+
+        var cssInk: String {
+            "color(srgb \(ink.red) \(ink.green) \(ink.blue) / \(ink.opacity))"
+        }
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     let previewText: String
-    let size: CGFloat
-    let emphasized: Bool
+    let appearance: Appearance
     @Binding var contentHeight: CGFloat
 
     func makeCoordinator() -> Coordinator {
@@ -95,25 +125,31 @@ private struct MathPreviewWebView: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.contentHeight = $contentHeight
-        context.coordinator.load(previewText, size: size, emphasized: emphasized, colorScheme: colorScheme, in: webView)
+        context.coordinator.load(previewText, appearance: appearance, colorScheme: colorScheme, in: webView)
+    }
+
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "contentHeight")
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var contentHeight: Binding<CGFloat>
         private var loadedText: String?
         private var loadedColorScheme: ColorScheme?
+        private var loadedAppearance: Appearance?
 
         init(contentHeight: Binding<CGFloat>) {
             self.contentHeight = contentHeight
         }
 
-        func load(_ text: String, size: CGFloat, emphasized: Bool, colorScheme: ColorScheme, in webView: WKWebView) {
-            guard loadedText != text || loadedColorScheme != colorScheme else { return }
+        func load(_ text: String, appearance: Appearance, colorScheme: ColorScheme, in webView: WKWebView) {
+            guard loadedText != text || loadedColorScheme != colorScheme || loadedAppearance != appearance else { return }
             loadedText = text
             loadedColorScheme = colorScheme
+            loadedAppearance = appearance
 
             let encodedSource = Data(text.utf8).base64EncodedString()
-            let html = Self.html(encodedSource: encodedSource, size: size, emphasized: emphasized, colorScheme: colorScheme)
+            let html = Self.html(encodedSource: encodedSource, appearance: appearance, colorScheme: colorScheme)
 #if SWIFT_PACKAGE
             let resourceBundle = Bundle.module
 #else
@@ -165,7 +201,7 @@ private struct MathPreviewWebView: NSViewRepresentable {
             )
         }
 
-        private static func html(encodedSource: String, size: CGFloat, emphasized: Bool, colorScheme: ColorScheme) -> String {
+        private static func html(encodedSource: String, appearance: Appearance, colorScheme: ColorScheme) -> String {
             """
             <!doctype html>
             <html lang="en">
@@ -176,7 +212,7 @@ private struct MathPreviewWebView: NSViewRepresentable {
               <style>
                 :root { color-scheme: \(colorScheme == .dark ? "dark" : "light"); }
                 html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
-                body { color: \(colorScheme == .dark ? "#ECECE8" : "#111110"); font: \(emphasized ? 600 : 400) \(size)px/\(size + 9)px -apple-system, BlinkMacSystemFont, sans-serif; }
+                body { color: \(appearance.cssInk); font: \(appearance.emphasized ? 600 : 400) \(appearance.size)px/\(appearance.lineHeight)px -apple-system, BlinkMacSystemFont, sans-serif; }
                 #card { display: flow-root; }
                 #content { display: flow-root; white-space: pre-wrap; overflow-wrap: anywhere; }
                 mjx-container { max-width: 100%; }

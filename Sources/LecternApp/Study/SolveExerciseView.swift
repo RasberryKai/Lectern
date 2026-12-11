@@ -128,10 +128,7 @@ struct SolveExerciseView: View {
         let cloze = field.input?.kind == .term ? inlinePrompt ?? SolveTermCloze(field.prompt) : nil
         VStack(alignment: .leading, spacing: 8) {
             if cloze == nil && showsFieldLabel(field.prompt) {
-                Text(field.prompt)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                RenderedCardText(text: field.prompt, size: 14, emphasized: true, style: .label(Theme.ink))
             }
             if let input = field.input {
                 scalarField(input, label: field.prompt, index: index, cloze: cloze,
@@ -371,7 +368,7 @@ struct SolveExerciseView: View {
                             .accessibilityHidden(true)
                         choiceIndicator(multiple: choice.multiple, selected: selected, appearance: appearance)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(label).font(.system(size: 15))
+                            RenderedCardText(text: label, size: 15, emphasized: false, style: .label(appearance.ink))
                             if appearance == .incorrect || appearance == .missed {
                                 Text(appearance == .missed ? "Missed" : "Wrongly selected")
                                     .font(Theme.caption.weight(.semibold))
