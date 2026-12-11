@@ -440,52 +440,22 @@ struct AskPanel: View {
 
     private func composerBox(maximumChipHeight: CGFloat) -> some View {
         let focused = focus.wrappedValue == .ask
+        return composerSurface(maximumChipHeight: maximumChipHeight, focused: focused)
+            .onChange(of: sourcePickerPresented) { _, isPresented in
+                if !isPresented, !model.readOnly, !model.app.showSettings { focus.wrappedValue = .ask }
+            }
+            .popover(isPresented: $sourcePickerPresented, arrowEdge: .bottom) {
+                composerSourcesPicker
+            }
+    }
+
+    private func composerSurface(maximumChipHeight: CGFloat, focused: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12)
         return VStack(alignment: .leading, spacing: 0) {
-            if !model.chatDraftAttachments.isEmpty || model.isImportingChatImages || model.chatAttachmentError != nil {
-                ChatAttachmentStrip(model: model, attachments: model.chatDraftAttachments, isDraft: true,
-                                    pendingCount: model.pendingChatAttachmentCount, error: model.chatAttachmentError,
-                                    remove: canRemoveDraftAttachment ? model.removeChatImage : nil,
-                                    dismissError: dismissAttachmentError) { attachment in
-                    openAttachment(attachment, isDraft: true)
-                }
-                .padding(.horizontal, 6)
-                .padding(.top, 8)
-            }
+            composerAttachmentStrip
             composerChips(maximumHeight: maximumChipHeight)
             HStack(alignment: .bottom, spacing: 7) {
-                ZStack(alignment: .leading) {
-                    if model.chatDraft.isEmpty {
-                        Text(composerPlaceholder)
-                            .font(.system(size: ChatComposerTextView.fontSize)).foregroundStyle(Theme.faint)
-                            .lineLimit(1).allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                    ChatComposerTextView(
-                        text: Binding(get: { model.chatDraft }, set: { model.setChatDraft($0) }),
-                        height: $composerHeight, hasContentAbove: $composerHasContentAbove,
-                        placeholder: composerPlaceholder, sourceRange: promptSourceRange,
-                        focused: focused, editable: !model.readOnly && model.chatAttachmentPreview == nil,
-                        onFocus: { hasFocus in
-                            if hasFocus { focus.wrappedValue = .ask }
-                            else if focus.wrappedValue == .ask { focus.wrappedValue = nil }
-                        }, onSend: send, onMenuKey: menuKey,
-                        onFlashcardKey: model.handleAskFlashcardKey,
-                        onImages: { images in Task { await model.importChatImages(images) } },
-                        onPastedTextAttachment: { text in Task { await model.importChatText(text) } })
-                        .focused(focus, equals: .ask)
-                        .frame(height: composerHeight)
-                        .mask(alignment: .top) {
-                            if composerHasContentAbove {
-                                VStack(spacing: 0) {
-                                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                                        .frame(height: 10)
-                                    Color.black
-                                }
-                            } else {
-                                Color.black
-                            }
-                        }
-                }
+                composerEditor(focused: focused)
                 if canStop { stopButton }
                 else { composerAction(icon: "arrow.up", label: "Send", disabled: !canSend, action: send) }
             }
@@ -498,17 +468,66 @@ struct AskPanel: View {
             }
             shape.strokeBorder(focused ? Theme.ai : Theme.borderStrong)
         }
-        .onChange(of: sourcePickerPresented) { _, isPresented in
-            if !isPresented, !model.readOnly, !model.app.showSettings { focus.wrappedValue = .ask }
+    }
+
+    @ViewBuilder private var composerAttachmentStrip: some View {
+        if !model.chatDraftAttachments.isEmpty || model.isImportingChatImages || model.chatAttachmentError != nil {
+            let remove: ((UUID) -> Void)? = canRemoveDraftAttachment ? { model.removeChatImage($0) } : nil
+            ChatAttachmentStrip(model: model, attachments: model.chatDraftAttachments, isDraft: true,
+                                pendingCount: model.pendingChatAttachmentCount, error: model.chatAttachmentError,
+                                remove: remove,
+                                dismissError: dismissAttachmentError) { attachment in
+                openAttachment(attachment, isDraft: true)
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 8)
         }
-        .popover(isPresented: $sourcePickerPresented, arrowEdge: .bottom) {
-            ChatSourcesPicker(model: model, isPresented: $sourcePickerPresented, catalog: $sourceCatalog,
-                              initialSelection: pickerInitialSelection ?? model.displayedChat.sources,
-                              onSaved: {
-                                  if let draft = pickerSuggestedDraft { dismissedSourceSuggestionDraft = draft }
-                                  pickerSuggestedDraft = nil
-                              })
+    }
+
+    private func composerEditor(focused: Bool) -> some View {
+        ZStack(alignment: .leading) {
+            if model.chatDraft.isEmpty {
+                Text(composerPlaceholder)
+                    .font(.system(size: ChatComposerTextView.fontSize)).foregroundStyle(Theme.faint)
+                    .lineLimit(1).allowsHitTesting(false).accessibilityHidden(true)
+            }
+            ChatComposerTextView(
+                text: Binding(get: { model.chatDraft }, set: { model.setChatDraft($0) }),
+                height: $composerHeight, hasContentAbove: $composerHasContentAbove,
+                placeholder: composerPlaceholder, sourceRange: promptSourceRange,
+                focused: focused, editable: !model.readOnly && model.chatAttachmentPreview == nil,
+                onFocus: { hasFocus in
+                    if hasFocus { focus.wrappedValue = .ask }
+                    else if focus.wrappedValue == .ask { focus.wrappedValue = nil }
+                }, onSend: send, onMenuKey: menuKey,
+                onFlashcardKey: model.handleAskFlashcardKey,
+                onImages: { images in Task { await model.importChatImages(images) } },
+                onPastedTextAttachment: { text in Task { await model.importChatText(text) } })
+                .focused(focus, equals: .ask)
+                .frame(height: composerHeight)
+                .mask(alignment: .top) { composerEditorMask }
         }
+    }
+
+    @ViewBuilder private var composerEditorMask: some View {
+        if composerHasContentAbove {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 10)
+                Color.black
+            }
+        } else {
+            Color.black
+        }
+    }
+
+    private var composerSourcesPicker: some View {
+        ChatSourcesPicker(model: model, isPresented: $sourcePickerPresented, catalog: $sourceCatalog,
+                          initialSelection: pickerInitialSelection ?? model.displayedChat.sources,
+                          onSaved: {
+                              if let draft = pickerSuggestedDraft { dismissedSourceSuggestionDraft = draft }
+                              pickerSuggestedDraft = nil
+                          })
     }
 
     private func composerAction(icon: String, label: String, disabled: Bool, action: @escaping () -> Void) -> some View {
