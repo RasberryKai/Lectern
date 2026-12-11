@@ -80,6 +80,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    /// In-flight AI work does not survive quitting, so stop its CLI processes instead of
+    /// letting them finish (and bill) answers nobody will read.
+    func applicationWillTerminate(_ notification: Notification) {
+        AIChildProcesses.terminateAll()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     private static func fallbackIcon() -> NSImage? {
