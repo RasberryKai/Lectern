@@ -201,14 +201,15 @@ public struct Card: Codable, Equatable, Identifiable, Sendable {
     public var changedSinceExport: Bool { exported.map { $0.revisionID != currentRevisionID } ?? false }
     public var proposalIsStale: Bool { proposal.map { $0.baseRevisionID != currentRevisionID } ?? false }
     public var requiresSourcePages: Bool {
+        guard solve == nil else { return false }
         switch origin {
-        case .manual: false
-        case .generated: true
-        case .splitFrom: allowedSourcePages?.isEmpty != true
+        case .manual: return false
+        case .generated: return true
+        case .splitFrom: return allowedSourcePages?.isEmpty != true
         }
     }
     public var canBeApproved: Bool {
-        guard issue == nil, (!(requiresSourcePages || solve != nil) || !sourcePages.isEmpty),
+        guard issue == nil, (!requiresSourcePages || !sourcePages.isEmpty),
               sourcePages.allSatisfy({ $0 > 0 && (allowedSourcePages?.contains($0) ?? true) }),
               !front.solveTrimmed.isEmpty, !back.solveTrimmed.isEmpty else { return false }
         if let solve { return solve.hasValidDraftAndCaseIDs }

@@ -200,7 +200,7 @@ public struct ChatCardEdit: Codable, Equatable, Sendable {
             return Self(cardID: cardID, baseRevisionID: baseRevisionID, front: draft.sample.prompt,
                         back: draft.sample.explanation, solve: draft)
         case (nil, .some(let draft)):
-            guard allowsFlipReplacement, !card.sourcePages.isEmpty, let draft = draft.validated else { return nil }
+            guard allowsFlipReplacement, let draft = draft.validated else { return nil }
             var replacement = Self(cardID: cardID, baseRevisionID: baseRevisionID, front: draft.sample.prompt,
                                    back: draft.sample.explanation, solve: draft)
             replacement.flipReplacement = true
