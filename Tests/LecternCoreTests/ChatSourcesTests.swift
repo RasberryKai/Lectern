@@ -88,6 +88,25 @@ struct ChatSourcesTests {
         #expect(old.draftAttachments.isEmpty)
     }
 
+    @Test func fullSourceChoicesRoundTripAndFollowRecognizedRanges() throws {
+        let catalog = module("Accounting", numbers: [1, 2, 3])
+        let ids = catalog.lectures.map(\.id)
+        let legacy = Data(#"{"lectureIDs":[],"wholeModuleIDs":[]}"#.utf8)
+        #expect(try JSONDecoder().decode(ChatSources.self, from: legacy).fullLectures.isEmpty)
+
+        let allCards = ChatSourceFullSelection(includeSlides: false)
+        let noCards = ChatSourceFullSelection(cardIDs: [])
+        let choices = ChatSources(lectureIDs: ids,
+                                  fullLectures: [ids[0]: allCards, ids[1]: noCards, ids[2]: .init()])
+        let restored = try JSONDecoder().decode(ChatSources.self, from: JSONEncoder().encode(choices))
+        #expect(restored == choices)
+        guard case let .resolved(range, _)? = ChatSourceRange.parse("Read lectures 1–2 of Accounting.", catalog: [catalog]) else {
+            Issue.record("The fixture source range did not resolve.")
+            return
+        }
+        #expect(range.inheritingFullSelections(from: restored).fullLectures == [ids[0]: allCards, ids[1]: noCards])
+    }
+
     @Test func selectionFollowsWholeModuleButRetriesKeepOriginalSourcesAndPaste() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-sources-chat-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

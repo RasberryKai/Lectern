@@ -97,6 +97,9 @@ public struct GenerationSupportingMaterial: Encodable, Sendable {
     let kind: Kind
     let name: String
     let text: String
+    var isFullSource = false
+
+    private enum CodingKeys: String, CodingKey { case kind, name, text }
 
     static let characterLimit = 12_000
     static let combinedByteLimit = 60_000

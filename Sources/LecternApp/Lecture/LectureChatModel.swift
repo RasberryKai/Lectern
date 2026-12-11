@@ -243,7 +243,7 @@ extension LectureWindowModel {
             if shouldResolveSources {
                 let catalog = try await app.store.chatSourceCatalog()
                 if case let .resolved(sources, _)? = ChatSourceRange.parse(question, catalog: catalog) {
-                    selection = sources
+                    selection = sources.inheritingFullSelections(from: sourceSelection)
                 }
             }
             try Task.checkCancellation()

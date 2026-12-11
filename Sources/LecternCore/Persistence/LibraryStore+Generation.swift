@@ -1,17 +1,21 @@
 import Foundation
 
 extension LibraryStore {
-    func generationCoveredFronts(moduleID: UUID, excludingLectureID: UUID?) throws -> [String] {
-        try lectures(in: moduleID).filter { $0.id != excludingLectureID }
+    func generationCoveredFronts(moduleID: UUID, excludingLectureID: UUID?,
+                                 excludingFullSourceIDs: Set<UUID> = []) throws -> [String] {
+        try lectures(in: moduleID).filter { $0.id != excludingLectureID && !excludingFullSourceIDs.contains($0.id) }
             .flatMap(\.cards).filter { $0.verdict != .bad && !$0.isSuperseded }.map(\.front)
     }
 
-    public func generationCoveredCardCount(moduleID: UUID, excludingLectureID: UUID? = nil) throws -> Int {
-        try generationCoveredFronts(moduleID: moduleID, excludingLectureID: excludingLectureID).count
+    public func generationCoveredCardCount(moduleID: UUID, excludingLectureID: UUID? = nil,
+                                           excludingFullSourceIDs: Set<UUID> = []) throws -> Int {
+        try generationCoveredFronts(moduleID: moduleID, excludingLectureID: excludingLectureID,
+                                    excludingFullSourceIDs: excludingFullSourceIDs).count
     }
 
-    func generationSupportingMaterial(_ selection: ChatSources, excludingLectureID lectureID: UUID) throws -> [GenerationSupportingMaterial] {
-        guard !selection.isEmpty else { return [] }
+    func generationSupportingMaterial(_ selection: ChatSources, excludingLectureID lectureID: UUID) throws
+        -> (material: [GenerationSupportingMaterial], fullSourceIDs: Set<UUID>) {
+        guard !selection.isEmpty else { return ([], []) }
         let catalog = try chatSourceCatalog()
         let selected = selection.selectedLectures(in: catalog, excluding: lectureID)
         let selectedIDs = Set(selected.map(\.id))
@@ -20,8 +24,14 @@ extension LibraryStore {
             throw AIError.configuration("A supporting lecture or module is no longer available. Update your supporting sources and try again.")
         }
         let index = SourceSearchIndex(rootURL: rootURL)
-        return try selected.map { source in
+        var fullSources: [FullChatSourceContent] = []
+        let material = try selected.compactMap { source -> GenerationSupportingMaterial? in
             try Task.checkCancellation()
+            if let full = selection.fullLectures[source.id] {
+                let content = try fullSourceContent(source, selection: full)
+                fullSources.append(content)
+                return content.text.isEmpty ? nil : .init(kind: .lecture, name: content.name, text: content.text, isFullSource: true)
+            }
             return try locked {
                 let lecture = try readLecture(source.moduleID, source.id)
                 guard !lecture.isArchived else { throw AIError.configuration("“\(source.name)” is no longer available as a supporting source.") }
@@ -60,5 +70,7 @@ extension LibraryStore {
                 return .init(kind: .lecture, name: "\(source.moduleName) · \(lecture.name)", text: text)
             }
         }
+        try FullChatSourceContent.validateBudget(fullSources)
+        return (material, Set(fullSources.map { $0.source.id }))
     }
 }

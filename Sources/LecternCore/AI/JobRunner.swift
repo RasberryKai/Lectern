@@ -316,16 +316,18 @@ public actor JobRunner {
         pages = Array(Set(pages)).sorted()
         guard pages.count <= 100 else { throw AIError.limit("v1 supports up to 100 slides per call. Reduce the selected context.") }
         guard pages.allSatisfy({ $0 > 0 && $0 <= initial.pageCount }) else { throw AIError.configuration("Repair invalid source slide links before sending this request.") }
-        let fronts = kind == .generate
-            ? try await store.generationCoveredFronts(moduleID: moduleID, excludingLectureID: createNewSet ? lectureID : nil)
-            : []
         let cardRules = kind == .generate || kind == .revise ? try await store.loadCardRules() : nil
         let rules = cardRules?.rules ?? ""
-        let material = kind == .generate
+        let support = kind == .generate
             ? try await store.generationSupportingMaterial(supportingSources, excludingLectureID: lectureID)
-                + supportingFiles.compactMap(\.material)
+            : (material: [], fullSourceIDs: [])
+        let fronts = kind == .generate
+            ? try await store.generationCoveredFronts(moduleID: moduleID, excludingLectureID: createNewSet ? lectureID : nil,
+                                                      excludingFullSourceIDs: support.fullSourceIDs)
             : []
-        guard material.reduce(0, { $0 + $1.name.utf8.count + $1.text.utf8.count }) <= GenerationSupportingMaterial.combinedByteLimit else {
+        let material = support.material + (kind == .generate ? supportingFiles.compactMap(\.material) : [])
+        let excerptBytes = material.filter { !$0.isFullSource }.reduce(0) { $0 + $1.name.utf8.count + $1.text.utf8.count }
+        guard excerptBytes <= GenerationSupportingMaterial.combinedByteLimit else {
             throw AIError.limit("The supporting excerpts are too large. Remove some supporting sources or files and try again.")
         }
         guard supportingFiles.reduce(0, { $0 + $1.imageByteCount }) <= GenerationSupportingFile.maximumImageSelectionBytes else {

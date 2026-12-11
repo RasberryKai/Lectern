@@ -9,6 +9,147 @@ import UniformTypeIdentifiers
 
 struct GenerationSupportingMaterialTests {
     @Test(arguments: [AIBackend.claudeCLI, .messagesAPI, .codexCLI])
+    func cardsOnlySelectionReachesBothProviderPayloadsWithoutSourceSlidesOrOtherCards(backend: AIBackend) async throws {
+        let fixture = try await Fixture(referenceInPrimaryModule: true)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let store = fixture.store
+        let primary = fixture.primary
+        let lecture = try await store.updateLecture(moduleID: fixture.reference.moduleID, lectureID: fixture.reference.id) {
+            $0.cards.append(Card(front: "UNCHECKED_APPROVED_FRONT", back: "UNCHECKED_APPROVED_BACK", verdict: .good))
+            $0.slides[1].note = "EXCLUDED_SLIDE_NOTE"
+        }
+        let searchLecture = try await store.createLecture(Lecture(moduleID: primary.moduleID, name: "Search fixture",
+            cards: [Card(front: "Reference card in search scope", back: "Searchable answer", verdict: .good)]))
+        let included = try #require(lecture.cards.first?.id)
+        let sources = ChatSources(lectureIDs: [lecture.id, searchLecture.id],
+                                  fullLectures: [lecture.id: .init(includeSlides: false, cardIDs: [included])])
+        #expect(try await store.generationCoveredCardCount(moduleID: primary.moduleID, excludingLectureID: primary.id,
+                                                           excludingFullSourceIDs: Set(sources.fullLectures.keys)) == 1)
+        let answer = AIResponse(content: try ChatContextJSON.encode(ChatReply(message: "Fixture answer.")))
+        let generated = try Self.response(cards: [
+            WireCard(front: "Primary question", back: "Primary answer", sourceSlides: [1])
+        ])
+        let provider = FakeAIProvider(responses: [answer, generated], backend: backend)
+        let runner = JobRunner(store: store, providers: [provider])
+        let session = await LectureSession(lecture: primary, store: store, runner: runner)
+        try await session.setChatSources(sources)
+        _ = try await session.chat(question: "Explain the reference card.", contextRefs: [], backend: backend)
+        await runner.waitUntilIdle()
+        _ = try await session.generate(backend: backend, createNewSet: true, supportingSources: sources)
+        await runner.waitUntilIdle()
+        let requests = await provider.requests
+        let ask = try #require(requests.first(where: { $0.kind == .chat }))
+        let generation = try #require(requests.first(where: { $0.kind == .generate }))
+        let snapshot = try #require(ask.chatSnapshot)
+        #expect(snapshot.sourceLectures?.map(\.id) == [searchLecture.id])
+        let service = try SourceSearchService(jobDirectory: ask.workingDirectory)
+        let hits = try service.search(groups: [.init(idea: "Reference", terms: ["reference card"])])
+        #expect(!hits.isEmpty)
+        #expect(hits.allSatisfy { $0.lectureID == searchLecture.id })
+        let reads = try service.read(refs: hits.map(\.ref))
+        #expect(reads.allSatisfy { $0.lectureID == searchLecture.id })
+
+        for request in [ask, generation] {
+            let payload = try Self.providerText(request, backend: backend)
+            #expect(payload.contains("REFERENCE_CARD_ANSWER"))
+            for excluded in ["REFERENCE_PDF_TEXT", "EXCLUDED_SLIDE_NOTE", "UNCHECKED_APPROVED_FRONT",
+                             "UNCHECKED_APPROVED_BACK", "UNAPPROVED_REFERENCE_CARD"] {
+                #expect(!payload.contains(excluded))
+            }
+        }
+        let pdfBytes = try #require(generation.pdf)
+        let pdf = try #require(PDFDocument(data: pdfBytes))
+        #expect(pdf.string?.contains("PRIMARY_SELECTED_PDF_TEXT") == true)
+        #expect(pdf.string?.contains("REFERENCE_PDF_TEXT") == false)
+        #expect(try await store.loadLecture(moduleID: primary.moduleID, lectureID: primary.id).currentChat.sources == sources)
+    }
+
+    @Test func fullSourceModesSendAllApprovedCardsOrOnlySlideTextAndNotes() async throws {
+        let fixture = try await Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let reference = try await fixture.store.updateLecture(moduleID: fixture.reference.moduleID, lectureID: fixture.reference.id) {
+            $0.cards.insert(Card(front: "SUPERSEDED_REFERENCE_CARD", back: "Old answer", verdict: .good, supersededBy: []), at: 0)
+            $0.cards.append(Card(front: "Second approved", back: "SECOND_APPROVED_ANSWER", verdict: .good))
+            $0.slides[1].note = "INCLUDED_SLIDE_NOTE"
+        }
+        let catalog = try await fixture.store.chatSourceCatalog()
+        let source = try #require(catalog.flatMap(\.lectures).first { $0.id == reference.id })
+        let detail = try await fixture.store.chatSourceDetail(source)
+        #expect(detail.cards.map(\.number) == [1, 3])
+        let answer = AIResponse(content: try ChatContextJSON.encode(ChatReply(message: "Fixture answer.")))
+        let provider = FakeAIProvider(responses: [answer, answer])
+        let runner = JobRunner(store: fixture.store, providers: [provider])
+        let session = await LectureSession(lecture: fixture.primary, store: fixture.store, runner: runner)
+        let cardsOnly = ChatSources(lectureIDs: [reference.id],
+                                   fullLectures: [reference.id: .init(includeSlides: false)])
+        _ = try await session.chat(question: "Read approved cards.", contextRefs: [], sources: cardsOnly)
+        await runner.waitUntilIdle()
+        let slidesOnly = ChatSources(lectureIDs: [reference.id],
+                                    fullLectures: [reference.id: .init(cardIDs: [])])
+        _ = try await session.chat(question: "Read slides.", contextRefs: [], sources: slidesOnly)
+        await runner.waitUntilIdle()
+        let requests = await provider.requests.filter { $0.kind == .chat }
+        try #require(requests.count == 2)
+        #expect(requests[0].prompt.contains("REFERENCE_CARD_ANSWER"))
+        #expect(requests[0].prompt.contains("SECOND_APPROVED_ANSWER"))
+        #expect(!requests[0].prompt.contains("UNAPPROVED_REFERENCE_CARD"))
+        #expect(!requests[0].prompt.contains("SUPERSEDED_REFERENCE_CARD"))
+        #expect(!requests[0].prompt.contains("REFERENCE_PDF_TEXT"))
+        #expect(requests[1].prompt.contains("REFERENCE_PDF_TEXT"))
+        #expect(requests[1].prompt.contains("OTHER_REFERENCE_PDF_TEXT"))
+        #expect(requests[1].prompt.contains("INCLUDED_SLIDE_NOTE"))
+        #expect(!requests[1].prompt.contains("REFERENCE_CARD_ANSWER"))
+        for request in requests {
+            #expect(!ChatSourceToolContract.isEnabled(in: try #require(request.chatSnapshot)))
+            #expect(!FileManager.default.fileExists(atPath: request.workingDirectory.appendingPathComponent("source-search.json").path))
+        }
+    }
+
+    @Test func fullSourceBudgetIsRecheckedBeforeProviderSubmission() async throws {
+        let fixture = try await Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let store = fixture.store
+        let card = Card(front: "Large card", back: String(repeating: "1234567890", count: 8_100), verdict: .good)
+        _ = try await store.updateLecture(moduleID: fixture.reference.moduleID, lectureID: fixture.reference.id) {
+            $0.cards = [card]
+        }
+        let second = try await store.createLecture(Lecture(moduleID: fixture.reference.moduleID, name: "Second large card",
+            cards: [Card(front: card.front, back: card.back, verdict: .good)]))
+        let provider = FakeAIProvider(responses: [])
+        let runner = JobRunner(store: store, providers: [provider])
+        let session = await LectureSession(lecture: fixture.primary, store: store, runner: runner)
+        let sources = ChatSources(lectureIDs: [fixture.reference.id, second.id],
+                                  fullLectures: [fixture.reference.id: .init(includeSlides: false),
+                                                 second.id: .init(includeSlides: false)])
+        await #expect(throws: AIError.self) {
+            try await session.chat(question: "Read both sources.", contextRefs: [], sources: sources)
+        }
+        await #expect(throws: AIError.self) {
+            try await session.generate(supportingSources: sources)
+        }
+        #expect(await provider.requests.isEmpty)
+    }
+
+    private static func providerText(_ request: AIRequest, backend: AIBackend) throws -> String {
+        switch backend {
+        case .claudeCLI:
+            let pdf = request.pdf == nil ? nil : request.workingDirectory.appendingPathComponent("input.pdf")
+            return try ClaudeCLIProvider.inputPrompt(for: request, pdfURL: pdf)
+        case .messagesAPI:
+            if let snapshot = request.chatSnapshot {
+                return try ChatProviderContext(request: request, snapshot: snapshot).initialContent()
+                    .blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            }
+            let payload = try MessagesAPIProvider.makeURLRequest(prompt: request.prompt, kind: request.kind, pdf: request.pdf,
+                apiKey: "test-key", model: "test-model", apiVersion: "2023-06-01",
+                endpoint: #require(URL(string: "https://example.invalid")), maxOutputTokens: 100)
+            return String(decoding: try #require(payload.httpBody), as: UTF8.self)
+        case .codexCLI:
+            return try CodexStudyContext(request: request).input.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        }
+    }
+
+    @Test(arguments: [AIBackend.claudeCLI, .messagesAPI, .codexCLI])
     func generationKeepsSupportingMaterialsOutOfPrimaryCoverage(backend: AIBackend) async throws {
         let fixture = try await Fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -189,7 +330,7 @@ struct GenerationSupportingMaterialTests {
         let examURL: URL
         let imageURL: URL
 
-        init() async throws {
+        init(referenceInPrimaryModule: Bool = false) async throws {
             root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-generation-support-\(UUID())")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let primaryURL = root.appendingPathComponent("Primary.pdf")
@@ -211,7 +352,7 @@ struct GenerationSupportingMaterialTests {
             try #require(CGImageDestinationFinalize(destination))
             store = LibraryStore(rootURL: root.appendingPathComponent("Library"))
             module = try await store.createModule(name: "Primary module")
-            let referenceModule = try await store.createModule(name: "Reference module")
+            let referenceModule = referenceInPrimaryModule ? module : try await store.createModule(name: "Reference module")
             let imported = try await store.importPDF(from: primaryURL, moduleID: module.id)
             primary = try await store.updateLecture(moduleID: module.id, lectureID: imported.id) {
                 $0.slides[0].isSelected = true

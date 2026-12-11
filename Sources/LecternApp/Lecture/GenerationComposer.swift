@@ -91,6 +91,7 @@ extension LectureWindowModel {
         let lectureIDs = Set(generationDraft.sourceCatalog.first { $0.id == moduleID }?.lectures.map(\.id) ?? [])
         generationDraft.sources.wholeModuleIDs.removeAll { $0 == moduleID }
         generationDraft.sources.lectureIDs.removeAll { lectureIDs.contains($0) }
+        generationDraft.sources.fullLectures = generationDraft.sources.fullLectures.filter { !lectureIDs.contains($0.key) }
     }
 }
 
@@ -102,15 +103,18 @@ struct GenerationComposer: View {
     private struct ContextRefresh: Equatable {
         let settingsVisible: Bool
         let otherLectures: [LectureRowSummary]
+        let fullSourceIDs: Set<UUID>
     }
 
     private var contextRefresh: ContextRefresh {
         ContextRefresh(settingsVisible: model.app.showSettings,
-                       otherLectures: model.app.lectureRows(in: model.ref.moduleID).filter { $0.id != model.ref.lectureID })
+                       otherLectures: model.app.lectureRows(in: model.ref.moduleID).filter { $0.id != model.ref.lectureID },
+                       fullSourceIDs: Set(model.generationDraft.sources.fullLectures.keys))
     }
 
     var body: some View {
         let context = generationContext
+        let refresh = contextRefresh
         GenerateCardsPane(
             instructions: $model.generationDraft.instructions,
             showSources: $model.isPickingGenerationSources,
@@ -138,9 +142,9 @@ struct GenerationComposer: View {
                               initialSelection: model.generationDraft.sources,
                               onSupportingSelection: { model.generationDraft.sources = $0 })
         }
-        .task(id: contextRefresh) {
-            guard !model.app.showSettings else { return }
-            await loadContext()
+        .task(id: refresh) {
+            guard !refresh.settingsVisible else { return }
+            await loadContext(excludingFullSourceIDs: refresh.fullSourceIDs)
         }
     }
 
@@ -185,10 +189,11 @@ struct GenerationComposer: View {
         return context
     }
 
-    private func loadContext() async {
+    private func loadContext(excludingFullSourceIDs: Set<UUID>) async {
         let rules = try? await model.app.store.loadCardRules()
         let count = try? await model.app.store.generationCoveredCardCount(
-            moduleID: model.ref.moduleID, excludingLectureID: model.ref.lectureID)
+            moduleID: model.ref.moduleID, excludingLectureID: model.ref.lectureID,
+            excludingFullSourceIDs: excludingFullSourceIDs)
         guard !Task.isCancelled else { return }
         rulesTitle = rules.map { selection in
             selection.rules.split(separator: "\n").first { $0.hasPrefix("#") }

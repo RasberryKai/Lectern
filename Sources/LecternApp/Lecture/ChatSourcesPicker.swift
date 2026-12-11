@@ -11,6 +11,13 @@ struct ChatSourcesPicker: View {
     @State private var expandedModules: Set<UUID> = []
     @State private var archivedExpanded = false
     @State private var rangeAnchor: UUID?
+    @State private var hoveredLectureID: UUID?
+    @FocusState private var focusedLectureID: UUID?
+    @State private var detailLectureID: UUID?
+    @State private var pendingScrollToID: UUID?
+    @State private var sourceDetails: [UUID: ChatSourceDetail] = [:]
+    @State private var loadingDetailIDs: Set<UUID> = []
+    @State private var detailErrors: [UUID: String] = [:]
     @State private var loading = true
     @State private var saving = false
     @State private var error: String?
@@ -39,32 +46,50 @@ struct ChatSourcesPicker: View {
     }
 
     var body: some View {
+        let compactDetail = detailLecture.map { selection.fullLectures[$0.id] == nil } ?? false
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.quiet)
-                TextField("Find a module or lecture", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .accessibilityLabel("Find a module or lecture")
-            }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
-            .padding(10)
-
-            if isForGeneration {
-                Text("Supporting lectures can clarify material on the selected slides or guide question style.")
-                    .font(Theme.small).foregroundStyle(Theme.quiet)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.bottom, 10)
-            }
-
-            if loading {
-                ProgressView("Loading lectures…").font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if catalog.isEmpty {
-                Text("No lectures are available.").font(Theme.small).foregroundStyle(Theme.quiet)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let lecture = detailLecture {
+                fullSourceDetail(lecture)
             } else {
+                sourceList
+            }
+
+            Divider()
+            footer.padding(.horizontal, 12).padding(.vertical, 9)
+        }
+        .frame(width: 450, height: compactDetail ? 245 : 540)
+        .background(Theme.surface)
+        .task { await loadCatalog() }
+    }
+
+    @ViewBuilder
+    private var sourceList: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.quiet)
+            TextField("Find a module or lecture", text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .accessibilityLabel("Find a module or lecture")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
+        .padding(10)
+
+        if isForGeneration {
+            Text("Supporting lectures can clarify material on the selected slides or guide question style.")
+                .font(Theme.small).foregroundStyle(Theme.quiet)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12).padding(.bottom, 10)
+        }
+
+        if loading {
+            ProgressView("Loading lectures…").font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if catalog.isEmpty {
+            Text("No lectures are available.").font(Theme.small).foregroundStyle(Theme.quiet)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(searchableModules.filter { !$0.isArchived }) { module in
@@ -76,14 +101,20 @@ struct ChatSourcesPicker: View {
                     }
                     .padding(.horizontal, 8).padding(.bottom, 8)
                 }
+                .onAppear {
+                    guard let pendingScrollToID else { return }
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(pendingScrollToID, anchor: .center)
+                        self.pendingScrollToID = nil
+                    }
+                }
             }
-
-            Divider()
-            footer.padding(.horizontal, 12).padding(.vertical, 9)
         }
-        .frame(width: 450, height: 540)
-        .background(Theme.surface)
-        .task { await loadCatalog() }
+    }
+
+    private var detailLecture: ChatSourceLecture? {
+        guard let detailLectureID else { return nil }
+        return catalog.lazy.flatMap(\.lectures).first { $0.id == detailLectureID }
     }
 
     private var archivedSection: some View {
@@ -153,7 +184,7 @@ struct ChatSourcesPicker: View {
 
             if isExpanded {
                 ForEach(visibleLectures(in: module)) { lecture in
-                    lectureRow(lecture, module: module)
+                    lectureRow(lecture, module: module).id(lecture.id)
                 }
                 if module.plannedLectureCount > (module.lectures.map(\.number).max() ?? 0) {
                     unimportedRow(in: module)
@@ -168,32 +199,62 @@ struct ChatSourcesPicker: View {
         let selectable = canSelect(lecture)
         let chosen = isCurrent ? !isForGeneration : selectable && isSelected(lecture)
         let summary = isCurrent && isForGeneration ? "Primary lecture" : lectureSummary(lecture)
-        return Button {
-            toggleLecture(lecture)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: chosen ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(chosen ? Theme.ai : Theme.borderStrong)
-                    .frame(width: 20, height: 20)
-                Text(String(format: "%02d", lecture.number))
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.quiet)
-                    .frame(width: 27, alignment: .leading)
-                Text(lecture.name).font(.system(size: 12.5)).lineLimit(1)
-                    .foregroundStyle(Theme.ink)
-                Spacer(minLength: 4)
-                Text(summary)
-                    .font(.system(size: 10.5)).foregroundStyle(Theme.quiet).lineLimit(1)
+        let isFull = selection.fullLectures[lecture.id] != nil
+        let showsDetailButton = !isCurrent && selectable &&
+            (hoveredLectureID == lecture.id || focusedLectureID == lecture.id || isFull)
+        return HStack(spacing: 0) {
+            Button {
+                toggleLecture(lecture)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: chosen ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(chosen ? Theme.ai : Theme.borderStrong)
+                        .frame(width: 20, height: 20)
+                    Text(String(format: "%02d", lecture.number))
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.quiet)
+                        .frame(width: 27, alignment: .leading)
+                    Text(lecture.name).font(.system(size: 12.5)).lineLimit(1)
+                        .foregroundStyle(Theme.ink)
+                    Spacer(minLength: 4)
+                    Text(summary)
+                        .font(.system(size: 10.5, weight: isFull ? .medium : .regular))
+                        .foregroundStyle(isFull ? Theme.aiStrong : Theme.quiet).lineLimit(1)
+                }
+                .padding(.leading, 36).padding(.trailing, 5).padding(.vertical, 6)
+                .contentShape(Rectangle())
             }
-            .padding(.leading, 36).padding(.trailing, 7).padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .disabled(!selectable || saving)
+            .accessibilityLabel("\(lecture.name), \(isCurrent && !isForGeneration ? "current lecture, always included" : summary)")
+            .accessibilityValue(chosen ? "Selected" : "Not selected")
+            .accessibilityAddTraits(.isToggle)
+            .accessibilityAction(named: Text("Configure full source")) { openDetail(lecture) }
+            .help(isCurrent ? (isForGeneration ? "Use the slide checkboxes to choose primary slides." : "The current lecture is always included.") : lecture.name)
+
+            if !isCurrent {
+                Button {
+                    openDetail(lecture)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.quiet)
+                        .frame(width: 24, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(showsDetailButton ? 1 : 0)
+                .disabled(!selectable || saving)
+                .focused($focusedLectureID, equals: lecture.id)
+                .accessibilityHidden(!selectable)
+                .accessibilityLabel("Configure full source for \(lecture.name)")
+                .help("Choose which content to read in full")
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(!selectable || saving)
-        .accessibilityLabel("\(lecture.name), \(isCurrent && !isForGeneration ? "current lecture, always included" : summary)")
-        .accessibilityValue(chosen ? "Selected" : "Not selected")
-        .accessibilityAddTraits(.isToggle)
-        .help(isCurrent ? (isForGeneration ? "Use the slide checkboxes to choose primary slides." : "The current lecture is always included.") : lecture.name)
+        .onHover { hovering in
+            if hovering { hoveredLectureID = lecture.id }
+            else if hoveredLectureID == lecture.id { hoveredLectureID = nil }
+        }
     }
 
     private func visibleLectures(in module: ChatSourceModule) -> [ChatSourceLecture] {
@@ -216,6 +277,14 @@ struct ChatSourcesPicker: View {
     }
 
     private func lectureSummary(_ lecture: ChatSourceLecture) -> String {
+        if selection.fullLectures[lecture.id] != nil {
+            if let detail = sourceDetails[lecture.id], let full = selection.fullLectures[lecture.id] {
+                let slides = full.includeSlides ? detail.slideCount : 0
+                let cards = selectedCardCount(in: detail, lectureID: lecture.id)
+                return "in full · \(slides) slides · \(cards) cards"
+            }
+            return "in full · loading details…"
+        }
         let slideText = "\(lecture.slideCount) slides"
         let cards = lecture.approvedCardCount == 0 ? "no approved cards" : "\(lecture.approvedCardCount) approved cards"
         let textState = lecture.hasSearchableSlideText == false ? " · no text" : ""
@@ -228,27 +297,275 @@ struct ChatSourcesPicker: View {
         return isForGeneration ? chosen.filter(canSelect) : chosen
     }
 
+    private var fullLectureIDs: Set<UUID> {
+        let selectedIDs = Set(selectedLectures.map(\.id))
+        return Set(selection.fullLectures.keys).intersection(selectedIDs)
+    }
+
+    private var fullTokenEstimate: Int {
+        fullLectureIDs.reduce(0) { total, id in
+            guard let detail = sourceDetails[id], let full = selection.fullLectures[id] else { return total }
+            return total + detail.estimatedTokens(for: full)
+        }
+    }
+
+    private var hasPendingFullEstimates: Bool {
+        fullLectureIDs.contains { sourceDetails[$0] == nil }
+    }
+
+    private var isOverTokenLimit: Bool {
+        fullTokenEstimate > ChatSourceFullSelection.tokenLimit
+    }
+
+    private var canFinish: Bool {
+        !loading && !saving && !hasPendingFullEstimates && !isOverTokenLimit
+    }
+
+    private func fullSourceDetail(_ lecture: ChatSourceLecture) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Button {
+                detailLectureID = nil
+            } label: {
+                Label("Sources", systemImage: "chevron.left")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .buttonStyle(LinkButtonStyle(color: Theme.quiet))
+            .accessibilityLabel("Back to Sources")
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(String(format: "%02d · %@", lecture.number, lecture.name))
+                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                Text("\(lecture.moduleName) · \(Format.count(lecture.slideCount, "slide")) · \(Format.count(lecture.approvedCardCount, "approved card"))")
+                    .font(Theme.caption).foregroundStyle(Theme.quiet)
+                    .lineLimit(1)
+            }
+
+            Divider()
+            readInFullControl(lecture)
+
+            if selection.fullLectures[lecture.id] != nil {
+                if let detail = sourceDetails[lecture.id] {
+                    ScrollView {
+                        fullSelectionControls(lecture, detail: detail)
+                    }
+                } else if let detailError = detailErrors[lecture.id] {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(detailError).font(Theme.small).foregroundStyle(Theme.bad)
+                        Button("Try again") { Task { await loadDetail(lecture) } }
+                            .buttonStyle(LinkButtonStyle(color: Theme.aiStrong))
+                    }
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.badWash, in: RoundedRectangle(cornerRadius: 9))
+                    Spacer(minLength: 0)
+                } else {
+                    ProgressView("Calculating full source…")
+                        .font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
+    }
+
+    private func readInFullControl(_ lecture: ChatSourceLecture) -> some View {
+        let enabled = selection.fullLectures[lecture.id] != nil
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Read in full").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+                Text(isForGeneration
+                     ? "Off uses the usual automatic source excerpts. On sends the content you tick below."
+                     : "Off lets chat search this lecture. On sends the content you tick below.")
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            Toggle("Read in full", isOn: Binding(
+                get: { enabled },
+                set: { setFullMode($0, for: lecture) }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .accessibilityLabel("Read \(lecture.name) in full")
+        }
+        .padding(11)
+        .background(Theme.inset, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
+    }
+
+    @ViewBuilder
+    private func fullSelectionControls(_ lecture: ChatSourceLecture, detail: ChatSourceDetail) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                updateFullSelection(for: lecture.id) { $0.includeSlides.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    selectionMark(selected: selection.fullLectures[lecture.id]?.includeSlides == true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Slide text and notes").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.ink)
+                        Text("\(detail.slideCount) slides · \(Format.count(detail.slideTokens, "token"))")
+                            .font(.system(size: 10.5)).foregroundStyle(Theme.quiet)
+                    }
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Include all \(detail.slideCount) slides and notes")
+            .accessibilityValue(selection.fullLectures[lecture.id]?.includeSlides == true ? "Selected" : "Not selected")
+            .accessibilityAddTraits(.isToggle)
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button {
+                    toggleAllCards(for: lecture.id, detail: detail)
+                } label: {
+                    selectionMark(selected: !detail.cards.isEmpty && selectedCardCount(in: detail, lectureID: lecture.id) == detail.cards.count,
+                                  partial: selectedCardCount(in: detail, lectureID: lecture.id) > 0
+                                    && selectedCardCount(in: detail, lectureID: lecture.id) < detail.cards.count)
+                }
+                .buttonStyle(.plain)
+                .disabled(detail.cards.isEmpty)
+                .accessibilityLabel("Select all approved cards")
+                .accessibilityValue(cardSelectionDescription(in: detail, lectureID: lecture.id))
+                .accessibilityAddTraits(.isToggle)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Approved cards").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.ink)
+                    Text("\(selectedCardCount(in: detail, lectureID: lecture.id)) of \(detail.cards.count) · \(Format.count(detail.cardTokens(for: selection.fullLectures[lecture.id] ?? ChatSourceFullSelection()), "token"))")
+                        .font(.system(size: 10.5)).foregroundStyle(Theme.quiet)
+                }
+                Spacer()
+            }
+
+            if detail.cards.isEmpty {
+                Text("No approved cards in this lecture.")
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.quiet)
+                    .padding(.leading, 28).padding(.vertical, 4)
+            } else {
+                ForEach(detail.cards) { card in
+                    cardRow(card, lectureID: lecture.id, detail: detail)
+                }
+            }
+        }
+        .padding(11)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
+    }
+
+    private func cardRow(_ card: ChatSourceCardOption, lectureID: UUID, detail: ChatSourceDetail) -> some View {
+        let selection = self.selection.fullLectures[lectureID] ?? ChatSourceFullSelection()
+        let isSelected = selection.cardIDs?.contains(card.id) ?? true
+        return Button {
+            toggleCard(card.id, for: lectureID, detail: detail)
+        } label: {
+            HStack(alignment: .top, spacing: 8) {
+                selectionMark(selected: isSelected)
+                Text(String(format: "%02d", card.number))
+                    .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Theme.quiet)
+                    .frame(width: 22, alignment: .leading).padding(.top, 1)
+                Text(card.front)
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.ink)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.leading, 28).padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Approved card \(card.number): \(card.front)")
+        .accessibilityValue(isSelected ? "Selected" : "Not selected")
+        .accessibilityAddTraits(.isToggle)
+    }
+
+    private func selectionMark(selected: Bool, partial: Bool = false) -> some View {
+        Image(systemName: selected ? "checkmark.square.fill" : partial ? "minus.square.fill" : "square")
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(selected || partial ? Theme.ai : Theme.borderStrong)
+            .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
+    }
+
+    private func selectedCardCount(in detail: ChatSourceDetail, lectureID: UUID) -> Int {
+        guard let full = selection.fullLectures[lectureID] else { return 0 }
+        return detail.cards.filter { full.cardIDs?.contains($0.id) ?? true }.count
+    }
+
+    private func cardSelectionDescription(in detail: ChatSourceDetail, lectureID: UUID) -> String {
+        let count = selectedCardCount(in: detail, lectureID: lectureID)
+        if count == 0 { return "None selected" }
+        if count == detail.cards.count { return "All selected" }
+        return "\(count) of \(detail.cards.count) selected"
+    }
+
+    private var tokenBudgetSummary: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber)
+            Text("Over by \(Format.count(fullTokenEstimate - ChatSourceFullSelection.tokenLimit, "token")). Remove some full content to continue.")
+                .foregroundStyle(Theme.amber)
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 10.5, weight: .medium))
+        .padding(.horizontal, 9).padding(.vertical, 7)
+        .background(Theme.amberWash, in: RoundedRectangle(cornerRadius: 7))
+        .accessibilityElement(children: .combine)
+    }
+
     private var footer: some View {
         let selected = selectedLectures
         let slides = selected.reduce(0) { $0 + $1.slideCount }
         let cards = selected.reduce(0) { $0 + $1.approvedCardCount }
         return VStack(alignment: .leading, spacing: 7) {
             if let error { Text(error).font(Theme.caption).foregroundStyle(Theme.bad).lineLimit(2) }
-            HStack(spacing: 3) {
-                Text(Format.count(selected.count, "lecture")).fontWeight(.semibold)
-                Text("· \(slides) slides · \(cards) approved cards").foregroundStyle(Theme.quiet)
-                Spacer(minLength: 8)
-                Text("⇧-click: range").font(.system(size: 10.5)).foregroundStyle(Theme.quiet).fixedSize()
-                Button {
-                    saveSelection()
-                } label: {
-                    if saving { ProgressView().controlSize(.small).frame(width: 48, height: 25) }
-                    else { Text("Done").font(.system(size: 12, weight: .semibold)).frame(minWidth: 48, minHeight: 25) }
+            if let lecture = detailLecture {
+                if isOverTokenLimit { tokenBudgetSummary }
+                HStack {
+                    if let detail = sourceDetails[lecture.id], let full = selection.fullLectures[lecture.id] {
+                        let unit = isForGeneration ? "request" : "message"
+                        Text("≈ \(Format.count(detail.estimatedTokens(for: full), "token")) per \(unit)")
+                            .font(.system(size: 11.5)).foregroundStyle(Theme.quiet)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Done") { detailLectureID = nil }
+                        .buttonStyle(.borderedProminent).tint(Theme.ink)
+                        .keyboardShortcut(.return, modifiers: [])
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.ink)
-                .disabled(loading || saving)
-                .keyboardShortcut(.return, modifiers: [])
+            } else {
+                HStack(spacing: 3) {
+                    Text(Format.count(selected.count, "lecture")).fontWeight(.semibold)
+                    if !fullLectureIDs.isEmpty {
+                        Text("· \(fullLectureIDs.count) full · \(Format.count(fullTokenEstimate, "token")) / 40,000")
+                            .font(.system(size: 10.5, weight: isOverTokenLimit ? .semibold : .regular))
+                            .foregroundStyle(isOverTokenLimit ? Theme.amber : Theme.quiet)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        saveSelection()
+                    } label: {
+                        if saving { ProgressView().controlSize(.small).frame(width: 48, height: 25) }
+                        else { Text("Done").font(.system(size: 12, weight: .semibold)).frame(minWidth: 48, minHeight: 25) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.ink)
+                    .disabled(!canFinish)
+                    .keyboardShortcut(.return, modifiers: [])
+                }
+                HStack(spacing: 3) {
+                    Text("· \(slides) slides · \(cards) approved cards").foregroundStyle(Theme.quiet)
+                    Spacer(minLength: 8)
+                    Text("⇧-click: range").font(.system(size: 10.5)).foregroundStyle(Theme.quiet).fixedSize()
+                }
+                if hasPendingFullEstimates {
+                    Text("Calculating full source token estimate…")
+                        .font(.system(size: 10.5)).foregroundStyle(Theme.quiet)
+                } else if isOverTokenLimit {
+                    tokenBudgetSummary
+                }
             }
         }
     }
@@ -258,16 +575,82 @@ struct ChatSourcesPicker: View {
             catalog = try await model.app.store.chatSourceCatalog()
             expandedModules = [model.ref.moduleID]
             loading = false
+            for lecture in selectedLectures where selection.fullLectures[lecture.id] != nil {
+                await loadDetail(lecture)
+            }
         } catch {
             self.error = error.localizedDescription
             loading = false
         }
     }
 
+    private func openDetail(_ lecture: ChatSourceLecture) {
+        guard canSelect(lecture), !saving else { return }
+        pendingScrollToID = lecture.id
+        detailLectureID = lecture.id
+        if selection.fullLectures[lecture.id] != nil {
+            Task { await loadDetail(lecture) }
+        }
+    }
+
+    private func loadDetail(_ lecture: ChatSourceLecture) async {
+        guard sourceDetails[lecture.id] == nil, !loadingDetailIDs.contains(lecture.id) else { return }
+        loadingDetailIDs.insert(lecture.id)
+        detailErrors.removeValue(forKey: lecture.id)
+        defer { loadingDetailIDs.remove(lecture.id) }
+        do {
+            sourceDetails[lecture.id] = try await model.app.store.chatSourceDetail(lecture)
+        } catch {
+            detailErrors[lecture.id] = error.localizedDescription
+        }
+    }
+
+    private func setFullMode(_ enabled: Bool, for lecture: ChatSourceLecture) {
+        if enabled {
+            if !isSelected(lecture) { setLecture(lecture, selected: true) }
+            // A new full selection starts with all available content checked.
+            selection.fullLectures[lecture.id] = ChatSourceFullSelection(includeSlides: true, cardIDs: nil)
+            Task { await loadDetail(lecture) }
+        } else {
+            selection.fullLectures.removeValue(forKey: lecture.id)
+        }
+    }
+
+    private func updateFullSelection(for lectureID: UUID, _ update: (inout ChatSourceFullSelection) -> Void) {
+        guard var full = selection.fullLectures[lectureID] else { return }
+        update(&full)
+        selection.fullLectures[lectureID] = full
+    }
+
+    private func toggleAllCards(for lectureID: UUID, detail: ChatSourceDetail) {
+        let allIDs = Set(detail.cards.map(\.id))
+        guard !allIDs.isEmpty else { return }
+        updateFullSelection(for: lectureID) { full in
+            let selectedIDs = (full.cardIDs ?? allIDs).intersection(allIDs)
+            full.cardIDs = selectedIDs == allIDs ? [] : nil
+        }
+    }
+
+    private func toggleCard(_ cardID: UUID, for lectureID: UUID, detail: ChatSourceDetail) {
+        let allIDs = Set(detail.cards.map(\.id))
+        updateFullSelection(for: lectureID) { full in
+            var selectedIDs = (full.cardIDs ?? allIDs).intersection(allIDs)
+            if selectedIDs.contains(cardID) { selectedIDs.remove(cardID) }
+            else { selectedIDs.insert(cardID) }
+            full.cardIDs = selectedIDs == allIDs ? nil : selectedIDs
+        }
+    }
+
     private func saveSelection() {
-        guard !loading, !saving else { return }
+        guard canFinish else { return }
+        let selected = selectedLectures
+        var savedSelection = selection
+        let selectedIDs = Set(selected.map(\.id))
+        savedSelection.fullLectures = selection.fullLectures.filter { selectedIDs.contains($0.key) }
         if let onSupportingSelection {
-            onSupportingSelection(ChatSources(lectureIDs: selectedLectures.map(\.id)))
+            savedSelection.lectureIDs = selected.map(\.id)
+            savedSelection.wholeModuleIDs = []
+            onSupportingSelection(savedSelection)
             isPresented = false
             return
         }
@@ -275,11 +658,12 @@ struct ChatSourcesPicker: View {
         saving = true
         error = nil
         let chatID = model.displayedChat.id
+        let selectionToSave = savedSelection
         Task {
             do {
-                let selected = selectedLectures
-                try await model.app.store.prepareChatSources(selected)
-                try await model.session.setChatSources(selection, chatID: chatID)
+                let searchLectures = selected.filter { selectionToSave.fullLectures[$0.id] == nil }
+                try await model.app.store.prepareChatSources(searchLectures)
+                try await model.session.setChatSources(selectionToSave, chatID: chatID)
                 model.app.scheduleReload()
                 onSaved()
                 isPresented = false
@@ -314,6 +698,7 @@ struct ChatSourcesPicker: View {
         if !selectable.isEmpty && selectedCount == selectable.count {
             selection.wholeModuleIDs.removeAll { $0 == module.id }
             selection.lectureIDs.removeAll { id in module.lectures.contains(where: { $0.id == id }) }
+            for lecture in module.lectures { selection.fullLectures.removeValue(forKey: lecture.id) }
         } else {
             if !selection.wholeModuleIDs.contains(module.id) { selection.wholeModuleIDs.append(module.id) }
             selection.lectureIDs.removeAll { id in module.lectures.contains(where: { $0.id == id }) }
@@ -353,6 +738,7 @@ struct ChatSourcesPicker: View {
     }
 
     private func setLecture(_ lecture: ChatSourceLecture, selected shouldSelect: Bool) {
+        if !shouldSelect { selection.fullLectures.removeValue(forKey: lecture.id) }
         let isWholeModule = selection.wholeModuleIDs.contains(lecture.moduleID)
         if isWholeModule {
             guard !shouldSelect else { return }
