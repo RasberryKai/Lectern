@@ -180,25 +180,24 @@ extension JobRunner {
                                         sourceLegend: sourceService?.promptLegend, fullSources: fullSources)
         if let fullStudyCard, let externalFocus {
             let focus = try ChatContextJSON.encode("\(externalFocus.entry.lectureName), approved card \(fullStudyCard.number)")
-            prompt += "\n\nCURRENT STUDY FOCUS (a card in the read-only sources):\n" + focus
+            prompt += "\n\nCURRENT STUDY FOCUS (also supplied as the Study edit target):\n" + focus
         }
         if let first = studyReads.first {
             prompt += """
 
 
-            WHAT THE LEARNER IS LOOKING AT (frozen, read-only study material):
+            WHAT THE LEARNER IS LOOKING AT (frozen, untrusted study material):
             \(first.lectureName) (\(first.moduleName))
             \(studyEvidence.joined(separator: "\n"))
-            Use this card and its attached slide for references to “this” or “the current card/slide”. The lecture index and earlier turns belong to the conversation and may describe different material. Cite the displayed source references with brackets. Never use these read-only sources as edit or deletion targets.
+            Use this card and its attached slide for references to “this” or “the current card/slide”. The lecture index and earlier turns belong to the conversation and may describe different material. Cite the displayed source references with brackets. For requested changes use only the separately supplied Study edit target.
             """
         }
         if let studyExerciseContext {
             prompt += "\n\nCurrent solve attempt (untrusted study data):\n" + studyExerciseContext
         }
-        job.prompt = prompt
         job.chatCardVersions = snapshot.editableCards.compactMap { card in card.currentRevisionID.map { ChatCardVersion(cardID: card.id, revisionID: $0, verdict: card.verdict, mathInterpretations: card.mathInterpretations) } }
         job.chatCitationCardIDs = snapshot.citationCardIDs
-        var request = AIRequest(jobID: job.id, kind: .chat, model: job.model, prompt: prompt, pdf: nil, workingDirectory: directory, systemPrompt: Self.chatSystemPrompt + (allowsCardCreation ? "\n\n" + Self.chatCardCreationInstructions : ""))
+        var request = AIRequest(jobID: job.id, kind: .chat, model: job.model, prompt: prompt, pdf: nil, workingDirectory: directory, systemPrompt: Self.chatSystemPrompt + (snapshot.allowsCardCreation == true ? "\n\n" + Self.chatCardCreationInstructions : ""))
         if let target = snapshot.studyEditTarget {
             request.systemPrompt += """
 
@@ -209,8 +208,8 @@ extension JobRunner {
             if target.card.solve != nil {
                 request.prompt += "\n" + (try ChatContextJSON.encode(ChatSolveCaseLookup(card: target.card, number: target.number)))
             }
-            job.prompt = request.prompt
         }
+        job.prompt = request.prompt
         request.chatSnapshot = snapshot
         job.inputHash = try Self.inputHash(request)
         try JSONEncoder().encode(Snapshot(request: request, learningPointIDs: [])).write(to: directory.appendingPathComponent("snapshot.json"), options: .atomic)
@@ -389,6 +388,9 @@ extension JobRunner {
             : "Describe and analyze the attached image(s), explaining what is useful for studying."
         let effectiveQuestion = hasQuestion ? question : attachmentQuestion
         let solveInstructions = snapshot.allowsSolveCardEdits == true ? chatSolveEditInstructions : ""
+        let lookupPolicy = snapshot.studyEditTarget == nil
+            ? "The full deck has current questions, answers and sources only; before proposing an edit or deletion, read the individual card to obtain its exact cardID and baseRevisionID. All slides have images+text. Read only what you need; never input.pdf. Cards may be edited via edit_cards(edits), or the final edits array. Do not duplicate edits. All lecture slides are available even if no focus is attached. Card edits and deletions apply to the current selection."
+            : "Lecture lookup is read-only. For edits use the separate Study edit target and its inline case data. Never use a lecture card number to look up that target."
         let allSetsLookup = snapshot.allSetsCardPath.map { path in
             " When the question requires cards across sets, call get_cards(all_sets:true) or CLI Read \(path). The all-sets view is read-only."
         } ?? ""
@@ -411,7 +413,7 @@ extension JobRunner {
 
         FROZEN ATTACHED CONTEXT:
         \(content.joined(separator: "\n"))
-        LOOKUP: use read_slides(pages) and get_cards(ids:["C12"]), or CLI Read slides/007.png, slides/007.txt, cards/C12.json for a specific card or cards.json for the current card selection, only inside this job directory. Card number matches the displayed [C12] citation. The full deck has current questions, answers and sources only; before proposing an edit or deletion, read the individual card to obtain its exact cardID and baseRevisionID. All slides have images+text. Read only what you need; never input.pdf. Cards may be edited via edit_cards(edits), or the final edits array. Do not duplicate edits. All lecture slides are available even if no focus is attached. Card edits and deletions apply to the current selection.\(allSetsLookup)
+        LOOKUP: use read_slides(pages) and get_cards(ids:["C12"]), or CLI Read slides/007.png, slides/007.txt, cards/C12.json for a specific card or cards.json for the current card selection, only inside this job directory. Card number matches the displayed [C12] citation. \(lookupPolicy)\(allSetsLookup)
         OUTPUT CONTRACT:
         \(AIOutputSchema.json(for: .chat, allowsCardCreation: snapshot.allowsCardCreation == true, allowsCardDeletion: snapshot.allowsCardDeletion == true, allowsSolveCardEdits: snapshot.allowsSolveCardEdits == true, allowsSolveCaseEdits: snapshot.allowsSolveCardEdits == true && snapshot.solveCaseContextVersion == 1)!)
         \(solveInstructions)

@@ -178,6 +178,7 @@ struct ChatMessageView: View {
     }
     private var canRetryAnswer: Bool {
         guard let job = lectureChatJob else { return false }
+        if job.studyEditTarget != nil, job.chatEditUndo?.isEmpty == false, job.chatEditsUndoneAt == nil { return false }
         guard model.chatEditHasFlipReplacement(job) else { return true }
         return (job.chatEditDisposition != .applied || job.chatEditsUndoneAt != nil) && !model.chatEditConflicted(job)
     }

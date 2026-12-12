@@ -912,7 +912,8 @@ extension LibraryStore {
             }
             owner.jobs.append(command)
             try LectureReducer.reduce(&owner, action: undo ? .undoChatEdits(jobID: jobID)
-                : .applyChatEdits(jobID: jobID, edits: edits, confirmsFlipReplacement: true))
+                : .applyChatEdits(jobID: jobID, edits: edits, confirmsFlipReplacement: true),
+                now: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)))
             let receipt = owner.jobs.removeLast()
             anchor.jobs[j].chatEditUndo = receipt.chatEditUndo
             anchor.jobs[j].chatEditsUndoneAt = receipt.chatEditsUndoneAt

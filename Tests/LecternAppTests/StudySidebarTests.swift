@@ -30,6 +30,7 @@ private actor DelayedStudyProvider: AIProvider {
     func release() { released = true }
 }
 
+@Suite(.serialized)
 @MainActor
 struct StudySidebarTests {
     @Test(arguments: [false, true])
@@ -342,7 +343,8 @@ struct StudySidebarTests {
         #expect((first.moduleID != target.moduleID) == crossModule)
         try await fixture.provider.propose(target.card)
         model.setChatDraft("Rewrite the visible question")
-        await model.sendChat()
+        let full = ChatSources(lectureIDs: [target.lectureID], fullLectures: [target.lectureID: ChatSourceFullSelection()])
+        await model.sendChat(sources: crossModule ? full : nil)
         let jobID = try #require(model.runningChat?.id)
         try await waitFor { model.progress(jobID)?.streamedText == "One partial reply" }
         await study.skip()
@@ -376,6 +378,11 @@ struct StudySidebarTests {
         #expect(model.lecture.jobs.first { $0.id == jobID }?.chatEditsUndoneAt != nil)
         study.beginEdit()
         #expect(study.editDraft?.base == study.current)
+        study.editDraft?.front = "Manual edit"
+        await study.saveEdit()
+        let saved = try await fixture.app.store.loadLecture(moduleID: target.moduleID, lectureID: target.lectureID)
+        #expect(saved.cards.first { $0.id == target.id }?.front == "Manual edit")
+        #expect(model.lecture.cards == [first.card])
     }
 
     @Test(arguments: ["anchor", "sibling", "stale", "archive"])
@@ -491,6 +498,9 @@ struct StudySidebarTests {
                 scope = crossModule ? .all : .module(moduleID)
             } else {
                 scope = .lectures(moduleID: moduleID, lectureIDs: [lecture.id])
+            }
+            if crossModule {
+                _ = try await LibraryMigrationRehearsal.cutOver(from: store.rootURL, retainingAt: root.appendingPathComponent("Retained"))
             }
             app = AppModel(store: store, fixtureProviders: [provider])
         }
