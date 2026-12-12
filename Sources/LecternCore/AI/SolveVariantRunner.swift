@@ -21,10 +21,10 @@ extension JobRunner {
         let existing = existingCases.map(\.content)
         let recentExercises = try PromptBuilder.json(existing.filter { $0.signature != sampleSignature }.suffix(30).map(SolveExercise.init))
         let generated = try await requestSolveVariants(
-            as: ProposedSolveVariants.self, provider: provider, model: model, schema: AIOutputSchema.solveVariants,
+            as: ProposedSolveVariants.self, provider: provider, model: model, schema: AIOutputSchema.solveVariants(for: draft.sample),
             purpose: "solve_variant_generation", moduleID: moduleID, lectureID: lectureID,
             prompt: """
-            Draft up to \(count) distinct new cases for the approved exercise design. Change the case facts, quantities, or context as described by variation. Match the skill, language, field kinds, number of fields, visible controls, and difficulty of the approved sample. Keep input formats, option counts, grid columns and grid dimensions consistent. Vary which options are correct when the skill allows. Use exactly one canonical answer per grid cell. State all facts required to solve the case. Include a short worked explanation and complete key. Use canonical ungrouped dot decimals, fractions or ISO dates in keys. Never set variance on these cases. Skip uncertain exercises. Do not return cases that only reword or rearrange an existing exercise.
+            Draft up to \(count) distinct new cases for the approved exercise design. Change the case facts, quantities, or context as described by variation. Match the approved skill, language and difficulty. Return fields in approved order with the same payloads, option counts, None of these availability, grid dimensions and row label presence. Lectern supplies all controls, input kinds, formats and grid columns from the sample. For each input and grid cell return only its new answers object. Vary which options are correct when the skill allows. Use exactly one canonical answer per grid cell. State all facts required to solve the case. Include a short worked explanation and complete key. Use canonical ungrouped dot decimals, fractions or ISO dates in keys. Skip uncertain exercises. Do not return cases that only reword or rearrange an existing exercise.
             \(PromptBuilder.termClozeGuidance)
 
             Approved design (including its example key):
@@ -40,8 +40,7 @@ extension JobRunner {
         var signatures = Set(existing.map(\.signature))
         signatures.insert(sampleSignature)
         let candidates = generated.cases.prefix(count).compactMap { proposed -> SolveCaseContent? in
-            guard proposed.variance == nil, let checked = proposed.checkedContent,
-                  checked.hasSameExerciseControls(as: draft.sample),
+            guard let checked = proposed.checkedContent(using: draft.sample),
                   signatures.insert(checked.signature).inserted else { return nil }
             return checked
         }
@@ -190,7 +189,82 @@ private struct SolveExercise: Encodable {
 }
 
 private struct ProposedSolveVariants: Decodable {
-    var cases: [SolveCaseContent]
+    // Decode only variable content. Even if a provider echoes a stale kind or format,
+    // the original controls grade the unmodified answer strings.
+    struct Input: Decodable {
+        var answers: [String]
+    }
+
+    struct Choice: Decodable {
+        var options: [SolveOption]
+        var correct: [String]
+        var noneReason: String?
+    }
+
+    struct Grid: Decodable {
+        var rows: [[Input]]
+        var rowLabels: [String]?
+        var options: [String]
+    }
+
+    struct Field: Decodable {
+        var prompt: String
+        var input: Input?
+        var choice: Choice?
+        var order: SolveOrder?
+        var grid: Grid?
+
+        func applying(to original: SolveField) -> SolveField? {
+            guard (input != nil) == (original.input != nil),
+                  (choice != nil) == (original.choice != nil),
+                  (order != nil) == (original.order != nil),
+                  (grid != nil) == (original.grid != nil) else { return nil }
+            var field = original
+            field.prompt = prompt
+            if let input { field.input?.answers = input.answers }
+            if let choice {
+                guard choice.options.count == original.choice?.options.count,
+                      (choice.noneReason == nil) == (original.choice?.noneReason == nil) else { return nil }
+                field.choice?.options = choice.options
+                field.choice?.correct = choice.correct
+                field.choice?.noneReason = choice.noneReason
+            }
+            if let order {
+                guard order.items.count == original.order?.items.count else { return nil }
+                field.order = order
+            }
+            if let grid, var template = original.grid {
+                guard grid.rows.count == template.rows.count, grid.options.count == template.options.count,
+                      (grid.rowLabels == nil) == (template.rowLabels == nil) else { return nil }
+                for row in grid.rows.indices {
+                    guard grid.rows[row].count == template.columns.count else { return nil }
+                    for column in grid.rows[row].indices {
+                        template.rows[row][column].answers = grid.rows[row][column].answers
+                    }
+                }
+                template.rowLabels = grid.rowLabels
+                template.options = grid.options
+                field.grid = template
+            }
+            return field
+        }
+    }
+
+    struct Proposal: Decodable {
+        var prompt: String
+        var fields: [Field]
+        var explanation: String
+        var variance: SolveVariance?
+
+        func checkedContent(using sample: SolveCaseContent) -> SolveCaseContent? {
+            guard variance == nil, fields.count == sample.fields.count else { return nil }
+            let resolved = zip(fields, sample.fields).compactMap { $0.applying(to: $1) }
+            guard resolved.count == fields.count else { return nil }
+            return SolveCaseContent(prompt: prompt, fields: resolved, explanation: explanation, variance: nil).checkedContent
+        }
+    }
+
+    var cases: [Proposal]
 }
 
 private struct IndependentlySolvedVariants: Decodable {
@@ -280,27 +354,5 @@ private extension SolveInput {
         case .option: break
         }
         return input
-    }
-}
-
-private extension SolveCaseContent {
-    func hasSameExerciseControls(as sample: Self) -> Bool {
-        fields.count == sample.fields.count && zip(fields, sample.fields).allSatisfy { field, reference in
-            if let input = field.input, let original = reference.input {
-                return input.hasSameFormat(as: original)
-            }
-            if let choice = field.choice, let original = reference.choice {
-                return choice.multiple == original.multiple && choice.options.count == original.options.count &&
-                    (choice.noneReason == nil) == (original.noneReason == nil) && choice.shuffle == original.shuffle
-            }
-            if let order = field.order, let original = reference.order { return order.items.count == original.items.count }
-            guard let grid = field.grid, let original = reference.grid else { return false }
-            return grid.columns == original.columns && grid.rows.count == original.rows.count &&
-                (grid.rowLabels == nil) == (original.rowLabels == nil) && grid.options.count == original.options.count &&
-                grid.rowOrderMatters == original.rowOrderMatters && grid.shuffle == original.shuffle &&
-                zip(grid.rows, original.rows).allSatisfy { row, originalRow in
-                    zip(row, originalRow).allSatisfy { $0.hasSameFormat(as: $1) }
-                }
-        }
     }
 }
