@@ -268,11 +268,11 @@ public struct MessagesAPIProvider: AIProvider {
                     guard let edits = input["edits"], JSONSerialization.isValidJSONObject(edits) else { throw AIError.invalidResponse("edit_cards requires edits.") }
                     let decoded = try JSONDecoder().decode([ChatCardEdit].self, from: JSONSerialization.data(withJSONObject: edits))
                     guard !decoded.isEmpty, decoded.allSatisfy({ edit in
-                        snapshot.cards.contains { $0.id == edit.cardID && $0.currentRevisionID == edit.baseRevisionID }
+                        snapshot.editableCards.contains { $0.id == edit.cardID && $0.currentRevisionID == edit.baseRevisionID }
                     }) else { throw AIError.invalidResponse("Card edit does not match the frozen card revision.") }
                     if snapshot.allowsSolveCardEdits == true, decoded.contains(where: { edit in
                         edit.solve != nil || edit.caseEdits != nil ||
-                            snapshot.cards.contains { $0.id == edit.cardID && $0.solve != nil }
+                            snapshot.editableCards.contains { $0.id == edit.cardID && $0.solve != nil }
                     }) {
                         content = [["type": "text", "text": "Use the final edits array for solve-card edits or flip-to-solve replacements. Resubmit every edit from this call there."]]
                         break

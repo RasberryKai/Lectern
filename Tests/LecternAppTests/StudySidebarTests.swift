@@ -9,6 +9,12 @@ private actor DelayedStudyProvider: AIProvider {
     nonisolated let backend = AIBackend.claudeCLI
     private(set) var requests: [AIRequest] = []
     private var released = false
+    private var edits: [ChatCardEdit] = []
+
+    func propose(_ card: Card) throws {
+        edits = [ChatCardEdit(cardID: card.id, baseRevisionID: try #require(card.currentRevisionID),
+                              front: "Reworded question", back: card.back)]
+    }
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         guard request.kind == .chat else { return AIResponse(content: #"{"learningPoints":[],"summary":""}"#) }
@@ -18,7 +24,7 @@ private actor DelayedStudyProvider: AIProvider {
         while !released, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
-        return AIResponse(content: #"{"message":"One complete reply","edits":[]}"#)
+        return AIResponse(content: try ChatContextJSON.encode(ChatReply(message: "One complete reply", edits: edits)))
     }
 
     func release() { released = true }
@@ -319,6 +325,98 @@ struct StudySidebarTests {
         #expect(request.prompt.contains(exercise.content.staticAnswer))
     }
 
+    @Test(arguments: [false, true])
+    func studyEditFollowsFrozenOwnerAcrossNavigation(crossModule: Bool) async throws {
+        let fixture = try await Fixture(firstLectureCount: 1, crossModule: crossModule)
+        defer { fixture.remove() }
+        let study = try await fixture.startStudy()
+        let first = try #require(study.current)
+        study.showAsk()
+        await study.loadAsk(for: first)
+        let model = try #require(study.chatModel)
+        let chat = model.displayedChat.id
+        if crossModule { model.chatContext.followsScreen = true }
+        await study.skip()
+        let target = try #require(study.current)
+        try #require(first.lectureID != target.lectureID)
+        #expect((first.moduleID != target.moduleID) == crossModule)
+        try await fixture.provider.propose(target.card)
+        model.setChatDraft("Rewrite the visible question")
+        await model.sendChat()
+        let jobID = try #require(model.runningChat?.id)
+        try await waitFor { model.progress(jobID)?.streamedText == "One partial reply" }
+        await study.skip()
+        let next = try #require(study.current)
+        try #require(next.id != target.id)
+        await fixture.provider.release()
+        await fixture.app.runner.waitUntilIdle()
+        try await waitFor { model.runningChat == nil }
+        let request = try #require(await fixture.provider.requests.last)
+        #expect(request.chatSnapshot?.editableCards.map(\.id) == [target.id])
+        #expect(request.prompt.contains(target.id.uuidString))
+        let job = try #require(model.lecture.jobs.first { $0.id == jobID })
+        try #require(job.chatEditDisposition == .proposed)
+        #expect(model.chatEditDiffs(job).first?.oldFront == target.card.front)
+        #expect(!model.chatEditConflicted(job))
+        await model.resolveChatEdits(job, apply: true)
+        #expect(model.errorMessage == nil)
+        #expect(model.displayedChat.id == chat)
+        #expect(study.chatModel === model)
+        #expect(study.current == next)
+        let owner = try await fixture.app.store.loadLecture(moduleID: target.moduleID, lectureID: target.lectureID)
+        #expect(owner.cards.first { $0.id == target.id }?.front == "Reworded question")
+        #expect(owner.cards.first { $0.id == target.id }?.verdict == .good)
+        #expect(owner.cards.first { $0.id == next.id } == next.card)
+        #expect(model.lecture.cards == [first.card])
+        await study.undoLast()
+        #expect(study.current?.card.front == "Reworded question")
+        await model.undoChatEdits(jobID: jobID)
+        #expect(model.errorMessage == nil)
+        #expect(study.current?.card.front == target.card.front)
+        #expect(model.lecture.jobs.first { $0.id == jobID }?.chatEditsUndoneAt != nil)
+        study.beginEdit()
+        #expect(study.editDraft?.base == study.current)
+    }
+
+    @Test(arguments: ["anchor", "sibling", "stale", "archive"])
+    func studyEditRejectsWrongOrUnavailableTarget(reason: String) async throws {
+        let fixture = try await Fixture(firstLectureCount: 1)
+        defer { fixture.remove() }
+        let study = try await fixture.startStudy()
+        let first = try #require(study.current)
+        study.showAsk()
+        await study.loadAsk(for: first)
+        let model = try #require(study.chatModel)
+        await study.skip()
+        let target = try #require(study.current)
+        let store = fixture.app.store
+        let owner = try await store.loadLecture(moduleID: target.moduleID, lectureID: target.lectureID)
+        let sibling = try #require(owner.cards.first { $0.id != target.id })
+        try await fixture.provider.propose(reason == "anchor" ? first.card : reason == "sibling" ? sibling : target.card)
+        await fixture.provider.release()
+        model.setChatDraft("Rewrite the visible question")
+        await model.sendChat()
+        await fixture.app.runner.waitUntilIdle()
+        try await waitFor { model.runningChat == nil }
+        let job = try #require(model.lecture.jobs.last)
+        if reason == "anchor" || reason == "sibling" {
+            #expect(job.state == .failed)
+        } else {
+            try #require(job.chatEditDisposition == .proposed)
+            if reason == "archive" {
+                try await store.setLectureArchived(moduleID: target.moduleID, lectureID: target.lectureID, archived: true)
+            } else {
+                _ = try await store.editStudyCard(target, front: "Newer", back: target.card.back)
+            }
+            await model.resolveChatEdits(job, apply: true, force: true)
+            #expect(model.errorMessage != nil)
+        }
+        let latest = try await store.loadLecture(moduleID: target.moduleID, lectureID: target.lectureID)
+        #expect(latest.cards.first { $0.id == target.id }?.front == (reason == "stale" ? "Newer" : target.card.front))
+        #expect(latest.cards.contains(sibling))
+        #expect(model.lecture.cards == [first.card])
+    }
+
     private func waitFor(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while !condition(), ContinuousClock.now < deadline {
@@ -336,7 +434,7 @@ struct StudySidebarTests {
         let latestFinishedChatID: UUID
 
         @MainActor
-        init(firstLectureCount: Int = 4, startsWithSolve: Bool = false, solvePage: Int? = nil) async throws {
+        init(firstLectureCount: Int = 4, crossModule: Bool = false, startsWithSolve: Bool = false, solvePage: Int? = nil) async throws {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let source = root.appendingPathComponent("source.pdf")
             var box = CGRect(x: 0, y: 0, width: 400, height: 300)
@@ -387,9 +485,10 @@ struct StudySidebarTests {
                     nextPDF.endPDFPage()
                 }
                 nextPDF.closePDF()
-                let next = Lecture(moduleID: moduleID, name: "Second lecture", pageCount: 4, cards: Array(cards.dropFirst(firstLectureCount)))
+                let ownerID = crossModule ? try await store.createModule(name: "Z second module").id : moduleID
+                let next = Lecture(moduleID: ownerID, name: "Second lecture", pageCount: 4, cards: Array(cards.dropFirst(firstLectureCount)))
                 _ = try await store.createLecture(next, sourceURL: nextSource, slot: 2)
-                scope = .lectures(moduleID: moduleID, lectureIDs: [lecture.id, next.id])
+                scope = crossModule ? .all : .module(moduleID)
             } else {
                 scope = .lectures(moduleID: moduleID, lectureIDs: [lecture.id])
             }

@@ -250,7 +250,7 @@ struct ChatEditBlock: View {
     private var undo: some View {
         Button("Undo") { perform { await model.undoChatEdits(jobID: job.id) } }
             .buttonStyle(ChatQuietButtonStyle(color: Theme.ink, size: 12))
-            .disabled(resolving || model.readOnly || !model.lecture.canUndoChatEdits(jobID: job.id))
+            .disabled(resolving || model.readOnly || (job.studyEditTarget == nil && !model.lecture.canUndoChatEdits(jobID: job.id)))
     }
 
     private func receipt(diffs: [ChatEditDiff], undone: Bool, dismissed: Bool) -> some View {
@@ -382,7 +382,9 @@ struct ChatEditBlock: View {
     }
 
     @ViewBuilder private func chip(_ diff: ChatEditDiff) -> some View {
-        if let number = diff.number {
+        if let target = job.studyEditTarget {
+            Text("\(target.label) · C\(target.number)").fixedSize(horizontal: false, vertical: true)
+        } else if let number = diff.number {
             ChatCardChip(model: model, cardID: diff.cardID, number: number)
         }
     }
