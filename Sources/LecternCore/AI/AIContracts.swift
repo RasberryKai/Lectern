@@ -328,7 +328,20 @@ public struct StudyChatFocus: Equatable, Sendable {
         [entry.lectureName, page.map { "Slide \($0)" }].compactMap { $0 }.joined(separator: " · ")
     }
 }
+/// Only Study can supply this target. Source search results never confer edit access.
+public struct StudyEditTarget: Codable, Equatable, Sendable {
+    public let moduleID: UUID
+    public let lectureID: UUID
+    public let label: String
+    public let number: Int
+    public let card: Card
+    let layout: UUID?
+}
+
 public struct ChatSnapshot: Codable, Equatable, Sendable {
+    var studyEditTarget: StudyEditTarget? = nil
+    var editableCards: [Card] { studyEditTarget.map { [$0.card] } ?? cards }
+
     /// Nil preserves the original model payload and asset paths for frozen retries.
     public var cardContextVersion: Int? = nil
     /// Enables frozen individual case lookup and edit contracts; nil preserves older retries.

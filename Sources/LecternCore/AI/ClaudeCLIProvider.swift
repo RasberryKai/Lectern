@@ -223,7 +223,9 @@ public struct ClaudeCLIProvider: AIProvider {
             for path in context.allowedFiles { _ = try context.file(path) }
             let paths = required.map { root.appendingPathComponent($0).path }
             let cardPath = snapshot.cardContextVersion == 1 ? "cards/C12.json (displayed card number)" : "cards/<UUID>.json"
-            let caseInstructions = snapshot.solveCaseContextVersion == 1
+            let caseInstructions = snapshot.studyEditTarget != nil
+                ? " For Study edits use only the inline Study target and its supplied cases."
+                : snapshot.solveCaseContextVersion == 1
                 ? " Solve-case pools are in cases/C12.json; Read the matching file before proposing a case edit. It includes active and retired cases, and retired cases are read-only. Do not read case files unless needed."
                 : " This older retry has no scoped case files."
             return request.prompt + "\n\nFROZEN CHAT FILES: Read only files in " + root.path +

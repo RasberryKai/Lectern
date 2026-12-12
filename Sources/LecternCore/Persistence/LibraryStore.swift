@@ -872,3 +872,64 @@ extension LibraryStore {
         }
     }
 }
+
+extension LibraryStore {
+    /// Keep the conversation and receipt in the anchor. Only the card belongs to the owner.
+    /// Both writes share the library lock and the SQLite transaction.
+    func resolveStudyEdit(moduleID: UUID, lectureID: UUID, jobID: UUID, messageID: UUID, undo: Bool) throws -> Lecture {
+        try locked {
+            try requireEditable(readModule(moduleID))
+            var anchor = try readLecture(moduleID, lectureID)
+            guard !anchor.isArchived,
+                  let m = anchor.currentChat.messages.firstIndex(where: {
+                      $0.id == messageID && $0.role == .assistant && $0.editJobID == jobID
+                  }),
+                  let j = anchor.jobs.firstIndex(where: { $0.id == jobID }),
+                  anchor.jobs[j].threadID == anchor.currentChat.id, anchor.jobs[j].state == .succeeded,
+                  let target = anchor.jobs[j].studyEditTarget, target.lectureID != lectureID,
+                  let edits = anchor.jobs[j].chatEdits, edits.count == 1, edits[0].cardID == target.card.id,
+                  anchor.jobs[j].chatEditDisposition == (undo ? .applied : .proposed)
+            else { throw LectureError.staleSnapshot }
+            try requireEditable(readModule(target.moduleID))
+            let previous = try readLecture(target.moduleID, target.lectureID)
+            guard !previous.isArchived, previous.pdfLayoutRevision == target.layout,
+                  !previous.jobs.contains(where: { $0.id == jobID }),
+                  let card = previous.cards.first(where: { $0.id == target.card.id }),
+                  card.verdict == .good, !card.isSuperseded else { throw LectureError.staleSnapshot }
+
+            // Give the reducer the frozen version and undo record without copying the
+            // conversation, asset references or job history to the other lecture.
+            var owner = previous
+            var command = anchor.jobs[j]
+            command.studyEditTarget = nil
+            command.pages = []
+            command.pdfLayoutRevision = target.layout
+            if undo {
+                guard command.chatEditUndo?.map(\.cardID) == [card.id] else { throw LectureError.staleSnapshot }
+            } else {
+                guard card == target.card else { throw LectureError.staleSnapshot }
+                command.state = .running
+            }
+            owner.jobs.append(command)
+            try LectureReducer.reduce(&owner, action: undo ? .undoChatEdits(jobID: jobID)
+                : .applyChatEdits(jobID: jobID, edits: edits, confirmsFlipReplacement: true),
+                now: Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)))
+            let receipt = owner.jobs.removeLast()
+            anchor.jobs[j].chatEditUndo = receipt.chatEditUndo
+            anchor.jobs[j].chatEditsUndoneAt = receipt.chatEditsUndoneAt
+            anchor.jobs[j].chatEditDisposition = .applied
+            anchor.currentChat.messages[m].pendingEdits = []
+            anchor.updatedAt = owner.updatedAt
+            reconcileCardMakingCompletion(from: previous, to: &owner, at: owner.updatedAt)
+            try validate(anchor)
+            try validate(owner)
+            try saveLecture(owner)
+            do { try saveLecture(anchor) }
+            catch {
+                if sqlite == nil { try saveLecture(previous) }
+                throw error
+            }
+            return owner
+        }
+    }
+}

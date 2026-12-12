@@ -105,6 +105,13 @@ extension LectureSession {
         try await runner.retryLectureChat(moduleID: lecture.moduleID, lectureID: lecture.id, jobID: jobID)
         try await refresh()
     }
+    public func resolveStudyEdit(jobID: UUID, messageID: UUID, undo: Bool) async throws -> Lecture {
+        let owner = try await store.resolveStudyEdit(moduleID: lecture.moduleID, lectureID: lecture.id,
+                                                     jobID: jobID, messageID: messageID, undo: undo)
+        try await refresh()
+        return owner
+    }
+
     public func resolveChatEdits(messageID: UUID, apply: Bool, force: Bool = false, preservesCardApproval: Bool = false) async throws {
         _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
             guard let m = latest.currentChat.messages.firstIndex(where: { $0.id == messageID && $0.role == .assistant }),
@@ -112,6 +119,7 @@ extension LectureSession {
                   let j = latest.jobs.firstIndex(where: { $0.id == id }),
                   latest.jobs[j].chatEditDisposition == .proposed else { return }
             if apply {
+                guard latest.jobs[j].studyEditTarget == nil else { throw LectureError.staleSnapshot }
                 var edits = latest.jobs[j].chatEdits ?? []
                 let hasReplacements = edits.contains(where: \.replacesFlipCard)
                 if force {
