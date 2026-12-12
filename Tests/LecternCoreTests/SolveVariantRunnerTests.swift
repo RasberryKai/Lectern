@@ -42,7 +42,7 @@ import Testing
         #expect(cases.first?.explanation == "Eight of ten balls are red, which simplifies to four fifths.")
         let requests = await provider.requests
         #expect(requests.count == 2)
-        #expect(requests[0].outputSchema == AIOutputSchema.solveVariants)
+        #expect(requests[0].outputSchema == AIOutputSchema.solveVariants(for: sample))
         #expect(requests[1].outputSchema == AIOutputSchema.verifiedSolveVariants)
         #expect(!requests[1].prompt.contains("999951"))
         #expect(!requests[1].prompt.contains("UNVERIFIED_EXPLANATION"))
@@ -51,6 +51,82 @@ import Testing
             let schema = try #require(request.outputSchema)
             _ = try JSONSerialization.jsonObject(with: Data(schema.utf8))
         }
+    }
+
+    @Test func dateTaggedExponentKeysUseApprovedNumericControlsBeforeValidation() async throws {
+        var exponent = SolveInput(kind: .number, answers: ["2"], formats: [.decimalComma, .decimalPoint], tolerance: 0.01)
+        exponent.decimalPlaces = 2
+        let sample = SolveCaseContent(prompt: "Solve 2^x = 4.", fields: [SolveField(prompt: "x", input: exponent)],
+                                      explanation: "2 squared is 4.", variance: nil)
+        let draft = SolveDraft(skill: "Find the exponent", reason: "Practice powers", variation: "Change the power.", sample: sample)
+        let proposals = ["3", "4", "5", "6", "2026-12-01"].enumerated().map { index, key in
+            SolveCaseContent(prompt: "Solve 2^x = \(8 << index).", fields: [
+                SolveField(prompt: "x", input: SolveInput(kind: .date, answers: [key], formats: [.isoDate]))
+            ], explanation: "Proposed power", variance: nil)
+        }
+        let generated = try JSONEncoder().encode(["cases": proposals])
+        let solutions = (0..<4).map { index in
+            #"{"index":\#(index),"explanation":"Checked power","fields":[{"answers":["\#(index + 3)"],"rows":[],"optionReasons":[],"noneReason":""}]}"#
+        }
+        let provider = FakeAIProvider(responses: [
+            AIResponse(content: String(decoding: generated, as: UTF8.self)),
+            AIResponse(content: #"{"cases":[\#(solutions.joined(separator: ","))]}"#)
+        ])
+        let runner = JobRunner(store: LibraryStore(rootURL: FileManager.default.temporaryDirectory), providers: [provider])
+        let cases = try await runner.prepareSolveVariants(draft: draft, existingCases: [], count: 5,
+                                                          backend: .claudeCLI, model: "opus")
+        let expected = ["3", "4", "5", "6"].map { key in
+            var input = exponent
+            input.answers = [key]
+            return input
+        }
+        #expect(cases.compactMap { $0.fields.first?.input } == expected)
+        let requests = await provider.requests
+        try #require(requests.count == 2)
+        let schema = try #require(requests[0].outputSchema)
+        #expect(!schema.contains("kind") && !schema.contains("formats") && !schema.contains("choice"))
+        #expect(!requests[1].prompt.contains("Solve 2^x = 128."))
+        #expect(requests[1].prompt.contains("decimalComma"))
+        #expect(!requests[1].prompt.contains("isoDate"))
+    }
+
+    @Test func mixedVariantUsesOnlyNewContentAndPreservesGridCellControls() async throws {
+        let date = SolveInput(kind: .date, answers: ["2026-01-01"], formats: [.dayMonthYear])
+        let amount = SolveInput(kind: .number, answers: ["10"], formats: [.decimalComma])
+        let grid = SolveGrid(columns: ["Date", "Amount"], rows: [[date, amount]], rowLabels: ["A"],
+                             options: [], rowOrderMatters: true, shuffle: false)
+        let choice = SolveChoice(options: [.init(label: "A", reason: "First"), .init(label: "B", reason: "Second")],
+                                 correct: ["A"], multiple: false, noneReason: nil, shuffle: true)
+        let sample = SolveCaseContent(prompt: "Record the first sale.", fields: [
+            SolveField(prompt: "Sale", grid: grid), SolveField(prompt: "Seller", choice: choice)
+        ], explanation: "First sale", variance: nil)
+        let draft = SolveDraft(skill: "Record sales", reason: "Practice", variation: "Change sales", sample: sample)
+        let generated = """
+        {"cases":[{"prompt":"Record the next sale.","explanation":"Next sale","fields":[
+          {"prompt":"New sale","grid":{"rows":[[{"answers":["2026-02-01"]},{"answers":["15"]}]],"rowLabels":["C"],"options":[]}},
+          {"prompt":"New seller","choice":{"options":[{"label":"C","reason":"Third"},{"label":"D","reason":"Fourth"}],"correct":["D"],"noneReason":null}}
+        ]}]}
+        """
+        let verified = """
+        {"cases":[{"index":0,"explanation":"Verified sale","fields":[
+          {"answers":[],"rows":[["2026-02-01","15"]],"optionReasons":[],"noneReason":""},
+          {"answers":["D"],"rows":[],"optionReasons":["Wrong","Right"],"noneReason":""}
+        ]}]}
+        """
+        let provider = FakeAIProvider(responses: [AIResponse(content: generated), AIResponse(content: verified)])
+        let runner = JobRunner(store: LibraryStore(rootURL: FileManager.default.temporaryDirectory), providers: [provider])
+        let cases = try await runner.prepareSolveVariants(draft: draft, existingCases: [], count: 1,
+                                                          backend: .claudeCLI, model: "opus")
+        let result = try #require(cases.first)
+        var expected = grid
+        expected.rows[0][0].answers = ["2026-02-01"]
+        expected.rows[0][1].answers = ["15"]
+        expected.rowLabels = ["C"]
+        #expect(result.fields[0].grid == expected)
+        #expect(result.fields[1].choice?.correct == ["D"])
+        #expect(result.fields[1].choice?.shuffle == true)
+        let schema = try #require(await provider.requests.first?.outputSchema)
+        _ = try JSONSerialization.jsonObject(with: Data(schema.utf8))
     }
 
     @Test func oldFrozenCardPromptsKeepTheirOutputContract() throws {
