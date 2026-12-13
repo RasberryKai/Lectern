@@ -11,7 +11,6 @@ struct ChatSourcesPicker: View {
     @State private var expandedModules: Set<UUID> = []
     @State private var archivedExpanded = false
     @State private var rangeAnchor: UUID?
-    @State private var hoveredLectureID: UUID?
     @FocusState private var focusedLectureID: UUID?
     @State private var detailLectureID: UUID?
     @State private var pendingScrollToID: UUID?
@@ -200,8 +199,6 @@ struct ChatSourcesPicker: View {
         let chosen = isCurrent ? !isForGeneration : selectable && isSelected(lecture)
         let summary = isCurrent && isForGeneration ? "Primary lecture" : lectureSummary(lecture)
         let isFull = selection.fullLectures[lecture.id] != nil
-        let showsDetailButton = !isCurrent && selectable &&
-            (hoveredLectureID == lecture.id || focusedLectureID == lecture.id || isFull)
         return HStack(spacing: 0) {
             Button {
                 toggleLecture(lecture)
@@ -243,17 +240,13 @@ struct ChatSourcesPicker: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .opacity(showsDetailButton ? 1 : 0)
+                .opacity(selectable ? 1 : 0)
                 .disabled(!selectable || saving)
                 .focused($focusedLectureID, equals: lecture.id)
                 .accessibilityHidden(!selectable)
                 .accessibilityLabel("Configure full source for \(lecture.name)")
                 .help("Choose which content to read in full")
             }
-        }
-        .onHover { hovering in
-            if hovering { hoveredLectureID = lecture.id }
-            else if hoveredLectureID == lecture.id { hoveredLectureID = nil }
         }
     }
 
