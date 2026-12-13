@@ -16,7 +16,7 @@ public enum LectureError: Error, LocalizedError, Equatable, Sendable {
 }
 public extension Lecture {
     func canUndoChatEdits(jobID: UUID) -> Bool {
-        guard let job = jobs.first(where: { $0.id == jobID }), job.state == .succeeded,
+        guard let job = jobs.first(where: { $0.id == jobID }), job.studyEditTarget == nil, job.state == .succeeded,
               job.chatEditsUndoneAt == nil, let edits = job.chatEditUndo, !edits.isEmpty else { return false }
         return edits.allSatisfy { edit in
             cards.contains { edit.matches($0) }
@@ -382,7 +382,7 @@ public enum LectureReducer {
             lecture.jobs[j].state = .succeeded; lecture.jobs[j].finishedAt = now; lecture.jobs[j].usage = usage
         case .applyChatEdits(let id, let edits, let confirmsFlipReplacement):
             let j = try jobIndex(id, in: lecture)
-            guard lecture.jobs[j].kind == .chat, lecture.jobs[j].state == .running else { throw LectureError.jobNotRunning(id) }
+            guard lecture.jobs[j].studyEditTarget == nil, lecture.jobs[j].kind == .chat, lecture.jobs[j].state == .running else { throw LectureError.jobNotRunning(id) }
             guard Set(edits.map(\.cardID)).count == edits.count else { throw LectureError.invalidMetadata("Chat returned duplicate card edits.") }
             let hasReplacements = edits.contains(where: \.replacesFlipCard)
             if hasReplacements {
@@ -483,7 +483,7 @@ public enum LectureReducer {
             lecture = candidate
         case .undoChatEdits(let id):
             let j = try jobIndex(id, in: lecture)
-            guard lecture.jobs[j].state == .succeeded, lecture.jobs[j].chatEditsUndoneAt == nil,
+            guard lecture.jobs[j].studyEditTarget == nil, lecture.jobs[j].state == .succeeded, lecture.jobs[j].chatEditsUndoneAt == nil,
                   let edits = lecture.jobs[j].chatEditUndo, !edits.isEmpty else {
                 throw LectureError.invalidMetadata("There are no chat edits to undo.")
             }

@@ -558,6 +558,8 @@ extension LectureWindowModel {
         }
     }
     func chatEditConflicted(_ job: Job) -> Bool {
+        // External proposals are checked against the live owner at Apply time.
+        if job.studyEditTarget != nil { return false }
         if chatEditHasFlipReplacement(job) {
             if job.pdfLayoutRevision != lecture.pdfLayoutRevision { return true }
             let replacements = (job.chatEdits ?? []).filter(\.replacesFlipCard)
@@ -588,7 +590,7 @@ extension LectureWindowModel {
 
         return (edits.isEmpty ? originals.map(\.cardID) : edits.map(\.cardID)).map { id in
             let edit = edits.first { $0.cardID == id }
-            let card = cards[id]
+            let card = job.studyEditTarget?.card ?? cards[id]
             let undo = originals.first { $0.cardID == id }
             let base = card?.history.first { $0.id == edit?.baseRevisionID }
             let applied = card?.history.first { $0.id == undo?.appliedRevisionID }
@@ -603,8 +605,8 @@ extension LectureWindowModel {
                                                oldContent: original?.content, newContent: change.content)
             }
             return ChatEditDiff(
-                cardID: id, number: frozenIDs.firstIndex(of: id).map { $0 + 1 } ?? numbers[id],
-                isAvailable: numbers[id] != nil,
+                cardID: id, number: job.studyEditTarget?.number ?? frozenIDs.firstIndex(of: id).map { $0 + 1 } ?? numbers[id],
+                isAvailable: job.studyEditTarget != nil || numbers[id] != nil,
                 oldFront: oldSolve?.sample.staticQuestion ?? undo?.front ?? base?.front ?? card?.front ?? edit?.front ?? "",
                 oldBack: oldSolve?.sample.staticAnswer ?? undo?.back ?? base?.back ?? card?.back ?? edit?.back ?? "",
                 newFront: edit?.solve?.sample.staticQuestion ?? edit?.front ?? applied?.front ?? card?.front ?? "",
@@ -627,8 +629,13 @@ extension LectureWindowModel {
         do {
             try await session.flushEdits()
             do {
-                try await session.resolveChatEdits(messageID: message.id, apply: apply, force: force,
-                                                   preservesCardApproval: isStudyChat)
+                if apply, job.studyEditTarget != nil {
+                    let owner = try await session.resolveStudyEdit(jobID: job.id, messageID: message.id, undo: false)
+                    studyCardsChanged?(owner)
+                } else {
+                    try await session.resolveChatEdits(messageID: message.id, apply: apply, force: force,
+                                                       preservesCardApproval: isStudyChat)
+                }
             } catch {
                 try? await session.refresh()
                 throw error

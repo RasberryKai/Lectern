@@ -505,6 +505,7 @@ public struct Job: Codable, Equatable, Identifiable, Sendable {
     public var allowsCardCreation: Bool? = nil
     /// Study edits retain an approved card's review status when the job applies.
     var preservesCardApproval: Bool? = nil
+    public internal(set) var studyEditTarget: StudyEditTarget? = nil
     public var chatEdits: [ChatCardEdit]? = nil
     public var chatEditDisposition: ChatEditDisposition? = nil
     public var chatCardVersions: [ChatCardVersion]? = nil
