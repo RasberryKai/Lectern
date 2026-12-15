@@ -186,7 +186,7 @@ struct ModuleSettingsSheet: View {
             .onChange(of: exportAnki) { exportStatus = nil }
 
             if exportAnki {
-                Text("Save all front and back cards in one Anki package, grouped by lecture. Includes archived lectures and unreviewed cards. Excludes solve cards and study progress.")
+                Text("Save approved front and back cards from each active lecture’s selected set, just like Flashcards. Each lecture gets its own subdeck. Solve cards and study progress are excluded.")
                     .font(Theme.body).foregroundStyle(Theme.quiet)
             } else {
                 Text("Save lecture PDFs, including archived lectures, in a single ZIP file.")

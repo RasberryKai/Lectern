@@ -7,34 +7,34 @@ extension LibraryStore {
         defer { try? FileManager.default.removeItem(at: staging) }
         let payload = staging.appendingPathComponent("Package", isDirectory: true)
         try FileManager.default.createDirectory(at: payload, withIntermediateDirectories: false)
-        let (name, lectures) = try await ankiSnapshot(moduleID)
-        try AnkiPackage.write(moduleName: name, lectures: lectures, in: payload)
+        let (module, lectures) = try await ankiSnapshot(moduleID)
+        try AnkiPackage.write(module: module, lectures: lectures, in: payload)
         try publishZIP(of: payload, in: staging, to: destination, keepParent: false)
     }
 
-    private func ankiSnapshot(_ id: UUID) throws -> (String, [Lecture]) {
+    private func ankiSnapshot(_ id: UUID) throws -> (Module, [Lecture]) {
         try locked {
             let module = try moduleUnlocked(id)
-            return (module.name, try lectureListUnlocked(in: module))
+            return (module, try lectureListUnlocked(in: module))
         }
     }
 }
 
 /// Anki's legacy .apkg format uses a schema 11 collection and a JSON media index.
 private enum AnkiPackage {
-    static func write(moduleName: String, lectures: [Lecture], in folder: URL) throws {
+    static func write(module: Module, lectures: [Lecture], in folder: URL) throws {
         try Data("{}".utf8).write(to: folder.appendingPathComponent("media"))
         let db = try LibrarySQLite(creatingExportAt: folder.appendingPathComponent("collection.anki2"))
         let now = Int(Date().timeIntervalSince1970)
         let base = now * 1000
-        let root = component(moduleName)
+        let root = component(module.name)
         var decks = [String: Deck]()
         var used = Set<String>()
         var position = 0
         try db.transaction {
             try db.execute(schema)
             for lecture in lectures {
-                let cards = lecture.cards.filter { !$0.isSuperseded && $0.solve == nil }
+                let cards = lecture.approvedStudyCards(in: module).filter { $0.solve == nil }
                 guard !cards.isEmpty else { continue }
                 let title = component(lecture.name)
                 var name = title
@@ -63,7 +63,7 @@ private enum AnkiPackage {
                 }
             }
             guard position > 0 else {
-                throw LibraryError.invalid("This module has no front and back cards to export.")
+                throw LibraryError.invalid("No approved front and back cards in the selected sets of active lectures.")
             }
             let json = try JSONEncoder().encode(decks)
             try db.execute("INSERT INTO col VALUES (1, ?, ?, ?, 11, 0, 0, 0, '{}', ?, ?, '{}', '{}')",
@@ -72,7 +72,6 @@ private enum AnkiPackage {
     }
 
     private static func field(_ text: String, _ card: Card) -> String {
-        // Unreviewed cards may still have unresolved math choices.
         let formatted = (try? FlashcardMathFormatter.formatForAnki(text, interpretations: card.mathInterpretations)) ?? text
         return formatted.replacingOccurrences(of: "\u{1f}", with: " ").replacingOccurrences(of: "\0", with: "")
     }
