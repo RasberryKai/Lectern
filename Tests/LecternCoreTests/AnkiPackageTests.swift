@@ -19,7 +19,7 @@ struct AnkiPackageTests {
         solve.solve = SolveCard(draft: SolveDraft(skill: "Variance", reason: "Apply formula",
                                                   variation: "Change outcomes", sample: sample))
         let first = Lecture(moduleID: module.id, name: "Basics", pageCount: 1, cards: [solve])
-        try await store.createLecture(first, sourceURL: source)
+        _ = try await store.createLecture(first, sourceURL: source)
         try Data("existing".utf8).write(to: output)
         await #expect(throws: LibraryError.self) {
             try await store.exportAnkiPackage(moduleID: module.id, to: output)
@@ -34,7 +34,7 @@ struct AnkiPackageTests {
                                            answeringTime: 2, permitEarly: false, extraNewPerModule: 0)
         let second = Lecture(moduleID: module.id, name: "Basics", pageCount: 1,
                              cards: [Card(sourcePages: [1], front: "Draft", back: "Answer")])
-        try await store.createLecture(second, sourceURL: source)
+        _ = try await store.createLecture(second, sourceURL: source)
         try await store.setLectureArchived(moduleID: module.id, lectureID: second.id, archived: true)
         let before = try await store.loadLecture(moduleID: module.id, lectureID: first.id)
         try await store.exportAnkiPackage(moduleID: module.id, to: output)
