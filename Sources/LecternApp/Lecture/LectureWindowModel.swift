@@ -589,6 +589,15 @@ final class LectureWindowModel {
         try await session.flushEdits()
     }
 
+    func flushForAnkiExport() async throws {
+        await reviewScopeSaveTask?.value
+        try await flushAllThrowing()
+        if let reviewFailure { throw LibraryError.invalid(reviewFailure.message) }
+        guard reviewCardScope == lecture.selectedReviewCardScope else {
+            throw LibraryError.invalid("The selected flashcard set couldn’t be saved. Check the lecture and try again.")
+        }
+    }
+
     // MARK: Review actions
 
     func setVerdict(_ verdict: CardVerdict) async {

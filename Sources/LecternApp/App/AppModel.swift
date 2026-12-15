@@ -575,7 +575,7 @@ final class AppModel {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         for window in lectureWindows.values.filter({ $0.ref.moduleID == moduleID }) {
-            try await window.flushAllThrowing()
+            try await window.flushForAnkiExport()
         }
         try await store.exportAnkiPackage(moduleID: moduleID, to: url)
     }

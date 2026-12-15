@@ -23,6 +23,19 @@ public enum StudyScope: Hashable, Sendable {
     }
 }
 
+extension Lecture {
+    /// Practice eligibility before scheduling, daily limits, or card-type filters.
+    func approvedStudyCards(in module: Module, scope: StudyScope = .all) -> [Card] {
+        guard !module.isArchived, !isArchived, moduleID == module.id, scope.includes(self) else { return [] }
+        let selection = if case .lectureSet(_, _, let override) = scope {
+            override
+        } else {
+            selectedReviewCardScope
+        }
+        return cards(in: selection).filter { $0.verdict == .good }
+    }
+}
+
 public struct StudyCard: Identifiable, Equatable, Sendable {
     public let moduleID: UUID
     public let lectureID: UUID
@@ -94,14 +107,8 @@ public struct StudyDeck: Identifiable, Equatable, Sendable {
     public var approvedCards: [StudyCard] { approvedCards(in: .all) }
 
     fileprivate func approvedCards(in scope: StudyScope) -> [StudyCard] {
-        guard !module.isArchived else { return [] }
-        return lectures.filter { !$0.isArchived && $0.moduleID == id && scope.includes($0) }.flatMap { lecture in
-            let reviewScope = if case .lectureSet(_, _, let selection) = scope {
-                selection
-            } else {
-                lecture.selectedReviewCardScope
-            }
-            return lecture.cards(in: reviewScope).filter { $0.verdict == .good }.map { card in
+        lectures.flatMap { lecture in
+            lecture.approvedStudyCards(in: module, scope: scope).map { card in
                 StudyCard(moduleID: id, lectureID: lecture.id, lectureName: lecture.name, moduleName: module.name,
                           card: card, memory: memory[card.id], seenSolveCaseIDs: seenSolveCases[card.id, default: []])
             }
