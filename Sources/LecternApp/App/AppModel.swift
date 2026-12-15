@@ -571,6 +571,15 @@ final class AppModel {
         }
     }
 
+    func exportAnkiPackage(moduleID: UUID, to url: URL) async throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        for window in lectureWindows.values.filter({ $0.ref.moduleID == moduleID }) {
+            try await window.flushAllThrowing()
+        }
+        try await store.exportAnkiPackage(moduleID: moduleID, to: url)
+    }
+
     func exportModule(moduleID: UUID, contents: ModuleExportContents, to url: URL) async throws {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
