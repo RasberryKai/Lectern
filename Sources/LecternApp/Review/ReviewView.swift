@@ -491,14 +491,14 @@ private struct CardDetail: View {
                         Button("Done") { NSApp.keyWindow?.makeFirstResponder(nil) }
                             .buttonStyle(LinkButtonStyle())
                             .help("Save card edit · ⇧↩")
-                    } else if rendered.showsMathPreview {
+                    } else if rendered.showsRenderedPreview {
                         Button("Edit source") { editingSide = field }
                             .buttonStyle(LinkButtonStyle())
                             .accessibilityLabel(Text("Edit \(title.lowercased()) source"))
                     }
                 }
             }
-            if !model.readOnly && (editing || !rendered.showsMathPreview) {
+            if !model.readOnly && (editing || !rendered.showsRenderedPreview) {
                 CardSourceEditor(
                     text: Binding(get: { text.wrappedValue }, set: {
                         guard model.editorCardID == card.id else { return }

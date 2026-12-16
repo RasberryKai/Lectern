@@ -16,10 +16,11 @@ struct RenderedCardText: View {
     private let analysis: MathPreviewAnalysis
     private let style: Style
     private let inlineEmphasis: Bool
+    private let rendersTable: Bool
     @Environment(\.self) private var environment
     @State private var contentHeight: CGFloat = 0
 
-    var showsMathPreview: Bool { analysis.shouldShow }
+    var showsRenderedPreview: Bool { rendersTable || analysis.shouldShow }
 
     init(text: String, size: CGFloat, emphasized: Bool, showsListBullets: Bool = false, style: Style = .card,
          inlineEmphasis: Bool = false) {
@@ -29,7 +30,13 @@ struct RenderedCardText: View {
         self.emphasized = emphasized
         self.style = style
         self.inlineEmphasis = inlineEmphasis
-        analysis = MathPreviewAnalysis(text: displayText)
+        let analysis = MathPreviewAnalysis(text: displayText)
+        self.analysis = analysis
+        if case .card = style {
+            rendersTable = ChatMarkdown.containsTable(analysis.previewText)
+        } else {
+            rendersTable = false
+        }
     }
 
     private var isLabel: Bool {
@@ -59,7 +66,9 @@ struct RenderedCardText: View {
 
     var body: some View {
         Group {
-            if analysis.shouldShow {
+            if rendersTable {
+                ChatMarkdownView(text: analysis.previewText, textSize: size, isCardTable: true) { _ in }
+            } else if analysis.shouldShow {
                 VStack(alignment: .leading, spacing: 4) {
                     MathPreviewWebView(
                         previewText: analysis.previewText,
