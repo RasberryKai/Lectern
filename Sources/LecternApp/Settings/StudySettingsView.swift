@@ -201,10 +201,15 @@ struct ModuleStudySettings: View {
                 Divider()
                 StudyRescheduleControls(moduleID: moduleID, recordCount: model.studyCatalog.decks.first { $0.id == moduleID }?.seenCount ?? 0,
                                         settingsChanged: !sameSchedule(effective, initial.applying(to: defaults)),
-                                        hasUnsavedSettings: autosave.hasPendingChanges, moduleSaveFailed: autosave.error != nil)
+                                        hasUnsavedSettings: autosave.hasPendingChanges, moduleSaveFailed: autosave.error != nil,
+                                        expectedConfiguration: effective)
             }
         }
         .disabled(archived || reloading)
+        .onChange(of: autosave.hasPendingChanges, initial: true) { _, pending in
+            guard !pending, let merged = model.reconcileModuleStudyDraft(for: moduleID, draft: draft) else { return }
+            draft = merged
+        }
     }
 
     private func override<Value: Sendable, Control: View>(
@@ -272,6 +277,7 @@ private struct StudyRescheduleControls: View {
     let settingsChanged: Bool
     let hasUnsavedSettings: Bool
     var moduleSaveFailed = false
+    var expectedConfiguration: StudyConfiguration? = nil
     @State private var preview: StudyReschedulePreview?
     @State private var showingPreview = false
     @State private var busy = false
@@ -330,7 +336,7 @@ private struct StudyRescheduleControls: View {
         busy = true
         defer { busy = false }
         do {
-            preview = try await model.store.previewStudyReschedule(moduleID: moduleID)
+            preview = try await model.store.previewStudyReschedule(moduleID: moduleID, expectedConfiguration: expectedConfiguration)
             failure = nil
             showingPreview = true
         } catch { failure = error.localizedDescription }

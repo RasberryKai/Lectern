@@ -147,7 +147,7 @@ extension LibraryStore {
     }
 
     /// Only write fields changed in the draft. A separate process may have changed other overrides.
-    public func saveStudyOverrideChanges(moduleID: UUID, from baseline: StudyOverrides, to draft: StudyOverrides) throws {
+    @discardableResult public func saveStudyOverrideChanges(moduleID: UUID, from baseline: StudyOverrides, to draft: StudyOverrides) throws -> StudyOverrides {
         try locked {
             try requireEditable(moduleUnlocked(moduleID))
             var current = try studyOverridesUnlocked(in: moduleID)
@@ -175,6 +175,7 @@ extension LibraryStore {
             try merge(\.spaceRelatedCards)
             try merge(\.stop)
             try saveStudyOverridesUnlocked(moduleID: moduleID, current)
+            return current
         }
     }
 
@@ -393,8 +394,16 @@ extension LibraryStore {
         }.result
     }
 
-    public func previewStudyReschedule(moduleID: UUID? = nil) throws -> StudyReschedulePreview {
-        try locked { try previewStudyRescheduleUnlocked(moduleID: moduleID) }
+    public func previewStudyReschedule(moduleID: UUID? = nil, expectedConfiguration: StudyConfiguration? = nil) throws -> StudyReschedulePreview {
+        try locked {
+            if let moduleID, let expectedConfiguration {
+                let current = try studyOverridesUnlocked(in: moduleID).applying(to: studyPreferencesUnlocked().defaults)
+                guard current == expectedConfiguration else {
+                    throw LibraryError.invalid("Study settings changed elsewhere. Reopen module settings before rescheduling.")
+                }
+            }
+            return try previewStudyRescheduleUnlocked(moduleID: moduleID)
+        }
     }
 
     public func applyStudyReschedule(_ preview: StudyReschedulePreview) throws {

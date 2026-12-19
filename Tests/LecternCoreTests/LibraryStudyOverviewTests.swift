@@ -86,6 +86,12 @@ struct LibraryStudyOverviewTests {
         #expect(!String(describing: json).contains("SECRET"))
         #expect(try files(root) == before)
 
+        let empty = try #require((try await store.dashboard()).modules.first { $0.id == module.id }?.slots.first { $0.lectureID == nil })
+        try await store.setEmptySlotStatus(.done, slotID: empty.id)
+        let marked = try reader.studyOverview(moduleID: module.id, now: memory.due, timeZone: utc)
+        #expect(marked.totals.notImportedSlots == 2)
+        #expect(marked.totals.unfinishedPrepSlots == 2)
+
         var overrides = StudyOverrides()
         overrides.cardTypes = .solve
         try await store.saveStudyOverrides(moduleID: module.id, overrides)

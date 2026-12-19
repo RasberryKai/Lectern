@@ -78,10 +78,21 @@ struct ModuleStudyAutosaveTests {
         try await autosave.flush()
         external.newCardLimit = 9
         #expect(try await store.studyOverrides(moduleID: module.id) == external)
+        let attempted = overrides(newCardLimit: 9)
+        let merged = try #require(model.reconcileModuleStudyDraft(for: module.id, draft: attempted))
+        #expect(merged == external)
+        await #expect(throws: LibraryError.self) {
+            _ = try await store.previewStudyReschedule(moduleID: module.id,
+                expectedConfiguration: attempted.applying(to: StudyConfiguration()))
+        }
+        _ = try await store.previewStudyReschedule(moduleID: module.id,
+            expectedConfiguration: merged.applying(to: StudyConfiguration()))
 
         external.newCardLimit = 19
         try await store.saveStudyOverrides(moduleID: module.id, external)
-        autosave.schedule(overrides(newCardLimit: 30))
+        var next = merged
+        next.newCardLimit = 30
+        autosave.schedule(next)
         await #expect(throws: LibraryError.self) { try await autosave.flush() }
         #expect(autosave.hasPendingChanges)
         autosave.discardFailedChanges()

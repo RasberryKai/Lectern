@@ -43,7 +43,11 @@ public struct LibraryStudyOverview: Encodable, Sendable {
     public let totals: Counts
     public let modules: [Entry]
     public let definitions = """
-        Active flashcards are non-rejected, non-superseded flip cards in active lectures across all sets. Solve cards are counted separately.         Eligible includes both types allowed by the scoped Practice plan, using approved cards in selected sets with available solve cases where needed.         Due now includes prior-day overdue cards and is measured at as_of. Unseen backlog includes new available after daily limits, before session stops.         Limits use only introductions in scope, so other modules may reduce actual availability.         Unfinished prep counts planned slots still needing card making, including missing imports. Review is preparation. Exam dates are local calendar dates.
+        Active flashcards are non-rejected, non-superseded flip cards in active lectures across all sets. Solve cards are counted separately.
+        Eligible cards include both types allowed by the scoped Practice configuration, using approved cards in selected sets with available solve cases where needed.
+        Due now includes prior-day overdue cards and is measured at as_of. Unseen backlog includes new available after daily limits, before session stops.
+        Limits use only introductions in scope, so other modules may reduce actual availability. With shuffled new cards, the per-module allocation is illustrative.
+        Unfinished prep uses effective preparation status. Not imported counts every empty slot regardless of its manual status. Exam dates are local calendar dates.
         """
 
     public func dictionary() throws -> [String: Any] {
@@ -101,7 +105,7 @@ extension LibraryMCPReader {
                     } else { counts.newAvailable += 1 }
                 }
                 counts.unfinishedPrepSlots = progress.slots.count - progress.cardMakingDoneCount
-                counts.notImportedSlots = progress.totals.notImportedCount
+                counts.notImportedSlots = progress.slots.count { $0.lectureID == nil }
                 counts.cardsAwaitingReview = progress.totals.reviewCardCount
                 totals.add(counts)
                 let exam = deck.module.examDate.map { String(format: "%04d-%02d-%02d", $0.year, $0.month, $0.day) }
