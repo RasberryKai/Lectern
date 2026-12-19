@@ -761,10 +761,21 @@ final class AppModel {
         }
     }
 
+    @ObservationIgnored private var moduleStudyBaselines: [UUID: StudyOverrides] = [:]
+
+    func beginModuleStudyDraft(for moduleID: UUID, initial: StudyOverrides) {
+        moduleStudyBaselines[moduleID] = initial
+    }
+
     func moduleStudyAutosave(for moduleID: UUID) -> SettingsAutosave<StudyOverrides> {
         if let autosave = moduleStudyAutosaves[moduleID] { return autosave }
         let autosave = SettingsAutosave<StudyOverrides> { [weak self, store] overrides in
-            try await store.saveStudyOverrides(moduleID: moduleID, overrides)
+            if let baseline = self?.moduleStudyBaselines[moduleID] {
+                try await store.saveStudyOverrideChanges(moduleID: moduleID, from: baseline, to: overrides)
+            } else {
+                try await store.saveStudyOverrides(moduleID: moduleID, overrides)
+            }
+            self?.moduleStudyBaselines[moduleID] = overrides
             await self?.refreshStudy()
         }
         moduleStudyAutosaves[moduleID] = autosave

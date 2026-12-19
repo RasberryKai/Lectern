@@ -88,7 +88,7 @@ struct MCPConnectionsTab: View {
                 Text("MCP").font(.system(size: 34, weight: .bold)).tracking(-1.1)
                     .accessibilityAddTraits(.isHeader)
                 Text(settings.enabled
-                     ? "Codex and Claude Desktop can read the modules you share, read-only, on this Mac. What they read can go to their own AI service."
+                     ? "Codex and Claude Desktop can access shared modules on this Mac with the permissions below. What they read can go to their own AI service."
                      : "Off. No client can read your library. Your choices below are kept.")
                     .font(.system(size: 13.5)).foregroundStyle(Theme.quiet)
                     .fixedSize(horizontal: false, vertical: true)
@@ -105,11 +105,11 @@ struct MCPConnectionsTab: View {
         }
     }
 
-    // MARK: What they can read
+    // MARK: Module access
 
     private var accessColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("What they can read").eyebrow().padding(.horizontal, 2).padding(.bottom, 8)
+            Text("Module access").eyebrow().padding(.horizontal, 2).padding(.bottom, 8)
             VStack(spacing: 0) {
                 if activeModules.isEmpty {
                     Text("No modules yet. New modules appear here, switched off.")
@@ -125,6 +125,12 @@ struct MCPConnectionsTab: View {
                 Rectangle().fill(Theme.borderStrong).frame(height: 1)
                 switchRow("Original PDFs", detail: "File paths for shared modules. Nothing is uploaded.",
                           accessibility: "Share original PDFs", isOn: binding(\.pdfAccess))
+                Divider().overlay(Theme.border)
+                switchRow("Module instructions", detail: "Read your card generation instructions in shared modules.",
+                          accessibility: "Share module instructions", isOn: binding(\.moduleInstructionsAccess))
+                Divider().overlay(Theme.border)
+                switchRow("Edit module settings", detail: "Change study overrides and any shared module instructions.",
+                          accessibility: "Allow module settings edits", isOn: binding(\.moduleSettingsWrites))
             }
             .block()
             Text(sharedLine).font(Theme.small).foregroundStyle(Theme.faint)

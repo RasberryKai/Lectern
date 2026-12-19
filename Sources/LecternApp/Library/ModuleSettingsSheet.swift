@@ -51,7 +51,7 @@ struct ModuleSettingsSheet: View {
                     case .study:
                         if let draft = Binding($studyDraft) {
                             ModuleStudySettings(moduleID: moduleID, archived: archived, draft: draft,
-                                                initial: initialStudy, autosave: model.moduleStudyAutosave(for: moduleID))
+                                                initial: $initialStudy, autosave: model.moduleStudyAutosave(for: moduleID))
                         } else {
                             ErrorBanner(message: error ?? "This module’s study settings couldn't be loaded.")
                         }
@@ -308,6 +308,7 @@ struct ModuleSettingsSheet: View {
             if let exam = module.examDate { hasExam = true; examDate = exam.date(in: .current) }
             try await model.flushModuleStudySettings(for: moduleID)
             initialStudy = try await model.store.studyOverrides(moduleID: moduleID)
+            model.beginModuleStudyDraft(for: moduleID, initial: initialStudy)
             studyDraft = initialStudy
             loaded = true
         } catch { self.error = error.localizedDescription; loaded = true }

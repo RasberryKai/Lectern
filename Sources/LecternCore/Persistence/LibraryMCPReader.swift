@@ -8,6 +8,8 @@ public struct LibraryMCPSettings: Codable, Sendable {
     public var enabled: Bool
     public var moduleIDs: Set<UUID>
     public var pdfAccess: Bool
+    public var moduleInstructionsAccess = false
+    public var moduleSettingsWrites = false
 
     public init() {
         enabled = false
@@ -15,7 +17,16 @@ public struct LibraryMCPSettings: Codable, Sendable {
         pdfAccess = false
     }
 
-    private enum CodingKeys: String, CodingKey { case enabled, moduleIDs, pdfAccess }
+    private enum CodingKeys: String, CodingKey { case enabled, moduleIDs, pdfAccess, moduleInstructionsAccess, moduleSettingsWrites }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try values.decode(Bool.self, forKey: .enabled)
+        moduleIDs = try values.decode(Set<UUID>.self, forKey: .moduleIDs)
+        pdfAccess = try values.decode(Bool.self, forKey: .pdfAccess)
+        moduleInstructionsAccess = try values.decodeIfPresent(Bool.self, forKey: .moduleInstructionsAccess) ?? false
+        moduleSettingsWrites = try values.decodeIfPresent(Bool.self, forKey: .moduleSettingsWrites) ?? false
+    }
 
     public static func load(root: URL) throws -> Self {
         let url = root.appendingPathComponent(Self.filename)
@@ -35,6 +46,9 @@ public struct LibraryMCPSettings: Codable, Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true,
                                attributes: [.posixPermissions: 0o700])
+        // Serialize revocation with settings patches, including their consent check.
+        let fd = try LibraryMCPReader(root: root).acquireExclusiveLock(create: true)
+        defer { close(fd) }
         let target = root.appendingPathComponent(Self.filename)
         if fm.fileExists(atPath: target.path) { try Self.requireRegularNonSymlink(target) }
         let encoder = JSONEncoder()
@@ -117,7 +131,7 @@ public struct LibraryMCPReader {
                 let pendingEdit = lectureFolder.appendingPathComponent(".pending-pdf-edit", isDirectory: true)
                 var pendingInfo = stat()
                 if lstat(pendingEdit.path, &pendingInfo) == 0 {
-                    throw LibraryError.unavailable("A lecture PDF edit is being recovered in Lectern. Reopen Lectern before MCP reads are available.")
+                    throw LibraryError.unavailable("A lecture PDF edit is being recovered in Lectern. Reopen Lectern before MCP access is available.")
                 }
                 let file = lectureFolder.appendingPathComponent("lecture.json")
                 guard FileManager.default.fileExists(atPath: file.path) else { continue }
@@ -171,7 +185,7 @@ public struct LibraryMCPReader {
                 let pending = source.deletingLastPathComponent().appendingPathComponent(".pending-pdf-edit")
                 var info = stat()
                 if lstat(pending.path, &info) == 0 {
-                    throw LibraryError.unavailable("A lecture PDF edit must be recovered in Lectern before MCP reads are available.")
+                    throw LibraryError.unavailable("A lecture PDF edit must be recovered in Lectern before MCP access is available.")
                 }
                 return try db.lecture(moduleID: module.id, id: id)
             }
@@ -195,11 +209,23 @@ public struct LibraryMCPReader {
         return fd
     }
 
-    private func rejectPendingRecovery() throws {
+    func acquireExclusiveLock(create: Bool = false) throws -> Int32 {
+        let path = root.appendingPathComponent(".library.lock").path
+        let fd = open(path, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | (create ? O_CREAT : 0), 0o600)
+        guard fd >= 0 else { throw LibraryError.unavailable("Cannot open the library lock.") }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, flock(fd, LOCK_EX) == 0 else {
+            close(fd)
+            throw LibraryError.unavailable("Cannot lock the library for writing.")
+        }
+        return fd
+    }
+
+    func rejectPendingRecovery() throws {
         let sibling = root.deletingLastPathComponent().appendingPathComponent(".\(root.lastPathComponent)-backup-import", isDirectory: true)
         var info = stat()
-        if lstat(sibling.path, &info) == 0 {
-            throw LibraryError.unavailable("A pending library restore must be completed in Lectern before MCP reads are available.")
+        if lstat(sibling.path, &info) == 0 || errno != ENOENT {
+            throw LibraryError.unavailable("A pending library restore must be completed in Lectern before MCP access is available.")
         }
     }
 
@@ -249,7 +275,7 @@ public struct LibraryMCPReader {
         }
     }
 
-    private static func containedRegularFile(_ candidate: URL, in root: URL) -> Bool {
+    static func containedRegularFile(_ candidate: URL, in root: URL) -> Bool {
         let base = root.standardizedFileURL
         guard base.resolvingSymlinksInPath() == base else { return false }
         let target = candidate.standardizedFileURL

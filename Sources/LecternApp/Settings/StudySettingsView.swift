@@ -117,9 +117,11 @@ struct ModuleStudySettings: View {
     let moduleID: UUID
     let archived: Bool
     @Binding var draft: StudyOverrides
-    let initial: StudyOverrides
+    @Binding var initial: StudyOverrides
     let autosave: SettingsAutosave<StudyOverrides>
 
+    @State private var reloading = false
+    @State private var reloadError: String?
     private var defaults: StudyConfiguration { model.studyCatalog.preferences.defaults }
     private var effective: StudyConfiguration { draft.applying(to: defaults) }
 
@@ -130,6 +132,22 @@ struct ModuleStudySettings: View {
                 ErrorBanner(message: error)
                 Button("Retry autosave") { Task { try? await autosave.flush() } }
                     .buttonStyle(SecondaryButtonStyle())
+                Button("Discard unsaved study changes and reload") {
+                    reloading = true
+                    Task {
+                        defer { reloading = false }
+                        do {
+                            let latest = try await model.store.studyOverrides(moduleID: moduleID)
+                            autosave.discardFailedChanges()
+                            model.beginModuleStudyDraft(for: moduleID, initial: latest)
+                            initial = latest
+                            draft = latest
+                            reloadError = nil
+                        } catch { reloadError = error.localizedDescription }
+                    }
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                if let reloadError { ErrorBanner(message: reloadError) }
             } else if autosave.hasPendingChanges {
                 Text("Saving…").font(Theme.small).foregroundStyle(Theme.quiet)
             }
@@ -186,7 +204,7 @@ struct ModuleStudySettings: View {
                                         hasUnsavedSettings: autosave.hasPendingChanges, moduleSaveFailed: autosave.error != nil)
             }
         }
-        .disabled(archived)
+        .disabled(archived || reloading)
     }
 
     private func override<Value: Sendable, Control: View>(

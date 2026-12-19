@@ -146,6 +146,38 @@ extension LibraryStore {
         }
     }
 
+    /// Only write fields changed in the draft. A separate process may have changed other overrides.
+    public func saveStudyOverrideChanges(moduleID: UUID, from baseline: StudyOverrides, to draft: StudyOverrides) throws {
+        try locked {
+            try requireEditable(moduleUnlocked(moduleID))
+            var current = try studyOverridesUnlocked(in: moduleID)
+            func merge<Value: Equatable>(_ key: WritableKeyPath<StudyOverrides, Value?>) throws {
+                let old = baseline[keyPath: key]
+                let new = draft[keyPath: key]
+                guard old != new else { return }
+                guard current[keyPath: key] == old || current[keyPath: key] == new else {
+                    throw LibraryError.invalid("Study settings changed elsewhere. Reload the latest settings before editing.")
+                }
+                current[keyPath: key] = new
+            }
+            try merge(\.newCardLimit)
+            try merge(\.desiredRetention)
+            try merge(\.flipFirstCorrect)
+            try merge(\.solveFirstCorrect)
+            try merge(\.retryAfterMiss)
+            try merge(\.newRetryMinutes)
+            try merge(\.establishedRetryMinutes)
+            try merge(\.maximumInterval)
+            try merge(\.spreadReviewDates)
+            try merge(\.cardTypes)
+            try merge(\.queueOrder)
+            try merge(\.newCardOrder)
+            try merge(\.spaceRelatedCards)
+            try merge(\.stop)
+            try saveStudyOverridesUnlocked(moduleID: moduleID, current)
+        }
+    }
+
     public func setStudyNewCardLimit(moduleID: UUID, limit: Int) throws {
         try locked {
             try requireEditable(moduleUnlocked(moduleID))
