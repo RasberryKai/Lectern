@@ -63,6 +63,43 @@ struct ModuleStudyAutosaveTests {
         #expect(try await store.studyOverrides(moduleID: module.id).newCardLimit == 14)
     }
 
+    @Test func staleDraftMergesIndependentChangesAndRejectsSameFieldEdits() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-module-merge-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        let module = try await store.createModule(name: "Statistics")
+        let model = AppModel(store: store)
+        model.beginModuleStudyDraft(for: module.id, initial: StudyOverrides())
+        let autosave = model.moduleStudyAutosave(for: module.id)
+        var external = StudyOverrides()
+        external.desiredRetention = 82
+        try await store.saveStudyOverrides(moduleID: module.id, external)
+        autosave.schedule(overrides(newCardLimit: 9))
+        try await autosave.flush()
+        external.newCardLimit = 9
+        #expect(try await store.studyOverrides(moduleID: module.id) == external)
+        let attempted = overrides(newCardLimit: 9)
+        let merged = try #require(model.reconcileModuleStudyDraft(for: module.id, draft: attempted))
+        #expect(merged == external)
+        await #expect(throws: LibraryError.self) {
+            _ = try await store.previewStudyReschedule(moduleID: module.id,
+                expectedConfiguration: attempted.applying(to: StudyConfiguration()))
+        }
+        _ = try await store.previewStudyReschedule(moduleID: module.id,
+            expectedConfiguration: merged.applying(to: StudyConfiguration()))
+
+        external.newCardLimit = 19
+        try await store.saveStudyOverrides(moduleID: module.id, external)
+        var next = merged
+        next.newCardLimit = 30
+        autosave.schedule(next)
+        await #expect(throws: LibraryError.self) { try await autosave.flush() }
+        #expect(autosave.hasPendingChanges)
+        autosave.discardFailedChanges()
+        #expect(!autosave.hasPendingChanges)
+        #expect(try await store.studyOverrides(moduleID: module.id) == external)
+    }
+
     private func overrides(newCardLimit: Int) -> StudyOverrides {
         var overrides = StudyOverrides()
         overrides.newCardLimit = newCardLimit

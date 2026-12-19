@@ -187,7 +187,7 @@ struct LibraryMCPProcessTests {
         let privateModule = try await store.createModule(name: "Unshared")
         let lesson = try await store.importPDF(from: fixture, moduleID: module.id)
         let secondLesson = try await store.importPDF(from: fixture, moduleID: module.id)
-        _ = try await store.updateModuleSettings(moduleID: module.id, name: module.name, plannedLectureCount: 3, examDate: nil)
+        _ = try await store.updateModuleSettings(moduleID: module.id, name: module.name, plannedLectureCount: 3, examDate: ExamDate(year: 2027, month: 2, day: 12), instructions: "SYNTHETIC MODULE INSTRUCTIONS")
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lesson.id) {
             $0.slides[0].note = "PRIVATE-NOTE-FIXTURE"
         }
@@ -231,7 +231,16 @@ struct LibraryMCPProcessTests {
         #expect(initReply["protocolVersion"] as? String == "2025-11-25")
         let catalog = try await request("tools/list")
         let tools = try #require(catalog["tools"] as? [[String: Any]])
-        #expect(Set(tools.compactMap { $0["name"] as? String }) == ["list_modules", "get_module", "search_module", "read_lecture", "lecture_pdfs"])
+        #expect(Set(tools.compactMap { $0["name"] as? String }) == [
+            "app_info", "get_study_overview", "get_module_settings", "update_module_settings",
+            "list_modules", "get_module", "search_module", "read_lecture", "lecture_pdfs"
+        ])
+        let mutator = tools.first { $0["name"] as? String == "update_module_settings" }
+        #expect((mutator?["annotations"] as? [String: Bool])?["readOnlyHint"] == false)
+        let info = try payload(await tool("app_info"))
+        #expect(info["application"] as? String == "Lectern")
+        #expect((info["workflow"] as? [[String: String]])?.contains { $0["area"] == "Study" } == true)
+        #expect(info["modules"] == nil)
         let disabled = try await tool("list_modules")
         #expect(disabled["isError"] as? Bool == true)
         #expect(LibraryMCPActivity.history(root: library) == .init())
@@ -290,6 +299,53 @@ struct LibraryMCPProcessTests {
         let linked = try payload(await tool("lecture_pdfs", lectureArgs))
         let linkedFiles = try #require(linked["files"] as? [[String: Any]])
         #expect(linkedFiles.first?["local_path"] == nil)
+
+        let overview = try payload(await tool("get_study_overview"))
+        let overviewModules = try #require(overview["modules"] as? [[String: Any]])
+        #expect(overviewModules.count == 1)
+        #expect(overviewModules.first?["module_id"] as? String == module.id.uuidString)
+        #expect(overviewModules.first?["exam_date"] as? String == "2027-02-12")
+        #expect((overview["totals"] as? [String: Any])?["not_imported_slots"] as? Int == 1)
+        let deniedOverview = try await tool("get_study_overview", ["module_id": privateModule.id.uuidString])
+        #expect(deniedOverview["isError"] as? Bool == true)
+
+        let moduleSettings = try payload(await tool("get_module_settings", moduleArgs))
+        #expect(moduleSettings["instructions"] == nil)
+        let initialRevision = try #require(moduleSettings["revision"] as? String)
+        func patch(_ revision: String, _ changes: [String: Any]) async throws -> [String: Any] {
+            try await tool("update_module_settings", ["module_id": module.id.uuidString,
+                "expected_revision": revision, "patch": changes])
+        }
+        let noConsent = try await patch(initialRevision, ["studyOverrides": ["newCardLimit": 8]])
+        #expect(noConsent["isError"] as? Bool == true)
+        settings.moduleSettingsWrites = true
+        settings.moduleInstructionsAccess = true
+        try settings.save(root: library)
+        let optInSettings = try payload(await tool("get_module_settings", moduleArgs))
+        #expect(optInSettings["instructions"] as? String == "SYNTHETIC MODULE INSTRUCTIONS")
+        let revision = try #require(optInSettings["revision"] as? String)
+        if migrateToSQLite {
+            let edit = try payload(await patch(revision, ["instructions": "Practice with simple examples.",
+                                                         "studyOverrides": ["newCardLimit": 8]]))
+            #expect((edit["studyOverrides"] as? [String: Any])?["newCardLimit"] as? Int == 8)
+            #expect(edit["instructions"] as? String == "Practice with simple examples.")
+            let stale = try await patch(revision, ["studyOverrides": ["newCardLimit": 9]])
+            #expect(stale["isError"] as? Bool == true)
+            let saved = try await store.loadModule(moduleID: module.id)
+            #expect(saved.instructions == "Practice with simple examples.")
+            #expect(saved.plannedLectureCount == 3)
+            #expect(saved.examDate == (try ExamDate(year: 2027, month: 2, day: 12)))
+            let currentRevision = try #require(edit["revision"] as? String)
+            let malformed = try await patch(currentRevision, ["studyOverrides": ["newCardLimit": true]])
+            #expect(malformed["isError"] as? Bool == true)
+            let reset = try payload(await patch(currentRevision, ["studyOverrides": ["newCardLimit": NSNull()]]))
+            #expect((reset["studyOverrides"] as? [String: Any])?["newCardLimit"] == nil)
+            #expect((reset["effectiveStudy"] as? [String: Any])?["newCardLimit"] as? Int == 20)
+        } else {
+            let legacyDenied = try await patch(revision, ["instructions": "Do not save on legacy storage."])
+            #expect(legacyDenied["isError"] as? Bool == true)
+            #expect(try await store.loadModule(moduleID: module.id).instructions == "SYNTHETIC MODULE INSTRUCTIONS")
+        }
 
         settings.moduleIDs = []
         try settings.save(root: library)
