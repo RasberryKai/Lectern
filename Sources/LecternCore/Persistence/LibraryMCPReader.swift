@@ -64,18 +64,33 @@ public struct LibraryMCPReader {
 
     public func withSnapshot<T>(moduleID: UUID? = nil,
         _ body: (LibraryMCPSettings, [Module], [Lecture], (UUID, UUID) throws -> URL?) throws -> T) throws -> T {
+        try withStorageSnapshot(moduleID: moduleID) { settings, modules, lectures, _, pdf in
+            try body(settings, modules, lectures, pdf)
+        }
+    }
+
+    enum SnapshotStorage {
+        case files([UUID: URL])
+        case sqlite(LibrarySQLite)
+    }
+
+    typealias SnapshotBody<T> = (LibraryMCPSettings, [Module], [Lecture], SnapshotStorage,
+                                 @escaping (UUID, UUID) throws -> URL?) throws -> T
+
+    func withStorageSnapshot<T>(moduleID: UUID?, _ body: SnapshotBody<T>) throws -> T {
         try validateRoot(label: "The configured Lectern library")
         let descriptor = try acquireReadLock()
         defer { if descriptor >= 0 { _ = flock(descriptor, LOCK_UN); close(descriptor) } }
         try rejectPendingRecovery()
 
         let settings = try LibraryMCPSettings.load(root: root)
-        guard settings.enabled else { return try body(settings, [], [], { _, _ in nil }) }
+        guard settings.enabled else { return try body(settings, [], [], .files([:]), { _, _ in nil }) }
         if LibraryLayout.usesSQLite(root) {
             return try withSQLiteSnapshot(settings: settings, moduleID: moduleID, body)
         }
         let scope = settings.moduleIDs
         let moduleFolders = try directoryEntries(root.appendingPathComponent("Modules", isDirectory: true))
+        var directories: [UUID: URL] = [:]
         var modules: [Module] = []
         var lectures: [Lecture] = []
         var identities = Set<String>()
@@ -125,6 +140,7 @@ public struct LibraryMCPReader {
             module.plannedLectureCount = max(module.plannedLectureCount, module.lectureSlots.values.max() ?? 0)
             let occupied = Set(module.lectureSlots.values)
             module.slotStatusOverrides = module.slotStatusOverrides.filter { !occupied.contains($0.key) }
+            directories[id] = folder
             modules.append(module)
             lectures.append(contentsOf: loaded)
         }
@@ -135,11 +151,11 @@ public struct LibraryMCPReader {
             guard Self.containedRegularFile(candidate, in: root) else { return nil }
             return candidate
         }
-        return try body(settings, modules, lectures, pdf)
+        return try body(settings, modules, lectures, .files(directories), pdf)
     }
 
     private func withSQLiteSnapshot<T>(settings: LibraryMCPSettings, moduleID: UUID?,
-        _ body: (LibraryMCPSettings, [Module], [Lecture], (UUID, UUID) throws -> URL?) throws -> T) throws -> T {
+        _ body: SnapshotBody<T>) throws -> T {
         let database = LibraryLayout.database(in: root)
         var info = stat()
         if lstat(database.path, &info) != 0, errno == ENOENT {
@@ -161,7 +177,7 @@ public struct LibraryMCPReader {
             }
         }
         let active = Set(lectures.filter { !$0.isArchived }.map { "\($0.moduleID)/\($0.id)" })
-        return try body(settings, modules, lectures) { requestedModule, requestedLecture in
+        return try body(settings, modules, lectures, .sqlite(db)) { requestedModule, requestedLecture in
             guard active.contains("\(requestedModule)/\(requestedLecture)") else { return nil }
             let candidate = LibraryLayout.source(in: root, moduleID: requestedModule, lectureID: requestedLecture)
             return Self.containedRegularFile(candidate, in: root) ? candidate : nil

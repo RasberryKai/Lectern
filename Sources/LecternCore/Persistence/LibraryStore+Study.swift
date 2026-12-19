@@ -402,7 +402,7 @@ extension LibraryStore {
         return index
     }
 
-    private static func studyMemory(in lectures: [Lecture], journal: StudyJournalState) -> [UUID: StudyMemoryState] {
+    static func studyMemory(in lectures: [Lecture], journal: StudyJournalState) -> [UUID: StudyMemoryState] {
         var memory: [UUID: StudyMemoryState] = [:]
         for card in lectures.flatMap(\.cards) {
             if let state = journal.memory(for: card.id, studyScheduleID: card.studyScheduleID) {
