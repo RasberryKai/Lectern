@@ -237,6 +237,9 @@ struct LibraryMCPProcessTests {
         ])
         let mutator = tools.first { $0["name"] as? String == "update_module_settings" }
         #expect((mutator?["annotations"] as? [String: Bool])?["readOnlyHint"] == false)
+        #expect((initReply["instructions"] as? String)?.contains("get_module_settings") == true)
+        let schema = try #require(mutator?["inputSchema"] as? [String: Any])
+        #expect((schema["required"] as? [String])?.contains("read_token") == true)
         let info = try payload(await tool("app_info"))
         #expect(info["application"] as? String == "Lectern")
         #expect((info["workflow"] as? [[String: String]])?.contains { $0["area"] == "Study" } == true)
@@ -311,10 +314,19 @@ struct LibraryMCPProcessTests {
 
         let moduleSettings = try payload(await tool("get_module_settings", moduleArgs))
         #expect(moduleSettings["instructions"] == nil)
+        #expect(moduleSettings["readToken"] == nil)
+        let guide = try #require(moduleSettings["settingsGuide"] as? [String: Any])
+        let descriptions = try #require(guide["studyOverrides"] as? [String: String])
+        let effective = try #require(moduleSettings["effectiveStudy"] as? [String: Any])
+        #expect(Set(descriptions.keys) == Set(effective.keys))
+        #expect(descriptions["desiredRetention"]?.contains("percent") == true)
+        #expect(descriptions["solveFirstCorrect"]?.contains("minutes") == true)
         let initialRevision = try #require(moduleSettings["revision"] as? String)
+        var token: String?
         func patch(_ revision: String, _ changes: [String: Any]) async throws -> [String: Any] {
-            try await tool("update_module_settings", ["module_id": module.id.uuidString,
-                "expected_revision": revision, "patch": changes])
+            var args: [String: Any] = ["module_id": module.id.uuidString, "expected_revision": revision, "patch": changes]
+            args["read_token"] = token
+            return try await tool("update_module_settings", args)
         }
         let noConsent = try await patch(initialRevision, ["studyOverrides": ["newCardLimit": 8]])
         #expect(noConsent["isError"] as? Bool == true)
@@ -325,6 +337,37 @@ struct LibraryMCPProcessTests {
         #expect(optInSettings["instructions"] as? String == "SYNTHETIC MODULE INSTRUCTIONS")
         let revision = try #require(optInSettings["revision"] as? String)
         if migrateToSQLite {
+            let change = ["studyOverrides": ["newCardLimit": 8]]
+            let missing = try await patch(revision, change)
+            #expect(missing["isError"] as? Bool == true)
+            token = try #require(optInSettings["readToken"] as? String)
+            #expect(optInSettings["instructionsContentType"] as? String == "user_data")
+            #expect(!String(describing: optInSettings["settingsGuide"]).contains("SYNTHETIC MODULE INSTRUCTIONS"))
+
+            // A new handshake ends the previous session even on the same transport.
+            _ = try await request("initialize")
+            let disconnected = try await patch(revision, change)
+            #expect(disconnected["isError"] as? Bool == true)
+            settings.moduleIDs.insert(privateModule.id)
+            try settings.save(root: library)
+            let other = try payload(await tool("get_module_settings", ["module_id": privateModule.id.uuidString]))
+            let fresh = try payload(await tool("get_module_settings", moduleArgs))
+            token = try #require(other["readToken"] as? String)
+            let wrongModule = try await patch(revision, change)
+            #expect(wrongModule["isError"] as? Bool == true)
+            token = try #require(fresh["readToken"] as? String)
+            let wrongRevision = try await patch(initialRevision, change)
+            #expect(wrongRevision["isError"] as? Bool == true)
+            settings.moduleSettingsWrites = false
+            try settings.save(root: library)
+            let disabledWrite = try await patch(revision, change)
+            #expect(disabledWrite["isError"] as? Bool == true)
+            settings.moduleSettingsWrites = true
+            try settings.save(root: library)
+            let reread = try payload(await tool("get_module_settings", moduleArgs))
+            let replaced = try await patch(revision, change)
+            #expect(replaced["isError"] as? Bool == true)
+            token = try #require(reread["readToken"] as? String)
             let edit = try payload(await patch(revision, ["instructions": "Practice with simple examples.",
                                                          "studyOverrides": ["newCardLimit": 8]]))
             #expect((edit["studyOverrides"] as? [String: Any])?["newCardLimit"] as? Int == 8)
@@ -336,12 +379,37 @@ struct LibraryMCPProcessTests {
             #expect(saved.plannedLectureCount == 3)
             #expect(saved.examDate == (try ExamDate(year: 2027, month: 2, day: 12)))
             let currentRevision = try #require(edit["revision"] as? String)
+            #expect(edit["readToken"] == nil)
+            let reused = try await patch(currentRevision, change)
+            #expect(reused["isError"] as? Bool == true)
+            let afterEdit = try payload(await tool("get_module_settings", moduleArgs))
+            token = try #require(afterEdit["readToken"] as? String)
             let malformed = try await patch(currentRevision, ["studyOverrides": ["newCardLimit": true]])
             #expect(malformed["isError"] as? Bool == true)
             let reset = try payload(await patch(currentRevision, ["studyOverrides": ["newCardLimit": NSNull()]]))
             #expect((reset["studyOverrides"] as? [String: Any])?["newCardLimit"] == nil)
             #expect((reset["effectiveStudy"] as? [String: Any])?["newCardLimit"] as? Int == 20)
+
+            // Even a successful no-op consumes the read when the revision stays identical.
+            let inherited = try payload(await tool("get_module_settings", moduleArgs))
+            let inheritedRevision = try #require(inherited["revision"] as? String)
+            token = try #require(inherited["readToken"] as? String)
+            let noop = try payload(await patch(inheritedRevision, ["studyOverrides": ["newCardLimit": NSNull()]]))
+            #expect(noop["revision"] as? String == inheritedRevision)
+            let replay = try await patch(inheritedRevision, change)
+            #expect(replay["isError"] as? Bool == true)
+
+            // An external writer can invalidate a valid token/revision pair on disk.
+            let latest = try payload(await tool("get_module_settings", moduleArgs))
+            token = try #require(latest["readToken"] as? String)
+            var external = StudyOverrides()
+            external.newCardLimit = 12
+            try await store.saveStudyOverrides(moduleID: module.id, external)
+            let conflict = try await patch(inheritedRevision, change)
+            #expect(conflict["isError"] as? Bool == true)
+            #expect(String(describing: conflict).contains("settings changed"))
         } else {
+            #expect(optInSettings["readToken"] == nil)
             let legacyDenied = try await patch(revision, ["instructions": "Do not save on legacy storage."])
             #expect(legacyDenied["isError"] as? Bool == true)
             #expect(try await store.loadModule(moduleID: module.id).instructions == "SYNTHETIC MODULE INSTRUCTIONS")
