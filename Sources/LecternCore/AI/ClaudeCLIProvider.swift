@@ -90,7 +90,7 @@ public struct ClaudeCLIProvider: AIProvider {
         let arguments = try Self.arguments(for: request,
                                            model: request.model.isEmpty ? defaultModel : request.model,
                                            pdfURL: pdfURL)
-        let scopedMCP = request.chatSnapshot.map { ChatSourceToolContract.isEnabled(in: $0) } ?? false
+        let scopedMCP = request.hasSourceTools
         onEvent(.stage("Starting Claude"))
         if let snapshot = request.chatSnapshot {
             let context = ChatProviderContext(request: request, snapshot: snapshot)
@@ -104,12 +104,12 @@ public struct ClaudeCLIProvider: AIProvider {
         }
         let preview = ChatPreviewEmitter(onEvent: onEvent)
         let tracker = request.chatSnapshot.map { ChatCLIReadTracker(context: ChatProviderContext(request: request, snapshot: $0), onEvent: onEvent, allowsWebSearch: request.allowsWebSearch) }
-        let sourceTracker = request.chatSnapshot.flatMap { ChatSourceToolContract.isEnabled(in: $0) ? ChatSourceProgressTracker(onEvent: onEvent) : nil }
+        let sourceTracker = scopedMCP ? ChatSourceProgressTracker(onEvent: onEvent) : nil
         let invocation = CLIInvocation(executableURL: executableURL,
                                        arguments: arguments,
                                        workingDirectory: inputDirectory,
                                        promptURL: promptURL,
-                                       streaming: request.kind == .ask || request.chatSnapshot != nil,
+                                       streaming: request.kind == .ask || request.chatSnapshot != nil || scopedMCP,
                                        outputLimit: maximumOutputBytes,
                                        errorLimit: maximumErrorBytes,
                                        timeout: timeout,
@@ -153,7 +153,25 @@ public struct ClaudeCLIProvider: AIProvider {
             if !result.emittedText { onEvent(.text(response.content)) }
             return response
         }
+        if scopedMCP { return try Self.parseSourceGeneration(result.stdout) }
         return try Self.parseStructuredResult(result.stdout)
+    }
+
+    static func parseSourceGeneration(_ data: Data) throws -> AIResponse {
+        var final: Data?
+        for line in data.split(separator: 10) {
+            guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+            if event["type"] as? String == "system", event["subtype"] as? String == "init",
+               let detail = mcpServerStartupError(event) { throw AIError.configuration(detail) }
+            if event["type"] as? String == "result" { final = Data(line) }
+            if let message = event["message"] as? [String: Any], let blocks = message["content"] as? [[String: Any]] {
+                for block in blocks where block["type"] as? String == "tool_result" {
+                    if let detail = fatalSourceToolError(in: block) { throw AIError.configuration(detail) }
+                }
+            }
+        }
+        guard let final else { throw AIError.invalidResponse("Missing structured generation result.") }
+        return try parseStructuredResult(final)
     }
 
     private static func captureReportedUsage(_ data: Data, trace: AIInteractionTrace) {
@@ -257,7 +275,7 @@ public struct ClaudeCLIProvider: AIProvider {
         var tools = pdfURL == nil && request.chatSnapshot == nil && images.isEmpty ? [] : ["Read"]
         let webTools = request.allowsWebSearch ? ["WebSearch", "WebFetch"] : []
         tools += webTools
-        let sourcesEnabled = request.chatSnapshot.map { ChatSourceToolContract.isEnabled(in: $0) } ?? false
+        let sourcesEnabled = request.hasSourceTools
         var arguments = [
             "-p",
             sourcesEnabled ? "--restricted" : "--safe-mode",
@@ -273,13 +291,14 @@ public struct ClaudeCLIProvider: AIProvider {
         if !webTools.isEmpty {
             arguments += ["--allowedTools", webTools.joined(separator: ",")]
         }
-        if let snapshot = request.chatSnapshot, ChatSourceToolContract.isEnabled(in: snapshot) {
+        if sourcesEnabled {
             guard let executable = sourceMCPExecutableURL ?? resolveSourceMCPExecutableURL() else {
                 throw AIError.configuration("The Lectern source-search helper is missing. Run the packaged app or build the lectern command-line tool alongside the app.")
             }
             arguments += ["--strict-mcp-config", "--mcp-config", try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory),
                           "--allowedTools", "mcp__lectern__search_sources",
                           "--allowedTools", "mcp__lectern__read_source",
+                          "--allowedTools", "mcp__lectern__read_lecture",
                           "--max-turns", "32"]
         }
         if let snapshot = request.chatSnapshot {
@@ -295,6 +314,9 @@ public struct ClaudeCLIProvider: AIProvider {
         }
         if let pdfURL {
             let path = String(pdfURL.standardizedFileURL.path.dropFirst())
+            guard !path.contains(where: { "*?[]()\n\r".contains($0) }) else {
+                throw AIError.configuration("The PDF path contains CLI permission pattern characters.")
+            }
             arguments += ["--allowedTools", "Read(//\(path))"]
         }
         for image in images {
@@ -310,7 +332,11 @@ public struct ClaudeCLIProvider: AIProvider {
             guard let schema = request.outputSchema else {
                 throw AIError.configuration("No output schema is available for this structured CLI job.")
             }
-            arguments += ["--output-format", "json", "--json-schema", schema]
+            if sourcesEnabled {
+                arguments += ["--output-format", "stream-json", "--verbose", "--json-schema", schema]
+            } else {
+                arguments += ["--output-format", "json", "--json-schema", schema]
+            }
         }
         return arguments
     }

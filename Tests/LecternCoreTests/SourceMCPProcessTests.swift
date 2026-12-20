@@ -64,7 +64,7 @@ struct SourceMCPProcessTests {
         process.standardOutput = stdout
         process.standardError = stderr
         try process.run()
-        stdin.fileHandleForWriting.write(try requests(query: "Unique ledger recognition phrase"))
+        stdin.fileHandleForWriting.write(try requests(query: "Unique ledger recognition phrase", lectureID: lecture.id))
         stdin.fileHandleForWriting.closeFile()
 
         // Drain both output pipes while the helper is running. The slide image
@@ -84,11 +84,11 @@ struct SourceMCPProcessTests {
         let responses = try responseData.split(separator: 10).map { line in
             try #require(JSONSerialization.jsonObject(with: Data(line)) as? [String: Any])
         }
-        #expect(responses.count == 4)
+        #expect(responses.count == 5)
         let initialize = try result(for: 1, in: responses)
         #expect((initialize["serverInfo"] as? [String: Any])?["name"] as? String == "lectern")
         let tools = try result(for: 2, in: responses)["tools"] as? [[String: Any]]
-        #expect(Set((tools ?? []).compactMap { $0["name"] as? String }) == ["search_sources", "read_source"])
+        #expect(Set((tools ?? []).compactMap { $0["name"] as? String }) == ["search_sources", "read_source", "read_lecture"])
 
         let search = try result(for: 3, in: responses)
         #expect(search["isError"] as? Bool == false)
@@ -104,6 +104,8 @@ struct SourceMCPProcessTests {
         #expect((readContent.first?["text"] as? String)?.contains("Unique ledger recognition phrase") == true)
         #expect(readContent.contains { $0["type"] as? String == "image" && $0["mimeType"] as? String == "image/png" && $0["data"] != nil })
 
+        let page = try result(for: 5, in: responses)
+        #expect((page["content"] as? [[String: String]])?.first?["text"]?.contains("Unique ledger recognition phrase") == true)
         let receipt = try SourceSearchService(jobDirectory: readJob).receipt()
         #expect(receipt.searchCount == 1)
         #expect(receipt.readCount == 1)
@@ -130,7 +132,7 @@ private final class ProcessPipeDrain: @unchecked Sendable {
     }
 }
 
-private func requests(query: String) throws -> Data {
+private func requests(query: String, lectureID: UUID) throws -> Data {
     let values: [[String: Any]] = [
         ["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [
             "protocolVersion": "2025-11-25", "capabilities": [:], "clientInfo": ["name": "LecternTests", "version": "1"]
@@ -142,6 +144,9 @@ private func requests(query: String) throws -> Data {
         ]],
         ["jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": [
             "name": "read_source", "arguments": ["refs": ["L1 S1"]]
+        ]],
+        ["jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": [
+            "name": "read_lecture", "arguments": ["lectureID": lectureID.uuidString, "content": "slides", "slides": [1]]
         ]]
     ]
     return try values.reduce(into: Data()) { output, value in

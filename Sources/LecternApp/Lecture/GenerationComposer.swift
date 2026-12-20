@@ -98,23 +98,8 @@ extension LectureWindowModel {
 struct GenerationComposer: View {
     @Bindable var model: LectureWindowModel
     @State private var rulesTitle: String?
-    @State private var moduleCardCount: Int?
-
-    private struct ContextRefresh: Equatable {
-        let settingsVisible: Bool
-        let otherLectures: [LectureRowSummary]
-        let fullSourceIDs: Set<UUID>
-    }
-
-    private var contextRefresh: ContextRefresh {
-        ContextRefresh(settingsVisible: model.app.showSettings,
-                       otherLectures: model.app.lectureRows(in: model.ref.moduleID).filter { $0.id != model.ref.lectureID },
-                       fullSourceIDs: Set(model.generationDraft.sources.fullLectures.keys))
-    }
-
     var body: some View {
         let context = generationContext
-        let refresh = contextRefresh
         GenerateCardsPane(
             instructions: $model.generationDraft.instructions,
             showSources: $model.isPickingGenerationSources,
@@ -142,9 +127,9 @@ struct GenerationComposer: View {
                               initialSelection: model.generationDraft.sources,
                               onSupportingSelection: { model.generationDraft.sources = $0 })
         }
-        .task(id: refresh) {
-            guard !refresh.settingsVisible else { return }
-            await loadContext(excludingFullSourceIDs: refresh.fullSourceIDs)
+        .task(id: model.app.showSettings) {
+            guard !model.app.showSettings else { return }
+            await loadContext()
         }
     }
 
@@ -173,10 +158,6 @@ struct GenerationComposer: View {
         if !moduleInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             context.append(("module instructions", "Module instructions · \(model.moduleName)"))
         }
-        if let moduleCardCount, moduleCardCount > 0 {
-            context.append(("\(Format.count(moduleCardCount, "module card")) as covered",
-                            "\(Format.count(moduleCardCount, "existing module card")) marked as already covered"))
-        }
         if !drafts.isEmpty {
             context.append((Format.count(drafts.count, "chat card"), "\(Format.count(drafts.count, "chat card draft")) carried into the new set"))
         }
@@ -189,16 +170,12 @@ struct GenerationComposer: View {
         return context
     }
 
-    private func loadContext(excludingFullSourceIDs: Set<UUID>) async {
+    private func loadContext() async {
         let rules = try? await model.app.store.loadCardRules()
-        let count = try? await model.app.store.generationCoveredCardCount(
-            moduleID: model.ref.moduleID, excludingLectureID: model.ref.lectureID,
-            excludingFullSourceIDs: excludingFullSourceIDs)
         guard !Task.isCancelled else { return }
         rulesTitle = rules.map { selection in
             selection.rules.split(separator: "\n").first { $0.hasPrefix("#") }
                 .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "# ")) } ?? selection.preset.filename
         }
-        moduleCardCount = count
     }
 }

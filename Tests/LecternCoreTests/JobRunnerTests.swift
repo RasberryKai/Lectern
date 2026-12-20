@@ -210,7 +210,7 @@ private actor RetriedAskProvider: AIProvider {
         #expect(pending.jobs.last?.pages == [1, 2])
         let request = try #require(await provider.requests.first)
         #expect(request.prompt.contains("Cover every vocabulary entry. Prefer definitions."))
-        #expect(request.prompt.contains("Other lecture card"))
+        #expect(!request.prompt.contains("Other lecture card"))
         #expect(!request.prompt.contains("Old approved card"))
         #expect(!request.prompt.contains("Old edited card"))
         await provider.release()

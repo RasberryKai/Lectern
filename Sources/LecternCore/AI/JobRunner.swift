@@ -68,7 +68,7 @@ public enum JobActivity: Equatable, Sendable {
         case "Reading uploaded images…": self = .images
         case "Read pasted text": self = .pastedText
         case "Searching sources…": self = .searchingSources
-        case "Reading sources…": self = .readingSources
+        case "Reading sources…", "Reading lecture page…": self = .readingSources
         default: return nil
         }
     }
@@ -302,14 +302,9 @@ public actor JobRunner {
         guard pages.allSatisfy({ $0 > 0 && $0 <= initial.pageCount }) else { throw AIError.configuration("Repair invalid source slide links before sending this request.") }
         let cardRules = kind == .generate || kind == .revise ? try await store.loadCardRules() : nil
         let rules = cardRules?.rules ?? ""
-        let support = kind == .generate
-            ? try await store.generationSupportingMaterial(supportingSources, excludingLectureID: lectureID)
-            : (material: [], fullSourceIDs: [])
-        let fronts = kind == .generate
-            ? try await store.generationCoveredFronts(moduleID: moduleID, excludingLectureID: lectureID,
-                                                      excludingFullSourceIDs: support.fullSourceIDs)
-            : []
-        let material = support.material + (kind == .generate ? supportingFiles.compactMap(\.material) : [])
+        let references = kind == .generate
+            ? try await store.selectedReferences(supportingSources, excludingLectureID: lectureID) : []
+        let material = kind == .generate ? supportingFiles.compactMap(\.material) : []
         let excerptBytes = material.filter { !$0.isFullSource }.reduce(0) { $0 + $1.name.utf8.count + $1.text.utf8.count }
         guard excerptBytes <= GenerationSupportingMaterial.combinedByteLimit else {
             throw AIError.limit("The supporting excerpts are too large. Remove some supporting sources or files and try again.")
@@ -328,7 +323,7 @@ public actor JobRunner {
             }
         } else { contextCards = nil }
         let prompt = try PromptBuilder.build(kind: kind, rules: rules, module: module, lecture: initial,
-                                             pages: pages, existingFronts: fronts,
+                                             pages: pages, existingFronts: [],
                                              card: (kind == .ask || kind == .chat) && thread?.flashcardContext != .current ? nil : card, feedback: feedback,
                                              thread: thread, question: question, generationInstructions: additionalInstructions,
                                              contextCards: contextCards, includeReplacementDrafts: createNewSet,
@@ -362,7 +357,16 @@ public actor JobRunner {
         var request = AIRequest(jobID: job.id, kind: kind, model: resolvedModel, prompt: prompt, pdf: pdf, workingDirectory: directory)
         let images = kind == .generate ? try supportingFiles.compactMap { try $0.freezeImage(in: directory) } : []
         if !images.isEmpty { request.generationImages = images }
-        if !material.isEmpty || !images.isEmpty {
+        if let service = try await store.freezeReferences(references, selection: supportingSources, directory: directory) {
+            request.generationSourceIDs = references.map(\.id)
+            request.prompt = """
+            \(service.promptLegend)
+            Before structured generation, inspect the primary slides and use these tools to retrieve relevant supporting evidence. If asked to avoid duplicates, check approved cards from attached references. Respect the student's exclusions. Report incomplete checks in a flag. Only the current PDF defines coverage, sourceSlides and skipped. Attached lectures are never separate generation targets.
+
+            """ + request.prompt
+            job.prompt = request.prompt
+        }
+        if !references.isEmpty || !material.isEmpty || !images.isEmpty {
             request.generationUsesSupportingMaterial = true
             request.systemPrompt += "\n\n" + PromptBuilder.supportingMaterialPolicy
         }
@@ -459,12 +463,14 @@ public actor JobRunner {
         struct Input: Encodable {
             var kind: JobKind; var model: String; var systemPrompt: String; var prompt: String; var pdf: Data?
             var chatSnapshot: ChatSnapshot?; var generationUsesSupportingMaterial: Bool?
+            var generationSourceIDs: [UUID]?
             var generationImages: [GenerationImageAsset]?
         }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         return PromptBuilder.hash(try encoder.encode(Input(kind: request.kind, model: request.model,
             systemPrompt: request.systemPrompt, prompt: request.prompt, pdf: request.pdf, chatSnapshot: request.chatSnapshot,
-            generationUsesSupportingMaterial: request.generationUsesSupportingMaterial, generationImages: request.generationImages)))
+            generationUsesSupportingMaterial: request.generationUsesSupportingMaterial,
+            generationSourceIDs: request.generationSourceIDs, generationImages: request.generationImages)))
     }
 
     func schedule() {
@@ -799,6 +805,7 @@ public actor JobRunner {
         request.pdf = FileManager.default.fileExists(atPath: pdfURL.path) ? try Data(contentsOf: pdfURL) : nil
         guard request.jobID == jobID, request.kind == job.kind, try Self.inputHash(request) == job.inputHash else { throw AIError.invalidResponse("The immutable job snapshot is missing or changed. Start a new job instead.") }
         for image in request.generationImages ?? [] { _ = try image.verifiedData(in: directory) }
+        if request.hasSourceTools { try SourceSearchService(jobDirectory: directory).resetUsage() }
         job.state = .running; job.error = nil; job.finishedAt = nil
         let frozen = job
         try Task.checkCancellation()

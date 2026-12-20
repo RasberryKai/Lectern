@@ -5,6 +5,45 @@ import Testing
 @testable import LecternCore
 
 struct SourceSearchServiceTests {
+    @Test func duplicateNamesPageByIDAndRejectDetachedOrFocusedOnlyLectures() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let index = SourceSearchIndex(rootURL: root)
+        let texts = Dictionary(uniqueKeysWithValues: (1...18).map { ($0, "Evidence on page \($0).") })
+        let sources = try (1...3).map { n in
+            let lecture = Lecture(moduleID: UUID(), name: "Repeated", pageCount: 18)
+            return try indexedSource(index, moduleID: lecture.moduleID, moduleName: "Repeated", number: 1,
+                lecture: lecture, slideTexts: n == 3 ? texts.mapValues { "Private " + $0 } : texts)
+        }
+        let job = root.appendingPathComponent("job")
+        let service = try SourceSearchService.freeze(index: index, jobDirectory: job, lectures: sources,
+                                                     focusOnlyLectureID: sources[2].id)
+        #expect(!service.promptLegend.contains("Evidence"))
+        for source in sources.prefix(2) {
+            #expect(service.promptLegend.contains(source.id.uuidString))
+            let args = ["lectureID": source.id.uuidString, "content": "slides"]
+            let first = try service.readLecture(arguments: args)
+            #expect(first.contains(#""nextOffset":16"#))
+            #expect(!first.contains("page 17."))
+            let last = try service.readLecture(arguments: ["lectureID": source.id.uuidString, "content": "slides", "offset": 16])
+            #expect(last.contains("page 18."))
+            #expect(!last.contains("nextOffset"))
+            let selected = try service.readLecture(arguments: ["lectureID": source.id.uuidString, "content": "both", "slides": [7]])
+            #expect(selected.contains("page 7."))
+            #expect(!selected.contains("page 8."))
+        }
+        #expect(try service.receipt().slideCount == 36)
+        #expect(try service.search(groups: [.init(idea: "outside", terms: ["Private"])]).isEmpty)
+        for id in [sources[2].id, UUID(), sources[0].moduleID] {
+            #expect(throws: AIError.self) { try service.readLecture(arguments: ["lectureID": id.uuidString, "content": "both"]) }
+        }
+        #expect(throws: AIError.self) { try service.validateRetry(selection: .init(lectureIDs: [sources[0].id])) }
+        #expect(throws: AIError.self) {
+            try service.validateRetry(selection: .init(wholeModuleIDs: sources.map(\.moduleID),
+                fullLectures: [sources[0].id: .init(includeSlides: false)]))
+        }
+    }
+
     @Test func phraseBeyondPreviewMatchesAcrossExtractedLineBreaksAndStaysScoped() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-source-index-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

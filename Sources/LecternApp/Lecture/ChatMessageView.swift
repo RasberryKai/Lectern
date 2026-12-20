@@ -167,11 +167,12 @@ struct ChatMessageView: View {
     }
     private var readReceipt: String {
         var parts: [String] = []
-        if let receipt = message.sourceReceipt,
-           let lectures = message.sourceLectures, !lectures.isEmpty {
-            let label = ChatSourceLabel.messages(lectures)
-            let counts = [Format.count(receipt.slideCount, "slide"), Format.count(receipt.cardCount, "card")]
-            parts.append("Read \(label) · \(counts.joined(separator: ", "))")
+        if let receipt = message.sourceReceipt {
+            if receipt.searchCount > 0 { parts.append("Source searches · \(receipt.searchCount)") }
+            if receipt.readCount > 0 {
+                let counts = [Format.count(receipt.slideCount, "slide"), Format.count(receipt.cardCount, "card")]
+                parts.append("Read from sources · \(counts.joined(separator: ", "))")
+            }
         }
         if !message.read.isEmpty { parts.append("Read " + model.chatContextLabel(message.read)) }
         return parts.joined(separator: " · ")

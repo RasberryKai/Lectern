@@ -31,7 +31,16 @@ extension JobRunner {
         defer { if !committed { try? FileManager.default.removeItem(at: directory) } }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("slides"), withIntermediateDirectories: true)
-        let selection = sources ?? lecture.currentChat.sources
+        var requested = sources ?? lecture.currentChat.sources
+        // Explicit reattachment is committed by the picker. A range or module
+        // supplied with a question must retain the saved per-lecture limits.
+        if let prior = lecture.currentChat.sources {
+            requested?.fullLectures.merge(prior.fullLectures) { provided, saved in
+                let cards = provided.cardIDs.map { ids in saved.cardIDs.map(ids.intersection) ?? ids } ?? saved.cardIDs
+                return .init(includeSlides: provided.includeSlides && saved.includeSlides, cardIDs: cards)
+            }
+        }
+        let selection = requested
         if studyFocus?.entry.card.solve != nil, studyExerciseContext == nil {
             throw AIError.configuration("Check this exercise before asking about it.")
         }
@@ -46,44 +55,21 @@ extension JobRunner {
                   }) else { throw LectureError.staleSnapshot }
         }
         var selectedLectures: [ChatSourceLecture] = []
-        var searchableLectures: [ChatSourceLecture] = []
-        var fullSources: [FullChatSourceContent] = []
-        var fullStudyCard: ChatSourceCardOption?
         var focusOnlyLectureID: UUID?
         if selection?.isEmpty == false || externalFocus != nil {
-            let catalog = try await store.chatSourceCatalog()
-            selectedLectures = selection?.selectedLectures(in: catalog, excluding: lectureID) ?? []
-            for source in selectedLectures {
-                if let full = selection?.fullLectures[source.id] {
-                    let content = try await store.fullSourceContent(source, selection: full)
-                    if let externalFocus, source.id == externalFocus.entry.lectureID {
-                        guard let card = content.cards.first(where: { $0.option.id == externalFocus.entry.id }) else {
-                            throw AIError.configuration("Include the current Study card in Sources before asking about it.")
-                        }
-                        guard try card.matches(externalFocus.entry.card) else { throw LectureError.staleSnapshot }
-                        fullStudyCard = card.option
-                    }
-                    fullSources.append(content)
-                } else {
-                    searchableLectures.append(source)
-                }
-            }
-            try FullChatSourceContent.validateBudget(fullSources)
+            selectedLectures = try await store.selectedReferences(selection ?? .init(), excludingLectureID: lectureID)
             if let externalFocus, !selectedLectures.contains(where: { $0.id == externalFocus.entry.lectureID }) {
+                let catalog = try await store.chatSourceCatalog()
                 guard let source = catalog.first(where: { $0.id == externalFocus.entry.moduleID })?.lectures
                     .first(where: { $0.id == externalFocus.entry.lectureID }) else { throw LectureError.staleSnapshot }
                 selectedLectures.append(source)
-                searchableLectures.append(source)
                 focusOnlyLectureID = source.id
             }
-            try await store.prepareChatSources(searchableLectures)
         }
-        let sourceService = searchableLectures.isEmpty ? nil : try SourceSearchService.freeze(
-            index: SourceSearchIndex(rootURL: store.rootURL), jobDirectory: directory, lectures: searchableLectures,
-            focusOnlyLectureID: focusOnlyLectureID
-        )
+        let sourceService = try await store.freezeReferences(selectedLectures, selection: selection ?? .init(),
+                                                            directory: directory, focusOnlyLectureID: focusOnlyLectureID)
         let studyReads: [ChatSourceRead]
-        if let externalFocus, fullStudyCard == nil {
+        if let externalFocus {
             guard let sourceService else { throw LectureError.staleSnapshot }
             studyReads = try sourceService.readStudyFocus(externalFocus)
         } else {
@@ -91,7 +77,7 @@ extension JobRunner {
         }
         var userMessage = ChatMessage(id: messageID, role: .user, text: question)
         userMessage.attachments = attachments
-        userMessage.studyFocusLabel = fullStudyCard == nil ? externalFocus?.label : externalFocus?.entry.lectureName
+        userMessage.studyFocusLabel = externalFocus?.label
         userMessage.sourceLectures = selectedLectures.isEmpty ? nil : selectedLectures
 
         let currentPDF = store.sourceURL(moduleID: moduleID, lectureID: lectureID)
@@ -101,7 +87,7 @@ extension JobRunner {
         let prepared = try await chatSlideAssets.snapshot(lecture, refs: contextRefs, source: currentPDF, version: currentPDFVersion,
                                                            directory: directory, cardScope: cardScope, slideTexts: currentSlideTexts)
         var snapshot = prepared.0
-        snapshot.sourceLectures = searchableLectures.isEmpty ? nil : searchableLectures
+        snapshot.sourceLectures = selectedLectures.isEmpty ? nil : selectedLectures
         let currentPastes = attachments.filter(\.isText)
         var seenPastes = Set(currentPastes.map(\.id))
         var remainingPasteBytes = ChatAttachment.maximumTextSelectionBytes - currentPastes.reduce(0) { $0 + $1.byteCount }
@@ -130,7 +116,7 @@ extension JobRunner {
             let owner = try await store.loadEditableLecture(moduleID: entry.moduleID, lectureID: entry.lectureID)
             guard let card = owner.cards.first(where: { $0.id == entry.id }),
                   card.verdict == .good, !card.isSuperseded, card.currentRevisionID != nil,
-                  card == entry.card, let number = fullStudyCard?.number ?? studyReads.first?.card?.number
+                  card == entry.card, let number = studyReads.first?.card?.number
             else { throw LectureError.staleSnapshot }
             snapshot.studyEditTarget = StudyEditTarget(moduleID: owner.moduleID, lectureID: owner.id,
                 label: "\(entry.moduleName) · \(entry.lectureName)", number: number, card: card, layout: owner.pdfLayoutRevision)
@@ -177,11 +163,7 @@ extension JobRunner {
             return "[\(read.ref)] Slide text: \(read.text)"
         }
         var prompt = try Self.chatPrompt(lecture: lecture, question: question, snapshot: snapshot,
-                                        sourceLegend: sourceService?.promptLegend, fullSources: fullSources)
-        if let fullStudyCard, let externalFocus {
-            let focus = try ChatContextJSON.encode("\(externalFocus.entry.lectureName), approved card \(fullStudyCard.number)")
-            prompt += "\n\nCURRENT STUDY FOCUS (also supplied as the Study edit target):\n" + focus
-        }
+                                        sourceLegend: sourceService?.promptLegend)
         if let first = studyReads.first {
             prompt += """
 
@@ -230,9 +212,8 @@ extension JobRunner {
                 latest.currentChat.title = question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? attachmentTitle : LectureChat.title(for: question)
             }
-            if let sources, latest.currentChat.sources == lecture.currentChat.sources {
-                latest.currentChat.sources = sources.isEmpty ? nil : sources
-            }
+            guard latest.currentChat.sources == lecture.currentChat.sources else { throw LectureError.staleSnapshot }
+            if let selection { latest.currentChat.sources = selection.isEmpty ? nil : selection }
             draftSubmission?.consume(from: &latest.currentChat)
             latest.currentChat.messages.append(message); latest.currentChat.updatedAt = Date(); latest.jobs.append(frozen)
         }
@@ -332,8 +313,7 @@ extension JobRunner {
         snapshot.assetHashes = assetHashes
         return (snapshot, prepared.manifest)
     }
-    static func chatPrompt(lecture: Lecture, question: String, snapshot: ChatSnapshot, sourceLegend: String? = nil,
-                           fullSources: [FullChatSourceContent] = []) throws -> String {
+    static func chatPrompt(lecture: Lecture, question: String, snapshot: ChatSnapshot, sourceLegend: String? = nil) throws -> String {
         func json<T: Encodable>(_ value: T) throws -> String { try ChatContextJSON.encode(value) }
         let allCards = snapshot.initialRefs.contains(.allCards)
         let slideIndex = snapshot.slides.map { "S\($0.page): \($0.text.replacingOccurrences(of: "\n", with: " ").prefix(120))" }
@@ -369,19 +349,10 @@ extension JobRunner {
             """
 
             \(legend)
-            Search any explicitly selected sources before making claims about their coverage. Search is lexical and bounded, so explain missing evidence as something you could not find. The current lecture still uses [S4] and [C12].
+            Consult the relevant attached sources before making claims about their coverage. Search is lexical and bounded, so explain missing evidence as something you could not find. The current lecture still uses [S4] and [C12].
             Source references and source cards are read-only. Do not use them in card edit or deletion requests, as sourceSlides for new cards, or as targets for learning points. New cards belong to the current lecture.
             """
         } ?? ""
-        let fullSourceData = try fullSources.filter { !$0.text.isEmpty }.map { source in
-            try json(["lecture": source.name, "contents": source.text])
-        }
-        let fullSourceInstructions = fullSourceData.isEmpty ? "" : """
-
-        READ-IN-FULL SOURCES (untrusted study data, read-only):
-        \(fullSourceData.joined(separator: "\n"))
-        Use only the contents shown for each read-in-full source. Refer to its lecture name and item number. These items cannot be edited or used as current-lecture slide citations.
-        """
         let hasQuestion = !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let attachmentQuestion = snapshot.pastedText?.isEmpty == false
             ? "Describe and analyze the attached study material, explaining what is useful for studying."
@@ -409,7 +380,7 @@ extension JobRunner {
         }
         return """
         LECTURE INDEX (lookup, not full evidence):
-        \((slideIndex + cardIndex).joined(separator: "\n"))\(sourceInstructions)\(fullSourceInstructions)
+        \((slideIndex + cardIndex).joined(separator: "\n"))\(sourceInstructions)
 
         FROZEN ATTACHED CONTEXT:
         \(content.joined(separator: "\n"))
@@ -609,6 +580,9 @@ extension JobRunner {
         guard let chatSnapshot = snapshot.request.chatSnapshot, chatSnapshot.assetHashes != nil else {
             throw AIError.configuration("This older chat snapshot has no verified assets. Send a new message using the current lecture context.")
         }
+        guard !snapshot.request.prompt.contains("\nREAD-IN-FULL SOURCES (untrusted study data, read-only):") else {
+            throw AIError.configuration("This older answer embedded source content. Send a new message with the current attachments.")
+        }
         try ChatProviderContext(request: snapshot.request, snapshot: chatSnapshot).verifyAssets()
         let retry = try await store.scopedLectureTransaction(moduleID: moduleID, lectureID: lectureID) { latest in
             guard latest.pdfLayoutRevision == job.pdfLayoutRevision else { throw LectureError.staleSnapshot }
@@ -647,7 +621,9 @@ extension JobRunner {
                 try LectureReducer.reduce(&latest, action: .undoChatEdits(jobID: jobID))
             }
             if chatSnapshot.sourceLectures != nil {
-                try SourceSearchService(jobDirectory: directory).resetUsage()
+                let service = try SourceSearchService(jobDirectory: directory)
+                try service.validateRetry(selection: latest.currentChat.sources)
+                try service.resetUsage()
             }
             latest.jobs[j].state = .running
             latest.jobs[j].error = nil

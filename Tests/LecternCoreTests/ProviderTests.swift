@@ -419,6 +419,7 @@ struct ProviderTests {
         #expect(arguments[turnIndex + 1] == "32")
         #expect(arguments.contains("mcp__lectern__search_sources"))
         #expect(arguments.contains("mcp__lectern__read_source"))
+        #expect(arguments.contains("mcp__lectern__read_lecture"))
         let mcpIndex = try #require(arguments.firstIndex(of: "--mcp-config"))
         let config = try #require(JSONSerialization.jsonObject(with: Data(arguments[mcpIndex + 1].utf8)) as? [String: Any])
         let servers = try #require(config["mcpServers"] as? [String: Any])
@@ -651,6 +652,54 @@ struct ProviderTests {
         #expect(payload.contains("\"editable\":true"))
     }
 
+    @Test(arguments: [false, true]) func messagesRetrievesBeforeStructuredOutput(generate: Bool) async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let job = root.appendingPathComponent("job", isDirectory: true)
+        try FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
+        let lecture = Lecture(moduleID: UUID(), name: "Attached", cards: [Card(front: "Ledger", back: "Evidence", verdict: .good)])
+        let index = SourceSearchIndex(rootURL: root.appendingPathComponent("library", isDirectory: true))
+        _ = try index.replaceLecture(moduleName: "Fixture", lectureNumber: 1, lecture: lecture, slideTexts: [:])
+        let source = ChatSourceLecture(id: lecture.id, moduleID: lecture.moduleID, moduleName: "Fixture",
+            name: lecture.name, number: 1, slideCount: 0, approvedCardCount: 1)
+        let service = try SourceSearchService.freeze(index: index, jobDirectory: job, lectures: [source])
+        var request = try chatRequest(in: job)
+        request.chatSnapshot!.initialRefs = []
+        request.chatSnapshot!.sourceLectures = [source]
+        if generate {
+            request = AIRequest(jobID: UUID(), kind: .generate, model: "fixture", prompt: service.promptLegend,
+                                pdf: Data("primary".utf8), workingDirectory: job)
+            request.generationSourceIDs = [lecture.id]
+            let args = try ClaudeCLIProvider.arguments(for: request, model: "fixture", pdfURL: nil,
+                                                       sourceMCPExecutableURL: URL(fileURLWithPath: "/fixture/lectern"))
+            #expect(args.contains("mcp__lectern__read_lecture"))
+            #expect(args.contains("--strict-mcp-config"))
+            #expect(!args.contains("WebSearch"))
+        }
+        let first = sseChat(blocks: [
+            ["type": "tool_use", "id": "search", "name": "search_sources", "input": ["groups": [["idea": "Ledger", "terms": ["ledger"]]]]],
+            ["type": "tool_use", "id": "ref", "name": "read_source", "input": ["refs": ["L1 C1"]]],
+            ["type": "tool_use", "id": "page", "name": "read_lecture", "input": ["lectureID": lecture.id.uuidString, "content": "both"]]
+        ], stop: "tool_use", input: 10, output: 3)
+        let answer = generate ? #"{"cards":[],"skipped":[]}"# : #"{"message":"Done","edits":[],"quiz":[]}"#
+        let session = URLSessionStub.makeSession(status: 200, body: first)
+        URLSessionStub.state.enqueue(sseChat(blocks: [["type": "text", "text": answer]], stop: "end_turn", input: 20, output: 9))
+        let provider = MessagesAPIProvider(apiKey: { "fixture" }, session: session, endpoint: URL(string: "https://api.example.test/v1/messages")!)
+        let response = try await provider.execute(request, onEvent: { _ in })
+        if generate { #expect(response.content == answer) }
+        let data = try #require(URLSessionStub.state.lastRequest()?.httpBody)
+        let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let messages = try #require(body["messages"] as? [[String: Any]])
+        let results = try #require(messages.last?["content"] as? [[String: Any]])
+        #expect(results.count == 3)
+        #expect(results.allSatisfy { $0["is_error"] == nil })
+        #expect(try service.receipt().cardCount == 1)
+        if generate {
+            #expect((body["tools"] as? [[String: Any]])?.count == 3)
+            #expect(String(decoding: data, as: UTF8.self).contains(Data("primary".utf8).base64EncodedString()))
+        }
+    }
+
     @Test func messagesSourceReadErrorsAreRecoverableToolResults() async throws {
         let root = try temporaryDirectory(); defer { try? FileManager.default.removeItem(at: root) }
         let job = root.appendingPathComponent("job", isDirectory: true)
@@ -676,7 +725,7 @@ struct ProviderTests {
         let provider = MessagesAPIProvider(apiKey: { "fixture" }, session: session,
             endpoint: URL(string: "https://api.example.test/v1/messages")!)
         let response = try await provider.execute(request, onEvent: { _ in })
-        #expect(response.searchedLecture)
+        #expect(!response.searchedLecture)
 
         let bodyData = try #require(URLSessionStub.state.lastRequest()?.httpBody)
         let body = try #require(JSONSerialization.jsonObject(with: bodyData) as? [String: Any])

@@ -4,11 +4,22 @@ import Foundation
 /// Claude Code's MCP adapter, and the bundled stdio server.
 public enum ChatSourceToolContract {
     public static let searchName = "search_sources"
+    public static let lectureName = "read_lecture"
+    public static let lectureDescription = "Read attached lecture text by ID. Choose slides, approved cards, or both. Omit slides for all, or list one-based pages. Repeat the same selection with offset=nextOffset while hasMore. Use read_source for visual evidence."
+    public static var lectureInputSchema: [String: Any] {
+        ["type": "object", "additionalProperties": false, "required": ["lectureID", "content"], "properties": [
+            "lectureID": ["type": "string"],
+            "content": ["type": "string", "enum": ["slides", "cards", "both"]],
+            "slides": ["type": "array", "minItems": 1, "maxItems": 500, "items": ["type": "integer", "minimum": 1]],
+            "offset": ["type": "integer", "minimum": 0]
+        ]]
+    }
+
     public static let readName = "read_source"
     public static let mcpServerName = "lectern"
 
     public static let searchDescription = "Search the selected read-only source lectures for snippets grouped by idea. Include alternate terms and wording in the source language."
-    public static let readDescription = "Read full text and visual evidence for source references returned by search_sources. Source lectures are read-only."
+    public static let readDescription = "Read full text and visual evidence for source references returned by search_sources or read_lecture. Source lectures are read-only."
 
     public static var searchInputSchema: [String: Any] {
         ["type": "object", "additionalProperties": false, "required": ["groups"], "properties": [
@@ -31,7 +42,8 @@ public enum ChatSourceToolContract {
     public static var messagesTools: [[String: Any]] {
         [
             ["name": searchName, "description": searchDescription, "input_schema": searchInputSchema],
-            ["name": readName, "description": readDescription, "input_schema": readInputSchema]
+            ["name": readName, "description": readDescription, "input_schema": readInputSchema],
+            ["name": lectureName, "description": lectureDescription, "input_schema": lectureInputSchema]
         ]
     }
 
@@ -39,7 +51,8 @@ public enum ChatSourceToolContract {
     public static var codexTools: [[String: Any]] {
         [
             ["type": "function", "name": searchName, "description": searchDescription, "inputSchema": searchInputSchema],
-            ["type": "function", "name": readName, "description": readDescription, "inputSchema": readInputSchema]
+            ["type": "function", "name": readName, "description": readDescription, "inputSchema": readInputSchema],
+            ["type": "function", "name": lectureName, "description": lectureDescription, "inputSchema": lectureInputSchema]
         ]
     }
 
@@ -47,13 +60,15 @@ public enum ChatSourceToolContract {
     public static var mcpTools: [[String: Any]] {
         [
             ["name": searchName, "description": searchDescription, "inputSchema": searchInputSchema],
-            ["name": readName, "description": readDescription, "inputSchema": readInputSchema]
+            ["name": readName, "description": readDescription, "inputSchema": readInputSchema],
+            ["name": lectureName, "description": lectureDescription, "inputSchema": lectureInputSchema]
         ]
     }
 
     public static func localName(for providerName: String) -> String? {
         switch providerName {
         case searchName, "mcp__lectern__search_sources": return searchName
+        case lectureName, "mcp__lectern__read_lecture": return lectureName
         case readName, "mcp__lectern__read_source": return readName
         default: return nil
         }
@@ -74,6 +89,7 @@ public enum ChatSourceToolContract {
         guard let name = localName(for: toolName) else { return nil }
         switch name {
         case searchName: return "Searching sources…"
+        case lectureName: return "Reading lecture page…"
         case readName: return "Reading sources…"
         default: return nil
         }
@@ -92,9 +108,32 @@ public enum ChatSourceToolContract {
         guard Set(arguments.keys) == ["refs"], let refs = arguments["refs"] as? [String],
               !refs.isEmpty, refs.count <= 12,
               refs.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
-            throw AIError.invalidResponse("read_source requires 1–12 source references returned by search_sources.")
+            throw AIError.invalidResponse("read_source requires 1–12 source references returned by search_sources or read_lecture.")
         }
         return refs
+    }
+
+    public enum Transport { case messages, codex, mcp }
+
+    public static func execute(_ name: String, arguments: [String: Any], service: SourceSearchService,
+                               transport: Transport) throws -> [[String: Any]] {
+        try Task.checkCancellation()
+        let text: String
+        switch name {
+        case searchName:
+            text = try searchResultText(service.search(groups: searchGroups(from: arguments)))
+        case lectureName:
+            text = try service.readLecture(arguments: arguments)
+        case readName:
+            let reads = try service.read(refs: sourceRefs(from: arguments))
+            switch transport {
+            case .messages: return try anthropicReadContent(reads)
+            case .codex: return try codexReadContent(reads)
+            case .mcp: return try mcpReadContent(reads)
+            }
+        default: throw AIError.invalidResponse("Unknown source tool.")
+        }
+        return [["type": transport == .codex ? "inputText" : "text", "text": text]]
     }
 
     public static func recoverableToolError(_ error: Error) -> String? {
@@ -105,10 +144,10 @@ public enum ChatSourceToolContract {
         }
     }
 
-    /// Compact, prompt-facing fields only; internal UUID/revision mapping stays in the job manifest.
+    /// Compact, prompt-facing fields only; card UUID/revision mapping stays in the job manifest.
     public static func searchResultText(_ hits: [ChatSourceSearchHit]) throws -> String {
         let values = hits.map {
-            SearchHitPayload(idea: $0.idea, ref: $0.ref, snippet: $0.snippet,
+            SearchHitPayload(lectureID: $0.lectureID, idea: $0.idea, ref: $0.ref, snippet: $0.snippet,
                              module: $0.moduleName, lecture: $0.lectureName,
                              lectureNumber: $0.lectureNumber, language: $0.language)
         }
@@ -165,6 +204,7 @@ public enum ChatSourceToolContract {
 
     private struct SearchArguments: Decodable { let groups: [ChatSourceSearchGroup] }
     private struct SearchHitPayload: Encodable {
+        let lectureID: UUID
         let idea: String
         let ref: String
         let snippet: String

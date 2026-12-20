@@ -62,8 +62,15 @@ struct GenerationComposerTests {
         #expect(request.prompt.contains("INDEPENDENT_LEARNING_POINT"))
         #expect(request.prompt.contains("PENDING_DRAFT_FRONT"))
         #expect(request.prompt.contains("PENDING_DRAFT_BACK"))
-        #expect(request.prompt.contains(referenceCard.front))
-        #expect(request.prompt.contains(referenceCard.back))
+        #expect(!request.prompt.contains(referenceCard.front))
+        #expect(!request.prompt.contains(referenceCard.back))
+        let lookup = try SourceSearchService(jobDirectory: request.workingDirectory)
+        let page = try lookup.readLecture(arguments: ["lectureID": reference.id.uuidString, "content": "cards"])
+        #expect(page.contains(referenceCard.front))
+        #expect(page.contains(referenceCard.back))
+        #expect(throws: AIError.self) {
+            try lookup.readLecture(arguments: ["lectureID": stored.id.uuidString, "content": "cards"])
+        }
 
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: stored.id)
         let job = try #require(saved.jobs.last)
