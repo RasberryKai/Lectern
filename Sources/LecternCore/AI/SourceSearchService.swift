@@ -139,11 +139,11 @@ public final class SourceSearchService: @unchecked Sendable {
         try FileManager.default.createDirectory(at: jobDirectory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let frozen = try lectures.map { source -> FrozenSourceLecture in
-            guard let metadata = try mapIndexError({ try index.metadata(for: source.id) }), metadata.moduleID == source.moduleID else {
+            guard let metadata = try mapIndexError({ try index.metadata(for: source.id, moduleID: source.moduleID) }), metadata.moduleID == source.moduleID else {
                 throw AIError.configuration("A selected lecture is not ready in the local source index. Refresh Sources and try again.")
             }
             let policy = restrictions[source.id] ?? .init()
-            let versions = try mapIndexError { try index.approvedCardVersions(lectureID: source.id) }
+            let versions = try mapIndexError { try index.approvedCardVersions(moduleID: source.moduleID, lectureID: source.id) }
                 .filter { policy.includesCard($0.key) }
             guard try index.livePDFIdentity(moduleID: source.moduleID, lectureID: source.id) == metadata.pdfIdentity else {
                 throw AIError.configuration("A selected source changed while its scope was being frozen.")
@@ -212,9 +212,9 @@ public final class SourceSearchService: @unchecked Sendable {
         try validatePDFVersions(reserved)
 
         try Task.checkCancellation()
-        let scopeIDs = reserved.lectures.map { $0.catalog.id }.filter { $0 != reserved.focusOnlyLectureID }
+        let scopeIDs = reserved.lectures.filter { $0.catalog.id != reserved.focusOnlyLectureID }.map { $0.catalog.searchKey }
         let cardVersions = Dictionary(uniqueKeysWithValues: reserved.lectures.flatMap { lecture in
-            lecture.cardVersions.map { (Self.cardVersionKey(lectureID: lecture.catalog.id, cardID: $0.key), $0.value) }
+            lecture.cardVersions.map { (lecture.catalog.searchKey + "_" + $0.key.uuidString, $0.value) }
         })
         let moduleTags = Self.tags(for: reserved.lectures)
         let tagRequired = Set(reserved.lectures.map { $0.catalog.moduleID }).count > 1
@@ -224,13 +224,13 @@ public final class SourceSearchService: @unchecked Sendable {
             try Task.checkCancellation()
             if output.count >= Self.maximumResultsPerCall { break }
             let documents = try Self.mapIndexError {
-                try index.search(terms: group.terms, lectureIDs: scopeIDs,
+                try index.search(terms: group.terms, scope: scopeIDs,
                                  cardVersions: cardVersions, limit: Self.maximumResultsPerCall)
             }
             var seenRefs = Set<String>()
             var ideaHits = 0
             for document in documents {
-                guard let source = reserved.lectures.first(where: { $0.catalog.id == document.lectureID }),
+                guard let source = reserved.lectures.first(where: { $0.catalog.id == document.lectureID && $0.catalog.moduleID == document.moduleID }),
                       document.kind == .card || source.catalog.slideCount > 0 else { continue }
                 let pinnedCardNumber = document.cardID.flatMap { source.cardVersions[$0]?.displayNumber } ?? document.cardNumber
                 guard let ref = Self.referenceString(source: source.catalog, kind: document.kind,
@@ -359,13 +359,13 @@ public final class SourceSearchService: @unchecked Sendable {
         for ref in uniqueRefs {
             try Task.checkCancellation()
             guard let reference = reserved.references[ref],
-                  let source = reserved.lectures.first(where: { $0.catalog.id == reference.lectureID }) else {
+                  let source = reserved.lectures.first(where: { $0.catalog.id == reference.lectureID && $0.catalog.moduleID == reference.moduleID }) else {
                 throw AIError.invalidResponse("Unknown source reference \(ref).")
             }
             switch reference.kind {
             case .slide:
                 guard let page = reference.page, page > 0, page <= source.catalog.slideCount,
-                      let document = try Self.mapIndexError({ try index.slide(lectureID: source.catalog.id, page: page) }) else {
+                      let document = try Self.mapIndexError({ try index.slide(moduleID: source.catalog.moduleID, lectureID: source.catalog.id, page: page) }) else {
                     throw AIError.configuration("The indexed slide is no longer available. Start a new chat to refresh sources.")
                 }
                 try Self.requirePDFVersion(reference, source: source)
@@ -377,7 +377,7 @@ public final class SourceSearchService: @unchecked Sendable {
                                             text: document.text + note, imagePNG: image, card: nil, sourceSlideRefs: []))
             case .card:
                 guard let cardID = reference.cardID, source.cardVersions[cardID] != nil,
-                      let document = try Self.mapIndexError({ try index.card(lectureID: source.catalog.id, cardID: cardID) }),
+                      let document = try Self.mapIndexError({ try index.card(moduleID: source.catalog.moduleID, lectureID: source.catalog.id, cardID: cardID) }),
                       document.cardHash == reference.cardContentHash,
                       document.cardRevisionID == reference.cardRevisionID else {
                     throw AIError.configuration("This approved card changed after the source search. Start a new chat to refresh sources.")
@@ -615,7 +615,7 @@ public final class SourceSearchService: @unchecked Sendable {
                                           lecture: lecture, pdfURL: pdf)
             }
             let liveIdentity = try index.livePDFIdentity(moduleID: moduleID, lectureID: lectureID)
-            guard let metadata = try Self.mapIndexError({ try index.metadata(for: lectureID) }),
+            guard let metadata = try Self.mapIndexError({ try index.metadata(for: lectureID, moduleID: moduleID) }),
                   metadata.moduleID == moduleID,
                   metadata.pageCount == source.pageCount,
                   metadata.pdfLayoutRevision == source.pdfLayoutRevision,
@@ -781,10 +781,6 @@ public final class SourceSearchService: @unchecked Sendable {
         """
     }
 
-    private static func cardVersionKey(lectureID: UUID, cardID: UUID) -> String {
-        "\(lectureID.uuidString)_\(cardID.uuidString)"
-    }
-
     private static func mapIndexError<T>(_ body: () throws -> T) throws -> T {
         do { return try body() }
         catch let error as AIError { throw error }
@@ -847,7 +843,8 @@ public final class SourceSearchService: @unchecked Sendable {
         defer { flock(fd, LOCK_UN) }
         let manifestURL = directory.appendingPathComponent("source-search.json")
         guard let data = try? Data(contentsOf: manifestURL),
-              var manifest = try? JSONDecoder().decode(SourceSearchManifest.self, from: data), manifest.version == 1 else {
+              var manifest = try? JSONDecoder().decode(SourceSearchManifest.self, from: data), manifest.version == 1,
+              Set(manifest.lectures.map(\.catalog.id)).count == manifest.lectures.count else {
             throw AIError.configuration("The frozen source map is missing or invalid. Start a new chat to refresh sources.")
         }
         let result = try body(&manifest)
@@ -893,4 +890,8 @@ private extension JSONEncoder {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return encoder
     }
+}
+
+private extension ChatSourceLecture {
+    var searchKey: String { moduleID.uuidString + "_" + id.uuidString }
 }

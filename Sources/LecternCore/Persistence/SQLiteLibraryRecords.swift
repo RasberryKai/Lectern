@@ -31,13 +31,6 @@ extension LibrarySQLite {
         }
     }
 
-    func saveLecture(_ lecture: Lecture) throws {
-        try execute("""
-            INSERT INTO lectures (module_id, id, payload_version, payload) VALUES (?, ?, 1, ?)
-            ON CONFLICT(module_id, id) DO UPDATE SET payload_version = 1, payload = excluded.payload
-            """, [.text(lecture.moduleID.uuidString), .text(lecture.id.uuidString), .blob(try JSONEncoder().encode(lecture))])
-    }
-
     func moduleIDs() throws -> [UUID] {
         try rows("SELECT id FROM modules ORDER BY id", map: { try $0.id(0) })
     }
@@ -99,20 +92,6 @@ extension LibrarySQLite {
     func markPDFEdit(_ editID: UUID, moduleID: UUID, lectureID: UUID) throws {
         try execute("UPDATE lectures SET applied_pdf_edit = ? WHERE module_id = ? AND id = ?",
                     [.text(editID.uuidString), .text(moduleID.uuidString), .text(lectureID.uuidString)])
-    }
-
-    func lecture(moduleID: UUID, id: UUID) throws -> Lecture {
-        guard let lecture = try rows("SELECT payload, payload_version FROM lectures WHERE module_id = ? AND id = ?",
-                                     [.text(moduleID.uuidString), .text(id.uuidString)], map: {
-            try $0.decode(Lecture.self, column: 0, version: 1)
-        }).first else { throw LibraryError.unavailable("The lecture is missing from this library.") }
-        guard lecture.id == id, lecture.moduleID == moduleID else {
-            throw LibraryError.invalid("Lecture payload identity does not match its stored identity.")
-        }
-        guard lecture.schemaVersion == Lecture.currentSchemaVersion else {
-            throw LibraryError.unsupportedSchema(lecture.schemaVersion)
-        }
-        return lecture
     }
 
     func savePreferences(_ preferences: StudyPreferences) throws {
