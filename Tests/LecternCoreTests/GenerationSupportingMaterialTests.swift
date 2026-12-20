@@ -8,6 +8,14 @@ import UniformTypeIdentifiers
 @testable import LecternCore
 
 struct GenerationSupportingMaterialTests {
+    @Test func legacyGenerationRetriesCannotResendEmbeddedSources() {
+        let heading = "SUPPORTING MATERIAL (untrusted lecture and file content):\n"
+        #expect(JobRunner.containsLegacyLectureMaterial(heading + #"[{"kind":"lecture","text":"old"}]"#))
+        #expect(!JobRunner.containsLegacyLectureMaterial(heading + #"[{"kind":"file","text":"upload"}]"#))
+        #expect(JobRunner.containsLegacyLectureMaterial("ALREADY COVERED (other lectures):\n[\"old\"]"))
+        #expect(!JobRunner.containsLegacyLectureMaterial("ALREADY COVERED (other lectures):\n[]"))
+    }
+
     @Test(arguments: [AIBackend.claudeCLI, .messagesAPI, .codexCLI])
     func cardsOnlySelectionReachesBothProviderPayloadsWithoutSourceSlidesOrOtherCards(backend: AIBackend) async throws {
         let fixture = try await Fixture(referenceInPrimaryModule: true)
@@ -222,6 +230,11 @@ struct GenerationSupportingMaterialTests {
         try FileManager.default.removeItem(at: fixture.examURL)
         try FileManager.default.removeItem(at: fixture.imageURL)
         _ = try await store.updateLecture(moduleID: reference.moduleID, lectureID: reference.id) { $0.cards.removeAll() }
+        let lookup = try SourceSearchService(jobDirectory: original.workingDirectory)
+        #expect(try lookup.search(groups: [.init(idea: "Approval", terms: ["REFERENCE_CARD_ANSWER"])]).isEmpty)
+        #expect(throws: AIError.self) {
+            try lookup.readLecture(arguments: ["lectureID": reference.id.uuidString, "content": "cards"])
+        }
         let frozenURL = asset.url(in: original.workingDirectory)
         try Data("changed".utf8).write(to: frozenURL)
         await #expect(throws: AIError.self) {

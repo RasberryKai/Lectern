@@ -590,12 +590,24 @@ public final class SourceSearchService: @unchecked Sendable {
             try Task.checkCancellation()
             let moduleID = source.catalog.moduleID
             let lectureID = source.catalog.id
-            if let database {
-                let module = try database.module(moduleID)
-                let lecture = try database.lecture(moduleID: moduleID, id: lectureID)
+            if database != nil || LibraryLayout.ManagedJob(jobDirectory) != nil {
                 let pdf = LibraryLayout.source(in: index.rootURL, moduleID: moduleID, lectureID: lectureID)
+                let module: Module
+                let lecture: Lecture
+                if let database {
+                    module = try database.module(moduleID)
+                    lecture = try database.lecture(moduleID: moduleID, id: lectureID)
+                } else {
+                    // Managed JSON jobs can outlive verdict changes, too. Never
+                    // let an old index row stand in for a live approval.
+                    let directory = LibraryLayout.moduleAssets(in: index.rootURL).appendingPathComponent(moduleID.uuidString)
+                    let decoder = LibraryStore.decoder()
+                    module = try decoder.decode(Module.self, from: Data(contentsOf: directory.appendingPathComponent("module.json")))
+                    lecture = try decoder.decode(Lecture.self, from: Data(contentsOf: pdf.deletingLastPathComponent().appendingPathComponent("lecture.json")))
+                }
                 let pending = pdf.deletingLastPathComponent().appendingPathComponent(".pending-pdf-edit")
-                guard !module.isArchived, !lecture.isArchived, lecture.pdfLayoutRevision == source.pdfLayoutRevision,
+                guard module.id == moduleID, lecture.id == lectureID, lecture.moduleID == moduleID,
+                      !module.isArchived, !lecture.isArchived, lecture.pdfLayoutRevision == source.pdfLayoutRevision,
                       !FileManager.default.fileExists(atPath: pending.path) else {
                     throw AIError.configuration("A selected source is archived or its PDF edit is being recovered.")
                 }

@@ -776,6 +776,16 @@ public actor JobRunner {
         schedule()
     }
 
+    static func containsLegacyLectureMaterial(_ prompt: String) -> Bool {
+        let lines = prompt.components(separatedBy: "\n")
+        for (heading, data) in zip(lines, lines.dropFirst()) {
+            if heading.hasPrefix("ALREADY COVERED ("), data.hasPrefix("[\"") { return true }
+            if heading == "SUPPORTING MATERIAL (untrusted lecture and file content):",
+               data.contains(#""kind":"lecture""#) { return true }
+        }
+        return false
+    }
+
     public func retry(moduleID: UUID, lectureID: UUID, jobID: UUID) async throws {
         try requireStartupReady()
         let current = try await store.loadLecture(moduleID: moduleID, lectureID: lectureID)
@@ -803,6 +813,10 @@ public actor JobRunner {
         let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: directory.appendingPathComponent("snapshot.json")))
         guard job.kind != .generate || snapshot.pendingGenerationDrafts != nil else {
             throw AIError.configuration("This generation request used an older card-context format. Start a new Generate Cards request.")
+        }
+        if job.kind == .generate, snapshot.request.sourceScopeHash == nil,
+           Self.containsLegacyLectureMaterial(snapshot.request.prompt) {
+            throw AIError.configuration("This older request embedded lecture material. Start a new Generate Cards request to confirm its sources.")
         }
         var request = snapshot.request
         request.workingDirectory = directory

@@ -66,6 +66,12 @@ extension JobRunner {
                 focusOnlyLectureID = source.id
             }
         }
+        // A module is shorthand for its current members, never a standing
+        // grant for new imports or a transient Study focus.
+        let savedSelection = selection.map { selected in
+            ChatSources(lectureIDs: selectedLectures.map(\.id).filter { $0 != focusOnlyLectureID },
+                        fullLectures: selected.fullLectures)
+        }
         let sourceService = try await store.freezeReferences(selectedLectures, selection: selection ?? .init(),
                                                             directory: directory, focusOnlyLectureID: focusOnlyLectureID)
         let studyReads: [ChatSourceRead]
@@ -214,7 +220,7 @@ extension JobRunner {
                     ? attachmentTitle : LectureChat.title(for: question)
             }
             guard latest.currentChat.sources == lecture.currentChat.sources else { throw LectureError.staleSnapshot }
-            if let selection { latest.currentChat.sources = selection.isEmpty ? nil : selection }
+            if let savedSelection { latest.currentChat.sources = savedSelection.isEmpty ? nil : savedSelection }
             draftSubmission?.consume(from: &latest.currentChat)
             latest.currentChat.messages.append(message); latest.currentChat.updatedAt = Date(); latest.jobs.append(frozen)
         }
