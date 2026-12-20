@@ -7,6 +7,109 @@ struct SQLiteMigrationTests {
     private let time = Date(timeIntervalSince1970: 1_767_312_000.125)
     private let utc = TimeZone(secondsFromGMT: 0)!
 
+    @Test func upgradeRollsBackBeforeRetryAndRetainsPostCutoverGrades() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let root = folder.appendingPathComponent("Library")
+        let store = try await emptySQLite(at: root, folder: folder)
+        let module = try await store.createModule(name: "Scoped")
+        let card = Card(front: "Question", back: "Answer", verdict: .good)
+        var job = Job(kind: .chat, pages: [], state: .failed, prompt: "Immutable prompt")
+        job.isLectureChat = true
+        job.chatCitationCardIDs = [card.id]
+        let lecture = try await store.createLecture(Lecture(moduleID: module.id, name: "Original",
+            cards: [card, Card(front: "B", back: "C")], jobs: [job, Job(kind: .chat, pages: [], state: .succeeded)]))
+        let directory = store.jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: job.id)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let snapshot = directory.appendingPathComponent("snapshot.json")
+        let frozen = Data("frozen retry bytes".utf8)
+        try frozen.write(to: snapshot)
+        let file = LibraryLayout.database(in: root)
+        do {
+            // Recreate the v1 envelope without depending on the current adapter to read it.
+            let db = try LibrarySQLite(url: file, access: .readWrite)
+            try db.execute("DROP TABLE cards; DROP TABLE jobs; DROP TABLE lecture_headers; PRAGMA user_version=1")
+            try db.execute("UPDATE lectures SET payload_version=1,payload=?", [.blob(try JSONEncoder().encode(lecture))])
+        }
+        let original = try Data(contentsOf: file)
+        #expect(throws: LibraryError.self) { try LibrarySQLite(url: file, access: .readWrite) }
+        #expect(throws: CancellationError.self) {
+            try LibrarySQLite.upgradeStagedDatabase(in: root) { throw CancellationError() }
+        }
+        #expect(try Data(contentsOf: file) == original)
+        let retained = folder.appendingPathComponent("Prior")
+        _ = try await LibraryMigrationRehearsal.cutOver(from: root, retainingAt: retained)
+        #expect(try Data(contentsOf: retained.appendingPathComponent("Library/library.sqlite")) == original)
+        #expect(try Data(contentsOf: snapshot) == frozen)
+        let loaded = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        #expect(loaded == lecture)
+        #expect(loaded.chatCitationCardID(number: 1, jobID: job.id) == card.id)
+        let entry = try #require(try await store.studyCatalog(now: time, timeZone: utc).decks.first?.approvedCards.first)
+        let grade = try await store.gradeStudyCard(entry, rating: .good, eventID: UUID(), now: time,
+            answeringTime: 1, permitEarly: false, extraNewPerModule: 0, timeZone: utc)
+        _ = try await LibraryMigrationRehearsal.cutOver(from: root, retainingAt: retained)
+        #expect(try await store.studyCatalog(now: time, timeZone: utc).decks.first?.approvedCards.first?.memory == grade)
+        let prefs = try PropertyListSerialization.data(fromPropertyList: ["test": "yes"], format: .xml, options: 0)
+        let zip = folder.appendingPathComponent("Post.zip")
+        try await store.exportLibraryBackup(to: zip, preferences: prefs)
+        // Simulate a v1 backup by archiving the retained generation, omitting locks.
+        let payload = folder.appendingPathComponent("Lectern")
+        try FileManager.default.createDirectory(at: payload, withIntermediateDirectories: false)
+        let copy = payload.appendingPathComponent("Library")
+        try FileManager.default.copyItem(at: retained.appendingPathComponent("Library"), to: copy)
+        for name in [".library.lock", ".session.lock"] { try FileManager.default.removeItem(at: copy.appendingPathComponent(name)) }
+        try prefs.write(to: payload.appendingPathComponent("Preferences.plist"))
+        let before = folder.appendingPathComponent("Before.zip")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-c", "-k", "--keepParent", "--norsrc", payload.path, before.path]
+        try process.run()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+        for (archive, count) in [(before, 0), (zip, 1)] {
+            try await store.stageLibraryBackupImport(from: archive)
+            try await restorePending(store, prefs: prefs)
+            let db = try LibrarySQLite(url: file, access: .readOnly)
+            #expect(try db.reviewEventCount(moduleID: module.id) == count)
+            #expect(try db.lecture(moduleID: module.id, id: lecture.id) == lecture)
+            #expect(try Data(contentsOf: snapshot) == frozen)
+        }
+    }
+
+    @Test func entityWritesAreScopedOrderedAndGuarded() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let root = folder.appendingPathComponent("Library")
+        let store = try await emptySQLite(at: root, folder: folder)
+        let a = try await store.createModule(name: "A")
+        let b = try await store.createModule(name: "B")
+        var value = Lecture(moduleID: a.id, name: "Shared", cards: [Card(front: "A", back: "1"), Card(front: "B", back: "2")],
+                            jobs: [Job(kind: .chat, pages: [], state: .failed, prompt: "Keep"), Job(kind: .chat, pages: [], state: .failed)])
+        let first = try await store.createLecture(value)
+        value.moduleID = b.id
+        let second = try await store.createLecture(value)
+        let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .readWrite)
+        try db.transaction {
+            var changed = try db.lecture(moduleID: a.id, id: first.id)
+            changed.cards[0].feedback = "Only this card"
+            try db.execute("CREATE TEMP TRIGGER no_job BEFORE UPDATE ON jobs BEGIN SELECT RAISE(ABORT,'job rewritten'); END")
+            try db.execute("CREATE TEMP TRIGGER no_body BEFORE UPDATE ON lectures BEGIN SELECT RAISE(ABORT,'body rewritten'); END")
+            try db.saveLecture(changed)
+            try db.execute("DROP TRIGGER no_job")
+            changed.jobs.reverse()
+            changed.cards.reverse()
+            try db.saveLecture(changed)
+            #expect(try db.lecture(moduleID: a.id, id: first.id) == changed)
+            #expect(try db.lecture(moduleID: b.id, id: first.id) == second)
+        }
+        try db.execute("UPDATE jobs SET payload_version=9")
+        #expect(throws: LibraryError.self) { try db.lecture(moduleID: a.id, id: first.id) }
+        try db.execute("UPDATE jobs SET payload_version=1; DELETE FROM cards WHERE ordinal=1")
+        #expect(throws: LibraryError.self) { try db.lecture(moduleID: b.id, id: first.id) }
+        try db.execute("PRAGMA user_version=99")
+        #expect(throws: LibraryError.self) { try LibrarySQLite.upgradeStagedDatabase(in: root) }
+    }
+
     @Test func rehearsalRecoversACopyAndPreservesOrderedHistoryAndAssets() async throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

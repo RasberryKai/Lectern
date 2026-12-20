@@ -25,7 +25,10 @@ extension LibrarySQLite {
             PRIMARY KEY(module_id, lecture_id),
             FOREIGN KEY(module_id, lecture_id) REFERENCES lectures(module_id, id) ON DELETE CASCADE
         ) STRICT;
-        """ + Entity.allCases.map(\.schema).joined(separator: "\n")
+        """ + Entity.allCases.map(\.schema).joined(separator: "\n") + """
+        -- Study event identity includes module and card but no lecture.
+        CREATE UNIQUE INDEX study_card_owner ON cards(module_id, id);
+        """
 
     // Keep the domain and portable DTO intact. The residual uses empty collections and
     // a fixed date placeholder. Only the header owns updatedAt.
@@ -132,6 +135,20 @@ extension LibrarySQLite {
         return result
     }
 
+    // Codable silently ignores unknown fields. Refuse an upgrade that would drop data.
+    private static func checkFields(_ original: Any, against encoded: Any) throws {
+        if let source = original as? [String: Any], let output = encoded as? [String: Any] {
+            for (key, value) in source where !(value is NSNull) {
+                guard let next = output[key] else {
+                    throw LibraryError.invalid("Unrecognized field in the original lecture: \\(key).")
+                }
+                try checkFields(value, against: next)
+            }
+        } else if let source = original as? [Any], let output = encoded as? [Any] {
+            for (left, right) in zip(source, output) { try checkFields(left, against: right) }
+        }
+    }
+
     /// Only call on a private candidate or extracted backup, before publication.
     static func upgradeStagedDatabase(in root: URL, afterLecture: () throws -> Void = {}) throws {
         let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .upgrade)
@@ -142,11 +159,16 @@ extension LibrarySQLite {
             for module in try db.moduleIDs() {
                 for id in try db.lectureIDs(moduleID: module) {
                     let key = [Value.text(module.uuidString), .text(id.uuidString)]
-                    guard let original = try db.rows("SELECT payload,payload_version FROM lectures WHERE module_id=? AND id=?",
-                        key, map: { try $0.decode(Lecture.self, column: 0, version: 1) }).first,
+                    guard let (original, bytes) = try db.rows("SELECT payload,payload_version FROM lectures WHERE module_id=? AND id=?",
+                        key, map: { try ($0.decode(Lecture.self, column: 0, version: 1), $0.data(0)) }).first,
                         original.id == id, original.moduleID == module else {
                         throw LibraryError.invalid("Inconsistent original lecture identity.")
                     }
+                    guard original.schemaVersion == Lecture.currentSchemaVersion else {
+                        throw LibraryError.unsupportedSchema(original.schemaVersion)
+                    }
+                    try checkFields(JSONSerialization.jsonObject(with: bytes),
+                                    against: JSONSerialization.jsonObject(with: JSONEncoder().encode(original)))
                     try db.writeLecture(original, replacing: nil)
                     guard try db.lecture(moduleID: module, id: id) == original else {
                         throw LibraryError.invalid("Lecture did not round-trip during migration.")

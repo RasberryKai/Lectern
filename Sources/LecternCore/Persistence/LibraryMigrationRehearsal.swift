@@ -72,26 +72,22 @@ public enum LibraryMigrationRehearsal {
         let staged = work.appendingPathComponent("Library", isDirectory: true)
         let receipt = Cutover(path: root.path, old: live, new: try inode(staged), report: report)
         try JSONEncoder().encode(receipt).write(to: work.appendingPathComponent(receiptName))
-        do {
-            try Task.checkCancellation()
-            for name in [".library.lock", ".session.lock"] {
-                let source = root.appendingPathComponent(name)
-                let target = staged.appendingPathComponent(name)
-                guard link(source.path, target.path) == 0 else {
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                }
-            }
-            try LibraryLayout.synchronizeTree(work)
-            guard renamex_np(work.path, previous.path, UInt32(RENAME_EXCL)) == 0 else {
+        try Task.checkCancellation()
+        for name in [".library.lock", ".session.lock"] {
+            let source = root.appendingPathComponent(name)
+            let target = staged.appendingPathComponent(name)
+            guard link(source.path, target.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
-            try LibraryLayout.synchronize(previous.deletingLastPathComponent())
-            // Publication and retention use one swap. Waiters on either path keep the same lock inodes.
-            guard renamex_np(root.path, candidate.path, UInt32(RENAME_SWAP)) == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
-        } catch {
-            throw error
+        }
+        try LibraryLayout.synchronizeTree(work)
+        guard renamex_np(work.path, previous.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try LibraryLayout.synchronize(previous.deletingLastPathComponent())
+        // Publication and retention use one swap. Waiters on either path keep the same lock inodes.
+        guard renamex_np(root.path, candidate.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         try LibraryLayout.synchronize(root.deletingLastPathComponent())
         try LibraryLayout.synchronize(previous)
@@ -122,7 +118,12 @@ public enum LibraryMigrationRehearsal {
         if LibraryLayout.usesSQLite(root) {
             let index = root.appendingPathComponent("index")
             if try item(index) != nil { try files.removeItem(at: index) }
+            let before = try inventory(root)
             try LibrarySQLite.upgradeStagedDatabase(in: root)
+            let after = try inventory(root)
+            guard before.filter({ $0.key != LibrarySQLite.filename }) == after.filter({ $0.key != LibrarySQLite.filename }) else {
+                throw LibraryError.invalid("Assets changed while upgrading the staged database.")
+            }
             let store = LibraryStore(rootURL: root)
             try await store.recoverPendingExports()
             try await store.validateBackupLibrary()
@@ -220,7 +221,7 @@ public enum LibraryMigrationRehearsal {
                 if try item(local) != nil { try files.removeItem(at: local) }
             }
         default:
-            throw LibraryError.invalid("Choose a legacy library folder or a Lectern backup ZIP.")
+            throw LibraryError.invalid("Choose a library folder or a Lectern backup ZIP.")
         }
         return (root, identities)
     }

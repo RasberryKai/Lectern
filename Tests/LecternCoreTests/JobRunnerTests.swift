@@ -238,7 +238,7 @@ private actor RetriedAskProvider: AIProvider {
         #expect(try await store.loadLecture(moduleID: module.id, lectureID: other.id).cards == savedOther.cards)
     }
 
-    @Test func failedGenerationKeepsCardsAndRetryAddsOneSet() async throws {
+    @Test(arguments: [false, true]) func failedGenerationKeepsCardsAndRetryAddsOneSet(migrate: Bool) async throws {
         let (store, module, lecture, root) = try await setup()
         defer { try? FileManager.default.removeItem(at: root) }
         let old = Card(sourcePages: [1], front: "Keep until success", back: "Original")
@@ -253,6 +253,9 @@ private actor RetriedAskProvider: AIProvider {
         let failed = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(failed.cards == saved.cards)
         #expect(failed.jobs.last?.state == .failed)
+        if migrate {
+            _ = try await LibraryMigrationRehearsal.cutOver(from: store.rootURL, retainingAt: root.appendingPathComponent("Original"))
+        }
         let restarted = JobRunner(store: store, providers: [provider])
         try await restarted.retry(moduleID: module.id, lectureID: lecture.id, jobID: id)
         await restarted.waitUntilIdle()
