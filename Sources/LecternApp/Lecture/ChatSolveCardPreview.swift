@@ -244,7 +244,10 @@ struct ChatSolveReplacementBody: View {
     private func key(for field: SolveField, in content: SolveCaseContent) -> some View {
         let cloze = field.input?.kind == .term ? SolveTermCloze(field.prompt) : nil
         return VStack(alignment: .leading, spacing: 6) {
-            if cloze == nil, field.hasDistinctPrompt(in: content) { prompt(field.prompt) }
+            if cloze == nil, field.hasDistinctPrompt(in: content) {
+                RenderedCardText(text: field.prompt, size: 13.5, emphasized: true,
+                                 style: .label(Theme.ink), inlineEmphasis: true)
+            }
             if let input = field.input {
                 if let cloze {
                     clozeAnswer(cloze, input: input)
@@ -264,7 +267,8 @@ struct ChatSolveReplacementBody: View {
                         Text("\(index + 1)")
                             .font(Theme.small.monospacedDigit())
                             .foregroundStyle(Theme.quiet)
-                        Text(item).fixedSize(horizontal: false, vertical: true)
+                        RenderedCardText(text: item, size: 13.5, emphasized: false,
+                                         style: .label(Theme.ink), inlineEmphasis: true)
                     }
                     .previewField(selected: true)
                 }
@@ -317,7 +321,8 @@ struct ChatSolveReplacementBody: View {
                     : (multiple ? "square" : "circle"))
                 .foregroundStyle(selected ? Theme.solveGreenInk : Theme.faint)
                 .accessibilityHidden(true)
-            Text(title).fixedSize(horizontal: false, vertical: true)
+            RenderedCardText(text: title, size: 13.5, emphasized: false,
+                             style: .label(Theme.ink), inlineEmphasis: true)
         }
         .previewField(selected: selected)
         .accessibilityElement(children: .combine)
@@ -329,7 +334,7 @@ struct ChatSolveReplacementBody: View {
             GridRow {
                 if grid.rowLabels != nil { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
                 ForEach(grid.columns.indices, id: \.self) { column in
-                    Text(grid.columns[column])
+                    SolveLabelEmphasis.nativeText(grid.columns[column])
                         .font(Theme.caption.weight(.semibold))
                         .foregroundStyle(Theme.quiet)
                 }
@@ -337,7 +342,7 @@ struct ChatSolveReplacementBody: View {
             ForEach(grid.rows.indices, id: \.self) { row in
                 GridRow(alignment: .top) {
                     if let labels = grid.rowLabels, labels.indices.contains(row) {
-                        Text(labels[row]).font(Theme.small)
+                        SolveLabelEmphasis.nativeText(labels[row]).font(Theme.small)
                     }
                     ForEach(grid.rows[row].indices, id: \.self) { column in
                         answerInput(grid.rows[row][column], showsFormat: false)
