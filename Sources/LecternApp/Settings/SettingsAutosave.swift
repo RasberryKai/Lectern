@@ -33,6 +33,13 @@ final class SettingsAutosave<Value: Sendable> {
         }
     }
 
+    func discardFailedChanges() {
+        guard error != nil, saveTask == nil else { return }
+        pending = nil
+        hasPendingChanges = false
+        error = nil
+    }
+
     func flush() async throws {
         delayTask?.cancel()
         delayTask = nil

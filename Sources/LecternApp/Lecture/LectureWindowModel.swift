@@ -129,6 +129,7 @@ final class LectureWindowModel {
     var proposeResult: String? = nil
     let isStudyChat: Bool
     var studySolveContext: String? = nil
+    var studyCardsChanged: ((Lecture) -> Void)?
     var currentStudyFocus: (() -> StudyChatFocus?)?
     var studyAutomaticCardID: UUID?
 
@@ -588,6 +589,15 @@ final class LectureWindowModel {
         try await session.flushEdits()
     }
 
+    func flushForAnkiExport() async throws {
+        await reviewScopeSaveTask?.value
+        try await flushAllThrowing()
+        if let reviewFailure { throw LibraryError.invalid(reviewFailure.message) }
+        guard reviewCardScope == lecture.selectedReviewCardScope else {
+            throw LibraryError.invalid("The selected flashcard set couldn’t be saved. Check the lecture and try again.")
+        }
+    }
+
     // MARK: Review actions
 
     func setVerdict(_ verdict: CardVerdict) async {
@@ -852,7 +862,14 @@ final class LectureWindowModel {
         guard !readOnly else { return }
         await run {
             try await session.flushEdits()
-            try await session.dispatch(.undoChatEdits(jobID: jobID))
+            if lecture.jobs.contains(where: { $0.id == jobID && $0.studyEditTarget != nil }) {
+                guard let message = chatMessages.first(where: { $0.role == .assistant && $0.editJobID == jobID })
+                else { throw LectureError.staleSnapshot }
+                let owner = try await session.resolveStudyEdit(jobID: jobID, messageID: message.id, undo: true)
+                studyCardsChanged?(owner)
+            } else {
+                try await session.dispatch(.undoChatEdits(jobID: jobID))
+            }
         }
         syncEditor()
         app.scheduleReload()

@@ -571,6 +571,15 @@ final class AppModel {
         }
     }
 
+    func exportAnkiPackage(moduleID: UUID, to url: URL) async throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        for window in lectureWindows.values.filter({ $0.ref.moduleID == moduleID }) {
+            try await window.flushForAnkiExport()
+        }
+        try await store.exportAnkiPackage(moduleID: moduleID, to: url)
+    }
+
     func exportModule(moduleID: UUID, contents: ModuleExportContents, to url: URL) async throws {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -752,10 +761,35 @@ final class AppModel {
         }
     }
 
+    @ObservationIgnored private var moduleStudyBaselines: [UUID: StudyOverrides] = [:]
+    @ObservationIgnored private var moduleStudyCommitted: [UUID: StudyOverrides] = [:]
+
+    func beginModuleStudyDraft(for moduleID: UUID, initial: StudyOverrides) {
+        moduleStudyBaselines[moduleID] = initial
+        moduleStudyCommitted[moduleID] = nil
+    }
+
+    func reconcileModuleStudyDraft(for moduleID: UUID, draft: StudyOverrides) -> StudyOverrides? {
+        guard !hasPendingModuleStudySettings(for: moduleID), draft == moduleStudyBaselines[moduleID],
+              let committed = moduleStudyCommitted.removeValue(forKey: moduleID) else { return nil }
+        moduleStudyBaselines[moduleID] = committed
+        return committed
+    }
+
     func moduleStudyAutosave(for moduleID: UUID) -> SettingsAutosave<StudyOverrides> {
         if let autosave = moduleStudyAutosaves[moduleID] { return autosave }
         let autosave = SettingsAutosave<StudyOverrides> { [weak self, store] overrides in
-            try await store.saveStudyOverrides(moduleID: moduleID, overrides)
+            let committed: StudyOverrides
+            if let baseline = self?.moduleStudyBaselines[moduleID] {
+                committed = try await store.saveStudyOverrideChanges(moduleID: moduleID, from: baseline, to: overrides)
+            } else {
+                try await store.saveStudyOverrides(moduleID: moduleID, overrides)
+                committed = overrides
+            }
+            // Queued edits compare with what was in the UI when submitted. Reconcile
+            // independently merged values into the UI only after the queue drains.
+            self?.moduleStudyCommitted[moduleID] = committed
+            self?.moduleStudyBaselines[moduleID] = overrides
             await self?.refreshStudy()
         }
         moduleStudyAutosaves[moduleID] = autosave

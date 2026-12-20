@@ -146,6 +146,39 @@ extension LibraryStore {
         }
     }
 
+    /// Only write fields changed in the draft. A separate process may have changed other overrides.
+    @discardableResult public func saveStudyOverrideChanges(moduleID: UUID, from baseline: StudyOverrides, to draft: StudyOverrides) throws -> StudyOverrides {
+        try locked {
+            try requireEditable(moduleUnlocked(moduleID))
+            var current = try studyOverridesUnlocked(in: moduleID)
+            func merge<Value: Equatable>(_ key: WritableKeyPath<StudyOverrides, Value?>) throws {
+                let old = baseline[keyPath: key]
+                let new = draft[keyPath: key]
+                guard old != new else { return }
+                guard current[keyPath: key] == old || current[keyPath: key] == new else {
+                    throw LibraryError.invalid("Study settings changed elsewhere. Reload the latest settings before editing.")
+                }
+                current[keyPath: key] = new
+            }
+            try merge(\.newCardLimit)
+            try merge(\.desiredRetention)
+            try merge(\.flipFirstCorrect)
+            try merge(\.solveFirstCorrect)
+            try merge(\.retryAfterMiss)
+            try merge(\.newRetryMinutes)
+            try merge(\.establishedRetryMinutes)
+            try merge(\.maximumInterval)
+            try merge(\.spreadReviewDates)
+            try merge(\.cardTypes)
+            try merge(\.queueOrder)
+            try merge(\.newCardOrder)
+            try merge(\.spaceRelatedCards)
+            try merge(\.stop)
+            try saveStudyOverridesUnlocked(moduleID: moduleID, current)
+            return current
+        }
+    }
+
     public func setStudyNewCardLimit(moduleID: UUID, limit: Int) throws {
         try locked {
             try requireEditable(moduleUnlocked(moduleID))
@@ -361,8 +394,16 @@ extension LibraryStore {
         }.result
     }
 
-    public func previewStudyReschedule(moduleID: UUID? = nil) throws -> StudyReschedulePreview {
-        try locked { try previewStudyRescheduleUnlocked(moduleID: moduleID) }
+    public func previewStudyReschedule(moduleID: UUID? = nil, expectedConfiguration: StudyConfiguration? = nil) throws -> StudyReschedulePreview {
+        try locked {
+            if let moduleID, let expectedConfiguration {
+                let current = try studyOverridesUnlocked(in: moduleID).applying(to: studyPreferencesUnlocked().defaults)
+                guard current == expectedConfiguration else {
+                    throw LibraryError.invalid("Study settings changed elsewhere. Reopen module settings before rescheduling.")
+                }
+            }
+            return try previewStudyRescheduleUnlocked(moduleID: moduleID)
+        }
     }
 
     public func applyStudyReschedule(_ preview: StudyReschedulePreview) throws {
@@ -402,7 +443,7 @@ extension LibraryStore {
         return index
     }
 
-    private static func studyMemory(in lectures: [Lecture], journal: StudyJournalState) -> [UUID: StudyMemoryState] {
+    static func studyMemory(in lectures: [Lecture], journal: StudyJournalState) -> [UUID: StudyMemoryState] {
         var memory: [UUID: StudyMemoryState] = [:]
         for card in lectures.flatMap(\.cards) {
             if let state = journal.memory(for: card.id, studyScheduleID: card.studyScheduleID) {

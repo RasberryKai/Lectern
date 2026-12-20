@@ -369,6 +369,7 @@ final class StudySessionModel {
             session.startObserving()
             chatModel = LectureWindowModel(ref: ref, session: session, app: app, isStudyChat: true)
             chatModel?.chatContext.followsScreen = false
+            chatModel?.studyCardsChanged = { [weak self] owner in self?.updateChatCards(owner) }
             chatModel?.currentStudyFocus = { [weak self] in self?.askFocus }
             updateAskContext()
         } catch {
@@ -384,7 +385,17 @@ final class StudySessionModel {
     private func updateAskContext() {
         guard let chatModel else { return }
         chatModel.studySolveContext = nil
-        guard let entry = current, chatModel.ref == lectureRef(for: entry), entry.card.solve == nil || revealed else { return }
+        guard let entry = current else { return }
+        guard chatModel.ref == lectureRef(for: entry) else {
+            // A local card pin cannot represent another lecture. Carry the default
+            // automatic focus across the boundary without replacing a manual scope.
+            if !chatModel.chatContext.followsScreen, let id = chatModel.studyAutomaticCardID,
+               chatModel.chatContext.pins == [.card(id)] {
+                chatModel.chatContext = ChatContext(followsScreen: true)
+            }
+            return
+        }
+        guard entry.card.solve == nil || revealed else { return }
         if chatModel.studyAutomaticCardID != entry.id {
             let previousCard = chatModel.studyAutomaticCardID.map(ContextRef.card)
             chatModel.showReviewCard(entry.id)
@@ -413,9 +424,7 @@ final class StudySessionModel {
     }
 
     func updateChatCards(_ lecture: Lecture) {
-        guard let entry = current,
-              lecture.moduleID == entry.moduleID, lecture.id == entry.lectureID else { return }
-        guard canSyncChatCards else { needsChatRefresh = true; return }
+        guard let entry = current else { return }
         let cards = Dictionary(uniqueKeysWithValues: lecture.cards.map { ($0.id, $0) })
         for index in queue.indices where index != position {
             let queued = queue[index].entry
@@ -424,6 +433,8 @@ final class StudySessionModel {
                   updated.studyScheduleID == queued.card.studyScheduleID, updated != queued.card else { continue }
             queue[index].entry.card = updated
         }
+        guard lecture.moduleID == entry.moduleID, lecture.id == entry.lectureID else { return }
+        guard canSyncChatCards else { needsChatRefresh = true; return }
         guard let updated = cards[entry.id],
               updated.verdict == .good, !updated.isSuperseded, !lecture.isArchived else {
             undo = nil

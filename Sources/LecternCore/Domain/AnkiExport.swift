@@ -70,11 +70,15 @@ public enum AnkiExporter {
     }
     private static func field(_ text: String) -> String {
         let quote = text.contains("\t") || text.contains("\"")
-        let escaped = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let escaped = html(text)
+        return quote ? "\"" + escaped.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : escaped
+    }
+
+    static func html(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "'", with: "&#39;")
             .replacingOccurrences(of: "\n", with: "<br>")
-        return quote ? "\"" + escaped.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : escaped
     }
 }
 public enum WordDiffKind: String, Codable, Sendable { case unchanged, inserted, removed }

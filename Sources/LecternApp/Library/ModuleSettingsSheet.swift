@@ -29,6 +29,7 @@ struct ModuleSettingsSheet: View {
     @State private var section: Section = .general
     @State private var studyDraft: StudyOverrides?
     @State private var initialStudy = StudyOverrides()
+    @State private var exportAnki = false
     @State private var exportContents: ModuleExportContents = .lectures
     @State private var exportStatus: ExportStatus?
 
@@ -50,7 +51,7 @@ struct ModuleSettingsSheet: View {
                     case .study:
                         if let draft = Binding($studyDraft) {
                             ModuleStudySettings(moduleID: moduleID, archived: archived, draft: draft,
-                                                initial: initialStudy, autosave: model.moduleStudyAutosave(for: moduleID))
+                                                initial: $initialStudy, autosave: model.moduleStudyAutosave(for: moduleID))
                         } else {
                             ErrorBanner(message: error ?? "This module’s study settings couldn't be loaded.")
                         }
@@ -177,19 +178,31 @@ struct ModuleSettingsSheet: View {
         let hasLectures = module?.lectureIDs.isEmpty == false
 
         if hasLectures {
-            Text("Save lecture PDFs, including archived lectures, in a single ZIP file.")
-                .font(Theme.body).foregroundStyle(Theme.quiet)
+            Picker("Format", selection: $exportAnki) {
+                Text("Lecture ZIP").tag(false)
+                Text("Anki deck (.apkg)").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: exportAnki) { exportStatus = nil }
 
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("Include in export", selection: $exportContents) {
-                    Text("Lectures only").tag(ModuleExportContents.lectures)
-                    Text("Lectures and notes").tag(ModuleExportContents.lecturesAndNotes)
-                    Text("Lectures, notes, and flashcards").tag(ModuleExportContents.lecturesNotesAndFlashcards)
+            if exportAnki {
+                Text("Save approved front and back cards from each active lecture’s selected set, just like Flashcards. Each lecture gets its own subdeck. Solve cards and study progress are excluded.")
+                    .font(Theme.body).foregroundStyle(Theme.quiet)
+            } else {
+                Text("Save lecture PDFs, including archived lectures, in a single ZIP file.")
+                    .font(Theme.body).foregroundStyle(Theme.quiet)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Include in export", selection: $exportContents) {
+                        Text("Lectures only").tag(ModuleExportContents.lectures)
+                        Text("Lectures and notes").tag(ModuleExportContents.lecturesAndNotes)
+                        Text("Lectures, notes, and flashcards").tag(ModuleExportContents.lecturesNotesAndFlashcards)
+                    }
+                    .pickerStyle(.radioGroup)
+                    .labelsHidden()
+                    Text("Notes go in the PDFs. If there are approved flashcards, the last option adds an Anki text file.")
+                        .font(Theme.small).foregroundStyle(Theme.quiet)
                 }
-                .pickerStyle(.radioGroup)
-                .labelsHidden()
-                Text("Notes go in the PDFs. If there are approved flashcards, the last option adds an Anki text file.")
-                    .font(Theme.small).foregroundStyle(Theme.quiet)
             }
         } else if module != nil {
             Text("Import a lecture to export this module.")
@@ -219,7 +232,7 @@ struct ModuleSettingsSheet: View {
             Spacer()
             Button("Back", action: close)
                 .buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
-            Button("Export ZIP…") { Task { await exportModule() } }
+            Button(exportAnki ? "Export Anki…" : "Export ZIP…") { Task { await exportModule() } }
                 .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
                 .disabled(!hasLectures)
         }
@@ -229,9 +242,11 @@ struct ModuleSettingsSheet: View {
         guard exportStatus != .exporting, let module = model.module(moduleID), !module.lectureIDs.isEmpty else { return }
         let contents = exportContents
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.zip]
+        let anki = exportAnki
+        let suffix = anki ? "apkg" : "zip"
+        if let type = UTType(filenameExtension: suffix) { panel.allowedContentTypes = [type] }
         let filename = module.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        panel.nameFieldStringValue = "\(filename).zip"
+        panel.nameFieldStringValue = "\(filename).\(suffix)"
         panel.prompt = "Export"
         let response = if let window = NSApp.keyWindow {
             await panel.beginSheetModal(for: window)
@@ -242,7 +257,11 @@ struct ModuleSettingsSheet: View {
 
         exportStatus = .exporting
         do {
-            try await model.exportModule(moduleID: moduleID, contents: contents, to: url)
+            if anki {
+                try await model.exportAnkiPackage(moduleID: moduleID, to: url)
+            } else {
+                try await model.exportModule(moduleID: moduleID, contents: contents, to: url)
+            }
             exportStatus = .saved(url)
         } catch is CancellationError {
             exportStatus = nil
@@ -289,6 +308,7 @@ struct ModuleSettingsSheet: View {
             if let exam = module.examDate { hasExam = true; examDate = exam.date(in: .current) }
             try await model.flushModuleStudySettings(for: moduleID)
             initialStudy = try await model.store.studyOverrides(moduleID: moduleID)
+            model.beginModuleStudyDraft(for: moduleID, initial: initialStudy)
             studyDraft = initialStudy
             loaded = true
         } catch { self.error = error.localizedDescription; loaded = true }

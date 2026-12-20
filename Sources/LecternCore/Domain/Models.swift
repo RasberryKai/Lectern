@@ -201,6 +201,7 @@ public struct Card: Codable, Equatable, Identifiable, Sendable {
     public var changedSinceExport: Bool { exported.map { $0.revisionID != currentRevisionID } ?? false }
     public var proposalIsStale: Bool { proposal.map { $0.baseRevisionID != currentRevisionID } ?? false }
     public var requiresSourcePages: Bool {
+        // Earlier builds stored self-contained solve exercises without source slides.
         guard solve == nil else { return false }
         switch origin {
         case .manual: return false
@@ -506,6 +507,7 @@ public struct Job: Codable, Equatable, Identifiable, Sendable {
     public var allowsCardCreation: Bool? = nil
     /// Study edits retain an approved card's review status when the job applies.
     var preservesCardApproval: Bool? = nil
+    public internal(set) var studyEditTarget: StudyEditTarget? = nil
     public var chatEdits: [ChatCardEdit]? = nil
     public var chatEditDisposition: ChatEditDisposition? = nil
     public var chatCardVersions: [ChatCardVersion]? = nil

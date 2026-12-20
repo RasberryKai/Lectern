@@ -10,7 +10,7 @@ final class LibrarySQLite {
 
     private let handle: OpaquePointer
 
-    init(url: URL, access: Access) throws {
+    private static func open(_ url: URL, access: Access) throws -> OpaquePointer {
         // Foundation can shorten /private/tmp to the /tmp symlink. NOFOLLOW needs the real parent path.
         let parent = url.deletingLastPathComponent()
         guard let resolved = realpath(parent.path, nil) else {
@@ -25,7 +25,17 @@ final class LibrarySQLite {
             defer { sqlite3_close(connection) }
             throw Self.error(connection)
         }
-        handle = connection
+        return connection
+    }
+
+    /// A fresh database in a private staging directory, with its own interchange schema.
+    init(creatingExportAt url: URL) throws {
+        try Data().write(to: url, options: .withoutOverwriting)
+        handle = try Self.open(url, access: .readWrite)
+    }
+
+    init(url: URL, access: Access) throws {
+        handle = try Self.open(url, access: access)
         do {
             try execute("PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF")
             sqlite3_busy_timeout(handle, 5_000)
@@ -47,7 +57,7 @@ final class LibrarySQLite {
                 throw LibraryError.invalid("The Lectern library database has an unsupported journal mode.")
             }
         } catch {
-            sqlite3_close(connection)
+            sqlite3_close(handle)
             throw error
         }
     }
