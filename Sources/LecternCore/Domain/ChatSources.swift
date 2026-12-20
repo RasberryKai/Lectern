@@ -41,8 +41,8 @@ public struct ChatSources: Codable, Equatable, Sendable {
     }
 }
 
+/// Legacy attachment limits remain in force until the lecture is detached.
 public struct ChatSourceFullSelection: Codable, Equatable, Sendable {
-    public static let tokenLimit = 40_000
     public var includeSlides: Bool
     /// Nil includes every approved card. An empty set includes none.
     public var cardIDs: Set<UUID>?
@@ -53,29 +53,6 @@ public struct ChatSourceFullSelection: Codable, Equatable, Sendable {
     }
 
     func includesCard(_ id: UUID) -> Bool { cardIDs?.contains(id) ?? true }
-}
-
-public struct ChatSourceCardOption: Identifiable, Sendable {
-    public let id: UUID
-    public let number: Int
-    public let front: String
-    let tokens: Int
-}
-
-public struct ChatSourceDetail: Sendable {
-    public let slideCount: Int
-    public let slideTokens: Int
-    public let cards: [ChatSourceCardOption]
-
-    public func cardTokens(for selection: ChatSourceFullSelection) -> Int {
-        cards.reduce(0) { $0 + (selection.includesCard($1.id) ? $1.tokens : 0) }
-    }
-
-    public func estimatedTokens(for selection: ChatSourceFullSelection) -> Int {
-        (selection.includeSlides ? slideTokens : 0) + cardTokens(for: selection)
-    }
-
-    static func estimate(_ text: String) -> Int { (text.utf8.count + 3) / 4 }
 }
 
 public struct ChatSourceModule: Equatable, Identifiable, Sendable {

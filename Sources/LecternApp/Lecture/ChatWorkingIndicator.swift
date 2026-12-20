@@ -303,7 +303,7 @@ extension ChatWorkHint {
         case .images: return held ? "Your images" : "Reading your images"
         case .pastedText: return "Read pasted text"
         case .searchingSources: return (held ? "Search · " : "Searching ") + selection
-        case .readingSources: return (held ? "Sources · " : "Reading ") + selection
+        case .readingSources: return held ? "Source lookup" : "Reading attached material"
         case .accessingWeb: return held ? "Web activity" : "Using the web"
         case .searchingWeb: return held ? "Web search" : "Searching the web"
         case .readingWebPage(let host): return held ? "Web page · " + host : "Reading " + host

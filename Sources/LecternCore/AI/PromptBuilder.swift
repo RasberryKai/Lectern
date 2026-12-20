@@ -62,7 +62,11 @@ public enum PromptBuilder {
             let coverage = cardRulesPreset == .v2Solve
                 ? "avoid repeating an existing learning objective. Cards on the same topic may teach distinct objectives"
                 : "write only genuinely new content"
-            parts.insert("ALREADY COVERED (non-Bad, non-superseded card fronts from other lectures in this module; \(coverage)):\n\(try json(existingFronts.sorted()))", at: 5)
+            if existingFronts.isEmpty {
+                parts.insert("Within the selected slides, \(coverage).", at: 5)
+            } else {
+                parts.insert("ALREADY COVERED (non-Bad, non-superseded card fronts from other lectures in this module; \(coverage)):\n\(try json(existingFronts.sorted()))", at: 5)
+            }
         }
         if let card {
             parts.append("CURRENT CARD:\n\(try json(CardContext(id: card.id, baseRevisionID: card.currentRevisionID, front: card.front, back: card.back, sourceSlides: card.sourcePages)))")

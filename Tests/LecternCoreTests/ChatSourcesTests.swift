@@ -107,7 +107,7 @@ struct ChatSourcesTests {
         #expect(range.inheritingFullSelections(from: restored).fullLectures == [ids[0]: allCards, ids[1]: noCards])
     }
 
-    @Test func selectionFollowsWholeModuleButRetriesKeepOriginalSourcesAndPaste() async throws {
+    @Test func moduleSelectionAndRetriesKeepOriginalSourcesAndPaste() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-sources-chat-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = LibraryStore(rootURL: root.appendingPathComponent("library", isDirectory: true))
@@ -134,7 +134,8 @@ struct ChatSourcesTests {
                                           contextRefs: [], attachments: [attachment], sources: whole)
         await runner.waitUntilIdle()
         let saved = try await store.loadLecture(moduleID: currentModule.id, lectureID: current.id)
-        #expect(saved.currentChat.sources == whole)
+        let pinned = ChatSources(lectureIDs: [source.id])
+        #expect(saved.currentChat.sources == pinned)
         #expect(saved.currentChat.messages.first?.sourceLectures?.map(\.id) == [source.id])
         let receipt = try #require(saved.currentChat.messages.last?.sourceReceipt)
         #expect(receipt.references["L1 C1"]?.cardID == card.id)
@@ -151,11 +152,15 @@ struct ChatSourcesTests {
                                   contextRefs: [])
         await runner.waitUntilIdle()
         let requests = await provider.requests.filter { $0.kind == .chat }
-        #expect(requests.map { $0.chatSnapshot?.sourceLectures?.map(\.id) } == [[source.id], [source.id], [source.id, later.id]])
+        #expect(requests.map { $0.chatSnapshot?.sourceLectures?.map(\.id) } == [[source.id], [source.id], [source.id]])
         #expect(requests[1].prompt == original.prompt)
         #expect(requests[2].prompt.contains("PRIOR PASTED TEXT"))
         let after = try await store.loadLecture(moduleID: currentModule.id, lectureID: current.id)
-        #expect(after.currentChat.messages.last?.sourceReceipt?.cardCount == 2)
+        #expect(after.currentChat.messages.last?.sourceReceipt?.cardCount == 1)
+        let service = try SourceSearchService(jobDirectory: requests[2].workingDirectory)
+        #expect(throws: AIError.self) {
+            try service.readLecture(arguments: ["lectureID": later.id.uuidString, "content": "cards"])
+        }
         let backup = root.appendingPathComponent("lecture-backup.json")
         try await store.exportBackup(moduleID: currentModule.id, lectureID: current.id, to: backup)
         let restored = LibraryStore(rootURL: root.appendingPathComponent("restored"))
@@ -164,9 +169,14 @@ struct ChatSourcesTests {
         #expect(String(decoding: restoredText, as: UTF8.self) == "Study text about contract modifications.")
 
         let session = await LectureSession(lecture: after, store: store, runner: runner)
+        try await session.setChatSources(nil)
+        await #expect(throws: AIError.self) {
+            try await runner.retryLectureChat(moduleID: currentModule.id, lectureID: current.id, jobID: first)
+        }
+        try await session.setChatSources(pinned)
         try await session.newChat()
         #expect(await session.lecture.currentChat.sources == nil)
-        #expect(await session.lecture.archivedChats.first?.sources == whole)
+        #expect(await session.lecture.archivedChats.first?.sources == pinned)
     }
 
     @Test(arguments: [false, true])

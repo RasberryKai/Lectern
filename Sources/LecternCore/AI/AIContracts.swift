@@ -22,6 +22,11 @@ public struct AIRequest: Codable, Equatable, Sendable {
     public var diagnosticContext: [String: String]? = nil
     // Missing in older frozen requests. Controls the stricter primary-slide gate during landing.
     var generationUsesSupportingMaterial: Bool? = nil
+    var sourceScopeHash: String? = nil
+    var hasSourceTools: Bool {
+        if kind == .generate { return sourceScopeHash != nil }
+        return kind == .chat && chatSnapshot.map(ChatSourceToolContract.isEnabled) == true
+    }
     var generationImages: [GenerationImageAsset]? = nil
     var outputSchema: String? {
         if let outputSchemaOverride { return outputSchemaOverride }

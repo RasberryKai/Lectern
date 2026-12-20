@@ -64,7 +64,7 @@ struct ChatMessageView: View {
             let labels = ([readReceipt] + webReceipt.activityLabels).filter { !$0.isEmpty }
             Label(labels.joined(separator: " · "), systemImage: "checkmark")
                 .font(.system(size: 11)).foregroundStyle(Theme.faint)
-        } else if !message.read.isEmpty || message.sourceReceipt != nil {
+        } else if !readReceipt.isEmpty {
             Label(readReceipt, systemImage: "sparkle").font(.system(size: 10.5)).foregroundStyle(Theme.faint)
         }
     }
@@ -167,11 +167,13 @@ struct ChatMessageView: View {
     }
     private var readReceipt: String {
         var parts: [String] = []
-        if let receipt = message.sourceReceipt,
-           let lectures = message.sourceLectures, !lectures.isEmpty {
-            let label = ChatSourceLabel.messages(lectures)
-            let counts = [Format.count(receipt.slideCount, "slide"), Format.count(receipt.cardCount, "card")]
-            parts.append("Read \(label) · \(counts.joined(separator: ", "))")
+        if let receipt = message.sourceReceipt {
+            if receipt.searchCount > 0 { parts.append("Source searches · \(receipt.searchCount)") }
+            if receipt.incompleteLectureRead == true { parts.append("Partial source coverage") }
+            if receipt.readCount > 0 {
+                let counts = [Format.count(receipt.slideCount, "slide"), Format.count(receipt.cardCount, "card")]
+                parts.append("Read from sources · \(counts.joined(separator: ", "))")
+            }
         }
         if !message.read.isEmpty { parts.append("Read " + model.chatContextLabel(message.read)) }
         return parts.joined(separator: " · ")
