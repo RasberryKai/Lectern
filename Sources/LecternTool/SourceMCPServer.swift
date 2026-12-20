@@ -66,17 +66,7 @@ struct SourceMCPServer {
         }
         let arguments = params["arguments"] as? [String: Any] ?? [:]
         do {
-            let content: [[String: Any]]
-            switch localName {
-            case ChatSourceToolContract.searchName:
-                let groups = try ChatSourceToolContract.searchGroups(from: arguments)
-                content = [["type": "text", "text": try ChatSourceToolContract.searchResultText(service.search(groups: groups))]]
-            case ChatSourceToolContract.readName:
-                let refs = try ChatSourceToolContract.sourceRefs(from: arguments)
-                content = try ChatSourceToolContract.mcpReadContent(service.read(refs: refs))
-            default:
-                return toolError("Unknown Lectern source tool.")
-            }
+            let content = try ChatSourceToolContract.execute(localName, arguments: arguments, service: service, transport: .mcp)
             return ["content": content, "isError": false]
         } catch {
             let message = error.localizedDescription

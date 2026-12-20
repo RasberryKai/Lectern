@@ -362,11 +362,11 @@ import Testing
         #expect(log.contains("\\\"editable\\\":true"))
     }
 
-    @Test func codexSourceReadDispatchPreservesNativeImageBlocks() async throws {
+    @Test(arguments: [false, true]) func codexSourceReadDispatchPreservesNativeImageBlocks(generate: Bool) async throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let executable = try fixture(in: root, mode: "sourceRead")
-        var request = try makeRequest(root: root, kind: .chat)
+        var request = try makeRequest(root: root, kind: generate ? .generate : .chat)
         let store = LibraryStore(rootURL: root.appendingPathComponent("library", isDirectory: true))
         let module = try await store.createModule(name: "Financial Accounting")
         let pdfURL = root.appendingPathComponent("source.pdf")
@@ -385,14 +385,24 @@ import Testing
         let index = SourceSearchIndex(rootURL: store.rootURL)
         _ = try index.replaceLecture(moduleName: module.name, lectureNumber: 1, lecture: lecture, slideTexts: [1: pageText])
         _ = try SourceSearchService.freeze(index: index, jobDirectory: request.workingDirectory, lectures: [source])
+        if generate {
+            request.chatSnapshot = nil
+            request.sourceScopeHash = try SourceSearchService(jobDirectory: request.workingDirectory).scopeHash()
+        }
 
         let response = try await makeProvider(executable: executable, root: root).execute(request, onEvent: { _ in })
-        let reply = try JSONDecoder().decode(ChatReply.self, from: Data(response.content.utf8))
-        #expect(reply.message == "Read [L1 S1] from the selected source.")
+        if generate {
+            let output = try JSONDecoder().decode(GeneratedCards.self, from: Data(response.content.utf8))
+            #expect(output.cards.first?.sourceSlides == [1])
+        } else {
+            let reply = try JSONDecoder().decode(ChatReply.self, from: Data(response.content.utf8))
+            #expect(reply.message == "Read [L1 S1] from the selected source.")
+        }
         #expect(response.searchedLecture)
         let log = try String(contentsOf: root.appendingPathComponent("sourceRead/requests.jsonl"), encoding: .utf8)
         #expect(log.contains("search_sources"))
         #expect(log.contains("read_source"))
+        #expect(log.contains("read_lecture"))
         #expect(log.contains("inputText"))
         #expect(log.contains("inputImage"))
         let receipt = try SourceSearchService(jobDirectory: request.workingDirectory).receipt()
@@ -555,6 +565,12 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                     sys.exit(18)
                 if not any(item.get("type") == "inputImage" for item in content):
                     sys.exit(19)
+                send({"id": 7003, "method": "item/tool/call", "params": {
+                    "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": "read_lecture",
+                    "arguments": {"lectureID": hits[0]["lectureID"], "content": "both"}}})
+                page = json.loads(read()["result"]["contentItems"][0]["text"])
+                if page["items"][0]["ref"] != ref or page["hasMore"]:
+                    sys.exit(20)
             if mode in ("largeDeck", "retryCardLookup"):
                 if mode == "retryCardLookup":
                     for index, arguments in enumerate(({"ids": []}, {"ids": ["C999"]}, {"ids": True})):
@@ -585,7 +601,7 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                 text = "{\"message\":\"Read the frozen material.\",\"edits\":[],\"quiz\":[]}"
             if mode == "solveCaseLookup":
                 text = "{\"message\":\"Read the frozen solve cases.\",\"edits\":[],\"quiz\":[]}"
-            if mode == "sourceRead":
+            if mode == "sourceRead" and "cards" not in params.get("outputSchema", {}).get("properties", {}):
                 text = "{\"message\":\"Read [L1 S1] from the selected source.\",\"edits\":[],\"quiz\":[]}"
             if mode == "webActivity":
                 for method, item in [

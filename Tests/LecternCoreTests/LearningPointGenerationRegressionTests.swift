@@ -210,7 +210,7 @@ private actor PausedGenerationProvider: AIProvider {
         let request = try #require(await provider.requests.first)
         #expect(!request.prompt.contains(oldCard.front))
         #expect(!request.prompt.contains(oldCard.back))
-        #expect(request.prompt.contains(otherCard.front))
+        #expect(!request.prompt.contains(otherCard.front))
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(saved.jobs.last?.pages == (regenerateAll ? [1, 2] : [2]))
         #expect(saved.jobs.last?.state == .succeeded)
