@@ -25,6 +25,7 @@ struct ChatMarkdownView: View {
     let text: String
     var streaming = false
     var textSize = 13.5
+    var isCardTable = false
     var sourceReferences: Set<String> = []
     var onRevealCompleted: (() -> Void)? = nil
     let onCitation: (ChatCitation) -> Void
@@ -32,7 +33,7 @@ struct ChatMarkdownView: View {
 
     var body: some View {
         ChatMarkdownWeb(markdown: text, streaming: streaming,
-                        sourceReferences: sourceReferences, textSize: textSize, height: $height,
+                        sourceReferences: sourceReferences, textSize: textSize, isCardTable: isCardTable, height: $height,
                         onRevealCompleted: onRevealCompleted, onCitation: onCitation)
             .frame(height: max(28, height))
             .accessibilityLabel(text)
@@ -46,6 +47,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
     let streaming: Bool
     var sourceReferences: Set<String> = []
     let textSize: Double
+    let isCardTable: Bool
     @Binding var height: CGFloat
     let onRevealCompleted: (() -> Void)?
     let onCitation: (ChatCitation) -> Void
@@ -62,7 +64,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
     }
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.parent = self
-        let style = RenderStyle(scheme: scheme, textSize: textSize, reduceMotion: reduceMotion)
+        let style = RenderStyle(scheme: scheme, textSize: textSize, isCardTable: isCardTable, reduceMotion: reduceMotion)
         let render = RenderContent(markdown: markdown, sourceReferences: sourceReferences, streaming: streaming)
         let coordinator = context.coordinator
         if coordinator.style == style {
@@ -87,6 +89,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
     nonisolated struct RenderStyle: Equatable {
         let scheme: ColorScheme
         let textSize: Double
+        let isCardTable: Bool
         let reduceMotion: Bool
     }
     nonisolated struct RenderContent: Equatable {
@@ -163,7 +166,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
         p{margin:0 0 10px}h4{font-size:14px;margin:15px 0 6px}ul,ol{padding-left:23px;margin:6px 0 12px}li>ul,li>ol{margin:2px 0}
         blockquote{margin:10px 0;padding:5px 12px;border-left:3px solid #8ba0b3;color:\(scheme == .dark ? "#c0bbb0" : "#666258")}
         code{font:12px ui-monospace,monospace;background:\(scheme == .dark ? "#34312b" : "#eeece6");padding:2px 4px;border-radius:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:\(scheme == .dark ? "#292722" : "#f0eee8");border-radius:7px}pre code{padding:0;background:none}
-        .table{border:1px solid \(scheme == .dark ? "#49443a" : "#dedacf");border-radius:8px;margin:10px 0}table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12.5px;overflow-wrap:anywhere;word-break:normal}th{background:\(scheme == .dark ? "#33342f" : "#e9ede7");font-weight:600}td,th{padding:7px 9px;text-align:left;border-bottom:1px solid \(scheme == .dark ? "#423e36" : "#e5e1d7")}
+        .table{border:1px solid \(scheme == .dark ? "#49443a" : "#dedacf");border-radius:8px;margin:10px 0}table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:\(isCardTable ? min(textSize, 17) : 12.5)px;overflow-wrap:anywhere;word-break:normal}th{background:\(scheme == .dark ? "#33342f" : "#e9ede7");font-weight:600}td,th{padding:7px 9px;text-align:left;border-bottom:1px solid \(scheme == .dark ? "#423e36" : "#e5e1d7")}
         a{color:\(scheme == .dark ? "#9dc3eb" : "#2f5d8c")}button.cite{font:11px -apple-system;cursor:pointer;color:\(scheme == .dark ? "#bbd4eb" : "#2f5d8c");background:\(scheme == .dark ? "#293847" : "#e7eef5");border:0;border-radius:4px;padding:2px 5px;vertical-align:baseline;margin:0 2px}
         .reveal{animation:answer-in .3s ease-out backwards}
         .answer-caret{display:inline-block;width:7px;height:14px;margin-left:3px;border-radius:2px;background:\(scheme == .dark ? "#9dc3eb" : "#2f5d8c");vertical-align:-2px;animation:caret 1s ease-in-out infinite}
@@ -324,6 +327,12 @@ nonisolated enum ChatMarkdown {
         return ChatCitationMarkup.targets(in: source)?.map { kind, number in
             "<button class=\"cite\" data-type=\"\(kind)\" data-n=\"\(number)\">\(kind)\(number)</button>"
         }.joined()
+    }
+
+    /// Cheap gate for plain cards; the same parser makes the final decision.
+    static func containsTable(_ source: String) -> Bool {
+        guard source.contains("|"), source.contains("---"), source.contains("\n") else { return false }
+        return blocks(source).contains { $0.hasPrefix("<div class=\"table\"><table>") }
     }
 
     static func html(_ source: String, sourceReferences: Set<String> = []) -> String {

@@ -13,9 +13,11 @@ import WebKit
 private struct FixtureView: View {
     let state: CitationState
     let text: String
+    var isCardTable = false
     var body: some View {
         ChatMarkdownView(text: state.stream.map { state.finished ? $0 : ChatMarkdown.completedPrefix($0) } ?? text,
-                         streaming: state.stream != nil && !state.finished, sourceReferences: ["FA L6 S14"],
+                         streaming: state.stream != nil && !state.finished, textSize: isCardTable ? 17 : 13.5,
+                         isCardTable: isCardTable, sourceReferences: ["FA L6 S14"],
                          onRevealCompleted: { state.completedReveals += 1 }) { citation in
             state.clicks.append(citation)
         }
@@ -240,6 +242,36 @@ private struct FixtureView: View {
                 check("The complete streamed display formula is typeset",
                       final?["math"] as? Int == 1 && final?["mathError"] as? Bool == false)
                 if final?["math"] as? Int != 1 { print("Stream diagnostics:", final ?? [:]) }
+
+                let kkt = #"""
+                | Problem | Constraint | Term added to \(f\) |
+                |---|---|---|
+                | Maximum | \(g(x,y) \ge 0\) | \(+\lambda g(x,y)\) |
+                | Maximum | \(g(x,y) \le 0\) | \(-\lambda g(x,y)\) |
+                | Minimum | \(g(x,y) \le 0\) | \(+\lambda g(x,y)\) |
+                | Minimum | \(g(x,y) \ge 0\) | \(-\lambda g(x,y)\) |
+
+                Use \(\lambda\ge0\) throughout.
+                """#
+                let card = NSHostingView(rootView: FixtureView(state: CitationState(), text: kkt, isCardTable: true))
+                window.contentView = card
+                var tablePassed = false
+                for _ in 0..<50 {
+                    await settle()
+                    guard let hosted = findWebView(card) else { continue }
+                    tablePassed = (try? await hosted.evaluateJavaScript("""
+                    (() => {
+                        const t = document.querySelector('table');
+                        return t?.rows.length === 5 && [...t.rows].every(r => r.cells.length === 3) &&
+                            t.querySelectorAll('mjx-container').length === 9 &&
+                            !t.querySelector('[data-mjx-error]') &&
+                            getComputedStyle(t).fontSize === '17px';
+                    })()
+                    """)) as? Bool == true
+                    if tablePassed { break }
+                }
+                check("KKT flashcard table has four data rows and rendered LaTeX at card size", tablePassed)
+
             } catch { print("FAIL: \(error)"); failures += 1 }
             window.close()
             exit(failures == 0 ? 0 : 1)
