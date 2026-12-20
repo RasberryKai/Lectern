@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import CoreGraphics
 import CoreText
 import Foundation
@@ -33,6 +35,69 @@ private actor DelayedStudyProvider: AIProvider {
 @Suite(.serialized)
 @MainActor
 struct StudySidebarTests {
+    private struct HostedAsk: View {
+        let model: LectureWindowModel
+        @FocusState var focus: EditorField?
+
+        var body: some View {
+            AskPanel(model: model, page: 1, cardID: nil, focus: $focus)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func mentionsKeepTranscriptAndEditorInPlace(inStudy: Bool) async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let study = try await fixture.startStudy()
+        let entry = try #require(study.current)
+        study.showAsk()
+        await study.loadAsk(for: entry)
+        let chat = try #require(study.chatModel)
+        let model = inStudy ? chat : LectureWindowModel(ref: chat.ref, session: chat.session, app: fixture.app)
+        let attachment = try await fixture.app.store.importChatAttachment(
+            moduleID: model.ref.moduleID, lectureID: model.ref.lectureID,
+            data: Data("Synthetic notes".utf8), filename: "Notes.txt", mediaType: "text/plain")
+        model.chatDraftAttachments = [attachment]
+        model.setChatDraft("Explain ")
+
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 700),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: HostedAsk(model: model))
+        window.contentView = host
+        defer { window.contentView = nil }
+        func descendants(_ view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap { descendants($0) }
+        }
+        func layout() async throws -> [CGRect] {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            host.layoutSubtreeIfNeeded()
+            let frames = descendants(host).compactMap { $0 as? NSScrollView }
+                .map { $0.convert($0.bounds, to: host) }.sorted { $0.height > $1.height }
+            return frames
+        }
+        _ = try await layout()
+        let editor = try #require(descendants(host).compactMap { $0 as? NSTextView }.first { ChatComposerTextView.owns($0) })
+        window.makeFirstResponder(editor)
+        let initial = try await layout()
+        for suffix in ["@", "slide"] {
+            editor.insertText(suffix, replacementRange: NSRange(location: editor.string.utf16.count, length: 0))
+            let open = try await layout()
+            #expect(open.count == initial.count + 1)
+            #expect(initial.allSatisfy(open.contains))
+            let menu = try #require(open.first { !initial.contains($0) })
+            let transcript = try #require(initial.first)
+            #expect(transcript.contains(menu))
+            #expect(menu.maxY == transcript.maxY)
+        }
+        editor.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
+        #expect(try await layout() == initial)
+        #expect(model.chatDraftAttachments.map(\.id) == [attachment.id])
+    }
+
     @Test(arguments: [false, true])
     func askMentionsOfferOnlySupportedActions(inStudy: Bool) async throws {
         let fixture = try await Fixture()

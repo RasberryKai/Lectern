@@ -208,6 +208,13 @@ struct AskPanel: View {
                         proxy.scrollTo("chat-end", anchor: .bottom)
                     }
                 }
+                // Let the menu cover the transcript without changing its viewport.
+                .overlay(alignment: .bottom) {
+                    if let query = mentionQuery, let menu = matchedMentions {
+                        mentionMenu(menu).id(query)
+                            .padding(.horizontal, 12)
+                    }
+                }
                 composer(maximumChipHeight: chipTrayLimit(for: geometry.size.height))
             }
             .allowsHitTesting(model.chatAttachmentPreview == nil)
@@ -341,15 +348,12 @@ struct AskPanel: View {
     }
     private func composer(maximumChipHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let query = mentionQuery, let menu = matchedMentions {
-                mentionMenu(menu).id(query)
-            }
-            if mentionQuery == nil, let suggestion = sourceSuggestion {
+            if let suggestion = sourceSuggestion {
                 sourceChip(suggestion, suggested: true)
                     .accessibilityHint("Suggested from your message")
             }
             VStack(spacing: 0) {
-                if mentionQuery == nil && waitingFlashcard == nil && !model.newChatLearningPoints.isEmpty {
+                if waitingFlashcard == nil && !model.newChatLearningPoints.isEmpty {
                     LearningPointDrawer(model: model, expanded: $learningPointsExpanded)
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                         .zIndex(0)
@@ -609,7 +613,7 @@ struct AskPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(padding)
             }
-            .frame(height: min(menuHeight, 190))
+            .frame(maxHeight: min(menuHeight, 190))
             .scrollBounceBehavior(.basedOnSize)
             .focusable(false)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
