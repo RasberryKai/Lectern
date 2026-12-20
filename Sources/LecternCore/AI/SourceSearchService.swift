@@ -96,6 +96,7 @@ public struct ChatSourceReceipt: Codable, Equatable, Sendable {
     public let cardCount: Int
     public let searchCount: Int
     public let readCount: Int
+    public var incompleteLectureRead: Bool? = nil
 
     public init(references: [String: ChatSourceReference], slideCount: Int, cardCount: Int,
                 searchCount: Int, readCount: Int = 0) {
@@ -210,6 +211,7 @@ public final class SourceSearchService: @unchecked Sendable {
         }
         try validatePDFVersions(reserved)
 
+        try Task.checkCancellation()
         let scopeIDs = reserved.lectures.map { $0.catalog.id }.filter { $0 != reserved.focusOnlyLectureID }
         let cardVersions = Dictionary(uniqueKeysWithValues: reserved.lectures.flatMap { lecture in
             lecture.cardVersions.map { (Self.cardVersionKey(lectureID: lecture.catalog.id, cardID: $0.key), $0.value) }
@@ -219,6 +221,7 @@ public final class SourceSearchService: @unchecked Sendable {
         var output: [ChatSourceSearchHit] = []
         var newReferences: [String: ChatSourceReference] = [:]
         for group in prepared {
+            try Task.checkCancellation()
             if output.count >= Self.maximumResultsPerCall { break }
             let documents = try Self.mapIndexError {
                 try index.search(terms: group.terms, lectureIDs: scopeIDs,
@@ -318,20 +321,21 @@ public final class SourceSearchService: @unchecked Sendable {
             throw AIError.invalidResponse("Read Source accepts up to 12 distinct references in one call.")
         }
         let reserved = try Self.mutateManifest(jobDirectory: jobDirectory) { manifest -> SourceSearchManifest in
-            let sourceRefs = try uniqueRefs.map { ref -> ChatSourceReference in
+            for ref in uniqueRefs {
                 guard let reference = manifest.references[ref] else {
                     throw AIError.invalidResponse("Unknown source reference \(ref). Search Sources first and use one of its returned refs.")
                 }
                 guard manifest.lectures.contains(where: { $0.catalog.id == reference.lectureID && $0.catalog.moduleID == reference.moduleID }) else {
                     throw AIError.invalidResponse("Source reference \(ref) is outside this answer's selected lectures.")
                 }
-                return reference
+                if reference.lectureID == manifest.focusOnlyLectureID, manifest.studyFocusRefs?.contains(ref) != true {
+                    throw AIError.invalidResponse("This reference is outside the current Study focus.")
+                }
             }
             guard manifest.fullReadCount + uniqueRefs.count <= Self.maximumReads else {
                 throw AIError.limit("This answer has used all 12 full source reads.")
             }
             manifest.fullReadCount += uniqueRefs.count
-            _ = sourceRefs
             return manifest
         }
         let result = try load(uniqueRefs, from: reserved, visual: true)
@@ -341,6 +345,7 @@ public final class SourceSearchService: @unchecked Sendable {
         }
         try Self.mutateManifest(jobDirectory: jobDirectory) { manifest in
             manifest.readReferences = Array(Set(manifest.readReferences).union(uniqueRefs)).sorted()
+            manifest.partialItems?.subtract(uniqueRefs)
         }
         return result
     }
@@ -482,11 +487,26 @@ public final class SourceSearchService: @unchecked Sendable {
         }
         let end = offset + items.count
         var payload: [String: Any] = ["items": items, "offset": offset, "total": total,
-            "incomplete": incomplete || end < total || offset > 0, "hasMore": end < total]
+            "hasMore": end < total]
         if end < total { payload["nextOffset"] = end }
-        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
         try Task.checkCancellation()
-        try Self.mutateManifest(jobDirectory: jobDirectory) { manifest in
+        return try Self.mutateManifest(jobDirectory: jobDirectory) { manifest in
+            // A second page can complete a prior request. Track only the
+            // requested selection, so targeted reads never imply a whole deck.
+            let key = selection.lectureID.uuidString + selection.content.rawValue
+                + (selection.slides == nil ? "" : PromptBuilder.hash(String(describing: pages)))
+            var pending = manifest.pendingPages ?? [:]
+            let covered = pending[key] ?? 0
+            let through = offset <= covered ? max(covered, end) : covered
+            pending[key] = through == total ? nil : through
+            manifest.pendingPages = pending
+            var partial = manifest.partialItems ?? []
+            for item in items where item["status"] != "text" {
+                if let ref = item["ref"] { partial.insert(ref) }
+            }
+            manifest.partialItems = partial
+            payload["incomplete"] = through < total || incomplete || !partial.isEmpty
+            let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
             let used = (manifest.lectureBytes ?? 0) + data.count
             guard used <= 160_000 else {
                 throw AIError.limit("Lecture text budget reached. Coverage is incomplete; disclose the unread remainder.")
@@ -496,22 +516,44 @@ public final class SourceSearchService: @unchecked Sendable {
                 manifest.references[ref] = frozen.references[ref]
             }
             manifest.readReferences = Set(manifest.readReferences).union(refs.prefix(items.count)).sorted()
+            return String(decoding: data, as: UTF8.self)
         }
-        return String(decoding: data, as: UTF8.self)
     }
 
     public func receipt() throws -> ChatSourceReceipt {
         let manifest = try Self.readManifest(jobDirectory: jobDirectory)
         let referencesRead = manifest.readReferences.compactMap { manifest.references[$0] }
-        return ChatSourceReceipt(references: manifest.references,
+        var result = ChatSourceReceipt(references: manifest.references,
                                  slideCount: referencesRead.filter { $0.kind == .slide }.count,
                                  cardCount: referencesRead.filter { $0.kind == .card }.count,
                                  searchCount: manifest.searchCount, readCount: referencesRead.count)
+        if manifest.pendingPages?.isEmpty == false || manifest.partialItems?.isEmpty == false {
+            result.incompleteLectureRead = true
+        }
+        return result
     }
 
     public func resolveCitation(_ ref: String) throws -> ChatSourceReference? {
         let manifest = try Self.readManifest(jobDirectory: jobDirectory)
         return manifest.references[Self.normalizeReference(ref)]
+    }
+
+    /// Bind the immutable part of the shared map to the request hash. UUID
+    /// dictionaries normally encode as unordered arrays, so sort their keys.
+    func scopeHash() throws -> String {
+        let manifest = try Self.readManifest(jobDirectory: jobDirectory)
+        var data = Data()
+        let encoder = JSONEncoder.sourceSearchEncoder
+        data.append(try encoder.encode(manifest.focusOnlyLectureID))
+        for var lecture in manifest.lectures {
+            for id in lecture.cardVersions.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
+                data.append(try encoder.encode(id))
+                data.append(try encoder.encode(lecture.cardVersions[id]))
+            }
+            lecture.cardVersions = [:]
+            data.append(try encoder.encode(lecture))
+        }
+        return PromptBuilder.hash(data)
     }
 
     /// Recheck the attachment boundary before replaying a chat. A newly
@@ -534,6 +576,8 @@ public final class SourceSearchService: @unchecked Sendable {
         try Self.mutateManifest(jobDirectory: jobDirectory) { manifest in
             manifest.searchCount = 0
             manifest.lectureBytes = 0
+            manifest.pendingPages = nil
+            manifest.partialItems = nil
             manifest.readReferences = manifest.studyFocusRefs ?? []
             manifest.fullReadCount = 0
         }
@@ -543,6 +587,7 @@ public final class SourceSearchService: @unchecked Sendable {
         let database = LibraryLayout.usesSQLite(index.rootURL)
             ? try LibrarySQLite(url: LibraryLayout.database(in: index.rootURL), access: .readOnly) : nil
         for source in manifest.lectures {
+            try Task.checkCancellation()
             let moduleID = source.catalog.moduleID
             let lectureID = source.catalog.id
             if let database {
@@ -825,6 +870,8 @@ private struct SourceSearchManifest: Codable, Equatable, Sendable {
     var readReferences: [String]
     var focusOnlyLectureID: UUID? = nil
     var lectureBytes: Int? = nil
+    var pendingPages: [String: Int]? = nil
+    var partialItems: Set<String>? = nil
     var studyFocusRefs: [String]? = nil
 }
 

@@ -669,7 +669,7 @@ struct ProviderTests {
         if generate {
             request = AIRequest(jobID: UUID(), kind: .generate, model: "fixture", prompt: service.promptLegend,
                                 pdf: Data("primary".utf8), workingDirectory: job)
-            request.generationSourceIDs = [lecture.id]
+            request.sourceScopeHash = try SourceSearchService(jobDirectory: request.workingDirectory).scopeHash()
             let args = try ClaudeCLIProvider.arguments(for: request, model: "fixture", pdfURL: nil,
                                                        sourceMCPExecutableURL: URL(fileURLWithPath: "/fixture/lectern"))
             #expect(args.contains("mcp__lectern__read_lecture"))

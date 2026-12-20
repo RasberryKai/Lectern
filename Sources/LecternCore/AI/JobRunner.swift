@@ -358,7 +358,7 @@ public actor JobRunner {
         let images = kind == .generate ? try supportingFiles.compactMap { try $0.freezeImage(in: directory) } : []
         if !images.isEmpty { request.generationImages = images }
         if let service = try await store.freezeReferences(references, selection: supportingSources, directory: directory) {
-            request.generationSourceIDs = references.map(\.id)
+            request.sourceScopeHash = try service.scopeHash()
             request.prompt = """
             \(service.promptLegend)
             Before structured generation, inspect the primary slides and use these tools to retrieve relevant supporting evidence. If asked to avoid duplicates, check approved cards from attached references. Respect the student's exclusions. Report incomplete checks in a flag. Only the current PDF defines coverage, sourceSlides and skipped. Attached lectures are never separate generation targets.
@@ -463,14 +463,14 @@ public actor JobRunner {
         struct Input: Encodable {
             var kind: JobKind; var model: String; var systemPrompt: String; var prompt: String; var pdf: Data?
             var chatSnapshot: ChatSnapshot?; var generationUsesSupportingMaterial: Bool?
-            var generationSourceIDs: [UUID]?
+            var sourceScopeHash: String?
             var generationImages: [GenerationImageAsset]?
         }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         return PromptBuilder.hash(try encoder.encode(Input(kind: request.kind, model: request.model,
             systemPrompt: request.systemPrompt, prompt: request.prompt, pdf: request.pdf, chatSnapshot: request.chatSnapshot,
             generationUsesSupportingMaterial: request.generationUsesSupportingMaterial,
-            generationSourceIDs: request.generationSourceIDs, generationImages: request.generationImages)))
+            sourceScopeHash: request.sourceScopeHash, generationImages: request.generationImages)))
     }
 
     func schedule() {
@@ -497,6 +497,11 @@ public actor JobRunner {
                     trace.record("job_execution_started", ["jobKind": work.job.kind.rawValue])
                     trace.phase("provider_execution")
                     try Task.checkCancellation()
+                    if let expected = work.request.sourceScopeHash {
+                        guard try SourceSearchService(jobDirectory: work.request.workingDirectory).scopeHash() == expected else {
+                            throw AIError.configuration("The frozen source selection changed. Start a new request.")
+                        }
+                    }
                     guard let provider = providers[work.job.backend] else { throw AIError.configuration("Provider unavailable.") }
                     emit(moduleID: work.moduleID, lectureID: work.lectureID, jobID: work.job.id, event: .stage("Sending"))
                     trace.record("provider_call_started", ["backend": work.job.backend.rawValue, "model": work.job.model])
@@ -805,7 +810,11 @@ public actor JobRunner {
         request.pdf = FileManager.default.fileExists(atPath: pdfURL.path) ? try Data(contentsOf: pdfURL) : nil
         guard request.jobID == jobID, request.kind == job.kind, try Self.inputHash(request) == job.inputHash else { throw AIError.invalidResponse("The immutable job snapshot is missing or changed. Start a new job instead.") }
         for image in request.generationImages ?? [] { _ = try image.verifiedData(in: directory) }
-        if request.hasSourceTools { try SourceSearchService(jobDirectory: directory).resetUsage() }
+        if request.hasSourceTools {
+            let service = try SourceSearchService(jobDirectory: directory)
+            guard try service.scopeHash() == request.sourceScopeHash else { throw LectureError.staleSnapshot }
+            try service.resetUsage()
+        }
         job.state = .running; job.error = nil; job.finishedAt = nil
         let frozen = job
         try Task.checkCancellation()

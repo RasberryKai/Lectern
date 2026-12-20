@@ -25,14 +25,17 @@ struct SourceSearchServiceTests {
             let first = try service.readLecture(arguments: args)
             #expect(first.contains(#""nextOffset":16"#))
             #expect(!first.contains("page 17."))
+            #expect(try service.receipt().incompleteLectureRead == true)
             let last = try service.readLecture(arguments: ["lectureID": source.id.uuidString, "content": "slides", "offset": 16])
             #expect(last.contains("page 18."))
             #expect(!last.contains("nextOffset"))
+            #expect(last.contains(#""incomplete":false"#))
             let selected = try service.readLecture(arguments: ["lectureID": source.id.uuidString, "content": "both", "slides": [7]])
             #expect(selected.contains("page 7."))
             #expect(!selected.contains("page 8."))
         }
         #expect(try service.receipt().slideCount == 36)
+        #expect(try service.receipt().incompleteLectureRead != true)
         #expect(try service.search(groups: [.init(idea: "outside", terms: ["Private"])]).isEmpty)
         for id in [sources[2].id, UUID(), sources[0].moduleID] {
             #expect(throws: AIError.self) { try service.readLecture(arguments: ["lectureID": id.uuidString, "content": "both"]) }

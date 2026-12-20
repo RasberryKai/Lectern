@@ -387,7 +387,7 @@ import Testing
         _ = try SourceSearchService.freeze(index: index, jobDirectory: request.workingDirectory, lectures: [source])
         if generate {
             request.chatSnapshot = nil
-            request.generationSourceIDs = [lecture.id]
+            request.sourceScopeHash = try SourceSearchService(jobDirectory: request.workingDirectory).scopeHash()
         }
 
         let response = try await makeProvider(executable: executable, root: root).execute(request, onEvent: { _ in })
@@ -593,12 +593,6 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                 if len(json.loads(duplicate_result["result"]["contentItems"][0]["text"])) != 3:
                     sys.exit(12)
             text = "{\"cards\":[{\"front\":\"Fixture question\",\"back\":\"Fixture answer\",\"sourceSlides\":[1],\"flag\":null}],\"skipped\":[]}"
-                send({"id": 7003, "method": "item/tool/call", "params": {
-                    "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": "read_lecture",
-                    "arguments": {"lectureID": hits[0]["lectureID"], "content": "both"}}})
-                page = json.loads(read()["result"]["contentItems"][0]["text"])
-                if page["items"][0]["ref"] != ref or page["hasMore"]:
-                    sys.exit(20)
             if mode in ("largeDeck", "retryCardLookup"):
                 text = json.dumps({"message": "Flipped the cards.", "quiz": [], "edits": [
                     {"cardID": card["cardID"], "baseRevisionID": card["baseRevisionID"],

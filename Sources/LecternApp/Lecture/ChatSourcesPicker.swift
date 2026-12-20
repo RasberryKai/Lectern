@@ -227,8 +227,8 @@ struct ChatSourcesPicker: View {
         if let legacy = selection.fullLectures[lecture.id], !legacy.includeSlides || legacy.cardIDs != nil {
             return "Limited · reattach to include all"
         }
-        let slideText = "\(lecture.slideCount) slides"
-        let cards = lecture.approvedCardCount == 0 ? "no approved cards" : "\(lecture.approvedCardCount) approved cards"
+        let slideText = Format.count(lecture.slideCount, "slide")
+        let cards = lecture.approvedCardCount == 0 ? "no approved cards" : Format.count(lecture.approvedCardCount, "approved card")
         let textState = lecture.hasSearchableSlideText == false ? " · no text" : ""
         if isForGeneration, !canSelect(lecture) { return "No readable text or approved cards" }
         return "\(slideText) · \(cards)\(textState)"
@@ -280,7 +280,7 @@ struct ChatSourcesPicker: View {
 
     private func saveSelection() {
         guard canFinish else { return }
-        let selected = selectedLectures
+        let selected = selectedLectures.filter(canSelect)
         var savedSelection = selection
         let selectedIDs = Set(selected.map(\.id))
         savedSelection.fullLectures = selection.fullLectures.filter { selectedIDs.contains($0.key) }

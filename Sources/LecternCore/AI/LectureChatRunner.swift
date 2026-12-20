@@ -193,6 +193,7 @@ extension JobRunner {
         }
         job.prompt = request.prompt
         request.chatSnapshot = snapshot
+        request.sourceScopeHash = try sourceService?.scopeHash()
         job.inputHash = try Self.inputHash(request)
         try JSONEncoder().encode(Snapshot(request: request, learningPointIDs: [])).write(to: directory.appendingPathComponent("snapshot.json"), options: .atomic)
         let frozen = job
@@ -575,7 +576,9 @@ extension JobRunner {
         }
         guard !lecture.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("An answer is already running.") }
         let directory = store.jobDirectory(moduleID: moduleID, lectureID: lectureID, jobID: jobID)
-        let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: directory.appendingPathComponent("snapshot.json")))
+        var restored = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: directory.appendingPathComponent("snapshot.json")))
+        restored.request.workingDirectory = directory
+        let snapshot = restored
         guard snapshot.request.chatSnapshot != nil, try Self.inputHash(snapshot.request) == job.inputHash else { throw AIError.configuration("Start a new request for this older chat.") }
         guard let chatSnapshot = snapshot.request.chatSnapshot, chatSnapshot.assetHashes != nil else {
             throw AIError.configuration("This older chat snapshot has no verified assets. Send a new message using the current lecture context.")
@@ -622,6 +625,9 @@ extension JobRunner {
             }
             if chatSnapshot.sourceLectures != nil {
                 let service = try SourceSearchService(jobDirectory: directory)
+                if let expected = snapshot.request.sourceScopeHash, try service.scopeHash() != expected {
+                    throw LectureError.staleSnapshot
+                }
                 try service.validateRetry(selection: latest.currentChat.sources)
                 try service.resetUsage()
             }
