@@ -17,8 +17,15 @@ struct SQLiteMigrationTests {
         var job = Job(kind: .chat, pages: [], state: .failed, prompt: "Immutable prompt")
         job.isLectureChat = true
         job.chatCitationCardIDs = [card.id]
-        let lecture = try await store.createLecture(Lecture(moduleID: module.id, name: "Original",
-            cards: [card, Card(front: "B", back: "C")], jobs: [job, Job(kind: .chat, pages: [], state: .succeeded)]))
+        var source = Lecture(moduleID: module.id, name: "Original",
+            cards: [card, Card(front: "B", back: "C")], jobs: [job, Job(kind: .chat, pages: [], state: .succeeded)])
+        let ids = (0..<12).map { _ in UUID() }
+        var selection = ChatSources(lectureIDs: ids)
+        for (i, id) in ids.enumerated() {
+            selection.fullLectures[id] = .init(cardIDs: i.isMultiple(of: 2) ? [card.id] : nil)
+        }
+        source.currentChat.sources = selection
+        let lecture = try await store.createLecture(source)
         let directory = store.jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: job.id)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let snapshot = directory.appendingPathComponent("snapshot.json")

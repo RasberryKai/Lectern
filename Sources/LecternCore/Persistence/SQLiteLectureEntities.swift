@@ -142,11 +142,28 @@ extension LibrarySQLite {
                 guard let next = output[key] else {
                     throw LibraryError.invalid("Unrecognized field in the original lecture: \\(key).")
                 }
-                try checkFields(value, against: next)
+                if key == "fullLectures", let oldPairs = value as? [Any], let newPairs = next as? [Any] {
+                    // Codable writes UUID-keyed dictionaries as alternating keys and values.
+                    // Dictionary iteration order can change when re-encoding a frozen selection.
+                    try checkFields(selectionMap(oldPairs), against: selectionMap(newPairs))
+                } else {
+                    try checkFields(value, against: next)
+                }
             }
         } else if let source = original as? [Any], let output = encoded as? [Any] {
             for (left, right) in zip(source, output) { try checkFields(left, against: right) }
         }
+    }
+
+    private static func selectionMap(_ pairs: [Any]) throws -> [String: Any] {
+        var result: [String: Any] = [:]
+        for i in stride(from: 0, to: pairs.count, by: 2) {
+            guard i + 1 < pairs.count, let key = pairs[i] as? String, let id = UUID(uuidString: key),
+                  result.updateValue(pairs[i + 1], forKey: id.uuidString) == nil else {
+                throw LibraryError.invalid("Invalid or duplicate lecture selection.")
+            }
+        }
+        return result
     }
 
     /// Only call on a private candidate or extracted backup, before publication.
