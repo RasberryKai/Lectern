@@ -27,6 +27,18 @@ AGENTS.md is authoritative and shared with Codex. Put project rules there. This 
 - The main session requests access, holds the QA slot, seeds the fixture, builds, runs and releases. Give the subagent the bundle ID, fixture path, exact checks and expected results. Combine checks into one run, and judge its report yourself. Open a saved screenshot only when a finding needs it.
 - QA apps disable live AI and MCP. Use focused integration checks for those and don't claim the QA app covered them.
 
+## Design system
+
+- The [Lectern design system](https://claude.ai/artifact/Qy1QgQHqu5tUtF2ZxWPBsX) is a Claude artifact. Read `project/README.md` in it for reference on any design work. `Theme.swift` stays the source of truth, so sync from code to the artifact only.
+- When shared tokens or components change, Claude may update the artifact itself. This is Kai's standing approval for that artifact and for mirroring code changes only. Ask before deleting anything from it or redesigning it.
+- Sync once the change is on GitHub `dev`, normally right after an authorised merge. Until then, follow the report and re-sync marker rule in AGENTS.md.
+- Launch a `general-purpose` subagent with model `opus` (Opus 5.6) and effort `medium` for the sync. Give it the artifact link, the `dev` commit, the re-sync report and intentional exceptions, and these steps:
+  1. List the artifact's files, then read its `SKILL.md`, `project/README.md` and `project/design-system.json`. Diff `Sources/LecternApp/Design/` from the commit in `lastChange.via` to `dev`. That record can lag, so compare the artifact's actual values with the code before editing. If they already match, say so and leave them.
+  2. Start from the live files and change only what no longer matches: tokens in light and dark, component previews and guidelines, and any README text that is now wrong. Keep Kai's hand edits.
+  3. Publish against the version just read. On a conflict, re-read and redo the edit once, then stop and report. Update `lastChange` in the last publish, with `via` set to `GitHub · RasberryKai/Lectern@dev <commit>`.
+  4. Read the changed files back, check the affected previews in light and dark, and report what changed, what was skipped and what couldn't be checked.
+- Check the report against the diff. Then tell Kai the design system is synced, with the link, instead of asking for a re-sync. If the artifact tools are missing or the sync fails, keep the AGENTS.md report and marker.
+
 ## Hand off
 
 - For routine implementation, open a draft PR to `dev`. Only on Kai's explicit request: merge, update `main`, replace `/Applications/Lectern.app`, or touch the live library.
