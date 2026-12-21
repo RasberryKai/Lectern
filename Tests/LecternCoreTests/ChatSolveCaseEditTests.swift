@@ -136,7 +136,7 @@ import Testing
         return (message.id, LectureSession(lecture: latest, store: store, runner: JobRunner(store: store, providers: [])))
     }
 
-    @Test @MainActor func sampleCaseProposalWaitsForApprovalThenAppliesAndUndoesWithJournalIdentity() async throws {
+    @Test(arguments: [false, true]) @MainActor func sampleCaseProposalWaitsForApprovalThenAppliesAndUndoesWithJournalIdentity(migrate: Bool) async throws {
         let (store, module, before, root) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let original = try #require(before.cards.first)
@@ -156,6 +156,9 @@ import Testing
         #expect(session.lecture.jobs.last?.chatEditDisposition == .proposed)
 
         try await session.resolveChatEdits(messageID: messageID, apply: true)
+        if migrate {
+            _ = try await LibraryMigrationRehearsal.cutOver(from: store.rootURL, retainingAt: root.appendingPathComponent("Original"))
+        }
         let reopened = LibraryStore(rootURL: root.appendingPathComponent("Library"))
         let applied = try await reopened.loadLecture(moduleID: module.id, lectureID: before.id)
         let saved = try #require(applied.cards.first)
