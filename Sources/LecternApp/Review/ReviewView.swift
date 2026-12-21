@@ -70,9 +70,10 @@ struct ReviewView: View {
                     CardDetail(model: model, card: card, focus: focus)
                         .id(card.id)
                 }
-            } else if model.activeCards.isEmpty, let job = model.cardRuns.first {
-                CardRunBlock(model: model, job: job, large: true)
-            } else { emptyState }
+            } else if !model.activeCards.isEmpty || model.cardRuns.isEmpty {
+                // While the first cards are written, a sidebar shows the progress and the stage stays empty.
+                emptyState
+            }
         }
     }
 
@@ -168,7 +169,6 @@ private struct CardList: View {
     @Bindable var model: LectureWindowModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var expanded = Set<UUID>()
 
     private func row(_ card: Card, numbers: [UUID: Int]) -> some View {
         Button { model.selectCard(card.id) } label: {
@@ -229,7 +229,6 @@ private struct CardList: View {
                             }
                             ForEach(landed) { job in
                                 let cards = groups[job.id] ?? []
-                                let showAll = expanded.contains(job.id) || cards.dropFirst(3).contains { $0.id == model.selectedCardID }
                                 if landed.count + running.count > 1 {
                                     let time = (job.finishedAt ?? job.startedAt).formatted(date: .omitted, time: .shortened)
                                     Text("\(model.runChatName(job)) · \(Format.count(cards.count, "card")) from \(model.runOrigin(job)) · \(time)")
@@ -237,15 +236,8 @@ private struct CardList: View {
                                         .font(Theme.caption).foregroundStyle(Theme.quiet)
                                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.top, 8)
                                 }
-                                ForEach(showAll ? cards : Array(cards.prefix(3))) { card in
-                                    row(card, numbers: numbers)
-                                        .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: Radius.m))
-                                        .transition(.opacity)
-                                }
-                                if !showAll && cards.count > 3 {
-                                    Button("+ \(cards.count - 3) more") { expanded.insert(job.id) }
-                                        .buttonStyle(QuietButtonStyle(size: .sm))
-                                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
+                                ForEach(cards) { card in
+                                    row(card, numbers: numbers).transition(.opacity)
                                 }
                             }
                             if !older.isEmpty { Divider().padding(8) }
