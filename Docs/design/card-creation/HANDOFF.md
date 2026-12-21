@@ -40,14 +40,15 @@ Open `boards/*.html` in a browser (static, 1280×800). `screens/*.png` are the s
 
 ## Decisions
 - Final: option A (chat is the only AI surface). Animation: the sketch card. Status never looks clickable. Several runs are supported, all land in Just added. Stop only through the chat.
+- Final (Kai, Dec 21):
+  - Remove the Review overlay, the Prepare job bar, the landing banner and the module row bar in favour of the one chat block.
+  - Chat cards land straight in Review as To review, with Undo in the chat.
+  - Add + New card (no AI) next to Search cards.
+  - A card leaves Just added once it gets Good or Bad.
+  - A later run on the same slides drops duplicates of cards that landed in the meantime.
 - **Open (wait for Kai, don't build these yet):**
-  2. Remove the Review overlay, the Prepare job bar, the landing banner and the module row bar in favour of the one chat block.
-  3. Sets become batch labels (filter only), and Practice takes all approved cards.
-  4. On upgrade, archive the unpicked sets of old lectures (out of Practice, still viewable).
-  5. Chat cards land straight in Review as To review, with Undo in the chat.
-  6. Add + New card (no AI) next to Search cards.
-  7. A card leaves Just added once it gets Good or Bad.
-  8. A later run on the same slides drops duplicates of cards that landed in the meantime.
+  - Sets become batch labels (filter only), and Practice takes all approved cards.
+  - On upgrade, archive the unpicked sets of old lectures (out of Practice, still viewable).
 - Not in the design system yet (drawn with its tokens): the composer + Send/Stop, the sketch-card scene, the set picker, slide thumbnails + the note field, the popover, and the card face type sizes (24/19).
 
 ## SwiftUI views touched
