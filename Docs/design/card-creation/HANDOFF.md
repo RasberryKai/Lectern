@@ -46,8 +46,8 @@ Open `boards/*.html` in a browser (static, 1280×800). `screens/*.png` are the s
   - Add + New card (no AI) next to Search cards.
   - A card leaves Just added once it gets Good or Bad.
   - A later run on the same slides drops duplicates of cards that landed in the meantime.
-- **Sets are removed completely** (Kai, Dec 21). No set picker in the Review top bar, no batch labels, no set filter. A lecture just has its cards; Practice and Anki take all approved cards. Remove `ReviewCardScope.generation` / `selectedReviewCardScope` usage and the set menu.
-- **Migration:** on upgrade, every set that is not the lecture's selected set is deleted with its cards. The selected set's cards become the lecture's cards. Lectures with one set are unchanged. Write a one-time backup of the library before this migration runs.
+- **Sets are removed completely** (Kai, Dec 21): the whole set concept goes, data model and logic included. No set picker in the Review top bar, no batch labels, no set filter, no per-set selection. A lecture just has its cards; Practice and Anki take all approved cards. Remove `ReviewCardScope.generation`, `selectedReviewCardScope` and every code path that reads them.
+- **Migration:** on upgrade, every non-selected set is deleted together with all of its flashcards. The selected set's cards become the lecture's cards. Lectures with one set keep their cards. No backup step (Kai already has one).
 - Not in the design system yet (drawn with its tokens): the composer + Send/Stop, the sketch-card scene, slide thumbnails + the note field, the popover, and the card face type sizes (24/19).
 
 ## SwiftUI views touched
