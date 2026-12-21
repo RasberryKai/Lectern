@@ -2,19 +2,19 @@ import Foundation
 
 extension JobRunner {
     @discardableResult
-    public func chat(moduleID: UUID, lectureID: UUID, question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, cardScope: ReviewCardScope = .all, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false, studyFocus: StudyChatFocus? = nil) async throws -> UUID {
+    public func chat(moduleID: UUID, lectureID: UUID, question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, isPrepareChat: Bool = false, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false, studyFocus: StudyChatFocus? = nil) async throws -> UUID {
         try requireStartupReady()
         try Task.checkCancellation()
         try ChatAttachment.validateSelection(attachments)
         guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { throw AIError.configuration("Ask a question first.") }
         guard providers[backend] != nil else { throw AIError.configuration("Configure this AI backend in Settings.") }
-        let key = "lecture-chat:\(lectureID)"
+        let lecture = try await store.loadEditableLecture(moduleID: moduleID, lectureID: lectureID)
+        let key = "lecture-chat:\(lectureID):\(lecture.currentChat.id)"
         guard reservations.insert(key).inserted else { throw AIError.configuration("An answer is already preparing.") }
         defer { reservations.remove(key); schedule() }
-        let lecture = try await store.loadEditableLecture(moduleID: moduleID, lectureID: lectureID)
         guard expectedChatID == nil || lecture.currentChat.id == expectedChatID else { throw AIError.configuration("The chat changed while preparing this answer.") }
         if let existing = lecture.currentChat.messages.first(where: { $0.id == messageID }), let jobID = existing.editJobID { return jobID }
-        guard !lecture.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("Wait for this answer or stop it first.") }
+        guard !lecture.hasRunningAnswer(in: lecture.currentChat.id) else { throw AIError.configuration("Wait for this answer or stop it first.") }
         let resolvedModel: String
         switch backend {
         case .claudeCLI: resolvedModel = model.isEmpty ? AISettings.defaultCLIModel : model
@@ -25,6 +25,8 @@ extension JobRunner {
         job.isLectureChat = true
         job.pdfLayoutRevision = lecture.pdfLayoutRevision
         job.allowsCardCreation = allowsCardCreation ? true : nil
+        job.isPrepareChat = isPrepareChat ? true : nil
+        job.isCardRun = allowsCardCreation && Job.requestsCards(question) ? true : nil
         job.preservesCardApproval = preservesCardApproval ? true : nil
         let directory = store.jobDirectory(moduleID: moduleID, lectureID: lectureID, jobID: job.id)
         var committed = false
@@ -48,7 +50,7 @@ extension JobRunner {
         if let studyFocus, externalFocus == nil {
             let card = studyFocus.entry.card
             guard studyFocus.entry.moduleID == moduleID,
-                  lecture.cards(in: cardScope).contains(where: {
+                  lecture.cards.filter({ !$0.isSuperseded }).contains(where: {
                       $0.id == card.id && $0.currentRevisionID == card.currentRevisionID &&
                       $0.front == card.front && $0.back == card.back && $0.sourcePages == card.sourcePages &&
                       $0.solve?.draft.sample == card.solve?.draft.sample
@@ -91,7 +93,7 @@ extension JobRunner {
         let currentSlideTexts = (try? await store.chatSlideTexts(for: lecture)) ?? [:]
         try Task.checkCancellation()
         let prepared = try await chatSlideAssets.snapshot(lecture, refs: contextRefs, source: currentPDF, version: currentPDFVersion,
-                                                           directory: directory, cardScope: cardScope, slideTexts: currentSlideTexts)
+                                                           directory: directory, slideTexts: currentSlideTexts)
         var snapshot = prepared.0
         snapshot.sourceLectures = selectedLectures.isEmpty ? nil : selectedLectures
         let currentPastes = attachments.filter(\.isText)
@@ -186,6 +188,10 @@ extension JobRunner {
         job.chatCardVersions = snapshot.editableCards.compactMap { card in card.currentRevisionID.map { ChatCardVersion(cardID: card.id, revisionID: $0, verdict: card.verdict, mathInterpretations: card.mathInterpretations) } }
         job.chatCitationCardIDs = snapshot.citationCardIDs
         var request = AIRequest(jobID: job.id, kind: .chat, model: job.model, prompt: prompt, pdf: nil, workingDirectory: directory, systemPrompt: Self.chatSystemPrompt + (snapshot.allowsCardCreation == true ? "\n\n" + Self.chatCardCreationInstructions : ""))
+        if snapshot.allowsCardCreation == true, job.isCardRun == true {
+            let rules = try await store.loadCardRules().rules
+            request.prompt = "Card-writing preferences (only for new cards, retain chat format):\n" + rules + "\n\n" + request.prompt
+        }
         if let target = snapshot.studyEditTarget {
             request.systemPrompt += """
 
@@ -209,8 +215,8 @@ extension JobRunner {
             try Task.checkCancellation()
             guard latest.pdfLayoutRevision == frozen.pdfLayoutRevision else { throw LectureError.staleSnapshot }
             if let currentPDFVersion { try ChatSlideAssetCache.verifySource(currentPDF, version: currentPDFVersion) }
-            guard latest.currentChat.id == frozen.threadID, !latest.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("The chat changed while preparing this answer.") }
-            if latest.currentChat.pointCursor == nil, externalFocus == nil, !allowsCardCreation, !ChatDistillationRules.isCardContext(contextRefs) {
+            guard latest.currentChat.id == frozen.threadID, !latest.hasRunningAnswer(in: latest.currentChat.id) else { throw AIError.configuration("The chat changed while preparing this answer.") }
+            if latest.currentChat.pointCursor == nil, externalFocus == nil, (!allowsCardCreation || isPrepareChat), !ChatDistillationRules.isCardContext(contextRefs) {
                 latest.currentChat.pointCursor = latest.currentChat.messages.count
             }
             var message = frozenUserMessage; message.context = contextRefs; message.editJobID = frozen.id
@@ -256,20 +262,20 @@ extension JobRunner {
     \(PromptBuilder.termClozeGuidance)
     """
     private static let chatCardCreationInstructions = """
-    Review chat can add flashcards to the current card selection. Only when the latest student message asks to add cards, put each new card in newCards with its own front, back and sourceSlides array. An explicit follow-up like "yeah add one" can refer to a card discussed earlier. Use earlier conversation to resolve what the student means, never as authorization on its own. For questions, advice, or draft-only requests, return an empty newCards array.
+    Chat can add flashcards to this lecture. Only when the latest student message asks to add cards, put each new card in newCards with its own front, back and sourceSlides array. An explicit follow-up like "yeah add one" can refer to a card discussed earlier. Use earlier conversation to resolve what the student means, never as authorization on its own. For questions, advice, or draft-only requests, return an empty newCards array.
     Make each new card self-contained and test one idea. Consult the lecture and avoid duplicating existing cards. Include the one-based slide numbers that support the card. Use an empty sourceSlides array when no slide supports it. Never invent a source. Give a brief accompanying message. The app saves and links the new cards after validating your response, so do not claim a save has already happened or invent a card number for a new card.
     """
-    static func chatSnapshot(lecture: Lecture, refs: [ContextRef], source: URL, directory: URL, cardScope: ReviewCardScope = .all,
+    static func chatSnapshot(lecture: Lecture, refs: [ContextRef], source: URL, directory: URL,
                              slideTexts: [Int: String] = [:]) throws -> ChatSnapshot {
         var cache = ChatSlideAssetCache(byteLimit: 0)
-        return try chatSnapshot(lecture: lecture, refs: refs, source: source, directory: directory, cardScope: cardScope,
+        return try chatSnapshot(lecture: lecture, refs: refs, source: source, directory: directory,
                                 slideTexts: slideTexts, version: try? PDFSourceVersion(at: source), cache: &cache).0
     }
 
-    static func chatSnapshot(lecture: Lecture, refs: [ContextRef], source: URL, directory: URL, cardScope: ReviewCardScope,
+    static func chatSnapshot(lecture: Lecture, refs: [ContextRef], source: URL, directory: URL,
                              slideTexts: [Int: String], version: PDFSourceVersion?,
                              cache: inout ChatSlideAssetCache) throws -> (ChatSnapshot, ChatSlideAssetCache.SnapshotAssets?) {
-        let cards = lecture.cards(in: cardScope)
+        let cards = lecture.cards.filter({ !$0.isSuperseded })
         for ref in refs {
             switch ref {
             case .slide(let p): guard p > 0 && p <= lecture.pageCount else { throw AIError.configuration("Invalid slide context.") }
@@ -290,21 +296,7 @@ extension JobRunner {
         snapshot.cardContextVersion = 1
         snapshot.solveCaseContextVersion = 1
         if !cards.isEmpty { snapshot.allowsSolveCardEdits = true }
-        if cardScope != .all {
-            snapshot.cardScope = cardScope
-            let allCards = lecture.cards(in: .all)
-            if cards.count != allCards.count {
-                let ids = Set(cards.map(\.id))
-                snapshot.lectureCardIDs = allCards.map(\.id)
-                snapshot.otherSetCards = allCards.enumerated().compactMap { offset, card in
-                    ids.contains(card.id) ? nil : ChatCardContent(card, number: offset + 1)
-                }
-            }
-        }
         try write(ChatContextJSON.encode(snapshot.cardDeck), to: "cards.json")
-        if let path = snapshot.allSetsCardPath {
-            try write(ChatContextJSON.encode(snapshot.allSetsCardDeck), to: path)
-        }
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("cards"), withIntermediateDirectories: true)
         if snapshot.solveCaseContextVersion == 1, cards.contains(where: { $0.solve != nil }) {
             try FileManager.default.createDirectory(at: directory.appendingPathComponent("cases"), withIntermediateDirectories: true)
@@ -367,22 +359,13 @@ extension JobRunner {
         let effectiveQuestion = hasQuestion ? question : attachmentQuestion
         let solveInstructions = snapshot.allowsSolveCardEdits == true ? chatSolveEditInstructions : ""
         let lookupPolicy = snapshot.studyEditTarget == nil
-            ? "The full deck has current questions, answers and sources only; before proposing an edit or deletion, read the individual card to obtain its exact cardID and baseRevisionID. All slides have images+text. Read only what you need; never input.pdf. Cards may be edited via edit_cards(edits), or the final edits array. Do not duplicate edits. All lecture slides are available even if no focus is attached. Card edits and deletions apply to the current selection."
+            ? "The full deck has current questions, answers and sources only; before proposing an edit or deletion, read the individual card to obtain its exact cardID and baseRevisionID. All slides have images+text. Read only what you need; never input.pdf. Cards may be edited via edit_cards(edits), or the final edits array. Do not duplicate edits. All lecture slides are available even if no focus is attached. Card edits and deletions apply to the current lecture."
             : "Lecture lookup is read-only. For edits use the separate Study edit target and its inline case data. Never use a lecture card number to look up that target."
-        let allSetsLookup = snapshot.allSetsCardPath.map { path in
-            " When the question requires cards across sets, call get_cards(all_sets:true) or CLI Read \(path). The all-sets view is read-only."
-        } ?? ""
-        let scopedIDs = Set(snapshot.cards.map(\.id))
         let history = lecture.currentChat.messages.suffix(20).map { message in
             var scoped = message
             scoped.sourceLectures = nil
             scoped.sourceReceipt = nil
             scoped.webReceipt = nil
-            guard snapshot.cardScope != nil else { return scoped }
-            scoped.pendingEdits.removeAll { !scopedIDs.contains($0.cardID) }
-            scoped.deletionRequests = scoped.deletionRequests?.filter { scopedIDs.contains($0.id) }
-            if let suggestion = scoped.suggestion, let id = suggestion.cardID ?? suggestion.createdCardID,
-               !scopedIDs.contains(id) { scoped.suggestion = nil }
             return scoped
         }
         return """
@@ -391,7 +374,7 @@ extension JobRunner {
 
         FROZEN ATTACHED CONTEXT:
         \(content.joined(separator: "\n"))
-        LOOKUP: use read_slides(pages) and get_cards(ids:["C12"]), or CLI Read slides/007.png, slides/007.txt, cards/C12.json for a specific card or cards.json for the current card selection, only inside this job directory. Card number matches the displayed [C12] citation. \(lookupPolicy)\(allSetsLookup)
+        LOOKUP: use read_slides(pages) and get_cards(ids:["C12"]), or CLI Read slides/007.png, slides/007.txt, cards/C12.json for a specific card or cards.json for the lecture deck, only inside this job directory. Card number matches the displayed [C12] citation. \(lookupPolicy)
         OUTPUT CONTRACT:
         \(AIOutputSchema.json(for: .chat, allowsCardCreation: snapshot.allowsCardCreation == true, allowsCardDeletion: snapshot.allowsCardDeletion == true, allowsSolveCardEdits: snapshot.allowsSolveCardEdits == true, allowsSolveCaseEdits: snapshot.allowsSolveCardEdits == true && snapshot.solveCaseContextVersion == 1)!)
         \(solveInstructions)
@@ -449,7 +432,7 @@ extension JobRunner {
         }
         let drafts = reply.newCards ?? []
         guard drafts.isEmpty || snapshot?.allowsCardCreation == true else {
-            throw AIError.invalidResponse("New flashcards can only be added from Review chat.")
+            throw AIError.invalidResponse("Card creation was not enabled for this request.")
         }
         let sourcePages = Set(work.job.pages)
         let newCards = try drafts.map { draft in
@@ -458,10 +441,7 @@ extension JobRunner {
             guard !front.isEmpty, !back.isEmpty, draft.sourceSlides.allSatisfy(sourcePages.contains) else {
                 throw AIError.invalidResponse("AI returned a new flashcard with an empty side or invalid source slides.")
             }
-            let revision = CardRevision(front: front, back: back, author: .ai, reason: "Added from Review chat")
-            var card = Card(sourcePages: Set(draft.sourceSlides).sorted(), front: front, back: back, history: [revision])
-            if case .generation(let id) = snapshot?.cardScope { card.inheritedGenerationJobID = id }
-            return card
+            return CardDraft(front: front, back: back, sourcePages: Set(draft.sourceSlides).sorted())
         }
         guard !reply.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reply.quiz?.isEmpty == false || !newCards.isEmpty || !deletionRequests.isEmpty else {
             throw AIError.invalidResponse("AI returned an empty answer.")
@@ -473,11 +453,11 @@ extension JobRunner {
         trace.phase("lecture_persistence")
         _ = try await store.scopedLectureTransaction(moduleID: work.moduleID, lectureID: work.lectureID) { lecture in
             try Task.checkCancellation()
-            guard let j = lecture.jobs.firstIndex(where: { $0.id == work.job.id }), lecture.jobs[j].state == .running, lecture.currentChat.id == work.job.threadID else { throw LectureError.jobNotRunning(work.job.id) }
+            guard let j = lecture.jobs.firstIndex(where: { $0.id == work.job.id }), lecture.jobs[j].state == .running, let destination = lecture.chatPath(work.job.threadID) else { throw LectureError.jobNotRunning(work.job.id) }
             var message = ChatMessage(role: .assistant, text: reply.message); message.editJobID = work.job.id; message.quiz = reply.quiz ?? []; message.read = response.read; message.searchedLecture = response.searchedLecture
             message.sourceReceipt = sourceReceipt
             message.webReceipt = webReceipt
-            let user = lecture.currentChat.messages.last { $0.role == .user && $0.editJobID == work.job.id }
+            let user = lecture[keyPath: destination].messages.last { $0.role == .user && $0.editJobID == work.job.id }
             message.sourceLectures = user?.sourceLectures
             message.context = user?.context ?? []
             message.studyFocusLabel = user?.studyFocusLabel
@@ -502,10 +482,13 @@ extension JobRunner {
                 } else { message.pendingEdits = edits; message.conflictingCardIDs = conflicts; lecture.jobs[j].chatEditDisposition = .proposed }
             }
             if !newCards.isEmpty {
-                try LectureReducer.reduce(&lecture, action: .addCards(newCards))
-                message.createdCardIDs = newCards.map(\.id)
+                let start = lecture.cards.count
+                lecture.jobs[j].isCardRun = true
+                try LectureReducer.reduce(&lecture, action: .landGeneration(jobID: work.job.id, cards: newCards, skipped: [], usage: response.usage))
+                message.createdCardIDs = lecture.cards.dropFirst(start).map(\.id)
+                if message.createdCardIDs?.isEmpty == true { message.text = "No cards added. These cards are already in the lecture." }
             }
-            lecture.currentChat.messages.append(message); lecture.currentChat.updatedAt = Date()
+            lecture[keyPath: destination].messages.append(message); lecture[keyPath: destination].updatedAt = Date()
             lecture.jobs[j].state = .succeeded; lecture.jobs[j].usage = response.usage; lecture.jobs[j].finishedAt = Date()
             try Task.checkCancellation()
         }
@@ -544,14 +527,16 @@ extension JobRunner {
                 }
                 guard latest.jobs[j].state == .running else { return latest.jobs[j].state }
                 latest.jobs[j].state = .cancelled; latest.jobs[j].finishedAt = Date()
-                var message = ChatMessage(role: .assistant, text: partial)
+                var message = ChatMessage(role: .assistant, text: latest.jobs[j].runsCardCreation ? "" : partial)
                 message.stopped = true; message.editJobID = jobID; message.read = read
-                let user = latest.currentChat.messages.last(where: { $0.editJobID == jobID && $0.role == .user })
+                guard let destination = latest.chatPath(latest.jobs[j].threadID) else { throw LectureError.missingJob(jobID) }
+                let user = latest[keyPath: destination].messages.last(where: { $0.editJobID == jobID && $0.role == .user })
                 message.context = user?.context ?? []
                 message.studyFocusLabel = user?.studyFocusLabel
                 message.sourceLectures = user?.sourceLectures
                 message.sourceReceipt = sourceReceipt
-                latest.currentChat.messages.append(message)
+                latest[keyPath: destination].messages.append(message)
+                latest[keyPath: destination].updatedAt = Date()
                 return .cancelled
             }
             switch result.result {
@@ -577,7 +562,7 @@ extension JobRunner {
         guard job.pdfLayoutRevision == lecture.pdfLayoutRevision else {
             throw AIError.configuration("The slide order changed since this answer. Send a new message.")
         }
-        guard !lecture.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("An answer is already running.") }
+        guard !lecture.hasRunningAnswer(in: lecture.currentChat.id) else { throw AIError.configuration("An answer is already running.") }
         let directory = store.jobDirectory(moduleID: moduleID, lectureID: lectureID, jobID: jobID)
         var restored = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: directory.appendingPathComponent("snapshot.json")))
         restored.request.workingDirectory = directory
@@ -595,7 +580,7 @@ extension JobRunner {
             guard latest.currentChat.id == job.threadID, let j = latest.jobs.firstIndex(where: { $0.id == jobID }) else {
                 throw AIError.configuration("The original chat is unavailable.")
             }
-            guard !latest.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else {
+            guard !latest.hasRunningAnswer(in: latest.currentChat.id) else {
                 throw AIError.configuration("An answer is already running.")
             }
             // Check at commit time so a concurrent retry cannot erase a newly saved creation receipt.
@@ -648,5 +633,18 @@ extension JobRunner {
         pending.append(Work(moduleID: moduleID, lectureID: lectureID, job: retry.result, request: snapshot.request, learningPointIDs: snapshot.learningPointIDs))
         emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"), isLectureChat: true)
         schedule()
+    }
+}
+
+extension Lecture {
+    public func hasRunningAnswer(in chatID: UUID) -> Bool {
+        jobs.contains { $0.state == .running && ($0.kind == .chat || $0.kind == .ask || $0.isLectureChat == true) && $0.threadID == chatID }
+    }
+
+    // Resolve inside the write transaction. The user may have switched chats since submission.
+    func chatPath(_ id: UUID?) -> WritableKeyPath<Lecture, LectureChat>? {
+        if currentChat.id == id { return \.currentChat }
+        guard let index = archivedChats.firstIndex(where: { $0.id == id }) else { return nil }
+        return \.archivedChats[index]
     }
 }

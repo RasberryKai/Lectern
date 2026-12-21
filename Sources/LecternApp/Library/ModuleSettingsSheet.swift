@@ -179,7 +179,7 @@ struct ModuleSettingsSheet: View {
             .onChange(of: exportAnki) { exportStatus = nil }
 
             if exportAnki {
-                Text("Save approved front and back cards from each active lecture’s selected set, just like Flashcards. Each lecture gets its own subdeck. Solve cards and study progress are excluded.")
+                Text("Save approved front and back cards from each active lecture, just like Flashcards. Each lecture gets its own subdeck. Solve cards and study progress are excluded.")
                     .font(Theme.body).foregroundStyle(Theme.quiet)
             } else {
                 Text("Save lecture PDFs, including archived lectures, in a single ZIP file.")

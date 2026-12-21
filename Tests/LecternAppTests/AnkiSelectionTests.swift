@@ -5,7 +5,7 @@ import LecternCore
 
 @MainActor
 struct AnkiSelectionTests {
-    @Test func exportingImmediatelyAfterSelectingDraftOnlySetDoesNotFallBackToAllCards() async throws {
+    @Test func exportIncludesApprovedAlongsideGeneratedDrafts() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = LibraryStore(rootURL: root.appendingPathComponent("Library"))
@@ -21,14 +21,6 @@ struct AnkiSelectionTests {
         app.register(window)
         defer { app.unregister(window) }
         let output = root.appendingPathComponent("History.apkg")
-        window.setReviewScope(.generation(generation))
-        await #expect(throws: LibraryError.self) {
-            try await app.exportAnkiPackage(moduleID: module.id, to: output)
-        }
-        #expect(!FileManager.default.fileExists(atPath: output.path))
-        #expect(try await store.studyCatalog().decks.first?.approvedCards.isEmpty == true)
-
-        window.setReviewScope(.all)
         try await app.exportAnkiPackage(moduleID: module.id, to: output)
         #expect(FileManager.default.fileExists(atPath: output.path))
         #expect(try await store.studyCatalog().decks.first?.approvedCards.map(\.id) == [approved.id])

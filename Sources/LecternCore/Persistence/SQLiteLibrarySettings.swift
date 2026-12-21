@@ -109,7 +109,7 @@ extension LibraryStore {
       defer { try? files.removeItem(at: temp) }
       try LibrarySQLite(url: temp, access: .create).validateIntegrity()
       try files.moveItem(at: temp, to: LibraryLayout.database(in: rootURL))
-      try Data("Lectern SQLite library. Requires SQLite v3 support.\n".utf8).write(
+      try Data("Lectern SQLite library. Requires SQLite v4 support.\n".utf8).write(
         to: marker, options: .atomic)
       try LibraryLayout.synchronize(rootURL)
     }

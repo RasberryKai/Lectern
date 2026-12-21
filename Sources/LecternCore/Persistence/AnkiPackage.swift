@@ -63,7 +63,7 @@ private enum AnkiPackage {
                 }
             }
             guard position > 0 else {
-                throw LibraryError.invalid("No approved front and back cards in the selected sets of active lectures.")
+                throw LibraryError.invalid("No approved front and back cards in active lectures.")
             }
             let json = try JSONEncoder().encode(decks)
             try db.execute("INSERT INTO col VALUES (1, ?, ?, ?, 11, 0, 0, 0, '{}', ?, ?, '{}', '{}')",

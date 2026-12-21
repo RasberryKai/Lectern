@@ -50,8 +50,8 @@ enum Format {
     }
 
     static func moduleLectureCardCount(_ lecture: LectureRowSummary) -> String {
-        if lecture.scopedApprovedCardCount > 0 {
-            return count(lecture.scopedApprovedCardCount, "approved card")
+        if lecture.approvedCardCount > 0 {
+            return count(lecture.approvedCardCount, "approved card")
         }
         return count(lecture.activeCardCount, "card")
     }

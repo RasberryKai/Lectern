@@ -17,8 +17,7 @@ struct ModuleLectureCardCountTests {
         let generationID = UUID()
         let generatedDraft = Card(front: "Generated draft", back: "Answer", origin: .generated(jobID: generationID))
         let manualApproved = Card(front: "Manual approved", back: "Answer", verdict: .good)
-        var scoped = Lecture(moduleID: module.id, name: "Selected set", cards: [manualApproved, generatedDraft])
-        scoped.viewPreferences.reviewCardScope = .generation(generationID)
+        let scoped = Lecture(moduleID: module.id, name: "Mixed origins", cards: [manualApproved, generatedDraft])
         let lectures = [
             Lecture(moduleID: module.id, name: "Empty"),
             Lecture(moduleID: module.id, name: "Drafts", cards: [draft, replaced]),
@@ -35,7 +34,7 @@ struct ModuleLectureCardCountTests {
         try await app.reloadNow()
 
         let rows = app.lectureRows(in: module.id)
-        #expect(rows.map(Format.moduleLectureCardCount) == ["0 cards", "1 card", "2 approved cards", "2 cards"])
+        #expect(rows.map(Format.moduleLectureCardCount) == ["0 cards", "1 card", "2 approved cards", "1 approved card"])
         #expect(rows.first { $0.id == lectures[1].id }?.progress.status == .toReview)
         let slots = try #require(app.dashboard?.modules.first { $0.id == module.id }?.slots)
         #expect(slots.map(\.lectureID) == lectures.map { Optional($0.id) } + [nil])

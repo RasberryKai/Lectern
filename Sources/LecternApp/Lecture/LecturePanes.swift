@@ -198,12 +198,13 @@ struct SidebarHeader<Tabs: View, Tools: View>: View {
 struct CardSidebarTabs: View {
     let selection: CardSidebarTab
     let includesVariations: Bool
+    var includesSlides = true
     var askEnabled = true
     let select: (CardSidebarTab) -> Void
 
     var body: some View {
         ForEach(CardSidebarTab.allCases, id: \.self) { tab in
-            if tab != .variations || includesVariations {
+            if (tab != .variations || includesVariations) && (tab != .slide || includesSlides) {
                 Button { select(tab) } label: {
                     Label(tab.title, systemImage: tab.icon)
                         .font(Theme.small.weight(.semibold))
@@ -373,7 +374,7 @@ struct LectureSidebar: View {
         if model.mode == .review {
             SidebarHeader {
                 CardSidebarTabs(selection: model.activeReviewSidebarTab,
-                                includesVariations: model.selectedCard?.solve != nil, select: select)
+                                includesVariations: model.selectedCard?.solve != nil, includesSlides: model.lecture.pageCount > 0, select: select)
             } tools: {
                 chatHistory
             }
