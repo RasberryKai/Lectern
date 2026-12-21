@@ -9,6 +9,7 @@ AGENTS.md is authoritative and shared with Codex. Put project rules there. This 
 - Codex and Claude both implement in this repo. Run `git fetch`, then check `git status`, local and remote refs, and `git worktree list` before new work.
 - Do each job in its own worktree on its own branch from `origin/dev`, unless Kai names another base. Claude's worktrees go in `.claude/worktrees/`. Leave Kai's main checkout as it is.
 - Never reset, force-push, stash someone else's work, or overwrite local changes.
+- If a task is expected to need native UI QA, ask for Computer Use access immediately after starting, before any other work: call `request_access` for both `com.lectern.qa.a` and `com.lectern.qa.b`, so the prompt doesn't stop the work later. The grant lasts for one Claude session, up to 24 hours, so ask again in each new session. Skip it for headless-only tasks.
 - Before taking over an existing worktree, confirm nobody else is editing it. Inspect staged, unstaged and untracked files, review the diff, then make a recoverable checkpoint.
 
 ## Implement
@@ -21,7 +22,7 @@ AGENTS.md is authoritative and shared with Codex. Put project rules there. This 
 - Test through the entry point Kai uses. Reproduce the issue or set acceptance checks, then add focused regression tests. Run `swift test` for substantial changes. Cover persistence, reopening and failures where relevant.
 - Report mocks, live providers and native UI separately. A passing build is not UI QA.
 - For native QA, follow the QA slot steps in AGENTS.md and `Docs/QA-slots.md`. Never seed a fixture from Kai's real library, kill another session, or edit the slot registry.
-- Use Claude's own Computer Use, not Codex's saved approvals. Call `request_access` for the leased app by bundle ID (`com.lectern.qa.a` or `com.lectern.qa.b`); the grant lasts for that Claude session. If Computer Use is unavailable, tell Kai the exact approval needed and run headless checks meanwhile.
+- Use Claude's own Computer Use, not Codex's saved approvals. If it is unavailable or declined, tell Kai the exact approval needed and run headless checks meanwhile.
 - QA apps disable live AI and MCP. Use focused integration checks for those and don't claim the QA app covered them.
 
 ## Hand off
