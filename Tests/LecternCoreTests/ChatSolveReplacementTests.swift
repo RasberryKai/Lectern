@@ -6,8 +6,8 @@ import Testing
 @Suite struct ChatSolveReplacementTests {
     enum Decision: CaseIterable { case replace, dismiss, editFirst }
 
-    @Test(arguments: Decision.allCases)
-    @MainActor func replacingAFlipCardRequiresASeparateDecision(_ decision: Decision) async throws {
+    @Test(arguments: Decision.allCases, [true, false])
+    @MainActor func replacingAFlipCardRequiresASeparateDecision(_ decision: Decision, sourced: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-chat-replacement-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -19,7 +19,7 @@ import Testing
         let library = root.appendingPathComponent("Library")
         let store = LibraryStore(rootURL: library)
         let module = try await store.createModule(name: "Accounting")
-        let initialCard = Card(sourcePages: [1], front: "What are the uses of four common margins?",
+        let initialCard = Card(sourcePages: sourced ? [1] : [], front: "What are the uses of four common margins?",
                                back: "Each margin answers a different analytical question.", verdict: .good)
         let lecture = try await store.createLecture(Lecture(moduleID: module.id, name: "Margins", pageCount: 1,
             cards: [initialCard]), sourceURL: pdf)
