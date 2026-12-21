@@ -352,6 +352,9 @@ struct SQLiteMigrationTests {
             try await client.gradeStudyCard(entry, rating: .good, eventID: eventID, now: time,
                                             answeringTime: 0.125, permitEarly: false, extraNewPerModule: 0, timeZone: utc)
         }
+        try await second.setLectureArchived(moduleID: module.id, lectureID: lecture.id, archived: true)
+        await #expect(throws: LibraryError.self) { try await grade(on: first) }
+        try await second.setLectureArchived(moduleID: module.id, lectureID: lecture.id, archived: false)
         async let gradeOne = grade(on: first)
         async let gradeTwo = grade(on: second)
         let (one, two) = try await (gradeOne, gradeTwo)

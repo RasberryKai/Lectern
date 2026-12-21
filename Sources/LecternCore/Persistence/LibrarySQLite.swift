@@ -61,12 +61,22 @@ final class LibrarySQLite {
                 throw LibraryError.invalid("The Lectern library database has an unsupported journal mode.")
             }
         } catch {
-            sqlite3_close(handle)
+            closeConnection()
             throw error
         }
     }
 
-    deinit { sqlite3_close(handle) }
+    // Reuse bound statements only within this operation. No cursor or connection
+    // survives the library lock. Nested reads check a statement out of the pool.
+    private var statements: [String: OpaquePointer] = [:]
+
+    private func closeConnection() {
+        for statement in statements.values { sqlite3_finalize(statement) }
+        statements.removeAll()
+        sqlite3_close(handle)
+    }
+
+    deinit { closeConnection() }
 
     enum Access {
         case create, readOnly, readWrite, upgrade
@@ -188,11 +198,24 @@ final class LibrarySQLite {
     }
 
     private func withStatement<T>(_ sql: String, _ values: [Value], _ body: (OpaquePointer) throws -> T) throws -> T {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-            throw Self.error(handle)
+        let statement: OpaquePointer
+        if let cached = statements.removeValue(forKey: sql) {
+            statement = cached
+        } else {
+            var prepared: OpaquePointer?
+            guard sqlite3_prepare_v2(handle, sql, -1, &prepared, nil) == SQLITE_OK, let prepared else {
+                throw Self.error(handle)
+            }
+            statement = prepared
         }
-        defer { sqlite3_finalize(statement) }
+        defer {
+            if !values.isEmpty, statements[sql] == nil, sqlite3_reset(statement) == SQLITE_OK,
+               sqlite3_clear_bindings(statement) == SQLITE_OK {
+                statements[sql] = statement
+            } else {
+                sqlite3_finalize(statement)
+            }
+        }
         guard Int(sqlite3_bind_parameter_count(statement)) == values.count else {
             throw LibraryError.invalid("A library database statement has an incorrect parameter count.")
         }
