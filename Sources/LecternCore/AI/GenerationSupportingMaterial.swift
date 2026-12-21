@@ -62,6 +62,11 @@ public struct GenerationSupportingFile: Identifiable, Equatable, Sendable {
         return Self(name: name, content: .excerpt(GenerationSupportingMaterial.excerpt(text)))
     }
 
+    static func supporting(_ attachment: ChatAttachment, data: Data) throws -> Self {
+        if !attachment.isText { return try loadImage(data, named: attachment.filename) }
+        return Self(name: attachment.filename, content: .excerpt(String(decoding: data, as: UTF8.self)))
+    }
+
     public static func loadImage(_ data: Data, named name: String) throws -> Self {
         try validateImageSize(data.count, name: name)
         do {

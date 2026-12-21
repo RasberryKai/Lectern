@@ -2,6 +2,20 @@ import XCTest
 @testable import LecternCore
 
 final class DomainReducerTests: XCTestCase {
+    func testConcurrentGenerationDropsOverlappingDuplicateOnly() throws {
+        let jobs = [Job(kind: .generate, pages: [1]), Job(kind: .generate, pages: [1, 2])]
+        var lecture = Lecture(moduleID: UUID(), name: "Overlap", pageCount: 2, jobs: jobs)
+        let first = CardDraft(front: "Question", back: "Answer", sourcePages: [1])
+        try LectureReducer.reduce(&lecture, action: .landGeneration(jobID: jobs[0].id, cards: [first], skipped: [], usage: nil))
+        let original = lecture.cards[0]
+        let duplicate = CardDraft(front: " question ", back: "ANSWER", sourcePages: [1])
+        let unrelated = CardDraft(front: "Question", back: "Answer", sourcePages: [2])
+        try LectureReducer.reduce(&lecture, action: .landGeneration(jobID: jobs[1].id, cards: [duplicate, unrelated], skipped: [], usage: nil))
+        XCTAssertEqual(lecture.cards.count, 2)
+        XCTAssertEqual(lecture.cards.first, original)
+        XCTAssertEqual(lecture.cards.last?.sourcePages, [2])
+    }
+
     func testInvalidSourcesRetainedAndApprovalBlocked() throws {
         let job = Job(kind: .generate, pages: [1])
         var lecture = Lecture(moduleID: UUID(), name: "L", pageCount: 3, jobs: [job])

@@ -180,7 +180,7 @@ private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding
             ], skipped: [])))
         }
         let runner = JobRunner(store: store, providers: [provider])
-        _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, createNewSet: true)
+        _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, includeReplacementDrafts: true)
         await runner.waitUntilIdle()
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(saved.cards.count == 3)

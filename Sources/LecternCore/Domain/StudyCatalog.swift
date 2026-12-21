@@ -4,12 +4,11 @@ public enum StudyScope: Hashable, Sendable {
     case all
     case module(UUID)
     case lectures(moduleID: UUID, lectureIDs: Set<UUID>)
-    case lectureSet(moduleID: UUID, lectureID: UUID, reviewScope: ReviewCardScope)
 
     public var moduleID: UUID? {
         switch self {
         case .all: nil
-        case .module(let id), .lectures(let id, _), .lectureSet(let id, _, _): id
+        case .module(let id), .lectures(let id, _): id
         }
     }
 
@@ -18,7 +17,6 @@ public enum StudyScope: Hashable, Sendable {
         switch self {
         case .all, .module: return true
         case .lectures(_, let lectureIDs): return lectureIDs.contains(lecture.id)
-        case .lectureSet(_, let lectureID, _): return lectureID == lecture.id
         }
     }
 }
@@ -27,12 +25,7 @@ extension Lecture {
     /// Practice eligibility before scheduling, daily limits, or card-type filters.
     func approvedStudyCards(in module: Module, scope: StudyScope = .all) -> [Card] {
         guard !module.isArchived, !isArchived, moduleID == module.id, scope.includes(self) else { return [] }
-        let selection = if case .lectureSet(_, _, let override) = scope {
-            override
-        } else {
-            selectedReviewCardScope
-        }
-        return cards(in: selection).filter { $0.verdict == .good }
+        return cards.filter { !$0.isSuperseded && $0.verdict == .good }
     }
 }
 

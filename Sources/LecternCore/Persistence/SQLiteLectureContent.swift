@@ -33,17 +33,6 @@ extension LibrarySQLite {
         PRIMARY KEY(module_id,lecture_id,kind,id), UNIQUE(module_id,lecture_id,kind,ordinal),
         FOREIGN KEY(module_id,lecture_id) REFERENCES lectures(module_id,id) ON DELETE CASCADE
     ) STRICT;
-    CREATE TABLE card_sets (
-        module_id TEXT NOT NULL, lecture_id TEXT NOT NULL, generation TEXT NOT NULL, ordinal INTEGER NOT NULL,
-        PRIMARY KEY(module_id,lecture_id,generation), UNIQUE(module_id,lecture_id,ordinal),
-        FOREIGN KEY(module_id,lecture_id) REFERENCES lectures(module_id,id) ON DELETE CASCADE
-    ) STRICT;
-    CREATE TABLE card_membership (
-        module_id TEXT NOT NULL, lecture_id TEXT NOT NULL, card_id TEXT NOT NULL, generation TEXT NOT NULL,
-        PRIMARY KEY(module_id,lecture_id,card_id),
-        FOREIGN KEY(module_id,lecture_id,card_id) REFERENCES cards(module_id,lecture_id,id) DEFERRABLE INITIALLY DEFERRED,
-        FOREIGN KEY(module_id,lecture_id,generation) REFERENCES card_sets(module_id,lecture_id,generation) ON DELETE CASCADE
-    ) STRICT;
     CREATE TABLE library_settings (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), rules_preset TEXT NOT NULL
     ) STRICT;
@@ -114,23 +103,6 @@ extension LibrarySQLite {
     }
     try sync(.pdf_parts, key, old?.pdfParts ?? [], l.pdfParts ?? [])
     try writeConversations(l, old, key)
-    let membership = l.cardGenerationIDs
-    let generations = l.orderedCardGenerationIDs(membership)
-    if let old, old.cardGenerationIDs == membership,
-      old.orderedCardGenerationIDs(membership) == generations
-    {
-      return
-    }
-    try execute("DELETE FROM card_sets WHERE module_id=? AND lecture_id=?", key)
-    for (i, id) in generations.enumerated() {
-      try execute(
-        "INSERT INTO card_sets VALUES (?,?,?,?)", key + [.text(id.uuidString), .integer(i)])
-    }
-    for (card, set) in membership {
-      try execute(
-        "INSERT INTO card_membership VALUES (?,?,?,?)",
-        key + [.text(card.uuidString), .text(set.uuidString)])
-    }
   }
 
   func lecture(moduleID: UUID, id: UUID) throws -> Lecture {
@@ -192,22 +164,6 @@ extension LibrarySQLite {
     l.cards = try entities(.cards, key, count: row.5)
     l.jobs = try entities(.jobs, key, count: row.6)
     try readConversations(&l, key, chats: row.3, threads: row.4)
-    let sets = try rows(
-      "SELECT generation,ordinal FROM card_sets WHERE module_id=? AND lecture_id=? ORDER BY ordinal",
-      key
-    ) {
-      (try $0.id(0), $0.int(1))
-    }
-    let membership = try rows(
-      "SELECT card_id,generation FROM card_membership WHERE module_id=? AND lecture_id=?", key
-    ) {
-      (try $0.id(0), try $0.id(1))
-    }
-    let expected = l.cardGenerationIDs
-    guard sets.map(\.0) == l.orderedCardGenerationIDs(expected),
-      sets.map(\.1) == Array(sets.indices),
-      membership.count == expected.count, membership.allSatisfy({ expected[$0.0] == $0.1 })
-    else { throw Self.inconsistent }
     lastLecture = l
     return l
   }

@@ -65,7 +65,7 @@ struct ChatAttachmentStrip: View {
                 }
                 .padding(3)
             }
-            .frame(height: GenerationAttachmentStyle.tileSize + 6)
+            .frame(height: ChatAttachmentStyle.tileSize + 6)
             .defaultScrollAnchor(isDraft ? .leading : .trailing, for: .alignment)
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
@@ -108,9 +108,9 @@ private struct ChatAttachmentTile<Content: View>: View {
     @FocusState private var removeFocused: Bool
 
     var body: some View {
-        let shape = GenerationAttachmentStyle.tileShape
+        let shape = ChatAttachmentStyle.tileShape
         content()
-            .frame(width: GenerationAttachmentStyle.tileSize, height: GenerationAttachmentStyle.tileSize)
+            .frame(width: ChatAttachmentStyle.tileSize, height: ChatAttachmentStyle.tileSize)
             .background(Theme.inset, in: shape)
             .clipShape(shape)
             .overlay {
@@ -190,7 +190,7 @@ private struct ChatAttachmentArtwork: View {
                     .foregroundStyle(failed ? Theme.bad : Theme.quiet)
                 }
             }
-            .frame(width: GenerationAttachmentStyle.tileSize, height: GenerationAttachmentStyle.tileSize)
+            .frame(width: ChatAttachmentStyle.tileSize, height: ChatAttachmentStyle.tileSize)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -294,4 +294,9 @@ private extension LectureWindowModel {
     func loadAttachmentPreview(_ attachment: ChatAttachment) async throws -> Data {
         try await app.store.loadChatAttachment(moduleID: ref.moduleID, lectureID: ref.lectureID, attachment: attachment)
     }
+}
+
+private enum ChatAttachmentStyle {
+    static let tileSize: CGFloat = 64
+    static let tileShape = RoundedRectangle(cornerRadius: Radius.m)
 }

@@ -29,7 +29,7 @@ struct GenerationSupportingMaterialTests {
         let runner = JobRunner(store: fixture.store, providers: [provider])
         let session = LectureSession(lecture: fixture.primary, store: fixture.store, runner: runner)
         _ = try await session.generate(backend: .claudeCLI, additionalInstructions: "Practice addition.",
-                                       createNewSet: true, supportingSources: .init(lectureIDs: [fixture.reference.id]))
+                                       includeReplacementDrafts: true, supportingSources: .init(lectureIDs: [fixture.reference.id]))
         await runner.waitUntilIdle()
         try await session.refresh()
         #expect(session.lecture.cards.map(\.front) == ["Add 2 + 2"])
@@ -76,7 +76,7 @@ struct GenerationSupportingMaterialTests {
         try await session.setChatSources(sources)
         _ = try await session.chat(question: "Explain the reference card.", contextRefs: [], backend: backend)
         await runner.waitUntilIdle()
-        _ = try await session.generate(backend: backend, createNewSet: true, supportingSources: sources)
+        _ = try await session.generate(backend: backend, includeReplacementDrafts: true, supportingSources: sources)
         await runner.waitUntilIdle()
         let requests = await provider.requests
         let ask = try #require(requests.first(where: { $0.kind == .chat }))
@@ -232,7 +232,7 @@ struct GenerationSupportingMaterialTests {
         let runner = JobRunner(store: store, providers: [provider])
         let session = await LectureSession(lecture: primary, store: store, runner: runner)
         let first = try await session.generate(backend: backend, additionalInstructions: "Use the mock exam's question style.",
-                                               createNewSet: true, supportingSources: .init(lectureIDs: [primary.id, reference.id]),
+                                               includeReplacementDrafts: true, supportingSources: .init(lectureIDs: [primary.id, reference.id]),
                                                supportingFiles: [textFile, pdfFile, imageFile])
         await runner.waitUntilIdle()
         let failed = try await store.loadLecture(moduleID: module.id, lectureID: primary.id)
@@ -289,7 +289,7 @@ struct GenerationSupportingMaterialTests {
         #expect(await provider.requests.last == original)
 
         // Clear all supporting selections and send a fresh request through the session.
-        _ = try await session.generate(backend: backend, createNewSet: true)
+        _ = try await session.generate(backend: backend, includeReplacementDrafts: true)
         await runner.waitUntilIdle()
         let fresh = try await store.loadLecture(moduleID: module.id, lectureID: primary.id)
         let request = try #require(await provider.requests.last)
@@ -315,7 +315,7 @@ struct GenerationSupportingMaterialTests {
         ])])
         let runner = JobRunner(store: fixture.store, providers: [provider])
         _ = try await runner.generate(moduleID: fixture.module.id, lectureID: fixture.primary.id,
-                                      createNewSet: true, supportingFiles: [imageFile])
+                                      includeReplacementDrafts: true, supportingFiles: [imageFile])
         await runner.waitUntilIdle()
         let request = try #require(await provider.requests.first)
         let asset = try #require(request.generationImages?.first)
@@ -362,11 +362,11 @@ struct GenerationSupportingMaterialTests {
         )
         await #expect(throws: selectionChanged) {
             try await runner.generate(moduleID: moduleID, lectureID: lectureID,
-                                      createNewSet: true, supportingSources: sources, expectedPrimaryPages: [2])
+                                      includeReplacementDrafts: true, supportingSources: sources, expectedPrimaryPages: [2])
         }
         #expect(await provider.requests.isEmpty)
         let jobID = try await runner.generate(moduleID: moduleID, lectureID: lectureID,
-                                              createNewSet: true, supportingSources: sources, expectedPrimaryPages: [1])
+                                              includeReplacementDrafts: true, supportingSources: sources, expectedPrimaryPages: [1])
         await runner.waitUntilIdle()
         let lecture = try await fixture.store.loadLecture(moduleID: moduleID, lectureID: lectureID)
         #expect(lecture.jobs.first { $0.id == jobID }?.state == .failed)
@@ -378,7 +378,7 @@ struct GenerationSupportingMaterialTests {
         }
         await #expect(throws: AIError.self) {
             try await runner.generate(moduleID: moduleID, lectureID: lectureID,
-                                      createNewSet: true, supportingSources: sources)
+                                      includeReplacementDrafts: true, supportingSources: sources)
         }
         #expect(await provider.requests.count == 1)
     }

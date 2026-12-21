@@ -6,80 +6,21 @@ struct StudyCatalogTests {
     private let now = Date(timeIntervalSince1970: 1_767_311_880)
     private let utc = TimeZone(secondsFromGMT: 0)!
 
-    @Test func flashcardsCountsAndQueuesFollowEachLecturesSavedSet() {
+    @Test func practiceIncludesAllApprovedCardsAcrossRuns() {
         let module = Module(name: "English")
-        let firstSet = UUID()
-        let secondSet = UUID()
-        let inactive = card("Older set", origin: .generated(jobID: firstSet))
-        let active = card("Selected set", origin: .generated(jobID: secondSet))
-        let manual = card("Other cards")
-        let draft = Card(front: "Draft", back: "Answer", origin: .generated(jobID: secondSet))
-        var vocabulary = Lecture(moduleID: module.id, name: "Vocabulary", cards: [inactive, active, draft, manual])
-        vocabulary.viewPreferences.reviewCardScope = .generation(secondSet)
-        let sessionManual = card("Manual")
-        var session = Lecture(moduleID: module.id, name: "Session",
-                              cards: [card("Generated", origin: .generated(jobID: firstSet)), sessionManual])
-        session.viewPreferences.reviewCardScope = .other
-        let studyDeck = deck(module, lectures: [vocabulary, session], memory: [inactive.id: schedule(dueIn: -60)])
+        let first = card("Older", origin: .generated(jobID: UUID()))
+        let second = card("Newer", origin: .generated(jobID: UUID()))
+        let manual = card("Manual")
+        let draft = Card(front: "Draft", back: "Answer")
+        let lecture = Lecture(moduleID: module.id, name: "Vocabulary", cards: [first, second, draft, manual])
+        let studyDeck = deck(module, lectures: [lecture], memory: [first.id: schedule(dueIn: -60)])
         let catalog = StudyCatalog(decks: [studyDeck])
-        let expected = [active.id, sessionManual.id]
-
-        #expect(LectureRowSummary(vocabulary).scopedApprovedCardCount == 1)
-        #expect(LectureRowSummary(session).scopedApprovedCardCount == 1)
-        #expect(studyDeck.approvedCards.map(\.id) == expected)
-        #expect(studyDeck.seenCount == 0)
-        let scopes: [StudyScope] = [.all, .module(module.id),
-                                    .lectures(moduleID: module.id, lectureIDs: [vocabulary.id, session.id])]
-        for scope in scopes {
+        #expect(studyDeck.approvedCards.map(\.id) == [first.id, second.id, manual.id])
+        for scope: StudyScope in [.all, .module(module.id), .lectures(moduleID: module.id, lectureIDs: [lecture.id])] {
             let plan = catalog.plan(scope: scope, now: now)
-            #expect(plan.cards.map(\.id) == expected)
-            #expect(plan.approvedCount == 2)
-            #expect(plan.dueCount == 0)
+            #expect(plan.approvedCount == 3)
+            #expect(plan.dueCount == 1)
         }
-
-        vocabulary.viewPreferences.reviewCardScope = nil
-        #expect(LectureRowSummary(vocabulary).scopedApprovedCardCount == 3)
-        let allCards = deck(module, lectures: [vocabulary, session])
-        #expect(allCards.approvedCards.map(\.id) == [inactive.id, active.id, manual.id, sessionManual.id])
-    }
-
-    @Test func legacyApprovedCardsMoveOnceAndPracticeUsesTheSelectedSet() throws {
-        let module = Module(name: "Module")
-        let first = Job(kind: .generate, pages: [1], state: .succeeded)
-        let latest = Job(kind: .generate, pages: [1], state: .succeeded)
-        let empty = Job(kind: .generate, pages: [1], state: .succeeded)
-        let approved = Card(sourcePages: [1], front: "Old approved", back: "Answer", verdict: .good,
-                            origin: .generated(jobID: first.id))
-        let other = Card(front: "Manual approved", back: "Answer", verdict: .good)
-        let firstDraft = Card(sourcePages: [1], front: "First draft", back: "Answer",
-                              origin: .generated(jobID: first.id))
-        let latestDraft = Card(sourcePages: [1], front: "Latest draft", back: "Answer",
-                               origin: .generated(jobID: latest.id))
-        var legacy = Lecture(moduleID: module.id, name: "Lecture", pageCount: 1,
-                             cards: [approved, other, firstDraft, latestDraft], jobs: [first, latest, empty])
-        legacy.viewPreferences.reviewCardScope = .approved
-        legacy.viewPreferences.reviewFilter = .unreviewed
-        let encoder = JSONEncoder()
-        let decoder = JSONDecoder()
-        var json = try #require(JSONSerialization.jsonObject(with: encoder.encode(legacy)) as? [String: Any])
-        json.removeValue(forKey: "keepsApprovedCardsInSets")
-        var migrated = try decoder.decode(Lecture.self, from: JSONSerialization.data(withJSONObject: json))
-        #expect(migrated.cardGenerationIDs == [approved.id: latest.id, other.id: latest.id,
-                                              firstDraft.id: first.id, latestDraft.id: latest.id])
-        #expect(migrated.viewPreferences.reviewCardScope == .generation(latest.id))
-        #expect(migrated.viewPreferences.reviewFilter == .all)
-        #expect(migrated.cards.first?.origin == approved.origin)
-        #expect(migrated.cards.first?.history == approved.history)
-
-        try LectureReducer.reduce(&migrated, action: .setVerdict(cardID: firstDraft.id, .good))
-        let reopened = try decoder.decode(Lecture.self, from: encoder.encode(migrated))
-        #expect(reopened.cardGenerationIDs[firstDraft.id] == first.id)
-        let neighboringLecture = Lecture(moduleID: module.id, name: "Another lecture", cards: [card("Elsewhere")])
-        let catalog = StudyCatalog(decks: [deck(module, lectures: [reopened, neighboringLecture])])
-        let scope = StudyScope.lectureSet(moduleID: module.id, lectureID: reopened.id, reviewScope: .generation(latest.id))
-        let allLectureCards = StudyScope.lectureSet(moduleID: module.id, lectureID: reopened.id, reviewScope: .all)
-        #expect(Set(catalog.plan(scope: scope, now: now).cards.map(\.id)) == [approved.id, other.id])
-        #expect(Set(catalog.plan(scope: allLectureCards, now: now).cards.map(\.id)) == [approved.id, other.id, firstDraft.id])
     }
 
     @Test func legacySessionOptionsPreserveExistingSettingsAndInheritNewCardOrder() throws {

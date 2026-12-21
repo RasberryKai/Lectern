@@ -63,7 +63,7 @@ public enum LibraryMigrationRehearsal {
         if LibraryLayout.usesSQLite(root) {
             let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .upgrade)
             guard try db.rows("PRAGMA user_version", map: { $0.int(0) }).first != LibrarySQLite.schemaVersion else {
-                throw LibraryError.invalid("This library is already using SQLite v3.")
+                throw LibraryError.invalid("This library is already using SQLite v4.")
             }
         }
         let work = previous.deletingLastPathComponent().appendingPathComponent(".cutover-\(UUID())")

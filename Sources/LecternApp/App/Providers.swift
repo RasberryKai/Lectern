@@ -108,6 +108,19 @@ actor AskFixtureProvider: AIProvider {
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         if request.kind == .distil { return AIResponse(content: #"{"learningPoints":[]}"#) }
+        if request.kind == .generate {
+            onEvent(.stage("Reading"))
+            try await Task.sleep(for: .seconds(2))
+            onEvent(.stage("Writing"))
+            try await Task.sleep(for: .seconds(6))
+            onEvent(.stage("Checking"))
+            try await Task.sleep(for: .seconds(1))
+            let output = GeneratedCards(cards: [
+                WireCard(front: "What is limited liability?", back: "Losses are limited to the investment.", sourceSlides: [1]),
+                WireCard(front: "Who owns shares?", back: "Shareholders.", sourceSlides: [1])
+            ])
+            return AIResponse(content: String(decoding: try JSONEncoder().encode(output), as: UTF8.self))
+        }
         guard request.kind == .chat, let snapshot = request.chatSnapshot else {
             throw AIError.configuration("The Ask fixture only answers lecture chat.")
         }
@@ -115,6 +128,19 @@ actor AskFixtureProvider: AIProvider {
             try await Task.sleep(for: .milliseconds(milliseconds))
         }
         let scenario = request.prompt.components(separatedBy: "\nSTUDENT QUESTION:\n").last?.lowercased() ?? ""
+        if scenario.contains("qa-create"), snapshot.allowsCardCreation == true {
+            onEvent(.stage("Reading"))
+            try await pause(1500)
+            onEvent(.stage("Writing"))
+            try await pause(4000)
+            onEvent(.stage("Checking"))
+            try await pause(1000)
+            let reply = ChatReply(message: "Here are two practice questions.", newCards: [
+                .init(front: "What is limited liability?", back: "Losses are limited to the investment.", sourceSlides: []),
+                .init(front: "Who owns shares?", back: "Shareholders.", sourceSlides: [])
+            ])
+            return AIResponse(content: String(decoding: try JSONEncoder().encode(reply), as: UTF8.self))
+        }
         let stickyActivity = scenario.contains("qa-sticky-activity")
         let card = snapshot.initialRefs.first { if case .card = $0 { return true }; return false }
             ?? snapshot.cards.first.map { .card($0.id) }

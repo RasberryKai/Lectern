@@ -98,23 +98,14 @@ struct LectureWorkspace: View {
                 case .prepare: PrepareView(model: model, focus: $focus)
                 case .coverage: CoverageView(model: model)
                 case .review:
-                    ZStack {
-                        ReviewView(model: model, focus: $focus)
-                            .disabled(generationOverlayVisible)
-                            .accessibilityHidden(generationOverlayVisible)
-                        if let job = model.runningGenerate {
-                            GenerationOverlay(model: model, job: job)
-                                .transition(reduceMotion ? AnyTransition.opacity
-                                            : .asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 1.03))))
-                                .zIndex(1)
-                        }
-                    }
-                    .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.4), value: model.runningGenerate?.id)
+                    ReviewView(model: model, focus: $focus)
                 }
             }
             .id(model.lecture.pdfParts?.map(\.id))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            JobBar(model: model)
+            ForEach(model.attentionJobs.filter { $0.kind == .revise || ($0.kind == .generate && $0.isLectureChat != true) }) { job in
+                AttentionJobRow(model: model, job: job)
+            }
         }
         .background(Theme.canvasGrid)
         .navigationTitle(model.lecture.name)
@@ -132,15 +123,6 @@ struct LectureWorkspace: View {
         }
         .onChange(of: model.reviewFailure?.message) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
-        }
-        .onChange(of: model.runningGenerate?.id) { old, new in
-            if let old, new == nil { model.revealGenerated(old) }
-        }
-        .onChange(of: generationOverlayVisible) { _, visible in
-            // Nothing behind the overlay keeps focus, so Return can't send from a hidden composer.
-            guard visible else { return }
-            focus = nil
-            NSApp.keyWindow?.makeFirstResponder(nil)
         }
         .onChange(of: app.requestedModes[model.ref.lectureID]) { _, mode in
             guard let mode else { return }
@@ -168,7 +150,6 @@ struct LectureWorkspace: View {
         }
     }
 
-    private var generationOverlayVisible: Bool { model.mode == .review && model.runningGenerate != nil }
 
     private func handleKey(_ event: NSEvent, editing: Bool) -> Bool {
         guard !app.showSettings else { return false }
@@ -177,34 +158,23 @@ struct LectureWorkspace: View {
         if event.keyCode == Key.escape, modifiers.isEmpty, SolveOrderingDragCancellation.cancel(in: event.window) {
             return true
         }
-        if model.generationPreviewID != nil, event.keyCode == Key.escape, modifiers.isEmpty {
-            model.generationPreviewID = nil
-            return true
-        }
-        if model.showsGeneratePane, !model.isPickingGenerationSources, model.showsRightPane(at: workspaceWidth),
-           Key.isReturn(event), [.shift, .command].contains(modifiers),
-           (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true {
-            if !event.isARepeat { Task { await model.submitGeneration() } }
-            return true
-        }
-        let askActivityVisible = model.isAskVisible && model.showsRightPane(at: workspaceWidth) && !generationOverlayVisible
+        let askActivityVisible = model.isAskVisible && model.showsRightPane(at: workspaceWidth)
         if askActivityVisible, model.chatAttachmentPreview != nil { return false }
         if askActivityVisible, !editing || ChatComposerTextView.owns(NSApp.keyWindow?.firstResponder),
            model.handleWaitTowerKey(event) { return true }
         if modifiers == .command, letter == "n" {
             // Coverage has no chat pane to show the new chat in.
-            guard !generationOverlayVisible, model.mode != .coverage else { return true }
+            guard model.mode != .coverage else { return true }
             Task { await model.newChat() }
             return true
         }
         if modifiers == [.command, .shift], letter == "a" {
             // The chat sits behind the generation overlay; don't focus it there.
-            guard !generationOverlayVisible, model.mode != .coverage else { return true }
+            guard model.mode != .coverage else { return true }
             toggleChat()
             return true
         }
         if modifiers == [.command, .shift], letter == "s", model.mode == .review {
-            guard !generationOverlayVisible else { return true }
             if model.rightPaneVisible && model.reviewShowsSources {
                 model.rightPaneVisible = false
             } else {
@@ -222,7 +192,7 @@ struct LectureWorkspace: View {
         if model.titleDraft != nil && editing { return false }
         if model.panes.focusedDivider != nil && (event.keyCode == Key.left || event.keyCode == Key.right) { return false }
         if modifiers == [.command, .option], letter == "b" {
-            guard !generationOverlayVisible, model.mode != .coverage else { return true }
+            guard model.mode != .coverage else { return true }
             model.toggleRightPane()
             if !model.isAskVisible { clearAskFocus() }
             return true
@@ -235,7 +205,8 @@ struct LectureWorkspace: View {
             case "2": model.setMode(.coverage); return true
             case "3": model.setMode(.review); return true
             case "g":
-                return model.openGenerationComposer()
+                Task { await model.openGenerationComposer() }
+                return true
             case "j":
                 guard model.mode == .prepare else { return false }
                 model.notesVisible.toggle()
@@ -254,7 +225,6 @@ struct LectureWorkspace: View {
             return true
         }
         // Card shortcuts would act on cards hidden behind the generation overlay.
-        if generationOverlayVisible { return false }
         guard !editing else { return false }
         // Coverage is view-only: no card or slide shortcuts, and arrows scroll the map.
         if model.mode == .coverage { return false }
@@ -432,14 +402,14 @@ struct LectureTopBar: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             SegmentedControl(options: [(LectureMode.prepare, "Prepare"), (.coverage, "Coverage"), (.review, "Review")],
-                             selection: Binding(get: { model.mode }, set: { model.setMode($0) }))
+                             selection: Binding(get: { model.mode }, set: { model.setMode($0) }),
+                             disabledOptions: model.lecture.pageCount == 0 ? [.prepare, .coverage] : [])
                 .help("⌘1 Prepare · ⌘2 Coverage · ⌘3 Review")
-                .disabled(model.lecture.pageCount == 0)
             HStack(spacing: 10) {
                 switch model.mode {
                 case .prepare: prepareTrailing
                 case .coverage: coverageTrailing
-                case .review: reviewTrailing
+                case .review: if !model.activeCards.isEmpty { reviewTrailing }
                 }
                 if model.mode != .coverage { paneToggles }
             }
@@ -524,20 +494,11 @@ struct LectureTopBar: View {
 
     @ViewBuilder private var prepareTrailing: some View {
         slidePosition
-        if let running = model.runningGenerate {
-            Button("Generating…") {}.buttonStyle(SecondaryButtonStyle(foreground: Theme.quiet, fill: Theme.inset)).disabled(true)
-                .help("Writing cards from \(Format.count(running.pages.count, "slide"))")
-        } else {
-            Button { _ = model.openGenerationComposer() } label: { Label("Generate cards", systemImage: "sparkles") }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(model.readOnly || model.lecture.pageCount == 0)
-                .help("⌘G")
-        }
+        MakeCardsControl(model: model) { Task { await model.openGenerationComposer() } }
     }
 
     @ViewBuilder private var coverageTrailing: some View {
         coverageSummary
-        cardSetPicker(accessibilityID: "coverageCardSet")
         SegmentedControl(options: [(false, "Front"), (true, "Front + back")],
                          selection: $model.coverageShowsBacks)
             .help("Show each card's back under its front")
@@ -576,50 +537,8 @@ struct LectureTopBar: View {
 
     @ViewBuilder private var reviewTrailing: some View {
         let progress = model.scopedReviewProgress
-        let done = progress.reviewed == progress.total && (progress.total > 0 || model.reviewCardScope != .all)
+        let done = progress.reviewed == progress.total && progress.total > 0
         Text(done ? "Review done" : "\(progress.reviewed) of \(progress.total) reviewed")
             .font(Theme.small).foregroundStyle(Theme.quiet).monospacedDigit()
-        cardSetPicker(accessibilityID: "reviewCardSet")
-    }
-
-    @ViewBuilder private func cardSetPicker(accessibilityID: String) -> some View {
-        let scopes = model.reviewScopes
-        if scopes.count > 1 {
-            let title = scopes.first(where: { $0.scope == model.reviewCardScope })?.title ?? "All cards"
-            Menu {
-                Picker("Card set", selection: Binding(get: { model.reviewCardScope }, set: { model.setReviewScope($0) })) {
-                    ForEach(scopes, id: \.scope) { option in
-                        Text(option.title).tag(option.scope)
-                    }
-                }
-                .pickerStyle(.inline)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "rectangle.on.rectangle")
-                        .foregroundStyle(Theme.quiet)
-                        .accessibilityHidden(true)
-                    Text(title).foregroundStyle(Theme.ink)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Theme.quiet)
-                        .accessibilityHidden(true)
-                }
-                .font(.system(size: 13, weight: .semibold))
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
-                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong))
-                .contentShape(Rectangle())
-                .accessibilityElement(children: .combine)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("Card set")
-            .accessibilityValue(title)
-            .accessibilityIdentifier(accessibilityID)
-            .help("Switch card sets")
-        }
     }
 }

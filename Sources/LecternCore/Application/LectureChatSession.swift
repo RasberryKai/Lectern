@@ -2,11 +2,20 @@ import Foundation
 
 extension LectureSession {
     @discardableResult
-    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, cardScope: ReviewCardScope = .all, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false, studyFocus: StudyChatFocus? = nil) async throws -> UUID {
+    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, isPrepareChat: Bool = false, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false, studyFocus: StudyChatFocus? = nil) async throws -> UUID {
         try await flushEdits()
-        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, sources: sources, messageID: messageID, expectedChatID: expectedChatID, draftSubmission: draftSubmission, backend: backend, model: model, allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyExerciseContext, preservesCardApproval: preservesCardApproval, studyFocus: studyFocus)
+        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, sources: sources, messageID: messageID, expectedChatID: expectedChatID, draftSubmission: draftSubmission, backend: backend, model: model, allowsCardCreation: allowsCardCreation, isPrepareChat: isPrepareChat, studyExerciseContext: studyExerciseContext, preservesCardApproval: preservesCardApproval, studyFocus: studyFocus)
         try await refresh(); return id
     }
+    public func setSlideDraft(_ text: String, enabled: Bool, chatID: UUID) async throws {
+        try await commitChatChanges { latest in
+            guard latest.currentChat.id == chatID, !latest.hasRunningAnswer(in: chatID) else { throw LectureError.staleSnapshot }
+            latest.currentChat.draftUsesTickedSlides = enabled ? true : nil
+            latest.currentChat.draft = text
+        }
+        try await refresh()
+    }
+
     public func setChatDraft(_ text: String, attachments: [ChatAttachment]? = nil, chatID expectedChatID: UUID? = nil) async throws {
         if let attachments { try ChatAttachment.validateSelection(attachments) }
         let chatID = expectedChatID ?? lecture.currentChat.id
@@ -51,9 +60,6 @@ extension LectureSession {
                       !latest.archivedChats.contains(where: { $0.id == nextChatID }) else {
                     throw AIError.configuration("The active chat changed while creating this conversation.")
                 }
-                guard !latest.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else {
-                    throw AIError.configuration("Stop the answer before starting another chat.")
-                }
                 if let draft { latest.currentChat.draft = draft }
                 if let attachments { latest.currentChat.draftAttachments = attachments }
                 let outgoing = latest.currentChat
@@ -70,7 +76,6 @@ extension LectureSession {
     public func openChat(id: UUID, backend: AIBackend = .claudeCLI, model: String = "opus") async throws {
         let leaving = lecture.currentChat.id
         _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
-            guard !latest.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("Stop the answer before switching chats.") }
             guard let index = latest.archivedChats.firstIndex(where: { $0.id == id }) else { return }
             let chat = latest.archivedChats.remove(at: index)
             if !latest.currentChat.messages.isEmpty || !latest.currentChat.draft.isEmpty || !latest.currentChat.draftAttachments.isEmpty || latest.currentChat.sources != nil { latest.archivedChats.insert(latest.currentChat, at: 0) }
@@ -89,10 +94,16 @@ extension LectureSession {
         try await refresh()
     }
     public func deleteArchivedChat(id: UUID) async throws {
-        _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { $0.archivedChats.removeAll { $0.id == id } }; try await refresh()
+        _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
+            guard !latest.hasRunningAnswer(in: id) else {
+                throw AIError.configuration("Stop the answer before deleting this chat.")
+            }
+            latest.archivedChats.removeAll { $0.id == id }
+        }
+        try await refresh()
     }
     public func stopChat() async throws {
-        for job in lecture.jobs where job.kind == .chat && job.state == .running {
+        for job in lecture.jobs where (job.kind == .chat || job.isLectureChat == true) && job.state == .running && job.threadID == lecture.currentChat.id {
             if job.isLectureChat == true {
                 try await runner.stopLectureChat(moduleID: lecture.moduleID, lectureID: lecture.id, jobID: job.id)
             } else {
