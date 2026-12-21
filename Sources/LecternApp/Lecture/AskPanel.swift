@@ -276,7 +276,7 @@ struct AskPanel: View {
 
     private var emptyState: some View {
         VStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 12).fill(Theme.ink)
+            RoundedRectangle(cornerRadius: Radius.l).fill(Theme.ink)
                 .overlay(LogoMark().fill(Theme.surface).frame(width: 19, height: 19))
                 .frame(width: 47, height: 47)
                 .accessibilityHidden(true)
@@ -301,10 +301,7 @@ struct AskPanel: View {
             let progress = model.progress(job.id)
             VStack(alignment: .leading, spacing: 10) {
                 if progress?.stage == "Persistence failed" {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Couldn’t save the answer", systemImage: "exclamationmark.triangle").font(.system(size: 12.5, weight: .semibold))
-                        if let warning = progress?.warning { Text(warning).font(Theme.small).textSelection(.enabled) }
-                    }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.badWash, in: RoundedRectangle(cornerRadius: 9))
+                    Banner(.bad, title: "Couldn’t save the answer", message: progress?.warning ?? "")
                 } else if model.isStoppingChat {
                     ChatWorkingIndicator(doing: "Stopping", done: nil)
                 } else if let hint = model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: job.id)) {
@@ -317,30 +314,26 @@ struct AskPanel: View {
     }
     @ViewBuilder private var errors: some View {
         if let failure = model.chatPreparationFailure, failure.chatID == model.displayedChat.id {
-            VStack(alignment: .leading, spacing: 9) {
-                Label(failure.wasStopped ? "Stopped" : "Couldn’t prepare your question",
-                      systemImage: failure.wasStopped ? "stop.fill" : "exclamationmark.triangle")
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text(failure.message).font(Theme.small).textSelection(.enabled)
+            Banner(.bad, title: failure.wasStopped ? "Stopped" : "Couldn’t prepare your question",
+                   message: failure.message) {
                 HStack {
                     Button("Try again") { Task { await model.sendChat(retrying: failure) } }.buttonStyle(SecondaryButtonStyle())
                     if needsSettings(failure.message) { Button("Open Settings") { model.app.showSettings = true }.buttonStyle(SecondaryButtonStyle()) }
-                    Button("Dismiss") { model.chatPreparationFailure = nil }.buttonStyle(.plain)
+                    Button("Dismiss") { model.chatPreparationFailure = nil }.buttonStyle(QuietButtonStyle(size: .sm))
                 }.disabled(model.readOnly || model.isStartingChat || model.runningChat != nil || waitingFlashcard != nil)
-            }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.badWash, in: RoundedRectangle(cornerRadius: 9))
+            }
         }
         ForEach(model.chatFailures) { job in
-            VStack(alignment: .leading, spacing: 9) {
-                Label("AI couldn’t finish", systemImage: "exclamationmark.triangle").font(.system(size: 12.5, weight: .semibold))
-                Text(job.error ?? "Lectern closed before the answer finished.").font(Theme.small).textSelection(.enabled)
+            Banner(.bad, title: "AI couldn’t finish",
+                   message: job.error ?? "Lectern closed before the answer finished.") {
                 HStack {
                     Button("Try again") { Task { await model.retry(job.id) } }.buttonStyle(SecondaryButtonStyle())
                     if needsSettings(job.error ?? "") {
                         Button("Open Settings") { model.app.showSettings = true }.buttonStyle(SecondaryButtonStyle())
                     }
-                    Button("Dismiss") { model.dismissedJobIDs.insert(job.id) }.buttonStyle(.plain)
+                    Button("Dismiss") { model.dismissedJobIDs.insert(job.id) }.buttonStyle(QuietButtonStyle(size: .sm))
                 }.disabled(model.readOnly || waitingFlashcard != nil)
-            }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.badWash, in: RoundedRectangle(cornerRadius: 9))
+            }
         }
     }
     private func needsSettings(_ message: String) -> Bool {
@@ -454,7 +447,7 @@ struct AskPanel: View {
     }
 
     private func composerSurface(maximumChipHeight: CGFloat, focused: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12)
+        let shape = RoundedRectangle(cornerRadius: Radius.l)
         return VStack(alignment: .leading, spacing: 0) {
             composerAttachmentStrip
             composerChips(maximumHeight: maximumChipHeight)
@@ -540,7 +533,7 @@ struct AskPanel: View {
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: 28, height: 28)
                 .foregroundStyle(Theme.surface)
-                .background(disabled ? Theme.borderStrong : Theme.ink, in: .rect(cornerRadius: 8))
+                .background(disabled ? Theme.borderStrong : Theme.ink, in: .rect(cornerRadius: Radius.m))
         }
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -616,8 +609,8 @@ struct AskPanel: View {
             .frame(maxHeight: min(menuHeight, 190))
             .scrollBounceBehavior(.basedOnSize)
             .focusable(false)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border).allowsHitTesting(false))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border).allowsHitTesting(false))
             .onChange(of: menu.highlighted?.id, initial: true) { _, id in
                 if let id { proxy.scrollTo(id) }
             }
@@ -639,7 +632,7 @@ struct AskPanel: View {
             .font(Theme.small).padding(.horizontal, 9).frame(maxHeight: .infinity)
             .foregroundStyle(mention.isSelected ? Theme.ai : Theme.ink)
             .background(highlighted ? Theme.borderStrong.opacity(0.55) : scopeBackground,
-                        in: RoundedRectangle(cornerRadius: 5))
+                        in: RoundedRectangle(cornerRadius: Radius.s))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusable(false).disabled(mention.isSelected)
@@ -844,7 +837,7 @@ struct ChatHistoryControls: View {
                             if deleting == chat.id {
                                 HStack { Text("Delete this chat?").font(Theme.small); Spacer(); Button("Cancel") { deleting = nil }; Button("Delete", role: .destructive) { Task { await model.deleteChat(chat.id); deleting = nil } } }.font(Theme.small)
                             }
-                        }.padding(9).background(Theme.inset, in: RoundedRectangle(cornerRadius: 7))
+                        }.padding(9).background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
                     }
                 }
             }.frame(maxHeight: 330)

@@ -111,7 +111,7 @@ private struct ChatAttachmentTile<Content: View>: View {
         let shape = GenerationAttachmentStyle.tileShape
         content()
             .frame(width: GenerationAttachmentStyle.tileSize, height: GenerationAttachmentStyle.tileSize)
-            .background(GenerationAttachmentStyle.inset, in: shape)
+            .background(Theme.inset, in: shape)
             .clipShape(shape)
             .overlay {
                 shape.strokeBorder(hovered && !failed ? Theme.quiet : Theme.borderStrong,
@@ -220,14 +220,14 @@ struct ChatAttachmentPreview: View {
             let width = min(520, max(0, geometry.size.width - 32))
             let height = min(width * 0.65, max(65, geometry.size.height - 115))
             ZStack {
-                Color.black.opacity(0.58).contentShape(Rectangle()).onTapGesture(perform: close)
+                Theme.previewScrim.contentShape(Rectangle()).onTapGesture(perform: close)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 10) {
                     previewContent
                         .frame(maxWidth: .infinity)
                         .frame(height: height)
-                        .background(GenerationAttachmentStyle.inset, in: RoundedRectangle(cornerRadius: 8))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.m))
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(attachment.filename).font(Theme.body.weight(.semibold))
@@ -246,9 +246,9 @@ struct ChatAttachmentPreview: View {
                     }
                 }
                 .padding(12)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.borderStrong).allowsHitTesting(false) }
-                .shadow(color: .black.opacity(0.32), radius: 25, y: 12)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+                .overlay { RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.borderStrong).allowsHitTesting(false) }
+                .shadow(color: Theme.shadow.opacity(0.32), radius: 25, y: 12)
                 .frame(width: width)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Attachment preview")

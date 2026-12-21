@@ -51,7 +51,7 @@ struct FlashcardsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 let cards = catalog.decks.reduce(0) { $0 + $1.approvedCount }
                 Text("\(Format.count(cards, "card")) · \(Format.count(catalog.decks.count, "module"))").eyebrow()
-                Text("Flashcards").font(Theme.heading(56)).tracking(-2.2)
+                Text("Flashcards").modifier(Theme.display)
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 0)
@@ -176,7 +176,7 @@ private struct FlashcardsDeckView: View {
             if isExpanded {
                 Divider()
                 if plan.approvedCount > 0 {
-                    StudyProgressMeter(value: deck.seenCount, total: plan.approvedCount, unit: "seen", tint: Theme.good)
+                    StudyProgressMeter(value: deck.seenCount, total: plan.approvedCount, unit: "seen")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 22).padding(.vertical, 10)
                     Divider()
@@ -199,7 +199,7 @@ private struct FlashcardsDeckView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.quiet)
                         .frame(width: 30, height: 30)
-                        .background(Theme.inset, in: RoundedRectangle(cornerRadius: 7))
+                        .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
                         .accessibilityHidden(true)
                     Text(module.name).font(Theme.heading(23)).lineLimit(1)
                     Text(Format.examLine(module.examDate, now: now))
@@ -313,7 +313,7 @@ private struct FlashcardsDeckView: View {
             .buttonStyle(PrimaryButtonStyle()).disabled(plan.startingCount == 0)
         }
         .padding(.horizontal, 22).padding(.vertical, 10)
-        .background(Theme.goodWash, in: .rect(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
+        .background(Theme.goodWash, in: .rect(bottomLeadingRadius: Radius.l, bottomTrailingRadius: Radius.l))
     }
 }
 
@@ -324,9 +324,7 @@ struct StudyStartLabel: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
-            Text(count.formatted()).font(Theme.small.weight(.semibold)).monospacedDigit()
-                .padding(.horizontal, 6).padding(.vertical, 3)
-                .background(.white.opacity(0.17), in: RoundedRectangle(cornerRadius: 5))
+            Tag(count.formatted(), tone: .onAccent, shape: .pill).monospacedDigit()
         }.accessibilityElement(children: .ignore)
             .accessibilityLabel("\(title), \(Format.count(count, "card"))")
     }
@@ -336,12 +334,11 @@ struct StudyProgressMeter: View {
     let value: Int
     let total: Int
     let unit: String
-    let tint: Color
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            ProgressView(value: Double(value), total: Double(max(1, total)))
-                .progressViewStyle(.linear).tint(tint).accessibilityHidden(true)
+            ProgressBar(value: Double(value), total: Double(total), tone: .accent)
+                .accessibilityHidden(true)
             Text("\(value) of \(total) \(unit)")
                 .font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
         }

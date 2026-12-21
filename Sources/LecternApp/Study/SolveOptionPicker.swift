@@ -17,7 +17,7 @@ struct SolveOptionPicker<Label: View>: View {
             }
             .overlay {
                 if focused {
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: Radius.m)
                         .strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 2)
                         .padding(-3)
                         .allowsHitTesting(false)

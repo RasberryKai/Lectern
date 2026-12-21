@@ -35,17 +35,17 @@ struct StudySessionHeaderTests {
             togglePane: {}
         )
         let renderer = ImageRenderer(content: header
-            .progressViewStyle(ProgressBoundsStyle())
             .frame(width: CGFloat(width))
             .environment(\.colorScheme, .light))
         let image = try #require(renderer.cgImage)
         let bitmap = NSBitmapImageRep(cgImage: image)
 
+        // Measure the shared bar's actual fill, including its rounded ends.
         var progressColumns: [Int] = []
         for y in 0..<bitmap.pixelsHigh {
             for x in 0..<bitmap.pixelsWide {
                 guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                if color.greenComponent > 0.9, color.redComponent < 0.1, color.blueComponent < 0.1 {
+                if color.greenComponent - max(color.redComponent, color.blueComponent) > 0.08 {
                     progressColumns.append(x)
                 }
             }
@@ -53,16 +53,5 @@ struct StudySessionHeaderTests {
         let first = try #require(progressColumns.min())
         let last = try #require(progressColumns.max())
         return first...last
-    }
-
-    // ImageRenderer cannot render AppKit's native progress track. Draw the proposed fill in green.
-    private struct ProgressBoundsStyle: ProgressViewStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            GeometryReader { proxy in
-                Color(red: 0, green: 1, blue: 0)
-                    .frame(width: proxy.size.width * (configuration.fractionCompleted ?? 0))
-            }
-            .frame(height: 4)
-        }
     }
 }

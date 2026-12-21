@@ -30,9 +30,9 @@ struct ChatComposerChip<Label: View>: View {
         .font(.system(size: 11.5, weight: .medium))
         .foregroundStyle(isSource ? Theme.ai : Theme.ink)
         .frame(minHeight: Self.height)
-        .background(isSource ? Theme.aiWash : Theme.inset, in: .rect(cornerRadius: 5))
+        .background(isSource ? Theme.aiWash : Theme.inset, in: .rect(cornerRadius: Radius.s))
         .overlay {
-            if !isSource { RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.border) }
+            if !isSource { RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.border) }
         }
     }
 }

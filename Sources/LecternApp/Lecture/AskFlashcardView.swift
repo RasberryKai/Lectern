@@ -41,8 +41,8 @@ struct AskFlashcardView: View {
             }
             .padding(15)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.borderStrong).allowsHitTesting(false))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.borderStrong).allowsHitTesting(false))
 
             if answerReady { readyLine }
         }
@@ -94,7 +94,7 @@ struct AskFlashcardView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [3, 2])))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [3, 2])))
         .accessibilityElement(children: .combine)
     }
 }

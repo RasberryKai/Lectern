@@ -357,7 +357,7 @@ struct ChatSolveReplacementBody: View {
 
 private extension View {
     func previewField(selected: Bool = false) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8)
+        let shape = RoundedRectangle(cornerRadius: Radius.m)
         return font(Theme.body)
             .foregroundStyle(selected ? Theme.solveGreenInk : Theme.ink)
             .padding(.horizontal, 10)
