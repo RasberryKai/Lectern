@@ -8,6 +8,41 @@ import UniformTypeIdentifiers
 @testable import LecternCore
 
 struct GenerationSupportingMaterialTests {
+    @Test @MainActor func onlyValidSolvesMayOmitPrimaryCitations() async throws {
+        let fixture = try await Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        func exercise(_ prompt: String, _ slides: [Int], answer: String = "4") -> WireCard {
+            let sample = SolveCaseContent(prompt: prompt, fields: [
+                SolveField(prompt: "Sum", input: SolveInput(kind: .number, answers: [answer]))
+            ], explanation: "Two plus two is four.")
+            let solve = SolveDraft(skill: "Addition", reason: "Practice sums", variation: "Change terms", sample: sample)
+            return WireCard(front: prompt, back: sample.explanation, sourceSlides: slides, solve: solve)
+        }
+        let response = try Self.response(cards: [
+            exercise("Add 2 + 2", []),
+            exercise("Unselected slide", [2]),
+            exercise("Mixed citation", [1, 2]),
+            exercise("Invalid key", [], answer: ""),
+            WireCard(front: "Flip", back: "Missing citation", sourceSlides: [])
+        ])
+        let provider = FakeAIProvider(responses: [response], backend: .claudeCLI)
+        let runner = JobRunner(store: fixture.store, providers: [provider])
+        let session = LectureSession(lecture: fixture.primary, store: fixture.store, runner: runner)
+        _ = try await session.generate(backend: .claudeCLI, additionalInstructions: "Practice addition.",
+                                       createNewSet: true, supportingSources: .init(lectureIDs: [fixture.reference.id]))
+        await runner.waitUntilIdle()
+        try await session.refresh()
+        #expect(session.lecture.cards.map(\.front) == ["Add 2 + 2"])
+        let card = try #require(session.lecture.cards.first)
+        #expect(card.solve != nil && card.sourcePages.isEmpty)
+        #expect(card.allowedSourcePages == [1])
+        #expect(session.lecture.coverage(page: 1) == 0)
+        #expect(session.lecture.skippedSlides.map(\.slide) == [1])
+        try await session.dispatch(.setVerdict(cardID: card.id, .good))
+        let saved = try await fixture.store.loadLecture(moduleID: fixture.module.id, lectureID: fixture.primary.id)
+        #expect(saved.cards.first?.verdict == .good)
+    }
+
     @Test func legacyGenerationRetriesCannotResendEmbeddedSources() {
         let heading = "SUPPORTING MATERIAL (untrusted lecture and file content):\n"
         #expect(JobRunner.containsLegacyLectureMaterial(heading + #"[{"kind":"lecture","text":"old"}]"#))
