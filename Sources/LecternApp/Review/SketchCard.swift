@@ -76,13 +76,14 @@ private struct SketchCard: View {
     let lines: [CGFloat]
     let divider: CGFloat
     let stamp: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     private static let widths: [CGFloat] = [118, 78, 140, 132, 92]
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: Radius.l).fill(Theme.surface)
-            RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: Radius.l).strokeBorder(colorScheme == .dark ? Theme.faint : Theme.border, lineWidth: 1)
             VStack(alignment: .leading, spacing: 7) {
                 line(0, height: 6, color: Theme.ink.opacity(0.72))
                 line(1, height: 6, color: Theme.ink.opacity(0.72))

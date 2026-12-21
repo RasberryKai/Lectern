@@ -468,7 +468,7 @@ private struct LectureRow: View {
         if count > 0 {
             HStack(spacing: 6) {
                 SketchGlyph().accessibilityHidden(true)
-                Text(count == 1 ? "Writing cards" : "Writing cards · \(count)").font(Theme.small)
+                Text(count == 1 ? "Writing cards" : "Writing cards · \(count)").font(Theme.small).foregroundStyle(Theme.quiet)
             }
         } else if let progress {
             let label = Format.statusLabel(progress.status.cardMakingStatus)

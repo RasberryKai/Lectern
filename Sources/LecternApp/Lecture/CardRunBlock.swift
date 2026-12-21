@@ -69,7 +69,8 @@ struct CardRunBlock: View {
             Text(large ? "Writing your first cards" : "Writing your cards")
                 .font(large ? Theme.heading(28) : Theme.body.weight(.semibold))
             TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
-                Text("\(large ? "From " : "")\(model.runSource(job)) · \(job.backend.displayName) · \(job.elapsed(context.date))")
+                let source = model.runSource(job)
+                Text("\(large ? "From \(source)" : source.prefix(1).uppercased() + source.dropFirst()) · \(job.backend.displayName) · \(job.elapsed(context.date))")
                     .font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
             }
             Text(status).font(Theme.caption).foregroundStyle(Theme.quiet)

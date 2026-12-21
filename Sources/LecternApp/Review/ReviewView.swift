@@ -216,6 +216,7 @@ private struct CardList: View {
             let landed = model.lecture.jobs.filter { $0.isCardRun == true && groups[$0.id] != nil }
                 .sorted { ($0.finishedAt ?? $0.startedAt) > ($1.finishedAt ?? $1.startedAt) }
             let recentIDs = Set(landed.flatMap { groups[$0.id] ?? [] }.map(\.id))
+            let older = visible.filter { !recentIDs.contains($0.id) }
             let running = model.hiddenRuns
             ScrollViewReader { proxy in
                 ScrollView {
@@ -247,9 +248,9 @@ private struct CardList: View {
                                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
                                 }
                             }
-                            Divider().padding(8)
+                            if !older.isEmpty { Divider().padding(8) }
                         }
-                        ForEach(visible.filter { !recentIDs.contains($0.id) }) { card in
+                        ForEach(older) { card in
                             row(card, numbers: numbers)
                         }
                     }
