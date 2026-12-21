@@ -20,9 +20,7 @@ struct CoverageView: View {
         for card in cards { for page in Set(card.sourcePages) { cardsByPage[page, default: []].append(card) } }
         var skipReasons: [Int: String] = [:]
         // Skip reasons are stored for the lecture and can be replaced by a later generation.
-        if model.reviewCardScope == .all {
-            for skipped in lecture.skippedSlides { skipReasons[skipped.slide] = skipped.reason }
-        }
+        for skipped in lecture.skippedSlides { skipReasons[skipped.slide] = skipped.reason }
         let entryPage = model.coverageEntryPage
         let slides = lecture.slides.filter { $0.isSelected || $0.pageIndex + 1 == entryPage }
         return ScrollViewReader { proxy in

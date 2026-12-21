@@ -44,7 +44,14 @@ public actor LibraryStore {
     /// The caller holds the library lock for both the SQLite transaction and any asset publication.
     func withSQLiteRecords<T>(_ body: () throws -> T) throws -> T {
         guard LibraryLayout.usesSQLite(rootURL) else { return try body() }
-        let db = try LibrarySQLite(url: LibraryLayout.database(in: rootURL), access: .readWrite)
+        let db: LibrarySQLite
+        do {
+            db = try LibrarySQLite(url: LibraryLayout.database(in: rootURL), access: .readWrite)
+        } catch LibraryError.unsupportedSchema(3) {
+            // The exclusive library lock covers the complete transactional upgrade.
+            try LibrarySQLite.upgradeStagedDatabase(in: rootURL)
+            db = try LibrarySQLite(url: LibraryLayout.database(in: rootURL), access: .readWrite)
+        }
         sqlite = db
         defer {
             sqlite = nil

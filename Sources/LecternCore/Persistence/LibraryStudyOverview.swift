@@ -43,8 +43,8 @@ public struct LibraryStudyOverview: Encodable, Sendable {
     public let totals: Counts
     public let modules: [Entry]
     public let definitions = """
-        Active flashcards are non-rejected, non-superseded flip cards in active lectures across all sets. Solve cards are counted separately.
-        Eligible cards include both types allowed by the scoped Practice configuration, using approved cards in selected sets with available solve cases where needed.
+        Active flashcards are non-rejected, non-superseded flip cards in active lectures. Solve cards are counted separately.
+        Eligible cards include both types allowed by the scoped Practice configuration, using approved cards with available solve cases where needed.
         Due now includes prior-day overdue cards and is measured at as_of. Unseen backlog includes new available after daily limits, before session stops.
         Limits use only introductions in scope, so other modules may reduce actual availability. With shuffled new cards, the per-module allocation is illustrative.
         Unfinished prep uses effective preparation status. Not imported counts every empty slot regardless of its manual status. Exam dates are local calendar dates.

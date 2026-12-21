@@ -11,7 +11,7 @@ nonisolated enum PrepareFilter: Hashable { case all, selected, noCards }
 /// Navigation (mode, focused slide, filters, selected card) lives here and is written back
 /// as one `.setViewPreferences` when the window closes, so arrow-key browsing neither writes
 /// to disk per keystroke nor fills the undo stack, and archived lectures stay readable
-/// without any persisted change. Card sets save on selection so the library can track them.
+/// without any persisted change.
 @Observable
 final class LectureWindowModel {
     let ref: LectureRef
@@ -25,9 +25,6 @@ final class LectureWindowModel {
     var prepareFilter: PrepareFilter
     var reviewSearch = ""
     var reviewFilter: ReviewFilter
-    private(set) var reviewCardScope: ReviewCardScope
-    @ObservationIgnored private var reviewScopeSaveTask: Task<Void, Never>?
-    @ObservationIgnored private var reviewSelections: [ReviewCardScope: UUID] = [:]
     var selectedCardID: UUID? {
         didSet { if oldValue != selectedCardID { reviewSelectionVersion += 1 } }
     }
@@ -42,7 +39,6 @@ final class LectureWindowModel {
         let id: UUID
         let cardID: UUID
         let verdict: CardVerdict
-        let scope: ReviewCardScope
     }
 
     struct ReviewFailure {
@@ -111,19 +107,6 @@ final class LectureWindowModel {
     }
     var chatEditErrorJob: Job? = nil
     var dismissedSessionError: String? = nil
-    var showsGeneratePane = false {
-        didSet {
-            if !showsGeneratePane {
-                isPickingGenerationSources = false
-                generationPreviewID = nil
-            }
-        }
-    }
-    var isPickingGenerationSources = false
-    var generationDraft = GenerationComposerDraft()
-    var isStartingGeneration = false
-    var pendingGenerationFileCount = 0
-    var generationPreviewID: UUID?
     var enlargedPage: Int? = nil
     var sourceIndex = 0
     var dismissedJobIDs: Set<UUID> = []
@@ -163,7 +146,6 @@ final class LectureWindowModel {
         focusedPageIndex = lecture.pageCount > 0 ? (prefs.focusedPageIndex ?? 0) : nil
         prepareFilter = prefs.filter == .selected ? .selected : .all
         reviewFilter = (prefs.reviewFilter == .unreviewed || prefs.reviewFilter == .needsAdjustment) ? .unreviewed : .all
-        reviewCardScope = lecture.selectedReviewCardScope
         selectedCardID = prefs.selectedCardID
         thumbnailSize = prefs.thumbnailSize
         thumbnailsVisible = prefs.sidebarVisible
@@ -179,13 +161,12 @@ final class LectureWindowModel {
     var readOnly: Bool { app.isArchived(ref.moduleID) || isClosing }
     var moduleName: String { app.module(ref.moduleID)?.name ?? "" }
     var settings: AISettings { app.settings }
-    var hasVisibleRightPane: Bool { (mode == .prepare && showsGeneratePane) || rightPaneVisible }
+    var hasVisibleRightPane: Bool { rightPaneVisible }
     var isAskVisible: Bool {
-        !showsGeneratePane && rightPaneVisible && (mode == .prepare || (mode == .review && activeReviewSidebarTab == .ask))
+        rightPaneVisible && (mode == .prepare || (mode == .review && activeReviewSidebarTab == .ask))
     }
 
     func closeRightPane() {
-        showsGeneratePane = false
         rightPaneVisible = false
     }
 
@@ -195,7 +176,6 @@ final class LectureWindowModel {
     }
 
     func showAsk() {
-        showsGeneratePane = false
         if mode == .review { reviewSidebarTab = .ask }
         rightPaneVisible = true
     }
@@ -241,25 +221,8 @@ final class LectureWindowModel {
         }
     }
 
-    var reviewScopes: [(scope: ReviewCardScope, title: String)] {
-        var scopes: [(scope: ReviewCardScope, title: String)] = [(.all, "All cards")]
-        let generationIDs = lecture.cardGenerationIDs
-        let cards = activeCards
-        var activeGenerationIDs = Set(cards.compactMap { generationIDs[$0.id] })
-        if case .generation(let id) = reviewCardScope, generationIDs.values.contains(id) { activeGenerationIDs.insert(id) }
-        let hasOther = cards.contains { generationIDs[$0.id] == nil }
-            || (reviewCardScope == .other && lecture.cards.contains { generationIDs[$0.id] == nil })
-        guard reviewCardScope != .all || activeGenerationIDs.count + (hasOther ? 1 : 0) > 1 else { return scopes }
-
-        for (offset, id) in lecture.orderedCardGenerationIDs(generationIDs).enumerated() where activeGenerationIDs.contains(id) {
-            scopes.append((.generation(id), "Set \(offset + 1)"))
-        }
-        if hasOther { scopes.append((.other, "Other cards")) }
-        return scopes
-    }
-
     var scopedCards: [Card] {
-        let cards = lecture.cards(in: reviewCardScope)
+        let cards = activeCards
         guard !pendingReview.isEmpty else { return cards }
         let verdicts = Dictionary(uniqueKeysWithValues: pendingReview.map { ($0.cardID, $0.verdict) })
         return cards.map { card in
@@ -308,7 +271,6 @@ final class LectureWindowModel {
     func cards(from page: Int) -> [Card] { activeCards.filter { $0.sourcePages.contains(page) } }
 
     var runningJobs: [Job] { lecture.jobs.filter { $0.state == .running } }
-    var runningGenerate: Job? { runningJobs.first { $0.kind == .generate } }
 
     func progress(_ jobID: UUID) -> JobProgress? { session.jobs[jobID] }
 
@@ -318,14 +280,6 @@ final class LectureWindowModel {
             [.failed, .interrupted].contains(job.state) && !dismissedJobIDs.contains(job.id)
                 && (job.state == .interrupted || (job.finishedAt ?? .distantPast) > openedAt.addingTimeInterval(-3600))
         }
-    }
-
-    /// The latest Generate that landed while this window was open, until dismissed.
-    var landedGenerate: Job? {
-        guard let latest = lecture.jobs.filter({ $0.kind == .generate && $0.state == .succeeded })
-            .max(by: { ($0.finishedAt ?? .distantPast) < ($1.finishedAt ?? .distantPast) }),
-              (latest.finishedAt ?? .distantPast) > openedAt, !dismissedJobIDs.contains(latest.id) else { return nil }
-        return latest
     }
 
     // MARK: Navigation
@@ -341,7 +295,6 @@ final class LectureWindowModel {
         }
         Task { await flushAll() }
         mode = new
-        if new != .prepare { showsGeneratePane = false }
         if new == .review, selectedCardID == nil || selectedCard == nil { selectedCardID = visibleCards.first?.id; loadEditor() }
     }
 
@@ -400,13 +353,10 @@ final class LectureWindowModel {
     }
 
     func showReviewCard(_ id: UUID) {
-        guard let card = activeCards.first(where: { $0.id == id }) else { return }
+        guard activeCards.contains(where: { $0.id == id }) else { return }
         reviewSearch = ""
         reviewFilter = .all
         setMode(.review)
-        let generationID = lecture.cardGenerationIDs[id]
-        let scope = generationID.map(ReviewCardScope.generation) ?? .other
-        if !reviewCardScope.contains(card, generationID: generationID) { setReviewScope(scope) }
         selectCard(id)
     }
 
@@ -432,25 +382,7 @@ final class LectureWindowModel {
         selectCard(visibleCards.first?.id)
     }
 
-    func setReviewScope(_ scope: ReviewCardScope) {
-        guard reviewCardScope != scope else { return }
-        guard scope == .all || reviewScopes.contains(where: { $0.scope == scope }) else { return }
-        reviewSelections[reviewCardScope] = selectedCardID
-        reviewCardScope = scope
-        let cards = visibleCards
-        let previousID = reviewSelections[scope]
-        selectCard(cards.first(where: { $0.id == previousID })?.id ?? cards.first?.id)
-        guard !readOnly, !isStudyChat else { return }
-        let previousSave = reviewScopeSaveTask
-        reviewScopeSaveTask = Task { [weak self] in
-            await previousSave?.value
-            guard let self, self.reviewCardScope == scope else { return }
-            await self.dispatch(.setReviewCardScope(scope))
-        }
-    }
-
     func showAllReviewCards() {
-        setReviewScope(.all)
         setReviewFilter(.all)
     }
 
@@ -548,7 +480,6 @@ final class LectureWindowModel {
             selectCard(first.id)
             return
         }
-        if !reviewScopes.contains(where: { $0.scope == reviewCardScope }) { setReviewScope(.all) }
         if let card = selectedCard, !scopedCards.contains(where: { $0.id == card.id }) {
             selectCard(visibleCards.first?.id)
         }
@@ -598,12 +529,8 @@ final class LectureWindowModel {
     }
 
     func flushForAnkiExport() async throws {
-        await reviewScopeSaveTask?.value
         try await flushAllThrowing()
         if let reviewFailure { throw LibraryError.invalid(reviewFailure.message) }
-        guard reviewCardScope == lecture.selectedReviewCardScope else {
-            throw LibraryError.invalid("The selected flashcard set couldn’t be saved. Check the lecture and try again.")
-        }
     }
 
     // MARK: Review actions
@@ -656,7 +583,7 @@ final class LectureWindowModel {
             }
             return
         }
-        let intent = PendingReview(id: command.id, cardID: cardID, verdict: verdict, scope: reviewCardScope)
+        let intent = PendingReview(id: command.id, cardID: cardID, verdict: verdict)
         let before = advanceSelection ? visibleCards : []
         pendingReview.append(intent)
         errorMessage = nil
@@ -725,14 +652,13 @@ final class LectureWindowModel {
         guard canUndoReview else { return }
         let review = pendingReview.last ?? reviewUndoHistory.last { $0.id == session.nextReviewUndoID }
         let selectionVersion = reviewSelectionVersion
-        let scope = reviewCardScope
         isUndoingReview = true
         defer { isUndoingReview = false }
         do {
             try await session.undo(reviewOperationID: review?.id)
             if let review {
                 reviewUndoHistory.removeAll { $0.id == review.id }
-                if selectionVersion == reviewSelectionVersion, scope == reviewCardScope, scope == review.scope,
+                if selectionVersion == reviewSelectionVersion,
                    visibleCards.contains(where: { $0.id == review.cardID }) {
                     selectCard(review.cardID)
                 }
@@ -788,49 +714,6 @@ final class LectureWindowModel {
             try await session.refresh()
         }
         app.scheduleReload()
-    }
-
-    func submitGeneration() async {
-        guard canSubmitGeneration else { return }
-        let draft = generationDraft
-        let pages = generationPages
-        isStartingGeneration = true
-        errorMessage = nil
-        defer { isStartingGeneration = false }
-        var startedJobID: UUID?
-        await run {
-            try await flushNoteNow()
-            startedJobID = try await session.generate(backend: backend, model: model,
-                additionalInstructions: draft.instructions, createNewSet: true,
-                supportingSources: draft.sources, supportingFiles: draft.files, expectedPrimaryPages: pages)
-            try await session.refresh()
-        }
-        app.scheduleReload()
-        if let startedJobID {
-            generationDraft = GenerationComposerDraft()
-            showsGeneratePane = false
-            // Review shows the generation overlay until the cards land.
-            setMode(.review)
-            revealGenerated(startedJobID)
-        }
-    }
-
-    /// Called when a Generate stops running. In Review, show the new cards; with none,
-    /// leave the job undismissed so Prepare's landing banner can explain the skipped slides.
-    func revealGenerated(_ jobID: UUID) {
-        guard mode == .review, let job = lecture.jobs.first(where: { $0.id == jobID }), job.state == .succeeded else { return }
-        let generationIDs = lecture.cardGenerationIDs
-        let generated = activeCards.filter { generationIDs[$0.id] == jobID }
-        guard let first = generated.first else { return }
-        dismissedJobIDs.insert(jobID)
-        reviewSearch = ""
-        let firstPending = generated.first(where: { $0.verdict.isAwaitingReview })
-        let filter: ReviewFilter = firstPending == nil ? .all : .unreviewed
-        reviewFilter = filter
-        setReviewScope(.generation(jobID))
-        if reviewCardScope != .generation(jobID) { setReviewScope(.all) }
-        setReviewFilter(filter)
-        selectCard(firstPending?.id ?? first.id)
     }
 
     func askContext(for page: Int) -> ThreadContext {
@@ -927,7 +810,6 @@ final class LectureWindowModel {
         await run {
             try await app.runner.retry(moduleID: ref.moduleID, lectureID: ref.lectureID, jobID: jobID)
             try await session.refresh()
-            revealGenerated(jobID)
         }
         app.scheduleReload()
     }
@@ -941,7 +823,6 @@ final class LectureWindowModel {
             focusedPageIndex = lecture.pageCount > 0 ? (lecture.viewPreferences.focusedPageIndex ?? 0) : nil
             if lecture.pageCount == 0 {
                 mode = .review
-                showsGeneratePane = false
             }
             coverageEntryPage = nil
             enlargedPage = nil
@@ -957,7 +838,6 @@ final class LectureWindowModel {
         prefs.focusedPageIndex = focusedPageIndex.flatMap { lecture.slides.indices.contains($0) ? $0 : nil }
         prefs.filter = prepareFilter == .selected ? .selected : .all
         prefs.reviewFilter = reviewFilter
-        prefs.reviewCardScope = reviewCardScope == .all ? nil : reviewCardScope
         prefs.selectedCardID = selectedCardID.flatMap { id in lecture.cards.contains { $0.id == id } ? id : nil }
         prefs.thumbnailSize = thumbnailSize
         prefs.sidebarVisible = thumbnailsVisible
@@ -967,7 +847,6 @@ final class LectureWindowModel {
 
     /// Saves notes, card edits and view state. Throws so the window can stay open on failure.
     func closeAndFlush() async throws {
-        await reviewScopeSaveTask?.value
         try await session.flushEdits()
         if let failure = reviewFailure { throw LibraryError.invalid(failure.message) }
         try await flushChatDraft()

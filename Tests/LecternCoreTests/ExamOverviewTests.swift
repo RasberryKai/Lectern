@@ -96,29 +96,18 @@ final class ExamOverviewTests: XCTestCase {
                                       overrides: .init(), introducedToday: 0)
         XCTAssertEqual(overview([scopedToFirst]).totals.cards?.total, 3)
 
-        try LectureReducer.reduce(&lecture, action: .setReviewCardScope(.generation(first.id)), now: now)
-        let firstProgress = DashboardBuilder.lectureProgress(lecture)
-        XCTAssertEqual(firstProgress.status.cardMakingStatus, .done)
-        XCTAssertEqual(firstProgress.reviewCardCount, 0)
-        XCTAssertEqual(firstProgress.coveredSelectedPageCount, 1)
-        let firstDeck = StudyDeck(module: module, lectures: [lecture], memory: [reviewed.id: memory],
-                                  overrides: .init(), introducedToday: 0)
-        XCTAssertEqual(overview([firstDeck]).totals.cards, .init(completed: 1, total: 1, isEstimate: false))
-
-        try LectureReducer.reduce(&lecture, action: .setReviewCardScope(.generation(second.id)), now: now)
         let secondProgress = DashboardBuilder.lectureProgress(lecture)
         XCTAssertEqual(secondProgress.status, .toReview)
         XCTAssertEqual(secondProgress.reviewCardCount, 2)
         XCTAssertEqual(secondProgress.readyExportCount, 1)
         let secondDeck = StudyDeck(module: module, lectures: [lecture], memory: [reviewed.id: memory],
                                    overrides: .init(), introducedToday: 0)
-        XCTAssertEqual(overview([secondDeck]).totals.cards, .init(completed: 0, total: 2, isEstimate: false))
+        XCTAssertEqual(overview([secondDeck]).totals.cards, .init(completed: 1, total: 3, isEstimate: false))
 
         lecture.cards[1].verdict = .bad
         lecture.cards[2].supersededBy = []
         XCTAssertEqual(DashboardBuilder.lectureProgress(lecture).status.cardMakingStatus, .done)
         lecture.cards[1].supersededBy = []
-        XCTAssertEqual(lecture.selectedReviewCardScope, .generation(second.id))
         XCTAssertEqual(DashboardBuilder.lectureProgress(lecture).status.cardMakingStatus, .done)
     }
 

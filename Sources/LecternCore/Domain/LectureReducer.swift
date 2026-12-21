@@ -80,62 +80,10 @@ public extension Lecture {
     func generationPages(includeCovered: Bool) -> [Int] {
         includeCovered ? slides.filter(\.isSelected).map { $0.pageIndex + 1 } : uncoveredSelectedPages
     }
-    /// Includes superseded parents so split cards keep their original set.
-    var cardGenerationIDs: [UUID: UUID] {
-        // Decoding old sets can look up membership before validation rejects duplicate IDs.
-        let cardsByID = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var result: [UUID: UUID] = [:]
-        for card in cards {
-            var current = card
-            var visited = Set<UUID>()
-            while visited.insert(current.id).inserted {
-                if let jobID = result[current.id] ?? current.inheritedGenerationJobID {
-                    result[card.id] = jobID
-                    break
-                }
-                switch current.origin {
-                case .generated(let jobID): result[card.id] = jobID
-                case .manual: break
-                case .splitFrom(let parentID):
-                    if let parent = cardsByID[parentID] {
-                        current = parent
-                        continue
-                    }
-                }
-                break
-            }
-        }
-        return result
-    }
-    func cards(in scope: ReviewCardScope) -> [Card] {
-        let generationIDs = scope == .all ? [:] : cardGenerationIDs
-        return cards.filter { scope.contains($0, generationID: generationIDs[$0.id]) }
-    }
-
-    var selectedReviewCardScope: ReviewCardScope {
-        switch viewPreferences.reviewCardScope {
-        case .generation(let id) where cardGenerationIDs.values.contains(id): return .generation(id)
-        case .other:
-            let generationIDs = cardGenerationIDs
-            return cards.contains { generationIDs[$0.id] == nil } ? .other : .all
-        default: return .all
-        }
-    }
-
     func needsReview(_ card: Card) -> Bool {
         card.verdict.isAwaitingReview || card.proposal != nil || (card.verdict == .good && !issues(for: card).isEmpty)
     }
 
-    func orderedCardGenerationIDs(_ generationIDs: [UUID: UUID]) -> [UUID] {
-        let originIDs = cards.compactMap { card -> UUID? in
-            if case .generated(let id) = card.origin { return id }
-            return nil
-        }
-        let representedIDs = Set(generationIDs.values).union(originIDs)
-        var seen = Set<UUID>()
-        return (jobs.map(\.id) + cards.compactMap { generationIDs[$0.id] })
-            .filter { representedIDs.contains($0) && seen.insert($0).inserted }
-    }
     var visibleCards: [Card] {
         cards.filter { card in
             guard !card.isSuperseded else { return false }
@@ -152,23 +100,6 @@ public extension Lecture {
             let l = lhs.element.flag != nil, r = rhs.element.flag != nil
             return l == r ? lhs.offset < rhs.offset : l
         }.map(\.element)
-    }
-}
-
-extension Lecture {
-    mutating func migrateApprovedCardSet() {
-        let generationIDs = cardGenerationIDs
-        let activeIDs = Set(cards.lazy.filter { !$0.isSuperseded }.compactMap { generationIDs[$0.id] })
-        let latest = orderedCardGenerationIDs(generationIDs).last(where: { activeIDs.contains($0) })
-        if let latest {
-            for index in cards.indices where !cards[index].isSuperseded && cards[index].verdict == .good {
-                cards[index].inheritedGenerationJobID = latest
-            }
-        }
-        if viewPreferences.reviewCardScope == .approved {
-            viewPreferences.reviewCardScope = latest.map(ReviewCardScope.generation)
-            viewPreferences.reviewFilter = .all
-        }
     }
 }
 
@@ -193,7 +124,6 @@ public enum LectureAction: Equatable, Sendable {
     case setSlideSelection(pageIndex: Int, Bool)
     case updateNote(pageIndex: Int, String)
     case setViewPreferences(ViewPreferences)
-    case setReviewCardScope(ReviewCardScope)
     case markExported(cardIDs: [UUID])
     case markExportEntries([ExportEntry])
     /// Turns a chat learning point's draft into a card, or applies it to the card it improves.
@@ -375,8 +305,8 @@ public enum LectureReducer {
                 if seen[key]?.contains(where: { $0 == sources || !$0.isDisjoint(with: sources) }) == true { return nil }
                 seen[key, default: []].append(sources)
                 var card = Card(sourcePages: draft.sourcePages, front: draft.front, back: draft.back, flag: draft.flag, history: [CardRevision(front: draft.front, back: draft.back, author: .ai, reason: draft.learningPointID == nil ? nil : "From your chat", at: now)], origin: .generated(jobID: id), allowedSourcePages: pages)
+                if lecture.jobs[j].isLectureChat == true { card.creationRunID = id }
                 if lecture.jobs[j].kind == .chat {
-                    card.creationRunID = id
                     card.origin = .manual
                     card.allowedSourcePages = nil
                 }
@@ -567,7 +497,6 @@ public enum LectureReducer {
             lecture.slides[page].note = text
             if wasEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lecture.slides[page].isSelected = true }
         case .setViewPreferences(let preferences): lecture.viewPreferences = preferences
-        case .setReviewCardScope(let scope): lecture.viewPreferences.reviewCardScope = scope == .all ? nil : scope
         case .markExportEntries(let entries):
             for entry in entries where entry.lectureID == lecture.id {
                 let i = try index(entry.cardID, in: lecture)
@@ -758,7 +687,7 @@ public struct LectureController: Sendable {
         switch action {
         case .startJob, .updateJob, .landGeneration, .landProposal, .applyChatEdits, .undoChatEdits, .upsertThread, .markExported, .markExportEntries,
              .acceptLearningPointDraft, .skipLearningPoint, .resolveCardSuggestion, .resolveChatDeletions,
-             .resolveChatDeletionSelection, .undoCreation, .setReviewCardScope: return
+             .resolveChatDeletionSelection, .undoCreation: return
         default: break
         }
         if before != lecture { recordUndo(UndoEntry(before: before, after: lecture)) }

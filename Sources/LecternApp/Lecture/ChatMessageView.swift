@@ -167,7 +167,7 @@ struct ChatMessageView: View {
 
     private var lectureChatJob: Job? {
         guard let id = message.editJobID else { return nil }
-        return model.lecture.jobs.first { $0.id == id && $0.kind == .chat && $0.isLectureChat == true }
+        return model.lecture.jobs.first { $0.id == id && $0.isLectureChat == true }
     }
     private var readReceipt: String {
         var parts: [String] = []
@@ -183,7 +183,7 @@ struct ChatMessageView: View {
         return parts.joined(separator: " · ")
     }
     private var canRetryAnswer: Bool {
-        guard let job = lectureChatJob else { return false }
+        guard let job = lectureChatJob, job.kind == .chat else { return false }
         if job.studyEditTarget != nil, job.chatEditUndo?.isEmpty == false, job.chatEditsUndoneAt == nil { return false }
         guard model.chatEditHasFlipReplacement(job) else { return true }
         return (job.chatEditDisposition != .applied || job.chatEditsUndoneAt != nil) && !model.chatEditConflicted(job)

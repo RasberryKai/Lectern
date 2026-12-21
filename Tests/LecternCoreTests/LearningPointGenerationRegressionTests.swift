@@ -71,7 +71,7 @@ private actor PausedGenerationProvider: AIProvider {
         ])))
         let runner = JobRunner(store: store, providers: [FakeAIProvider(responses: [response])])
 
-        _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, createNewSet: true)
+        _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, includeReplacementDrafts: true)
         await runner.waitUntilIdle()
 
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
@@ -93,7 +93,7 @@ private actor PausedGenerationProvider: AIProvider {
         ])))
         let runner = JobRunner(store: store, providers: [FakeAIProvider(responses: [response])])
 
-        _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, createNewSet: true)
+        _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, includeReplacementDrafts: true)
         await runner.waitUntilIdle()
 
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
@@ -122,7 +122,7 @@ private actor PausedGenerationProvider: AIProvider {
         let children = lecture.cards.filter { !$0.isSuperseded }
         #expect(children.count == 2)
         #expect(children.allSatisfy { $0.learningPointID == point.id })
-        #expect(children.allSatisfy { lecture.cardGenerationIDs[$0.id] == lecture.cardGenerationIDs[parent.id] })
+        #expect(children.allSatisfy { $0.origin == .splitFrom(cardID: parent.id) })
         #expect(lecture.learningPoints[0].cardIDs == children.map(\.id))
         let (store, module, storedLecture, root) = try await fixture(cards: lecture.cards, learningPoints: lecture.learningPoints)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -132,7 +132,7 @@ private actor PausedGenerationProvider: AIProvider {
         let provider = FakeAIProvider(responses: [output])
         let runner = JobRunner(store: store, providers: [provider])
 
-        let newID = try await runner.generate(moduleID: module.id, lectureID: storedLecture.id, createNewSet: true)
+        let newID = try await runner.generate(moduleID: module.id, lectureID: storedLecture.id, includeReplacementDrafts: true)
         await runner.waitUntilIdle()
 
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: storedLecture.id)
@@ -140,7 +140,7 @@ private actor PausedGenerationProvider: AIProvider {
         #expect(saved.learningPoints[0].cardIDs == children.map(\.id))
         let newCard = try #require(saved.cards.last)
         #expect(newCard.learningPointID == nil)
-        #expect(saved.cardGenerationIDs[newCard.id] == newID)
+        #expect(newCard.origin == .generated(jobID: newID))
         let request = try #require(await provider.requests.first)
         for card in lecture.cards {
             #expect(!request.prompt.contains(card.front))
@@ -174,7 +174,7 @@ private actor PausedGenerationProvider: AIProvider {
         let provider = PausedGenerationProvider()
         let runner = JobRunner(store: store, providers: [provider])
 
-        _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, createNewSet: true)
+        _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, includeReplacementDrafts: true)
         let request = await provider.nextRequest()
         #expect(request.prompt.contains("Old draft?"))
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) { current in

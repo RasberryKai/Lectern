@@ -238,8 +238,7 @@ public struct MessagesAPIProvider: AIProvider {
                         let lookup = try context.cardLookup(input) { onEvent(.activity(.loading($0))) }
                         content = [["type": "text", "text": lookup.text]]
                         for ref in lookup.refs { if !read.contains(ref) { read.append(ref) }; onEvent(.read(ref)) }
-                        if input["all_sets"] as? Bool == true ||
-                            (!initial.refs.contains(.allCards) && lookup.refs.contains(where: { !initial.refs.contains($0) })) { searched = true }
+                        if (!initial.refs.contains(.allCards) && lookup.refs.contains(where: { !initial.refs.contains($0) })) { searched = true }
                     case "get_solve_cases":
                         guard let strings = input["ids"] as? [String] else {
                             throw AIError.invalidResponse("get_solve_cases requires an array of solve-card references, such as [\"C12\"].")

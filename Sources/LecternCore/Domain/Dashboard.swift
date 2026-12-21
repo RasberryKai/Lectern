@@ -141,8 +141,7 @@ public enum DashboardBuilder {
     }
 
     static func lectureProgress(_ lecture: Lecture) -> LectureProgress {
-        let scope = lecture.selectedReviewCardScope
-        let cards = lecture.cards(in: scope)
+        let cards = lecture.cards.filter { !$0.isSuperseded }
         let cardIDs = Set(cards.map(\.id))
         let review = cards.count(where: lecture.needsReview)
         let proposals = cards.count { $0.proposal != nil }
@@ -163,24 +162,21 @@ public enum DashboardBuilder {
         let generated = lecture.successfullyGeneratedPages
         let needingGeneration = uncovered.filter { !generated.contains($0) }
         var reasons: [PreparationReason] = []
-        // A selected set can be reviewed independently of the lecture's preparation.
-        if scope == .all {
-            if lecture.pageCount > 0 {
-                if selected.isEmpty { reasons.append(.selectSlides) }
-                if !needingGeneration.isEmpty && !finishedReviewBelowMinimum {
-                    let running = lecture.jobs.filter { $0.kind == .generate && $0.state == .running }.map(\.id)
-                    if !running.isEmpty { reasons.append(.waitingForJobs(jobIDs: running)) }
-                    reasons.append(.generateMissingCoverage(pages: needingGeneration))
-                }
-            } else if cards.isEmpty {
-                reasons.append(.addCards)
+        if lecture.pageCount > 0 {
+            if selected.isEmpty { reasons.append(.selectSlides) }
+            if !needingGeneration.isEmpty && !finishedReviewBelowMinimum {
+                let running = lecture.jobs.filter { $0.kind == .generate && $0.state == .running }.map(\.id)
+                if !running.isEmpty { reasons.append(.waitingForJobs(jobIDs: running)) }
+                reasons.append(.generateMissingCoverage(pages: needingGeneration))
             }
-            if review > 0 && !meetsReviewMinimum && reasons.isEmpty {
-                reasons.append(.generateMoreCards)
-            }
+        } else if cards.isEmpty {
+            reasons.append(.addCards)
+        }
+        if review > 0 && !meetsReviewMinimum && reasons.isEmpty {
+            reasons.append(.generateMoreCards)
         }
         let status: LectureProgressStatus
-        if review > 0 && (scope != .all || meetsReviewMinimum) {
+        if review > 0 && meetsReviewMinimum {
             status = .toReview
         } else if !reasons.isEmpty {
             status = .preparing

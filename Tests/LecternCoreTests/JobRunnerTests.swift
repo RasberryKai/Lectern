@@ -194,7 +194,6 @@ private actor RetriedAskProvider: AIProvider {
             $0.cards = [old, draft]
             $0.skippedSlides = [SkippedSlide(slide: 2, reason: "Old skip")]
             $0.viewPreferences.selectedCardID = draft.id
-            $0.viewPreferences.reviewCardScope = .generation(oldJob.id)
         }
         let other = try await store.importPDF(from: root.appendingPathComponent("test.pdf"), moduleID: module.id)
         let otherCard = Card(sourcePages: [1], front: "Other lecture card", back: "Keep")
@@ -203,7 +202,7 @@ private actor RetriedAskProvider: AIProvider {
         let provider = GateProvider()
         let runner = JobRunner(store: store, providers: [provider])
         let id = try await runner.generate(moduleID: module.id, lectureID: lecture.id,
-            additionalInstructions: "Cover every vocabulary entry. Prefer definitions.", createNewSet: true)
+            additionalInstructions: "Cover every vocabulary entry. Prefer definitions.", includeReplacementDrafts: true)
         for _ in 0..<100 { if await provider.count() > 0 { break }; try await Task.sleep(for: .milliseconds(5)) }
         let pending = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(pending.cards.count == 2)
@@ -224,16 +223,11 @@ private actor RetriedAskProvider: AIProvider {
         #expect(newCard.front == "Why?")
         #expect(newCard.origin == .generated(jobID: id))
         #expect(result.viewPreferences.selectedCardID == draft.id)
-        #expect(result.viewPreferences.reviewCardScope == .generation(oldJob.id))
-        let generationIDs = result.cardGenerationIDs
-        #expect(result.cards.filter { ReviewCardScope.generation(oldJob.id).contains($0, generationID: generationIDs[$0.id]) }.map(\.id) == [old.id, draft.id])
-        #expect(result.cards.filter { ReviewCardScope.generation(id).contains($0, generationID: generationIDs[$0.id]) }.map(\.id) == [newCard.id])
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
             try LectureReducer.reduce(&$0, action: .setVerdict(cardID: newCard.id, .good))
         }
         let approved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(approved.cardGenerationIDs == generationIDs)
-        #expect(approved.cards.filter { ReviewCardScope.generation(id).contains($0, generationID: generationIDs[$0.id]) }.map(\.id) == [newCard.id])
+        #expect(approved.cards.last?.id == newCard.id && approved.cards.last?.verdict == .good)
         #expect(!result.skippedSlides.contains { $0.reason == "Old skip" })
         #expect(try await store.loadLecture(moduleID: module.id, lectureID: other.id).cards == savedOther.cards)
     }
@@ -248,7 +242,7 @@ private actor RetriedAskProvider: AIProvider {
             AIResponse(content: #"{"cards":[{"front":"Alternative","back":"New","sourceSlides":[1],"flag":null}],"skipped":[]}"#)])
         let runner = JobRunner(store: store, providers: [provider])
         let id = try await runner.generate(moduleID: module.id, lectureID: lecture.id,
-            additionalInstructions: "My retry instructions", createNewSet: true)
+            additionalInstructions: "My retry instructions", includeReplacementDrafts: true)
         await runner.waitUntilIdle()
         let failed = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(failed.cards == saved.cards)

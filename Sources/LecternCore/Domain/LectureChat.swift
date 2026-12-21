@@ -30,7 +30,7 @@ public struct QuizItem: Codable, Equatable, Identifiable, Sendable {
     public init(question: String, answer: String) { self.question = question; self.answer = answer }
 }
 public struct LectureChat: Codable, Equatable, Identifiable, Sendable {
-    private enum CodingKeys: String, CodingKey { case id, title, messages, summary, summarizedMessageCount, pointCursor, processedClickedAnswerIDs, sources, draft, draftAttachments, createdAt, updatedAt }
+    private enum CodingKeys: String, CodingKey { case id, title, messages, summary, summarizedMessageCount, pointCursor, processedClickedAnswerIDs, sources, draftUsesTickedSlides, draft, draftAttachments, createdAt, updatedAt }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); title = try c.decode(String.self, forKey: .title)
@@ -39,6 +39,7 @@ public struct LectureChat: Codable, Equatable, Identifiable, Sendable {
         pointCursor = try c.decodeIfPresent(Int.self, forKey: .pointCursor)
         processedClickedAnswerIDs = try c.decodeIfPresent([UUID].self, forKey: .processedClickedAnswerIDs) ?? []
         sources = try c.decodeIfPresent(ChatSources.self, forKey: .sources)
+        draftUsesTickedSlides = try c.decodeIfPresent(Bool.self, forKey: .draftUsesTickedSlides)
         draft = try c.decode(String.self, forKey: .draft); draftAttachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .draftAttachments) ?? []
         createdAt = try c.decode(Date.self, forKey: .createdAt); updatedAt = try c.decode(Date.self, forKey: .updatedAt)
     }
@@ -55,6 +56,7 @@ public struct LectureChat: Codable, Equatable, Identifiable, Sendable {
     /// Missing from older files; decodes as empty for compatibility.
     public var processedClickedAnswerIDs: [UUID] = []
     public var sources: ChatSources? = nil
+    public var draftUsesTickedSlides: Bool?
     public var draft: String
     public var draftAttachments: [ChatAttachment]
     public var createdAt: Date

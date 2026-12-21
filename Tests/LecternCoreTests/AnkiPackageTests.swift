@@ -26,9 +26,8 @@ struct AnkiPackageTests {
         let rejected = Card(sourcePages: [1], front: "Rejected", back: "Answer", verdict: .bad, origin: origin)
         let replaced = Card(sourcePages: [1], front: "Replaced", back: "Answer", verdict: .good,
                             origin: origin, supersededBy: [draft.id])
-        var first = Lecture(moduleID: module.id, name: "Basics", pageCount: 1,
-                            cards: [solve, hidden, draft, rejected, replaced])
-        first.viewPreferences.reviewCardScope = .generation(selected)
+        let first = Lecture(moduleID: module.id, name: "Basics", pageCount: 1,
+                            cards: [solve, draft, rejected, replaced])
         _ = try await store.createLecture(first, sourceURL: source)
         try Data("existing".utf8).write(to: output)
         await #expect(throws: LibraryError.self) {
@@ -36,24 +35,23 @@ struct AnkiPackageTests {
         }
         #expect(try Data(contentsOf: output) == Data("existing".utf8))
         let flip = Card(sourcePages: [1], front: "A < B & C?", back: "Yes\nIndeed", verdict: .good, feedback: "private", origin: origin)
-        _ = try await store.updateLecture(moduleID: module.id, lectureID: first.id) { $0.cards.append(flip) }
+        _ = try await store.updateLecture(moduleID: module.id, lectureID: first.id) { $0.cards.append(contentsOf: [flip, hidden]) }
         let now = Date()
         let catalog = try await store.studyCatalog(now: now)
         let entry = try #require(catalog.decks.first?.approvedCards.first { $0.id == flip.id })
         _ = try await store.gradeStudyCard(entry, rating: .good, eventID: UUID(), now: now,
                                            answeringTime: 2, permitEarly: false, extraNewPerModule: 0)
         let manual = Card(front: "Manual", back: "Answer", verdict: .good)
-        var second = Lecture(moduleID: module.id, name: "Basics", pageCount: 1, cards: [
+        let second = Lecture(moduleID: module.id, name: "Basics", pageCount: 1, cards: [
             manual, Card(sourcePages: [1], front: "Generated", back: "Answer", verdict: .good, origin: origin)
         ])
-        second.viewPreferences.reviewCardScope = .other
         _ = try await store.createLecture(second, sourceURL: source)
         let archived = Lecture(moduleID: module.id, name: "Archived",
                                cards: [Card(front: "Archived", back: "Answer", verdict: .good)])
         _ = try await store.createLecture(archived)
         try await store.setLectureArchived(moduleID: module.id, lectureID: archived.id, archived: true)
         let practice = try await store.studyCatalog().decks.flatMap(\.approvedCards).filter { $0.card.solve == nil }
-        #expect(practice.map(\.id) == [flip.id, manual.id])
+        #expect(practice.map(\.id) == [flip.id, hidden.id, manual.id, second.cards[1].id])
         let before = try await store.loadLecture(moduleID: module.id, lectureID: first.id)
         try await store.exportAnkiPackage(moduleID: module.id, to: output)
         let unpack = Process()
@@ -75,7 +73,7 @@ struct AnkiPackageTests {
         let result = pipe.fileHandleForReading.readDataToEndOfFile()
         query.waitUntilExit()
         #expect(query.terminationStatus == 0)
-        #expect(String(decoding: result, as: UTF8.self) == "A &lt; B &amp; C?|Yes<br>Indeed\nManual|Answer\n2|0\n0\n")
+        #expect(String(decoding: result, as: UTF8.self) == "A &lt; B &amp; C?|Yes<br>Indeed\nOther set|Answer\nManual|Answer\nGenerated|Answer\n2|0\n0\n")
         #expect(try await store.loadLecture(moduleID: module.id, lectureID: first.id) == before)
     }
 }

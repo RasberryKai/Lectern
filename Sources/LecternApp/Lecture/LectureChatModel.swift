@@ -52,7 +52,6 @@ struct ChatPreparationFailure {
     let refs: [ContextRef]
     let attachments: [ChatAttachment]
     let allowsCardCreation: Bool
-    let cardScope: ReviewCardScope
     let studyContext: String?
     let studyFocus: StudyChatFocus?
     let sourcePage: Int?
@@ -102,9 +101,9 @@ extension LectureWindowModel {
     /// Points whose discussion ended at this message: the chat marks the end of the concept there.
     func pointsEnding(at messageID: UUID) -> [LearningPoint] { lecture.learningPoints.filter { $0.episodeEndMessageID == messageID } }
     func cardNumber(replacedBy point: LearningPoint) -> Int? { point.draft?.replacesCardID.flatMap { cardNumbers[$0] } }
-    var runningChat: Job? { runningJobs.first { ($0.kind == .chat || $0.kind == .ask) && $0.threadID == displayedChat.id } }
+    var runningChat: Job? { runningJobs.first { ($0.kind == .chat || $0.kind == .ask || $0.isLectureChat == true) && $0.threadID == displayedChat.id } }
     var chatFailures: [Job] {
-        lecture.jobs.filter { ($0.kind == .chat || $0.kind == .ask) && $0.threadID == displayedChat.id && [.failed, .interrupted].contains($0.state) && !dismissedJobIDs.contains($0.id) }
+        lecture.jobs.filter { ($0.kind == .chat || $0.kind == .ask || $0.isLectureChat == true) && $0.threadID == displayedChat.id && [.failed, .interrupted].contains($0.state) && !dismissedJobIDs.contains($0.id) }
     }
     var screenChatContext: [ContextRef] {
         if mode == .review, let card = selectedCard {
@@ -185,12 +184,13 @@ extension LectureWindowModel {
         guard failure != nil || canSendStudyFocus else { return }
         let studyFocus = failure == nil ? (chatContext.followsScreen ? currentStudyFocus?() : nil) : failure?.studyFocus
         let question = failure?.question ?? chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let refs = failure?.refs ?? resolvedChatContext
+        let isPrepare = mode == .prepare && !isStudyChat
+        let pages = usesTickedSlides ? generationPages : nil
+        let refs = pages?.map(ContextRef.slide) ?? failure?.refs ?? resolvedChatContext
         let attachments = failure?.attachments ?? chatDraftAttachments
         let studyContext = failure == nil ? (studyFocus?.checkedExerciseContext ?? studySolveContext) : failure?.studyContext
         let followsOtherLecture = (studyFocus?.entry.lectureID ?? ref.lectureID) != ref.lectureID
         let allowsCardCreation = failure?.allowsCardCreation ?? (!isStudyChat && studyContext == nil && !followsOtherLecture)
-        let cardScope = failure?.cardScope ?? reviewCardScope
         let sourceSelection = failure?.sources ?? sources ?? lecture.currentChat.sources ?? ChatSources()
         let shouldResolveSources = failure?.resolveSources ?? resolveSources
         let persistedChat = lecture.currentChat
@@ -208,7 +208,7 @@ extension LectureWindowModel {
         guard !question.isEmpty || !attachments.isEmpty else { return }
         let messageID = failure?.messageID ?? UUID()
         let turn = AskTurn(chatID: chatID, questionID: messageID)
-        let activity = offersAskActivity && !Job.requestsCards(question) && failure == nil && app.adhdModeEnabled ? app.adhdModeActivity.activity() : nil
+        let activity = offersAskActivity && pages == nil && !Job.requestsCards(question) && failure == nil && app.adhdModeEnabled ? app.adhdModeActivity.activity() : nil
         let consumesDraft = failure == nil ||
             (chatPreparationFailure?.messageID == messageID && chatPreparationFailure?.restoredInDraft == true)
         var message = ChatMessage(id: messageID, role: .user, text: question)
@@ -247,9 +247,16 @@ extension LectureWindowModel {
                 }
             }
             try Task.checkCancellation()
+            if let pages {
+                _ = try await session.generate(backend: backend, model: model, additionalInstructions: question,
+                    includeReplacementDrafts: true, supportingSources: selection, expectedPrimaryPages: pages,
+                    turn: GenerationTurn(chatID: chatID, messageID: messageID, submission: draftSubmission))
+                try await session.refresh()
+                return
+            }
             _ = try await session.chat(question: question, contextRefs: refs, attachments: attachments,
                                        sources: selection, messageID: messageID, expectedChatID: chatID, draftSubmission: draftSubmission, backend: backend, model: model,
-                                       allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyExerciseContext: studyContext,
+                                       allowsCardCreation: allowsCardCreation, isPrepareChat: isPrepare, studyExerciseContext: studyContext,
                                        preservesCardApproval: isStudyChat, studyFocus: studyFocus)
         }
         chatPreparationTask = preparation
@@ -280,7 +287,7 @@ extension LectureWindowModel {
                 }
                 if !lecture.currentChat.messages.contains(where: { $0.id == messageID }) {
                     chatPreparationFailure = ChatPreparationFailure(chatID: chatID, messageID: messageID, question: question, refs: refs, attachments: attachments,
-                                                                    allowsCardCreation: allowsCardCreation, cardScope: cardScope, studyContext: studyContext,
+                                                                    allowsCardCreation: allowsCardCreation, studyContext: studyContext,
                                                                     studyFocus: studyFocus, sourcePage: sourcePage, sources: sourceSelection, resolveSources: shouldResolveSources,
                                                                     message: stopped ? "You can send this question again." : Self.describe(error),
                                                                     wasStopped: stopped, restoredInDraft: restoredInDraft)
@@ -466,13 +473,12 @@ extension LectureWindowModel {
         showAsk()
         let question = "Fix this flag on Card \(cardNumbers[cardID] ?? 0): \(card.flag ?? card.issue?.message ?? "Check this card for accuracy and clarity.")"
         let refs: [ContextRef] = [.card(cardID)] + card.sourcePages.map(ContextRef.slide)
-        let cardScope = reviewCardScope
         isStartingChat = true
         Task {
             defer { isStartingChat = false }
             await run {
                 try await flushAllThrowing()
-                _ = try await session.chat(question: question, contextRefs: refs, backend: settings.backend, model: settings.selectedModel, cardScope: cardScope)
+                _ = try await session.chat(question: question, contextRefs: refs, backend: settings.backend, model: settings.selectedModel)
             }
             app.scheduleReload()
         }

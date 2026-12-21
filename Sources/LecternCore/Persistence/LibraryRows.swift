@@ -9,7 +9,7 @@ public struct LectureRowSummary: Equatable, Identifiable, Sendable {
     public let name: String
     public let isArchived: Bool
     public let pageCount: Int
-    public let scopedApprovedCardCount: Int
+    public let approvedCardCount: Int
     public let activeCardCount: Int
     public let progress: LectureProgress
     public let runningGenerationIDs: [UUID]
@@ -35,7 +35,7 @@ public struct LectureRowSummary: Equatable, Identifiable, Sendable {
         name = lecture.name
         isArchived = lecture.isArchived
         pageCount = lecture.pageCount
-        scopedApprovedCardCount = lecture.cards(in: lecture.selectedReviewCardScope).count { $0.verdict == .good }
+        approvedCardCount = lecture.cards.filter({ !$0.isSuperseded }).count { $0.verdict == .good }
         activeCardCount = lecture.cards.count { !$0.isSuperseded }
         progress = DashboardBuilder.lectureProgress(lecture)
         runningGenerationIDs = lecture.jobs.filter { $0.runsCardCreation && $0.state == .running }.map(\.id)

@@ -118,8 +118,7 @@ struct AskPanel: View {
             }
         }
         .task(id: model.displayedChat.id) {
-            guard model.currentWaitTower == nil, !model.readOnly,
-                  !(model.mode == .review && model.runningGenerate != nil) else { return }
+            guard model.currentWaitTower == nil, !model.readOnly else { return }
             focus.wrappedValue = .ask
         }
         .onChange(of: announcedChatStage) { _, stage in
@@ -392,6 +391,7 @@ struct AskPanel: View {
     private var canStop: Bool { model.runningChat != nil || model.chatPreparationTask != nil }
     private var canSend: Bool {
         !model.readOnly && model.pendingNewChat == nil && !model.isStartingChat && !model.isImportingChatImages
+            && (!model.usesTickedSlides || (1...100).contains(model.generationPages.count))
             && model.canSendStudyFocus && waitingFlashcard == nil && !canStop
             && (model.chatDraft.contains { !$0.isWhitespace } || !model.chatDraftAttachments.isEmpty)
     }
@@ -411,8 +411,17 @@ struct AskPanel: View {
 
     @ViewBuilder private func composerChips(maximumHeight: CGFloat) -> some View {
         let sources = model.displayedChat.sources
-        let pins = explicitPins
-        let follows = explicitlyFollowsScreen && model.chatContext.followsScreen
+        let pins = model.usesTickedSlides ? [] : explicitPins
+        let follows = !model.usesTickedSlides && explicitlyFollowsScreen && model.chatContext.followsScreen
+        if model.usesTickedSlides {
+            HStack {
+                Label(Format.count(model.generationPages.count, "ticked slide"), systemImage: "checkmark.square")
+                Button { Task { await model.setSlideDraft(enabled: false) } } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).accessibilityLabel("Remove ticked slides")
+            }
+            .font(Theme.caption).foregroundStyle(Theme.ai)
+            .help("Slides " + model.generationPages.map(String.init).joined(separator: ", "))
+        }
         if follows || sources?.isEmpty == false || !pins.isEmpty {
             ScrollView {
                 chipRows(sources: sources, pins: pins, follows: follows)

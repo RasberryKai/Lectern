@@ -107,7 +107,7 @@ struct ReviewView: View {
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
             let progress = model.scopedReviewProgress
-            if model.activeCards.isEmpty && model.reviewCardScope == .all {
+            if model.activeCards.isEmpty {
                 Text("No cards yet").font(Theme.heading(22))
                 Text(model.lecture.pageCount > 0
                      ? "Select slides in Prepare, then choose Make cards. New cards land here for review."
@@ -139,7 +139,7 @@ struct ReviewView: View {
                 Text("\(Format.count(model.approvedCount, "Good card")) ready for study.")
                     .font(Theme.body).foregroundStyle(Theme.quiet)
                 HStack(spacing: 10) {
-                    if model.testMode && model.reviewCardScope == .all {
+                    if model.testMode {
                         Button("Export to Anki") {
                             Task { await model.app.returnToLibrary(destination: .export(model.ref.moduleID, lectureID: model.ref.lectureID)) }
                         }.buttonStyle(PrimaryButtonStyle())

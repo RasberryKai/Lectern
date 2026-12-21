@@ -171,24 +171,10 @@ final class StudySessionModel {
         case .all: return "All modules"
         case .module(let id): return app.module(id)?.name ?? "Module"
         case .lectures(_, let ids): return Format.count(ids.count, "lecture")
-        case .lectureSet(let moduleID, let lectureID, let reviewScope):
-            if let lecture = app.studyCatalog.decks.first(where: { $0.id == moduleID })?.lectures.first(where: { $0.id == lectureID }) {
-                switch reviewScope {
-                case .generation(let id):
-                    if let index = lecture.orderedCardGenerationIDs(lecture.cardGenerationIDs).firstIndex(of: id) {
-                        return "\(lecture.name) · Set \(index + 1)"
-                    }
-                case .other: return "\(lecture.name) · Other cards"
-                case .all, .approved: break
-                }
-                return lecture.name
-            }
-            return "Lecture"
         }
     }
 
     var backLabel: String {
-        if case .lectureSet = scope { return "Review" }
         return app.selection == .overview ? "Overview" : "Flashcards"
     }
     var elapsedSeconds: Int { Int(activeSeconds.rounded()) }
@@ -706,9 +692,6 @@ final class StudySessionModel {
         await perform {
             try await flushChatDraft()
             app.endStudy()
-            if case .lectureSet(let moduleID, let lectureID, _) = scope {
-                app.openLecture(LectureRef(moduleID: moduleID, lectureID: lectureID), mode: .review)
-            }
         }
     }
 

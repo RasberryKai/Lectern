@@ -7,6 +7,44 @@ import Testing
 
 @MainActor
 struct GenerationComposerTests {
+    @Test func makeCardsWhileBusyStartsANewDraftAndStopsOnlyThatChat() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("scope.pdf")
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        try #require(pdf.write(to: source))
+        let store = LibraryStore(rootURL: root.appendingPathComponent("Library"))
+        let module = try await store.createModule(name: "Parallel")
+        let lecture = try await store.createLecture(Lecture(moduleID: module.id, name: "Scope", pageCount: 1), sourceURL: source)
+        let provider = WaitingGenerationProvider()
+        let app = AppModel(store: store, fixtureProviders: [provider])
+        let session = LectureSession(lecture: lecture, store: store, runner: app.runner)
+        let model = LectureWindowModel(ref: LectureRef(moduleID: module.id, lectureID: lecture.id), session: session, app: app)
+        await model.openGenerationComposer()
+        await model.sendChat()
+        let first = try #require(model.runningChat)
+        await model.openGenerationComposer()
+        #expect(model.displayedChat.id != first.threadID)
+        #expect(model.usesTickedSlides)
+        #expect(model.cardRuns.count == 1)
+        await model.sendChat()
+        #expect(model.cardRuns.count == 2)
+        #expect(model.hiddenRuns.map(\.id) == [first.id])
+        await model.stopCurrentChat()
+        #expect(model.displayedChat.messages.last?.stopped == true)
+        #expect(model.cardRuns.map(\.id) == [first.id])
+        await provider.finish()
+        await app.runner.waitUntilIdle()
+        try await session.refresh()
+        let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        #expect(saved.cards.count == 1)
+        #expect(saved.cards.first?.creationRunID == first.id)
+        #expect(saved.archivedChats.first?.messages.last?.createdCardIDs == saved.cards.map(\.id))
+        #expect(saved.currentChat.messages.last?.stopped == true)
+    }
+
     @Test func firstChatLandingSelectsACardAndLaterRunsKeepSelection() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-first-run-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -67,14 +105,20 @@ struct GenerationComposerTests {
         let ref = LectureRef(moduleID: module.id, lectureID: stored.id)
         let model = LectureWindowModel(ref: ref, session: session, app: app)
 
-        #expect(model.openGenerationComposer())
-        model.generationDraft.sources = .init(lectureIDs: [stored.id, reference.id])
-        #expect(model.canSubmitGeneration)
-        await model.submitGeneration()
+        await model.openGenerationComposer()
+        #expect(model.usesTickedSlides)
+        #expect(model.generationPages == [1])
+        #expect(model.isAskVisible)
+        #expect(!model.chatDraft.isEmpty)
+        #expect(await provider.requests.isEmpty)
+        #expect(try await store.loadLecture(moduleID: module.id, lectureID: stored.id).jobs.isEmpty)
+        model.setChatDraft("EDITED_DRAFT")
+        await model.sendChat(sources: .init(lectureIDs: [stored.id, reference.id]))
         await app.runner.waitUntilIdle()
 
         let request = try #require(await provider.requests.first)
         #expect(request.kind == .generate)
+        #expect(request.prompt.contains("EDITED_DRAFT"))
         #expect(request.prompt.contains("original source slides [1]"))
         let requestPDF = try #require(request.pdf)
         #expect(PDFDocument(data: requestPDF)?.pageCount == 1)
@@ -99,10 +143,26 @@ struct GenerationComposerTests {
         let job = try #require(saved.jobs.last)
         #expect(job.state == .succeeded)
         #expect(Array(saved.cards.prefix(stored.cards.count)) == stored.cards)
-        let generated = try #require(saved.cards.first { saved.cardGenerationIDs[$0.id] == job.id })
+        let generated = try #require(saved.cards.first { $0.origin == .generated(jobID: job.id) })
+        #expect(saved.currentChat.messages.first?.text == "EDITED_DRAFT")
+        #expect(saved.currentChat.messages.last?.createdCardIDs == [generated.id])
+        #expect(saved.currentChat.draftUsesTickedSlides == nil)
+        #expect(generated.creationRunID == job.id)
         #expect(generated.front == "PENDING_DRAFT_FRONT")
         #expect(generated.sourcePages == [1])
         #expect(generated.learningPointID == pendingPoint.id)
         #expect(saved.learningPoints.first?.cardIDs == [linkedCard.id])
+    }
+}
+
+private actor WaitingGenerationProvider: AIProvider {
+    nonisolated let backend = AIBackend.claudeCLI
+    private var ready = false
+    func finish() { ready = true }
+
+    func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        for _ in 0..<500 where !ready { try await Task.sleep(for: .milliseconds(10)) }
+        try Task.checkCancellation()
+        return AIResponse(content: #"{"cards":[{"front":"One","back":"Answer","sourceSlides":[1]}],"skipped":[]}"#)
     }
 }

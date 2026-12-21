@@ -123,7 +123,7 @@ extension LibrarySQLite {
             """, key, map: { row in
             guard row.int(1) == 2 else { throw LibraryError.unsupportedSchema(row.int(1)) }
             let bytes = try row.data(0)
-            let lecture = try JSONDecoder().decode(Lecture.self, from: bytes)
+            let lecture = try LegacyCardSelection.decodeBody(bytes)
             try Self.checkFields(JSONSerialization.jsonObject(with: bytes),
                                  against: JSONSerialization.jsonObject(with: JSONEncoder().encode(lecture)))
             return (lecture, row.date(2), row.int(3), row.int(4))
@@ -146,6 +146,7 @@ extension LibrarySQLite {
     private static func checkFields(_ original: Any, against encoded: Any) throws {
         if let source = original as? [String: Any], let output = encoded as? [String: Any] {
             for (key, value) in source where !(value is NSNull) {
+                if ["keepsApprovedCardsInSets", "reviewCardScope", "inheritedGenerationJobID"].contains(key) { continue }
                 guard let next = output[key] else {
                     throw LibraryError.invalid("Unrecognized field in the original lecture: \(key).")
                 }
@@ -173,7 +174,7 @@ extension LibrarySQLite {
         return result
     }
 
-    /// Only call on a private candidate or extracted backup, before publication.
+    /// Caller holds the library lock or owns an unpublished candidate.
     static func upgradeStagedDatabase(in root: URL, afterLecture: () throws -> Void = {}) throws {
         let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .upgrade)
         try db.validateIntegrity()
@@ -181,16 +182,18 @@ extension LibrarySQLite {
         guard version != schemaVersion else { return }
         try db.transaction {
             if version == 1 { try db.execute(entitySchema) }
-            try db.execute(contentSchema)
+            if version != 3 { try db.execute(contentSchema) }
             for module in try db.moduleIDs() {
                 for id in try db.lectureIDs(moduleID: module) {
                     let key = [Value.text(module.uuidString), .text(id.uuidString)]
                     let original: Lecture
+                    let legacy: LegacyCardSelection
                     if version == 1 {
                         guard let (value, bytes) = try db.rows("SELECT payload,payload_version FROM lectures WHERE module_id=? AND id=?",
-                            key, map: { try ($0.decode(Lecture.self, column: 0, version: 1), $0.data(0)) }).first,
+                            key, map: { try (LegacyCardSelection.decodeBody($0.data(0), version: $0.int(1)), $0.data(0)) }).first,
                             value.id == id, value.moduleID == module else { throw Self.inconsistent }
                         original = value
+                        legacy = try JSONDecoder().decode(LegacyCardSelection.self, from: bytes)
                         try checkFields(JSONSerialization.jsonObject(with: bytes),
                                         against: JSONSerialization.jsonObject(with: JSONEncoder().encode(value)))
                         try db.execute("INSERT INTO lecture_headers VALUES (?,?,?,?,?)",
@@ -198,14 +201,37 @@ extension LibrarySQLite {
                         try db.sync(.cards,key,[],value.cards)
                         try db.sync(.jobs,key,[],value.jobs)
                     } else {
-                        original = try db.v2Lecture(moduleID:module,id:id)
+                        let isV3 = version == 3
+                        original = try isV3 ? db.lecture(moduleID: module, id: id) : db.v2Lecture(moduleID: module, id: id)
+                        legacy = try db.legacySelection(key: key, normalized: isV3)
                     }
-                    try db.writeContent(original,nil,key)
-                    guard try db.lecture(moduleID:module,id:id) == original else { throw Self.inconsistent }
+                    var migrated = original
+                    try legacy.apply(to: &migrated, expected: version == 3 ? db.legacyMembership(key) : nil)
+                    if version == 3 {
+                        try db.writeLecture(migrated, replacing: original)
+                        // Preferences and inherited assignments can differ only in removed fields.
+                        try db.execute("UPDATE lecture_preferences SET payload=? WHERE module_id=? AND lecture_id=?",
+                            [.blob(try JSONEncoder().encode(migrated.viewPreferences))] + key)
+                    } else {
+                        try db.sync(.cards, key, original.cards, migrated.cards)
+                        try db.execute("UPDATE lecture_headers SET card_count=? WHERE module_id=? AND lecture_id=?",
+                            [.integer(migrated.cards.count)] + key)
+                        try db.writeContent(migrated,nil,key)
+                    }
+                    let inherited = legacy.inherited
+                    for card in migrated.cards where inherited[card.id] != nil {
+                        try db.execute("UPDATE cards SET payload=? WHERE module_id=? AND lecture_id=? AND id=?",
+                            [.blob(try JSONEncoder().encode(card))] + key + [.text(card.id.uuidString)])
+                    }
+                    guard try db.lecture(moduleID:module,id:id) == migrated else { throw Self.inconsistent }
                     try afterLecture()
                 }
             }
-            try db.execute("ALTER TABLE lectures DROP COLUMN payload; ALTER TABLE lectures DROP COLUMN payload_version")
+            if version == 3 {
+                try db.execute("DROP TABLE card_membership; DROP TABLE card_sets")
+            } else {
+                try db.execute("ALTER TABLE lectures DROP COLUMN payload; ALTER TABLE lectures DROP COLUMN payload_version")
+            }
             try db.validateIntegrity()
             try db.execute("PRAGMA user_version = \(schemaVersion)")
         }

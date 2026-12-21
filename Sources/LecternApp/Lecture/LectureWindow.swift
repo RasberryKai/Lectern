@@ -103,7 +103,7 @@ struct LectureWorkspace: View {
             }
             .id(model.lecture.pdfParts?.map(\.id))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            ForEach(model.attentionJobs.filter { $0.kind == .revise || $0.kind == .generate }) { job in
+            ForEach(model.attentionJobs.filter { $0.kind == .revise || ($0.kind == .generate && $0.isLectureChat != true) }) { job in
                 AttentionJobRow(model: model, job: job)
             }
         }
@@ -123,9 +123,6 @@ struct LectureWorkspace: View {
         }
         .onChange(of: model.reviewFailure?.message) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
-        }
-        .onChange(of: model.runningGenerate?.id) { old, new in
-            if let old, new == nil { model.revealGenerated(old) }
         }
         .onChange(of: app.requestedModes[model.ref.lectureID]) { _, mode in
             guard let mode else { return }
@@ -159,16 +156,6 @@ struct LectureWorkspace: View {
         let modifiers = Key.modifiers(event)
         let letter = Key.letter(event)
         if event.keyCode == Key.escape, modifiers.isEmpty, SolveOrderingDragCancellation.cancel(in: event.window) {
-            return true
-        }
-        if model.generationPreviewID != nil, event.keyCode == Key.escape, modifiers.isEmpty {
-            model.generationPreviewID = nil
-            return true
-        }
-        if model.showsGeneratePane, !model.isPickingGenerationSources, model.showsRightPane(at: workspaceWidth),
-           Key.isReturn(event), [.shift, .command].contains(modifiers),
-           (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true {
-            if !event.isARepeat { Task { await model.submitGeneration() } }
             return true
         }
         let askActivityVisible = model.isAskVisible && model.showsRightPane(at: workspaceWidth)
@@ -218,7 +205,8 @@ struct LectureWorkspace: View {
             case "2": model.setMode(.coverage); return true
             case "3": model.setMode(.review); return true
             case "g":
-                return model.openGenerationComposer()
+                Task { await model.openGenerationComposer() }
+                return true
             case "j":
                 guard model.mode == .prepare else { return false }
                 model.notesVisible.toggle()
@@ -506,12 +494,11 @@ struct LectureTopBar: View {
 
     @ViewBuilder private var prepareTrailing: some View {
         slidePosition
-        MakeCardsControl(model: model) { _ = model.openGenerationComposer() }
+        MakeCardsControl(model: model) { Task { await model.openGenerationComposer() } }
     }
 
     @ViewBuilder private var coverageTrailing: some View {
         coverageSummary
-        cardSetPicker(accessibilityID: "coverageCardSet")
         SegmentedControl(options: [(false, "Front"), (true, "Front + back")],
                          selection: $model.coverageShowsBacks)
             .help("Show each card's back under its front")
@@ -550,50 +537,8 @@ struct LectureTopBar: View {
 
     @ViewBuilder private var reviewTrailing: some View {
         let progress = model.scopedReviewProgress
-        let done = progress.reviewed == progress.total && (progress.total > 0 || model.reviewCardScope != .all)
+        let done = progress.reviewed == progress.total && progress.total > 0
         Text(done ? "Review done" : "\(progress.reviewed) of \(progress.total) reviewed")
             .font(Theme.small).foregroundStyle(Theme.quiet).monospacedDigit()
-        cardSetPicker(accessibilityID: "reviewCardSet")
-    }
-
-    @ViewBuilder private func cardSetPicker(accessibilityID: String) -> some View {
-        let scopes = model.reviewScopes
-        if scopes.count > 1 {
-            let title = scopes.first(where: { $0.scope == model.reviewCardScope })?.title ?? "All cards"
-            Menu {
-                Picker("Card set", selection: Binding(get: { model.reviewCardScope }, set: { model.setReviewScope($0) })) {
-                    ForEach(scopes, id: \.scope) { option in
-                        Text(option.title).tag(option.scope)
-                    }
-                }
-                .pickerStyle(.inline)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "rectangle.on.rectangle")
-                        .foregroundStyle(Theme.quiet)
-                        .accessibilityHidden(true)
-                    Text(title).foregroundStyle(Theme.ink)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Theme.quiet)
-                        .accessibilityHidden(true)
-                }
-                .font(.system(size: 13, weight: .semibold))
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
-                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong))
-                .contentShape(Rectangle())
-                .accessibilityElement(children: .combine)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("Card set")
-            .accessibilityValue(title)
-            .accessibilityIdentifier(accessibilityID)
-            .help("Switch card sets")
-        }
     }
 }

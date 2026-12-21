@@ -108,6 +108,19 @@ actor AskFixtureProvider: AIProvider {
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         if request.kind == .distil { return AIResponse(content: #"{"learningPoints":[]}"#) }
+        if request.kind == .generate {
+            onEvent(.stage("Reading"))
+            try await Task.sleep(for: .seconds(2))
+            onEvent(.stage("Writing"))
+            try await Task.sleep(for: .seconds(6))
+            onEvent(.stage("Checking"))
+            try await Task.sleep(for: .seconds(1))
+            let output = GeneratedCards(cards: [
+                WireCard(front: "What is limited liability?", back: "Losses are limited to the investment.", sourceSlides: [1]),
+                WireCard(front: "Who owns shares?", back: "Shareholders.", sourceSlides: [1])
+            ])
+            return AIResponse(content: String(decoding: try JSONEncoder().encode(output), as: UTF8.self))
+        }
         guard request.kind == .chat, let snapshot = request.chatSnapshot else {
             throw AIError.configuration("The Ask fixture only answers lecture chat.")
         }

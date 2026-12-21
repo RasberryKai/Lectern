@@ -1,5 +1,16 @@
 import Foundation
 
+public struct GenerationTurn: Sendable {
+    let chatID: UUID
+    let messageID: UUID
+    let submission: ChatDraftSubmission
+    public init(chatID: UUID, messageID: UUID, submission: ChatDraftSubmission) {
+        self.chatID = chatID
+        self.messageID = messageID
+        self.submission = submission
+    }
+}
+
 public struct JobProgress: Equatable, Sendable {
     public var moduleID: UUID
     public var lectureID: UUID
@@ -162,15 +173,15 @@ public actor JobRunner {
     @discardableResult
     public func generate(moduleID: UUID, lectureID: UUID, backend: AIBackend = .claudeCLI,
                          model: String = "opus", regenerateAll: Bool = false,
-                         additionalInstructions: String = "", createNewSet: Bool = false,
+                         additionalInstructions: String = "", includeReplacementDrafts: Bool = false,
                          supportingSources: ChatSources = .init(),
                          supportingFiles: [GenerationSupportingFile] = [],
-                         expectedPrimaryPages: [Int]? = nil) async throws -> UUID {
+                         expectedPrimaryPages: [Int]? = nil, turn: GenerationTurn? = nil) async throws -> UUID {
         try await enqueue(kind: .generate, moduleID: moduleID, lectureID: lectureID, backend: backend,
                           model: model, regenerateAll: regenerateAll,
-                          additionalInstructions: additionalInstructions, createNewSet: createNewSet,
+                          additionalInstructions: additionalInstructions, includeReplacementDrafts: includeReplacementDrafts,
                           supportingSources: supportingSources, supportingFiles: supportingFiles,
-                          expectedPrimaryPages: expectedPrimaryPages?.sorted())
+                          expectedPrimaryPages: expectedPrimaryPages?.sorted(), turn: turn)
     }
     @discardableResult
     public func revise(moduleID: UUID, lectureID: UUID, cardID: UUID, feedback: String,
@@ -239,14 +250,14 @@ public actor JobRunner {
     private func enqueue(kind: JobKind, moduleID: UUID, lectureID: UUID, backend: AIBackend, model: String,
                          regenerateAll: Bool = false, cardID: UUID? = nil, feedback: String = "",
                          anchorPage: Int? = nil, context: ThreadContext = .neighbours(1), question: String = "",
-                         additionalInstructions: String = "", createNewSet: Bool = false,
+                         additionalInstructions: String = "", includeReplacementDrafts: Bool = false,
                          flashcardContext: FlashcardContext? = nil, supportingSources: ChatSources = .init(),
-                         supportingFiles: [GenerationSupportingFile] = [], expectedPrimaryPages: [Int]? = nil) async throws -> UUID {
+                         supportingFiles: [GenerationSupportingFile] = [], expectedPrimaryPages: [Int]? = nil, turn: GenerationTurn? = nil) async throws -> UUID {
         try requireStartupReady()
         try Task.checkCancellation()
         try await store.assertModuleEditable(moduleID: moduleID)
         guard providers[backend] != nil else { throw AIError.configuration("No provider configured for \(backend.rawValue).") }
-        let key = "\(lectureID):\(kind.rawValue):\(cardID?.uuidString ?? ""):\(anchorPage ?? 0)"
+        let key = turn.map { "lecture-chat:\(lectureID):\($0.chatID)" } ?? "\(lectureID):\(kind.rawValue):\(cardID?.uuidString ?? ""):\(anchorPage ?? 0)"
         guard reservations.insert(key).inserted else { throw AIError.configuration("This operation is already being prepared.") }
         defer { reservations.remove(key); schedule() }
         let resolvedModel: String
@@ -268,7 +279,7 @@ public actor JobRunner {
         let anchor = anchorPage
         var thread: SlideThread?
         var pages: [Int]
-        let includeCovered = regenerateAll || createNewSet
+        let includeCovered = regenerateAll || includeReplacementDrafts
         switch kind {
         case .generate:
             pages = initial.generationPages(includeCovered: includeCovered)
@@ -304,6 +315,14 @@ public actor JobRunner {
         let rules = cardRules?.rules ?? ""
         let references = kind == .generate
             ? try await store.selectedReferences(supportingSources, excludingLectureID: lectureID) : []
+        var supportingFiles = supportingFiles
+        if let turn {
+            try ChatAttachment.validateSelection(turn.submission.editorAttachments)
+            for attachment in turn.submission.editorAttachments {
+                let bytes = try await store.loadChatAttachment(moduleID: moduleID, lectureID: lectureID, attachment: attachment)
+                supportingFiles.append(try .supporting(attachment, data: bytes))
+            }
+        }
         let material = kind == .generate ? supportingFiles.compactMap(\.material) : []
         let excerptBytes = material.filter { !$0.isFullSource }.reduce(0) { $0 + $1.name.utf8.count + $1.text.utf8.count }
         guard excerptBytes <= GenerationSupportingMaterial.combinedByteLimit else {
@@ -326,13 +345,17 @@ public actor JobRunner {
                                              pages: pages, existingFronts: [],
                                              card: (kind == .ask || kind == .chat) && thread?.flashcardContext != .current ? nil : card, feedback: feedback,
                                              thread: thread, question: question, generationInstructions: additionalInstructions,
-                                             contextCards: contextCards, includeReplacementDrafts: createNewSet,
+                                             contextCards: contextCards, includeReplacementDrafts: includeReplacementDrafts,
                                              cardRulesPreset: cardRules?.preset ?? .v2, supportingMaterial: material)
         let generationDrafts = kind == .generate
-            ? PromptBuilder.chatCardDrafts(lecture: initial, pages: pages, includeReplacementDrafts: createNewSet).map(GenerationDraftSnapshot.init)
+            ? PromptBuilder.chatCardDrafts(lecture: initial, pages: pages, includeReplacementDrafts: includeReplacementDrafts).map(GenerationDraftSnapshot.init)
             : []
         var job = Job(kind: kind, pages: pages, rulesVersion: PromptBuilder.hash(rules), backend: backend,
-                      targetCardID: cardID, threadID: thread?.id, baseRevisionID: card?.currentRevisionID, prompt: prompt, model: resolvedModel)
+                      targetCardID: cardID, threadID: turn?.chatID ?? thread?.id, baseRevisionID: card?.currentRevisionID, prompt: prompt, model: resolvedModel)
+        if turn != nil {
+            job.isLectureChat = true
+            job.isCardRun = true
+        }
         if kind == .chat {
             let editableCards = thread?.flashcardContext == .current ? card.map { [$0] } ?? [] : contextCards ?? []
             job.chatCardVersions = editableCards.filter { $0.solve == nil }.compactMap { card in
@@ -388,8 +411,21 @@ public actor JobRunner {
             if let expectedPrimaryPages, lecture.generationPages(includeCovered: includeCovered) != expectedPrimaryPages {
                 throw Self.generationSelectionChanged
             }
-            if lecture.jobs.contains(where: { existing in
-                existing.state == .running && (kind == .generate ? existing.kind == .generate :
+            if let turn {
+                guard lecture.currentChat.id == turn.chatID, !lecture.hasRunningAnswer(in: turn.chatID) else {
+                    throw AIError.configuration("The chat changed while preparing this request.")
+                }
+                var message = ChatMessage(id: turn.messageID, role: .user, text: additionalInstructions)
+                message.context = frozenJob.pages.map(ContextRef.slide)
+                message.attachments = turn.submission.editorAttachments
+                message.editJobID = frozenJob.id
+                if lecture.currentChat.messages.isEmpty { lecture.currentChat.title = LectureChat.title(for: additionalInstructions) }
+                lecture.currentChat.messages.append(message)
+                lecture.currentChat.updatedAt = Date()
+                turn.submission.consume(from: &lecture.currentChat)
+                lecture.currentChat.draftUsesTickedSlides = nil
+            } else if lecture.jobs.contains(where: { existing in
+                existing.state == .running && (kind == .generate ? existing.kind == .generate && existing.threadID == nil :
                     (cardID != nil && kind == .revise ? existing.kind == .revise && existing.targetCardID == cardID :
                         existing.threadID != nil && existing.threadID == frozenThread?.id))
             }) { throw AIError.configuration("A job for this scope is already running.") }
@@ -419,7 +455,7 @@ public actor JobRunner {
         }
         pending.append(Work(moduleID: moduleID, lectureID: lectureID, job: job, request: request,
                             learningPointIDs: pointIDs, generationDrafts: generationDrafts))
-        emit(moduleID: moduleID, lectureID: lectureID, jobID: job.id, event: .stage("Queued"))
+        emit(moduleID: moduleID, lectureID: lectureID, jobID: job.id, event: .stage("Queued"), isLectureChat: job.isLectureChat == true)
         schedule()
         return job.id
     }
@@ -531,7 +567,7 @@ public actor JobRunner {
                     emit(moduleID: work.moduleID, lectureID: work.lectureID, jobID: work.job.id, event: .stage("Succeeded"))
                 } catch {
                     let cancelled = error is CancellationError || Task.isCancelled
-                    if cancelled, work.request.chatSnapshot != nil,
+                    if cancelled, work.job.isLectureChat == true,
                        stoppingLectureChats.contains(work.job.id) || progress[work.job.id]?.stage == "Cancelled" || progress[work.job.id]?.stage == "Persistence failed" {
                         // Explicit Stop owns the terminal write and saves the partial answer.
                         throw error
@@ -646,6 +682,7 @@ public actor JobRunner {
         let frozenGenerated = generated, frozenRevised = revised, frozenPoints = points, frozenChat = chat
         trace.phase("lecture_persistence")
         let result = try await store.updateLecture(moduleID: work.moduleID, lectureID: work.lectureID) { lecture in
+            try Task.checkCancellation()
             guard let j = lecture.jobs.firstIndex(where: { $0.id == work.job.id }), lecture.jobs[j].state == .running else { throw LectureError.jobNotRunning(work.job.id) }
             switch work.job.kind {
             case .generate:
@@ -710,7 +747,19 @@ public actor JobRunner {
                     let reason = invalidSolvePages.contains(page) ? "Model returned a solve exercise with an invalid answer key." : "Model returned no card or skip reason; review this slide."
                     return SkippedSlide(slide: page, reason: reason)
                 }
+                let firstNew = lecture.cards.count
                 try LectureReducer.reduce(&lecture, action: .landGeneration(jobID: work.job.id, cards: cards, skipped: output.skipped + missing, usage: response.usage))
+                if work.job.isLectureChat == true {
+                    guard let path = lecture.chatPath(work.job.threadID) else { throw LectureError.staleSnapshot }
+                    var receipt = ChatMessage(role: .assistant, text: "")
+                    if firstNew == lecture.cards.count {
+                        receipt.text = (["No new cards."] + (output.skipped + missing).map { "Slide \($0.slide) · \($0.reason)" }).joined(separator: "\n")
+                    }
+                    receipt.editJobID = work.job.id
+                    receipt.createdCardIDs = lecture.cards.dropFirst(firstNew).map(\.id)
+                    lecture[keyPath: path].messages.append(receipt)
+                    lecture[keyPath: path].updatedAt = Date()
+                }
             case .revise:
                 guard let output = frozenRevised else { throw AIError.invalidResponse("Missing revision payload.") }
                 if let card = lecture.cards.first(where: { $0.id == work.job.targetCardID }),
@@ -840,7 +889,7 @@ public actor JobRunner {
                !versions.allSatisfy({ version in lecture.cards.contains { version.matches($0) } }) {
                 throw AIError.configuration("These flashcards changed since this chat request. Send your message again to use the current cards.")
             }
-            guard !lecture.jobs.contains(where: { $0.state == .running && $0.id != jobID && ($0.kind == .generate && frozen.kind == .generate || $0.targetCardID != nil && $0.targetCardID == frozen.targetCardID || $0.threadID != nil && $0.threadID == frozen.threadID) }) else { throw AIError.configuration("Another job for this scope is running.") }
+            guard !lecture.jobs.contains(where: { $0.state == .running && $0.id != jobID && ($0.kind == .generate && frozen.kind == .generate && $0.threadID == frozen.threadID || $0.targetCardID != nil && $0.targetCardID == frozen.targetCardID || $0.threadID != nil && $0.threadID == frozen.threadID) }) else { throw AIError.configuration("Another job for this scope is running.") }
             lecture.jobs[i] = frozen
         }
         if Task.isCancelled {
@@ -848,7 +897,7 @@ public actor JobRunner {
             throw CancellationError()
         }
         progress.removeValue(forKey: jobID)
-        emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"))
+        emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"), isLectureChat: job.isLectureChat == true)
         pending.append(Work(moduleID: moduleID, lectureID: lectureID, job: job, request: request,
                             learningPointIDs: snapshot.learningPointIDs, generationDrafts: snapshot.pendingGenerationDrafts ?? []))
         schedule()

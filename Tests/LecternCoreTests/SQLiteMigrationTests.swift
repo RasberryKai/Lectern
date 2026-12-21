@@ -7,6 +7,91 @@ struct SQLiteMigrationTests {
     private let time = Date(timeIntervalSince1970: 1_767_312_000.125)
     private let utc = TimeZone(secondsFromGMT: 0)!
 
+    @Test(arguments: ["selected", "other", "all", "unset", "invalid"])
+    func removingSetsIsAtomicAndPreservesHistory(selection: String) async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let root = folder.appendingPathComponent("Library")
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Migration")
+        let a = UUID(), b = UUID()
+        let old = Card(sourcePages: [1], front: "A", back: "1", verdict: .good, origin: .generated(jobID: a))
+        let new = Card(sourcePages: [1], front: "B", back: "2", verdict: .good, origin: .generated(jobID: b))
+        let child = Card(sourcePages: [1], front: "Child", back: "3", origin: .splitFrom(cardID: new.id))
+        let other = Card(front: "Manual", back: "4", verdict: .good)
+        let source = folder.appendingPathComponent("Fixture.pdf")
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        try #require(pdf.write(to: source))
+        let lecture = try await store.createLecture(Lecture(moduleID: module.id, name: "Example", pageCount: 1,
+            cards: [old, new, child, other]), sourceURL: source)
+        let retained = selection == "other" ? other : new
+        let entries = try await store.studyCatalog(now: time, timeZone: utc).decks.flatMap(\.approvedCards)
+        let entry = try #require(entries.first { $0.id == retained.id })
+        let grade = try await store.gradeStudyCard(entry, rating: .good, eventID: UUID(), now: time,
+            answeringTime: 2, permitEarly: false, extraNewPerModule: 0, timeZone: utc)
+        let file = LibraryLayout.database(in: root)
+        do {
+            let db = try LibrarySQLite(url: file, access: .readWrite)
+            try db.execute("""
+                CREATE TABLE card_sets (
+                    module_id TEXT NOT NULL, lecture_id TEXT NOT NULL, generation TEXT NOT NULL, ordinal INTEGER NOT NULL,
+                    PRIMARY KEY(module_id,lecture_id,generation), UNIQUE(module_id,lecture_id,ordinal),
+                    FOREIGN KEY(module_id,lecture_id) REFERENCES lectures(module_id,id) ON DELETE CASCADE
+                ) STRICT;
+                CREATE TABLE card_membership (
+                    module_id TEXT NOT NULL, lecture_id TEXT NOT NULL, card_id TEXT NOT NULL, generation TEXT NOT NULL,
+                    PRIMARY KEY(module_id,lecture_id,card_id),
+                    FOREIGN KEY(module_id,lecture_id,card_id) REFERENCES cards(module_id,lecture_id,id) DEFERRABLE INITIALLY DEFERRED,
+                    FOREIGN KEY(module_id,lecture_id,generation) REFERENCES card_sets(module_id,lecture_id,generation) ON DELETE CASCADE
+                ) STRICT;
+                PRAGMA user_version=3
+                """)
+            let key: [LibrarySQLite.Value] = [.text(module.id.uuidString), .text(lecture.id.uuidString)]
+            for (i, id) in [a, b].enumerated() {
+                try db.execute("INSERT INTO card_sets VALUES (?,?,?,?)", key + [.text(id.uuidString), .integer(i)])
+            }
+            for (card, id) in [(old,a), (new,b), (child,b)] {
+                try db.execute("INSERT INTO card_membership VALUES (?,?,?,?)", key + [.text(card.id.uuidString), .text(id.uuidString)])
+            }
+            let choice: LegacyCardSelection.Choice? = switch selection {
+            case "selected": .generation(b)
+            case "invalid": .generation(UUID())
+            case "other": .other
+            case "unset": nil
+            default: .all
+            }
+            if let choice {
+                var prefs = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(lecture.viewPreferences)) as? [String: Any])
+                prefs["reviewCardScope"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(choice))
+                try db.execute("UPDATE lecture_preferences SET payload=?", [.blob(try JSONSerialization.data(withJSONObject: prefs))])
+            }
+        }
+        let original = try Data(contentsOf: file)
+        if selection == "invalid" {
+            await #expect(throws: LibraryError.self) { try await store.loadLecture(moduleID: module.id, lectureID: lecture.id) }
+            #expect(try Data(contentsOf: file) == original)
+            return
+        }
+        #expect(throws: CancellationError.self) {
+            try LibrarySQLite.upgradeStagedDatabase(in: root) { throw CancellationError() }
+        }
+        #expect(try Data(contentsOf: file) == original)
+        let expected = selection == "selected" ? [new, child] : selection == "other" ? [other] : lecture.cards
+        let loaded = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        #expect(loaded.cards == expected)
+        try LibrarySQLite.upgradeStagedDatabase(in: root)
+        let reopened = LibraryStore(rootURL: root)
+        #expect(try await reopened.loadLecture(moduleID: module.id, lectureID: lecture.id) == loaded)
+        let current = try await reopened.studyCatalog(now: time, timeZone: utc).decks.flatMap(\.approvedCards)
+        #expect(current.first { $0.id == retained.id }?.memory == grade)
+        let db = try LibrarySQLite(url: file, access: .readOnly)
+        try db.validateIntegrity()
+        #expect(try db.rows("SELECT COUNT(*) FROM cards", map: { $0.int(0) }) == [expected.count])
+        #expect(try db.rows("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('card_sets','card_membership')", map: { $0.int(0) }) == [0])
+    }
+
     @Test func freshLibraryAndScopedContentChanges() async throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -24,11 +109,10 @@ struct SQLiteMigrationTests {
         lecture.archivedChats = [LectureChat(title: "Old"), LectureChat(title: "Older")]
         let created = try await store.createLecture(lecture)
         let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .readWrite)
-        #expect(try db.rows("SELECT COUNT(*) FROM card_membership", map: { $0.int(0) }) == [1])
+        #expect(try db.rows("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('card_sets','card_membership')", map: { $0.int(0) }) == [0])
         try db.transaction {
             var value = try db.lecture(moduleID: module.id, id: created.id)
             try db.execute("CREATE TEMP TRIGGER no_message BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT,'message rewritten'); END")
-            try db.execute("CREATE TEMP TRIGGER no_set BEFORE DELETE ON card_sets BEGIN SELECT RAISE(ABORT,'set rewritten'); END")
             value.cards[0].feedback = "Review"
             value.archivedChats.reverse()
             try db.saveLecture(value)
@@ -72,7 +156,7 @@ struct SQLiteMigrationTests {
             if version == 2 { body.cards = []; body.jobs = []; body.updatedAt = .distantPast }
             let db = try LibrarySQLite(url: file, access: .readWrite)
             try db.execute("""
-                DROP TABLE card_membership; DROP TABLE card_sets; DROP TABLE messages; DROP TABLE learning_points;
+                DROP TABLE messages; DROP TABLE learning_points;
                 DROP TABLE conversations; DROP TABLE lecture_preferences; DROP TABLE slides; DROP TABLE skipped_slides;
                 DROP TABLE lecture_details; DROP TABLE pdf_parts; DROP TABLE library_settings; DROP TABLE usage_attempts;
                 \(version == 1 ? "DROP TABLE cards; DROP TABLE jobs; DROP TABLE lecture_headers;" : "")
