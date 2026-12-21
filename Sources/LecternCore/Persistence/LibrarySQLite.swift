@@ -6,7 +6,7 @@ import SQLite3
 final class LibrarySQLite {
     private static let applicationID: Int32 = 0x4C435452 // LCTR
     static let filename = "library.sqlite"
-    static let schemaVersion = 2
+    static let schemaVersion = 3
     // Only used to diff a read-modify-write on this operation's connection.
     var lastLecture: Lecture?
 
@@ -48,24 +48,35 @@ final class LibrarySQLite {
                     try execute("PRAGMA user_version = \(Self.schemaVersion)")
                     try execute(Self.schema)
                     try execute(Self.entitySchema)
+                    try execute(Self.contentSchema)
                 }
             } else {
                 guard try rows("PRAGMA application_id", map: { $0.int(0) }).first == Int(Self.applicationID) else {
                     throw LibraryError.invalid("This file is not a Lectern library database.")
                 }
                 let version = try rows("PRAGMA user_version", map: { $0.int(0) }).first ?? 0
-                guard version == Self.schemaVersion || (version == 1 && access == .upgrade) else { throw LibraryError.unsupportedSchema(version) }
+                guard version == Self.schemaVersion || ([1,2].contains(version) && access == .upgrade) else { throw LibraryError.unsupportedSchema(version) }
             }
             guard try rows("PRAGMA journal_mode", map: { try $0.text(0) }).first == "delete" else {
                 throw LibraryError.invalid("The Lectern library database has an unsupported journal mode.")
             }
         } catch {
-            sqlite3_close(handle)
+            closeConnection()
             throw error
         }
     }
 
-    deinit { sqlite3_close(handle) }
+    // Reuse bound statements only within this operation. No cursor or connection
+    // survives the library lock. Nested reads check a statement out of the pool.
+    private var statements: [String: OpaquePointer] = [:]
+
+    private func closeConnection() {
+        for statement in statements.values { sqlite3_finalize(statement) }
+        statements.removeAll()
+        sqlite3_close(handle)
+    }
+
+    deinit { closeConnection() }
 
     enum Access {
         case create, readOnly, readWrite, upgrade
@@ -187,11 +198,24 @@ final class LibrarySQLite {
     }
 
     private func withStatement<T>(_ sql: String, _ values: [Value], _ body: (OpaquePointer) throws -> T) throws -> T {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-            throw Self.error(handle)
+        let statement: OpaquePointer
+        if let cached = statements.removeValue(forKey: sql) {
+            statement = cached
+        } else {
+            var prepared: OpaquePointer?
+            guard sqlite3_prepare_v2(handle, sql, -1, &prepared, nil) == SQLITE_OK, let prepared else {
+                throw Self.error(handle)
+            }
+            statement = prepared
         }
-        defer { sqlite3_finalize(statement) }
+        defer {
+            if !values.isEmpty, statements[sql] == nil, sqlite3_reset(statement) == SQLITE_OK,
+               sqlite3_clear_bindings(statement) == SQLITE_OK {
+                statements[sql] = statement
+            } else {
+                sqlite3_finalize(statement)
+            }
+        }
         guard Int(sqlite3_bind_parameter_count(statement)) == values.count else {
             throw LibraryError.invalid("A library database statement has an incorrect parameter count.")
         }
@@ -220,8 +244,6 @@ final class LibrarySQLite {
         CREATE TABLE lectures (
             module_id TEXT NOT NULL REFERENCES modules(id),
             id TEXT NOT NULL,
-            payload_version INTEGER NOT NULL,
-            payload BLOB NOT NULL,
             applied_pdf_edit TEXT,
             PRIMARY KEY (module_id, id)
         ) STRICT, WITHOUT ROWID;

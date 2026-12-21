@@ -48,7 +48,8 @@ extension LibraryStore {
             // Resolve the target before publishing the selection. A missing or malformed target
             // must leave the currently selected preset untouched.
             let rules = try loadCardRulesUnlocked(for: preset)
-            try LibraryStore.encoder().encode(preset).write(to: cardRulesPresetURL, options: .atomic)
+            if let sqlite { try sqlite.savePreset(preset) }
+            else { try LibraryStore.encoder().encode(preset).write(to: cardRulesPresetURL, options: .atomic) }
             return CardRulesSelection(preset: preset, rules: rules)
         }
     }
@@ -70,11 +71,14 @@ extension LibraryStore {
     }
 
     private func selectedCardRulesPresetUnlocked() throws -> CardRulesPreset {
-        try Self.selectedCardRulesPreset(at: rootURL)
+        if let sqlite { return try sqlite.preset() }
+        return try Self.selectedCardRulesPreset(at: rootURL)
     }
 
     static func validateCardRulesStorage(at rootURL: URL) throws {
-        _ = try selectedCardRulesPreset(at: rootURL)
+        if LibraryLayout.usesSQLite(rootURL) {
+            _ = try LibrarySQLite(url: LibraryLayout.database(in: rootURL), access: .readOnly).preset()
+        } else { _ = try selectedCardRulesPreset(at: rootURL) }
         for preset in CardRulesPreset.allCases {
             let url = rootURL.appendingPathComponent(preset.filename)
             guard FileManager.default.fileExists(atPath: url.path) else { continue }

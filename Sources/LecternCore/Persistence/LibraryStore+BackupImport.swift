@@ -27,6 +27,7 @@ extension LibraryStore {
         }
         if LibraryLayout.usesSQLite(replacement) {
             try LibrarySQLite.upgradeStagedDatabase(in: replacement)
+            _ = try LibrarySQLite.importSidecars(in: replacement)
         }
         let replacementInfo = try Self.backupItemInfo(at: replacement)
 

@@ -7,7 +7,38 @@ struct SQLiteMigrationTests {
     private let time = Date(timeIntervalSince1970: 1_767_312_000.125)
     private let utc = TimeZone(secondsFromGMT: 0)!
 
-    @Test func upgradeRollsBackBeforeRetryAndRetainsPostCutoverGrades() async throws {
+    @Test func freshLibraryAndScopedContentChanges() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let root = folder.appendingPathComponent("Library")
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        try await store.initializeEmptyLibrary()
+        #expect(try await store.modules().isEmpty)
+        #expect(try !LibraryMCPSettings.load(root: root).enabled)
+        let module = try await store.createModule(name: "New library")
+        var card = Card(front: "First", back: "Answer")
+        card.origin = .generated(jobID: UUID())
+        var lecture = Lecture(moduleID: module.id, name: "Sets", cards: [card])
+        lecture.currentChat.messages = [ChatMessage(role: .user, text: "Keep")]
+        lecture.archivedChats = [LectureChat(title: "Old"), LectureChat(title: "Older")]
+        let created = try await store.createLecture(lecture)
+        let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .readWrite)
+        #expect(try db.rows("SELECT COUNT(*) FROM card_membership", map: { $0.int(0) }) == [1])
+        try db.transaction {
+            var value = try db.lecture(moduleID: module.id, id: created.id)
+            try db.execute("CREATE TEMP TRIGGER no_message BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT,'message rewritten'); END")
+            try db.execute("CREATE TEMP TRIGGER no_set BEFORE DELETE ON card_sets BEGIN SELECT RAISE(ABORT,'set rewritten'); END")
+            value.cards[0].feedback = "Review"
+            value.archivedChats.reverse()
+            try db.saveLecture(value)
+            #expect(try db.lecture(moduleID: module.id, id: created.id) == value)
+        }
+        try db.execute("DELETE FROM messages")
+        #expect(throws: LibraryError.self) { try db.lecture(moduleID: module.id, id: created.id) }
+    }
+
+    @Test(arguments: [1, 2]) func upgradeRollsBackBeforeRetryAndRetainsPostCutoverGrades(version: Int) async throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let root = folder.appendingPathComponent("Library")
@@ -25,6 +56,9 @@ struct SQLiteMigrationTests {
             selection.fullLectures[id] = .init(cardIDs: i.isMultiple(of: 2) ? [card.id] : nil)
         }
         source.currentChat.sources = selection
+        source.currentChat.messages = [ChatMessage(role: .user, text: "A"), ChatMessage(role: .assistant, text: "B")]
+        source.archivedChats = [LectureChat(messages: [ChatMessage(role: .user, text: "Earlier")], draft: "Keep")]
+        source.learningPoints = [LearningPoint(text: "Point", pages: [])]
         let lecture = try await store.createLecture(source)
         let directory = store.jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: job.id)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -33,10 +67,22 @@ struct SQLiteMigrationTests {
         try frozen.write(to: snapshot)
         let file = LibraryLayout.database(in: root)
         do {
-            // Recreate the v1 envelope without depending on the current adapter to read it.
+            // Recreate each historical envelope independently of the current adapter.
+            var body = lecture
+            if version == 2 { body.cards = []; body.jobs = []; body.updatedAt = .distantPast }
             let db = try LibrarySQLite(url: file, access: .readWrite)
-            try db.execute("DROP TABLE cards; DROP TABLE jobs; DROP TABLE lecture_headers; PRAGMA user_version=1")
-            try db.execute("UPDATE lectures SET payload_version=1,payload=?", [.blob(try JSONEncoder().encode(lecture))])
+            try db.execute("""
+                DROP TABLE card_membership; DROP TABLE card_sets; DROP TABLE messages; DROP TABLE learning_points;
+                DROP TABLE conversations; DROP TABLE lecture_preferences; DROP TABLE slides; DROP TABLE skipped_slides;
+                DROP TABLE lecture_details; DROP TABLE pdf_parts; DROP TABLE library_settings; DROP TABLE usage_attempts;
+                \(version == 1 ? "DROP TABLE cards; DROP TABLE jobs; DROP TABLE lecture_headers;" : "")
+                ALTER TABLE lectures ADD COLUMN payload_version INTEGER;
+                ALTER TABLE lectures ADD COLUMN payload BLOB;
+                PRAGMA user_version=\(version)
+                """)
+            try db.execute("UPDATE lectures SET payload_version=?,payload=?", [.integer(version), .blob(try JSONEncoder().encode(body))])
+            try JSONEncoder().encode(CardRulesPreset.v2Solve).write(to: root.appendingPathComponent("card-rules-preset.json"))
+            try Data("torn".utf8).write(to: directory.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("ai-usage.jsonl"))
         }
         let original = try Data(contentsOf: file)
         #expect(throws: LibraryError.self) { try LibrarySQLite(url: file, access: .readWrite) }
@@ -50,6 +96,13 @@ struct SQLiteMigrationTests {
         #expect(try Data(contentsOf: snapshot) == frozen)
         let loaded = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(loaded == lecture)
+        #expect(try await store.loadCardRules().preset == .v2Solve)
+        let current = try LibrarySQLite(url: file, access: .readOnly)
+        #expect(try current.usage(module: module.id, lecture: lecture.id) == Data("torn".utf8))
+        try AIUsageLedger.append(.init(jobID: job.id, backend: job.backend, model: "fixture", kind: .chat), workingDirectory: directory)
+        #expect(try await store.usageRecords(moduleID: module.id, lectureID: lecture.id).count == 1)
+        #expect(try current.rows("SELECT COUNT(*) FROM messages", map: { $0.int(0) }) == [3])
+        #expect(try current.rows("SELECT COUNT(*) FROM learning_points", map: { $0.int(0) }) == [1])
         #expect(loaded.chatCitationCardID(number: 1, jobID: job.id) == card.id)
         let entry = try #require(try await store.studyCatalog(now: time, timeZone: utc).decks.first?.approvedCards.first)
         let grade = try await store.gradeStudyCard(entry, rating: .good, eventID: UUID(), now: time,
@@ -59,7 +112,7 @@ struct SQLiteMigrationTests {
         let prefs = try PropertyListSerialization.data(fromPropertyList: ["test": "yes"], format: .xml, options: 0)
         let zip = folder.appendingPathComponent("Post.zip")
         try await store.exportLibraryBackup(to: zip, preferences: prefs)
-        // Simulate a v1 backup by archiving the retained generation, omitting locks.
+        // Simulate a historical backup by archiving the retained generation, omitting locks.
         let payload = folder.appendingPathComponent("Lectern")
         try FileManager.default.createDirectory(at: payload, withIntermediateDirectories: false)
         let copy = payload.appendingPathComponent("Library")
@@ -276,7 +329,9 @@ struct SQLiteMigrationTests {
         #expect(try treeContents(retained.appendingPathComponent("Library")).filter {
             ![".session.lock", ".library.lock"].contains($0.key)
         } == legacy)
-        #expect(try LibraryMCPSettings.load(root: root).enabled == false)
+        let preserved = try LibraryMCPSettings.load(root: root)
+        #expect(preserved.enabled && preserved.moduleIDs == [module.id])
+        #expect(!preserved.moduleSettingsWrites && !preserved.pdfAccess && !preserved.moduleInstructionsAccess)
 
         let second = LibraryStore(rootURL: root)
         let before = try await first.libraryRows(now: time, timeZone: utc)
@@ -297,6 +352,9 @@ struct SQLiteMigrationTests {
             try await client.gradeStudyCard(entry, rating: .good, eventID: eventID, now: time,
                                             answeringTime: 0.125, permitEarly: false, extraNewPerModule: 0, timeZone: utc)
         }
+        try await second.setLectureArchived(moduleID: module.id, lectureID: lecture.id, archived: true)
+        await #expect(throws: LibraryError.self) { try await grade(on: first) }
+        try await second.setLectureArchived(moduleID: module.id, lectureID: lecture.id, archived: false)
         async let gradeOne = grade(on: first)
         async let gradeTwo = grade(on: second)
         let (one, two) = try await (gradeOne, gradeTwo)
