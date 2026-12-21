@@ -231,9 +231,9 @@ private struct CardList: View {
                                 let cards = groups[job.id] ?? []
                                 let showAll = expanded.contains(job.id) || cards.dropFirst(3).contains { $0.id == model.selectedCardID }
                                 if landed.count + running.count > 1 {
-                                    let title = model.runChat(job)?.title
                                     let time = (job.finishedAt ?? job.startedAt).formatted(date: .omitted, time: .shortened)
-                                    RunCaption(title: title, details: "\(Format.count(cards.count, "card")) from \(model.runOrigin(job)) · \(time)")
+                                    Text("\(model.runChatName(job)) · \(Format.count(cards.count, "card")) from \(model.runOrigin(job)) · \(time)")
+                                        .lineLimit(1)
                                         .font(Theme.caption).foregroundStyle(Theme.quiet)
                                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.top, 8)
                                 }

@@ -43,6 +43,16 @@ struct GenerationComposerTests {
         #expect(saved.cards.first?.creationRunID == first.id)
         #expect(saved.archivedChats.first?.messages.last?.createdCardIDs == saved.cards.map(\.id))
         #expect(saved.currentChat.messages.last?.stopped == true)
+        #expect(model.runChatName(first) == "Chat 1")
+        #expect(saved.currentChat.messages.last?.editJobID.flatMap { id in saved.jobs.first { $0.id == id } }.map(model.runChatName) == "Chat 2")
+        // Idle, but this chat has messages: Make cards still opens a new one, and pressing it again keeps that one.
+        let finished = model.displayedChat.id
+        await model.openGenerationComposer()
+        let fresh = model.displayedChat.id
+        #expect(fresh != finished)
+        #expect(model.usesTickedSlides)
+        await model.openGenerationComposer()
+        #expect(model.displayedChat.id == fresh)
         // Both runs used slide 1, but nobody asked a question about it.
         #expect(!model.hasChat(forPage: 1))
     }

@@ -9,6 +9,15 @@ extension LectureWindowModel {
         ([lecture.currentChat] + lecture.archivedChats).first { $0.id == job.threadID }
     }
 
+    /// Runs often share the same opening message, so they go by the chat's place in the lecture, oldest first.
+    func runChatName(_ job: Job) -> String {
+        let started = (lecture.archivedChats + [lecture.currentChat]).enumerated().compactMap { index, chat in
+            chat.messages.first.map { (id: chat.id, at: $0.at, index: index) }
+        }
+        // Saved times are whole seconds; the current chat wins a tie as the newest.
+        return started.sorted { ($0.at, $0.index) < ($1.at, $1.index) }.firstIndex { $0.id == job.threadID }.map { "Chat \($0 + 1)" } ?? "Chat"
+    }
+
     func runSource(_ job: Job) -> String {
         if let message = runChat(job)?.messages.first(where: { $0.editJobID == job.id && $0.role == .user }),
            !message.attachments.isEmpty {
@@ -108,20 +117,6 @@ struct CardRunBlock: View {
     }
 }
 
-/// A chat title that shortens on its own, so the run details after it always stay readable.
-struct RunCaption: View {
-    let title: String?
-    let details: String
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Text(title ?? "Chat").lineLimit(1).truncationMode(.tail)
-            Text(" · \(details)").lineLimit(1).fixedSize()
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct CardRunRow: View {
     let model: LectureWindowModel
     let job: Job
@@ -135,8 +130,7 @@ struct CardRunRow: View {
                 TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
                     Group {
                         if model.cardRuns.count > 1 {
-                            RunCaption(title: model.runChat(job)?.title,
-                                       details: "\(model.runSource(job)) · \(job.elapsed(context.date))")
+                            Text("\(model.runChatName(job)) · \(model.runSource(job)) · \(job.elapsed(context.date))").lineLimit(1)
                         } else {
                             Text("\(job.elapsed(context.date)) · they land here").lineLimit(1)
                         }
@@ -181,7 +175,7 @@ private struct HiddenRunRow: View {
                 GenerationAnimation().scaleEffect(0.15).frame(width: 42, height: 30)
                     .background(Theme.canvas).clipShape(RoundedRectangle(cornerRadius: Radius.m))
                 VStack(alignment: .leading, spacing: 2) {
-                    RunCaption(title: model.runChat(job)?.title, details: "from \(model.runOrigin(job))")
+                    Text("\(model.runChatName(job)) · from \(model.runOrigin(job))").lineLimit(1)
                         .font(Theme.body.weight(.semibold)).foregroundStyle(Theme.ink)
                     TimelineView(.periodic(from: job.startedAt, by: 1)) { tick in
                         Text("\(stage) · \(job.elapsed(tick.date))")

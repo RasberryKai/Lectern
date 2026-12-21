@@ -7,7 +7,10 @@ extension LectureWindowModel {
 
     func openGenerationComposer() async {
         guard !readOnly, lecture.pageCount > 0, !isStartingChat, !isImportingChatImages else { return }
-        if runningChat != nil || (!usesTickedSlides && (!chatDraft.isEmpty || !chatDraftAttachments.isEmpty)) {
+        // Always a new chat. Only one that is still untouched, or already holds the unsent slides draft, is reused.
+        let isNew = displayedChat.messages.isEmpty && runningChat == nil
+            && (usesTickedSlides || (chatDraft.isEmpty && chatDraftAttachments.isEmpty))
+        if !isNew {
             let leaving = displayedChat.id
             await newChat()
             guard pendingNewChat == nil, displayedChat.id != leaving else { return }
