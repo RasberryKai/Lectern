@@ -41,7 +41,7 @@ struct ChatMessageView: View {
                     ChatAttachmentStrip(model: model, attachments: message.attachments, open: openAttachment)
                 }
                 if !message.text.isEmpty { Text(message.text).font(.system(size: 13.5)).lineSpacing(4).textSelection(.enabled)
-                    .padding(.horizontal, 12).padding(.vertical, 9).background(Theme.inset, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 12).padding(.vertical, 9).background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.l))
                 }
             }
         }
@@ -194,7 +194,7 @@ struct ChatMessageView: View {
                     ChatCitedMarkdownView(model: model, text: item.answer, jobID: message.editJobID,
                                           sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? [])).padding(.top, 6)
                 } label: { Text("\(index + 1). \(item.question)").font(.system(size: 13, weight: .medium)) }
-                    .padding(10).background(Theme.inset, in: RoundedRectangle(cornerRadius: 8))
+                    .padding(10).background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
             }
         }
     }
@@ -250,8 +250,8 @@ private struct ChatWebSourcesPanel: View {
                             Text("\(index + 1)")
                                 .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.quiet)
                                 .frame(width: 18, height: 18)
-                                .background(Theme.inset, in: RoundedRectangle(cornerRadius: 4))
-                                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.border))
+                                .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.s))
+                                .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.border))
                                 .accessibilityHidden(true)
                             Text(title)
                                 .font(.system(size: 12.5)).foregroundStyle(Theme.ink)
@@ -270,9 +270,9 @@ private struct ChatWebSourcesPanel: View {
                 }
             }
         }
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border).allowsHitTesting(false))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border).allowsHitTesting(false))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.m))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Web sources")
     }

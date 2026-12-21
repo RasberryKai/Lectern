@@ -539,7 +539,7 @@ struct LectureTopBar: View {
         coverageSummary
         cardSetPicker(accessibilityID: "coverageCardSet")
         SegmentedControl(options: [(false, "Front"), (true, "Front + back")],
-                         selection: $model.coverageShowsBacks, activeFill: Theme.inset, activeText: Theme.ink)
+                         selection: $model.coverageShowsBacks)
             .help("Show each card's back under its front")
     }
 
@@ -607,8 +607,8 @@ struct LectureTopBar: View {
                 .font(.system(size: 13, weight: .semibold))
                 .padding(.horizontal, 10)
                 .frame(height: 28)
-                .background(Theme.inset, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong))
+                .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong))
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .combine)
             }

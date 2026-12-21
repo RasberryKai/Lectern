@@ -40,15 +40,13 @@ struct StudySettingsTab: View {
                     Divider()
                     studyRow("Overall new cards per day") {
                         HStack {
-                            Picker("Overall new cards per day", selection: Binding(
+                            SegmentedControl(options: [(false, "Off"), (true, "Limit")],
+                                             selection: Binding(
                                 get: { draft.overallNewLimit != nil },
                                 set: { enabled in
                                     preferences.overallNewLimit.wrappedValue = enabled ? draft.overallNewLimit ?? 20 : nil
                                 }
-                            )) {
-                                Text("Off").tag(false)
-                                Text("Limit").tag(true)
-                            }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                            ), size: .sm, label: "Overall new cards per day").fixedSize()
                             if draft.overallNewLimit != nil {
                                 StudyNumber(value: Binding(
                                     get: { draft.overallNewLimit ?? 0 },
@@ -223,14 +221,11 @@ struct ModuleStudySettings: View {
                     Text(describe(draft[keyPath: key] ?? inherited)).font(Theme.small).foregroundStyle(Theme.quiet)
                 }
                 Spacer()
-                Picker(name, selection: Binding(
+                SegmentedControl(options: [(false, "App default"), (true, "Override")],
+                                 selection: Binding(
                     get: { draft[keyPath: key] != nil },
                     set: { setOverride(key, to: $0 ? (draft[keyPath: key] ?? inherited) : nil) }
-                )) {
-                    Text("App default").tag(false)
-                    Text("Override").tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                ), size: .sm, label: name).fixedSize()
             }
             if draft[keyPath: key] != nil {
                 HStack {
@@ -479,15 +474,13 @@ private func retryMinutes(_ title: String, _ value: Binding<Int>) -> some View {
 }
 
 private func cardTypes(_ value: Binding<StudyCardTypes>) -> some View {
-    Picker("Card types", selection: value) {
-        ForEach(StudyCardTypes.allCases, id: \.self) { Text($0.title).tag($0) }
-    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+    SegmentedControl(options: StudyCardTypes.allCases.map { ($0, $0.title) },
+                     selection: value, size: .sm, label: "Card types").fixedSize()
 }
 
 private func queueOrder(_ value: Binding<StudyQueueOrder>) -> some View {
-    Picker("Queue order", selection: value) {
-        ForEach(StudyQueueOrder.allCases, id: \.self) { Text($0.title).tag($0) }
-    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+    SegmentedControl(options: StudyQueueOrder.allCases.map { ($0, $0.title) },
+                     selection: value, size: .sm, label: "Queue order").fixedSize()
 }
 
 private func newCardOrder(_ value: Binding<StudyNewCardOrder>) -> some View {
@@ -555,10 +548,8 @@ private func maximumInterval(_ value: Binding<StudyIntervalLimit>) -> some View 
         return nil
     }, set: { value.wrappedValue = $0.map(StudyIntervalLimit.days) ?? .automatic })
     return HStack(spacing: 8) {
-        Picker("Maximum review interval", selection: Binding(get: { days.wrappedValue != nil }, set: { days.wrappedValue = $0 ? 365 : nil })) {
-            Text("Automatic").tag(false)
-            Text("Limit").tag(true)
-        }.labelsHidden().pickerStyle(.segmented).fixedSize()
+        SegmentedControl(options: [(false, "Automatic"), (true, "Limit")],
+                         selection: Binding(get: { days.wrappedValue != nil }, set: { days.wrappedValue = $0 ? 365 : nil }), size: .sm, label: "Maximum review interval").fixedSize()
         if days.wrappedValue != nil {
             StudyNumber(value: Binding(get: { days.wrappedValue ?? 365 }, set: { days.wrappedValue = $0 }),
                         range: 1...36_500, unit: "days", label: "Maximum review days")
@@ -573,14 +564,8 @@ private func timingFlow(_ configuration: StudyConfiguration) -> some View {
     case .repeatAfter(let minutes): correct = "Got it → Back in \(minutes) min → Got it → FSRS schedules"
     }
     let retry = configuration.retryAfterMiss ? "After up to 15 cards" : "Back in \(configuration.newRetryMinutes) min"
-    return VStack(alignment: .leading, spacing: 3) {
-        Text(correct)
-        Text("Missed → " + retry + " → " + correct)
-    }
-    .font(Theme.small).foregroundStyle(Theme.quiet)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(10).background(Theme.goodWash, in: RoundedRectangle(cornerRadius: 8))
-    .accessibilityElement(children: .combine)
+    return Banner(.neutral, message: correct + "\nMissed → " + retry + " → " + correct)
+        .accessibilityElement(children: .combine)
 }
 
 private func sameSchedule(_ lhs: StudyConfiguration, _ rhs: StudyConfiguration) -> Bool {

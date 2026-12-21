@@ -121,8 +121,7 @@ struct ChatSourceCitationPopover: View {
                     if let lectureName = preview.lectureName { Text(lectureName).font(.system(size: 14, weight: .semibold)).lineLimit(1) }
                 }
                 Spacer()
-                Text(preview.citation).font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Theme.ai).padding(.horizontal, 7).padding(.vertical, 4).background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 5))
+                Tag(preview.citation, tone: .ai, shape: .square)
             }
             if let issue = preview.issue {
                 Label(issue, systemImage: "exclamationmark.triangle").font(Theme.small).foregroundStyle(Theme.quiet)
@@ -130,8 +129,8 @@ struct ChatSourceCitationPopover: View {
             } else if let reference, let page = reference.page, let sourceURL = preview.sourceURL {
                 ChatSourcePDFPreview(url: sourceURL, page: page, terms: reference.highlightTerms)
                     .frame(width: 470, height: 280)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.m))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
                 if let slideText = preview.slideText, !slideText.isEmpty {
                     ScrollView { Text(highlighted(slideText, terms: reference.highlightTerms))
                         .font(Theme.small).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
@@ -163,12 +162,12 @@ struct ChatSourceCitationPopover: View {
                         ScrollView {
                             SolveExerciseView(content: sample, mode: .browse, showAnswerKey: true,
                                               usesKeyboardShortcuts: false)
-                                .padding(8).background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+                                .padding(8).background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
                         }.frame(maxHeight: 330)
                     }
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.inset, in: RoundedRectangle(cornerRadius: 8))
+                .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
             }
             HStack {
                 Spacer()

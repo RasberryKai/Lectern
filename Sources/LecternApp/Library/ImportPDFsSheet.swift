@@ -60,7 +60,7 @@ struct ImportPDFsSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Lecture name").font(.system(size: 13, weight: .semibold))
                     TextField("Lecture name", text: $name)
-                        .textFieldStyle(.roundedBorder).controlSize(.large)
+                        .textFieldStyle(.plain).lecternField(size: .lg)
                         .onSubmit { save() }
                     Text("From the shared start of the file names.").font(Theme.small).foregroundStyle(Theme.quiet)
                 }
@@ -185,9 +185,9 @@ struct ImportPDFsSheet: View {
             }
         }
         .frame(height: CGFloat(min(max(files.count, 1), 6)) * Self.rowHeight + 2)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
     }
 
     private func row(index: Int, file: PendingPDFImport.File) -> some View {
@@ -282,7 +282,7 @@ struct ImportPDFsSheet: View {
             HStack(spacing: 8) {
                 Text("Split before slide").font(Theme.body)
                 TextField("\(allowedSlides.lowerBound)–\(allowedSlides.upperBound)", text: $splitSlide)
-                    .textFieldStyle(.roundedBorder).frame(width: 85)
+                    .textFieldStyle(.plain).lecternField(size: .md).frame(width: 85)
                     .accessibilityLabel("First slide of the next file")
                 Button("Split") {
                     if let slide, allowedSlides.contains(slide) { split(file, pages: pages, at: slide - 1) }

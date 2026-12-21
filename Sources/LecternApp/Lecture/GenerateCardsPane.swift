@@ -100,7 +100,7 @@ struct GenerateCardsPane<SourcePicker: View>: View {
     }
 
     private var composerField: some View {
-        let shape = RoundedRectangle(cornerRadius: 12)
+        let shape = RoundedRectangle(cornerRadius: Radius.l)
         return VStack(alignment: .leading, spacing: 11) {
             instructionsEditor
             if !files.isEmpty || !failures.isEmpty || pendingFileCount > 0 {
@@ -160,7 +160,7 @@ struct GenerateCardsPane<SourcePicker: View>: View {
                 Button(action: onAttachFiles) {
                     Label("Attach files", systemImage: "paperclip")
                 }
-                .buttonStyle(GenerationToolButtonStyle())
+                .buttonStyle(SecondaryButtonStyle(size: .sm))
                 .help("Attach files as supporting material")
                 .accessibilityIdentifier("generationAttachFiles")
                 .disabled(!canAttach)
@@ -168,7 +168,7 @@ struct GenerateCardsPane<SourcePicker: View>: View {
                 Button { showSources.toggle() } label: {
                     Label("Sources", systemImage: "books.vertical")
                 }
-                .buttonStyle(GenerationToolButtonStyle())
+                .buttonStyle(SecondaryButtonStyle(size: .sm))
                 .help("Choose other lectures as supporting material")
                 .accessibilityIdentifier("generationSources")
                 .popover(isPresented: $showSources, arrowEdge: .bottom, content: sourcePicker)
@@ -270,21 +270,5 @@ struct GenerateCardsPane<SourcePicker: View>: View {
             .foregroundStyle(Theme.quiet)
             .disabled(isStarting)
         }
-    }
-}
-
-struct GenerationToolButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7)
-        configuration.label
-            .font(Theme.body.weight(.semibold))
-            .foregroundStyle(Theme.ink.opacity(isEnabled ? 1 : 0.45))
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(configuration.isPressed ? Theme.borderStrong : GenerationAttachmentStyle.inset, in: shape)
-            .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
-            .contentShape(shape)
     }
 }

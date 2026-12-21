@@ -11,3 +11,13 @@ Use `./scripts/qa-slot.py status` to see the two shared QA slots. Keep a persist
 - `./scripts/qa-slot.py renew SLOT TOKEN` explicitly restarts the 30-minute lease before expiry. Quit the QA app and run `./scripts/qa-slot.py release SLOT TOKEN` to remove this lease's fixture and build files.
 
 Status and acquire reclaim expired slots once their workers exit. If a slot reports **expired, waiting for cleanup**, let its build finish or quit that specific QA app. See [Local QA slots](Docs/QA-slots.md) for recovery and isolation details.
+
+## Design system
+
+`Sources/LecternApp/Design/Theme.swift` is the source of truth for colours, radii, type and shared components. The Lectern design system on claude.ai is generated from it; never the other way round.
+
+- Use only `Theme` tokens and the shared components: Primary/Secondary/Link/QuietButtonStyle (with `ButtonSize`), `SegmentedControl`, `.lecternField`, `Tag`, `Banner`, `StatusDot`, `ProgressBar`, `.panel()`, `.eyebrow()`, `ShortcutKey`, `Theme.display`.
+- No local `ButtonStyle`s, tags, banners or field styles. No `Color(hex:)` or `cornerRadius:` literals in views: use `Theme` colours and `Radius.s/m/l`.
+- Need something the system lacks? Add it to `Design/` first, with light and dark values, then use it.
+- Check every changed screen in light and dark.
+- If you changed anything under `Design/`, end your handoff with "Design system needs a re-sync".

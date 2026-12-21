@@ -36,7 +36,7 @@ struct ExportView: View {
                 Button { model.selection = fromFlashcards ? .flashcards : .module(moduleID) } label: {
                     Label(fromFlashcards ? "Flashcards" : module?.name ?? "Module", systemImage: "arrow.left").eyebrow()
                 }.buttonStyle(.plain)
-                Text("Export to Anki").font(Theme.heading(56)).tracking(-2.24)
+                Text("Export to Anki").modifier(Theme.display)
                 HStack(alignment: .top, spacing: 40) {
                     VStack(alignment: .leading, spacing: 16) {
                         whatToExport
@@ -111,8 +111,8 @@ struct ExportView: View {
                     .accessibilityValue(lectureScope == nil ? "Whole module" : scopedLectureTitle)
                 }
                 .padding(3)
-                .background(Theme.inset, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
+                .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
                 Spacer()
                 Menu {
                     Button("New and changed cards") { changedOnly = true }
@@ -136,8 +136,8 @@ struct ExportView: View {
         .font(.system(size: 13, weight: selected ? .semibold : .medium))
         .foregroundStyle(selected ? Theme.ink : Theme.quiet)
         .padding(.horizontal, 12).frame(height: 29)
-        .background(selected ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Theme.borderStrong : .clear))
+        .background(selected ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.s))
+        .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(selected ? Theme.borderStrong : .clear))
         .contentShape(Rectangle())
     }
 
@@ -173,8 +173,8 @@ struct ExportView: View {
                 .padding(.horizontal, 18).padding(.vertical, 11)
             }
         }
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border))
     }
 
     private func included(_ lecture: Lecture) -> String {
@@ -288,9 +288,7 @@ struct ExportView: View {
                 Text("\(changed) changed since the last export").font(Theme.small).foregroundStyle(Theme.quiet)
             }
             if ambiguous > 0 {
-                Text("\(Format.count(ambiguous, "card")) \(ambiguous == 1 ? "has" : "have") ambiguous math and \(ambiguous == 1 ? "is" : "are") left out until resolved in Review.")
-                    .font(Theme.small).foregroundStyle(Theme.amber)
-                    .padding(8).background(Theme.amberWash, in: RoundedRectangle(cornerRadius: 7))
+                Banner(.amber, message: "\(Format.count(ambiguous, "card")) \(ambiguous == 1 ? "has" : "have") ambiguous math and \(ambiguous == 1 ? "is" : "are") left out until resolved in Review.")
             }
             Button {
                 Task { await save() }
