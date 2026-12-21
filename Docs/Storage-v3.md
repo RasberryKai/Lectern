@@ -33,3 +33,23 @@ API credentials stay in Keychain. AI provider preferences, appearance and other 
 3. Run `lectern cut-over-sqlite LIBRARY NEW_RETENTION_DIRECTORY`. Use sibling locations on the same volume. Versions 1 and 2 upgrade in a private transaction. The converter compares every reloaded lecture before dropping the old columns. Sidecar ingestion checks data in the private candidate before publication. The legacy JSON path also validates recovery, journal replay and asset parity.
 4. A synchronized atomic directory swap retains the complete original under NEW_RETENTION_DIRECTORY/Library. Retry an interruption with the same paths. The receipt recognizes publication and preserves subsequent reviews. Old SQLite builds reject schema 3. The Modules marker blocks legacy record creation. Update running app and MCP executables together.
 5. To roll back, stop all clients and retain a separate full copy of the current generation first. Restore the pre-upgrade snapshot separately with its compatible build. It contains only reviews and edits through snapshot time. Restoring it cannot include later events. Never swap it back over new work. A current ZIP restored by this build preserves post-upgrade history and requires fresh MCP consent.
+
+## Release validation
+
+The release v2 CLI created an offline demo with four jobs. The v3 CLI upgraded it, and the v2 CLI refused both list and create-module with schema 3. The refused write left the database checksum unchanged. Fresh v3 demo generation, revision, acceptance, chat, distillation, Anki text and portable restore passed with the offline provider. In a separate QA slot the Mac app loaded the migrated demo and graded its card. The reopened database held one event. Automated tests cover cancellation, both historical SQLite schemas, repeat cutover after grading, pre/post-cutover restore, archive, MCP opt-in, revocation and scoped writes. Live provider checks were skipped.
+
+### Synthetic timings
+
+Use the release compilation instructions in [Storage-v2](Storage-v2.md#synthetic-benchmark) and the unchanged scripts/benchmark-storage.swift. The baseline core has the source tree of e29ba9f, candidate core 8a3068b. macOS 27.2.1 arm64. Each fresh synthetic library contained 108 lectures, 27.40 MB encoded including 23.72 MB jobs, 18.95 MB prompts, 2.12 MB cards and 1.18 MB chat. Largest lecture 5.38 MB. No PDF or network. Three warmups and 30 measured operations per row per run. Rows opens a fresh store. Grade excludes looking up the entry. Measurements ran sequentially after builds, UI tests and copy verification ended. Other system activity was uncontrolled. Each cell gives p50 / p95 wall milliseconds in execution order.
+
+| Operation | v2 A | v3 A | v3 B | v2 B |
+| --- | --- | --- | --- | --- |
+| verdict | 9.29 / 9.46 | 8.75 / 9.09 | 8.80 / 9.10 | 9.19 / 9.41 |
+| edit | 9.43 / 9.80 | 9.21 / 9.80 | 8.97 / 9.15 | 9.39 / 9.64 |
+| job | 8.32 / 8.56 | 8.61 / 9.09 | 7.81 / 7.88 | 8.23 / 8.41 |
+| chat | 8.18 / 8.39 | 8.35 / 8.50 | 7.61 / 7.76 | 8.16 / 8.34 |
+| rows | 67.47 / 71.42 | 70.99 / 72.09 | 67.60 / 68.16 | 70.99 / 71.59 |
+| study | 56.75 / 58.75 | 56.14 / 56.59 | 59.70 / 61.02 | 55.78 / 56.19 |
+| grade | 7.99 / 8.38 | 1.68 / 2.29 | 1.89 / 2.27 | 8.07 / 8.42 |
+
+A separate --study-only run in v3, v2, v2, v3 order pooled 120 samples per operation per version using nearest ranks 60 and 114. Study was 58.38 / 59.67 ms on v2 and 58.36 / 59.48 ms on v3. Grade was 8.32 / 8.99 and 2.03 / 2.61 respectively. Individual runs vary. These synthetic observations do not predict timing for a particular library. The first candidate had slower Study reads. The final adapter reuses prepared statements within the lock and checks the current card directly for grading.

@@ -268,7 +268,7 @@ import LecternCore
     unarchive MODULE_ID
     import-pdf MODULE_ID FILE.pdf
     rehearse-sqlite-migration INPUT OUTPUT   Compare a JSON or SQLite fixture or backup with an offline SQLite candidate
-    cut-over-sqlite LIBRARY RETAINED          Explicitly convert a closed JSON or SQLite v1 library and retain the original
+    cut-over-sqlite LIBRARY RETAINED          Explicitly convert a closed JSON or SQLite v1/v2 library and retain the original
     migrate-default                          Read-only import of your installed legacy apps
     migrate-slides LEGACY_FOLDER             Also supports a friend's copied Projects folder
     migrate-reviewer SESSIONS_OR_BACKUP.json
