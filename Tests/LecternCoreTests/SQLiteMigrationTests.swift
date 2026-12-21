@@ -81,11 +81,22 @@ struct SQLiteMigrationTests {
         }
         #expect(try Data(contentsOf: file) == original)
         let expected = selection == "selected" ? [new, child] : selection == "other" ? [other, orphan] : lecture.cards
+        // Without a backup there is no upgrade.
+        let backups = LibraryUpgradeBackup.directory(for: root)
+        try Data().write(to: backups)
+        await #expect(throws: LibraryError.self) { try await store.loadLecture(moduleID: module.id, lectureID: lecture.id) }
+        #expect(try Data(contentsOf: file) == original)
+        try FileManager.default.removeItem(at: backups)
+        // A retry after an interrupted upgrade reuses the first backup.
+        let backup = try LibraryUpgradeBackup.save(root: root)
         let loaded = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(loaded.cards == expected)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: backups.path) == [backup.lastPathComponent])
+        #expect(try Data(contentsOf: backup) == original)
         try LibrarySQLite.upgradeStagedDatabase(in: root)
         let reopened = LibraryStore(rootURL: root)
         #expect(try await reopened.loadLecture(moduleID: module.id, lectureID: lecture.id) == loaded)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: backups.path).count == 1)
         let current = try await reopened.studyCatalog(now: time, timeZone: utc).decks.flatMap(\.approvedCards)
         #expect(current.first { $0.id == retained.id }?.memory == grade)
         let db = try LibrarySQLite(url: file, access: .readOnly)

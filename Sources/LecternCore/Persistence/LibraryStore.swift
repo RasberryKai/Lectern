@@ -48,7 +48,8 @@ public actor LibraryStore {
         do {
             db = try LibrarySQLite(url: LibraryLayout.database(in: rootURL), access: .readWrite)
         } catch LibraryError.unsupportedSchema(3) {
-            // The exclusive library lock covers the complete transactional upgrade.
+            // The exclusive library lock covers the backup and the complete transactional upgrade.
+            try LibraryUpgradeBackup.save(root: rootURL)
             try LibrarySQLite.upgradeStagedDatabase(in: rootURL)
             db = try LibrarySQLite(url: LibraryLayout.database(in: rootURL), access: .readWrite)
         }
