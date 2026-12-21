@@ -48,9 +48,9 @@ struct ReviewView: View {
             reviewModeButton("Browse", test: false)
             reviewModeButton("Test", test: true)
         }
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Review mode")
         .help("T switches Browse / Test")
@@ -128,11 +128,11 @@ private struct CardList: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 34)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.border))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
                 SegmentedControl(options: [(ReviewFilter.all, "All"), (ReviewFilter.unreviewed, "To Review")],
                                  selection: Binding(get: { model.reviewFilter }, set: { model.setReviewFilter($0) }),
-                                 activeFill: Theme.borderStrong, activeText: Theme.ink, fillsWidth: true)
+                                 fillsWidth: true)
             }
             .padding(.horizontal, 14)
             .padding(.top, 14)
@@ -189,12 +189,7 @@ private struct CardRow: View {
                 .accessibilityHidden(true)
             HStack(spacing: 5) {
                 if card.solve != nil {
-                    Text("solve")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Theme.ai)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 4))
+                    Tag("solve", tone: .ai, shape: .square)
                 }
                 Text(card.front.isEmpty ? "Empty front" : card.front)
                     .font(.system(size: 12.5))
@@ -204,8 +199,8 @@ private struct CardRow: View {
             tag
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
-        .background(selected ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(selected ? Theme.ai : .clear, lineWidth: 1.5))
+        .background(selected ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(selected ? Theme.ai : .clear, lineWidth: 1.5))
         .contentShape(Rectangle())
     }
 
@@ -213,17 +208,9 @@ private struct CardRow: View {
         HStack(spacing: 5) {
             if card.proposal != nil || card.flag != nil { Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(Theme.ai) }
             if revising { ProgressView().controlSize(.mini) }
-            else { Circle().fill(issues ? Theme.bad : verdictColor).frame(width: 7, height: 7) }
+            else { StatusDot(issues ? .bad : card.verdict.status) }
         }
         .accessibilityLabel(card.verdict.v2Title)
-    }
-
-    private var verdictColor: Color {
-        switch card.verdict {
-        case .good: Theme.solveGreen
-        case .bad: Theme.bad
-        default: Theme.borderStrong
-        }
     }
 }
 
@@ -265,9 +252,9 @@ private struct SolveCardDetail: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border).allowsHitTesting(false))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border).allowsHitTesting(false))
             hints
             if !model.answerHidden, let proposal = card.proposal {
                 ProposalCard(model: model, card: card, proposal: proposal)
@@ -295,8 +282,8 @@ private struct SolveCardDetail: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Theme.inset, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
+        .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
     }
 
     private var answerFormat: String {
@@ -356,9 +343,9 @@ struct SolveRevisionRequest: View {
                  : "What should change about this exercise?").font(Theme.body).foregroundStyle(Theme.quiet)
             TextField(addsCard ? "What should it practice? (optional)" : "Describe the change",
                       text: $request, axis: .vertical)
-                .focused($focused)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
                 .lineLimit(3...6)
+                .lecternField(size: .md, focus: $focused)
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -404,7 +391,7 @@ private struct CardDetail: View {
                         }.disabled(model.readOnly)
                     }
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 10)).padding(16)
+                    .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: Radius.m)).padding(16)
                 }
                 if !hidden, !issues.isEmpty { ReviewIssues(model: model, card: card, issues: issues).padding(12) }
                 side("Front", text: $model.editorFront, field: .front, size: 24)
@@ -412,9 +399,9 @@ private struct CardDetail: View {
                 if hidden { answerPrompt } else { answer }
                 VerdictBar(model: model)
             }
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.l))
             if !model.testMode, card.proposal == nil, !model.readOnly {
                 Button("Add solve card…") { showSolveRequest = true }
                     .buttonStyle(LinkButtonStyle(color: Theme.ai))
@@ -538,22 +525,13 @@ private struct ReviewIssues: View {
     let issues: [CardIssue]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
-                HStack(alignment: .firstTextBaseline) {
-                    Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.bad)
-                    Text(issue.message).font(Theme.small)
-                    Spacer()
-                    if issue.kind == .importSyntax {
-                        Button("Mark as fixed") { Task { await model.dispatch(.resolveIssue(cardID: card.id)) } }
-                            .buttonStyle(LinkButtonStyle()).disabled(model.readOnly)
-                    }
-                }
+        Banner(.bad, title: "Approval is blocked until this is fixed",
+               message: issues.map(\.message).joined(separator: "\n")) {
+            if issues.contains(where: { $0.kind == .importSyntax }) {
+                Button("Mark as fixed") { Task { await model.dispatch(.resolveIssue(cardID: card.id)) } }
+                    .buttonStyle(LinkButtonStyle()).disabled(model.readOnly)
             }
-            Text("Approval is blocked until these are fixed.").font(Theme.caption).foregroundStyle(Theme.quiet)
         }
-        .padding(10)
-        .background(Theme.badWash, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -569,14 +547,13 @@ private struct MathChoices: View {
             if !result.contains(where: { $0.source == span.source }) { result.append(span) }
         }
         if !unique.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Ambiguous math").font(.system(size: 13, weight: .semibold))
-                Text("Anki needs to know whether these dollar signs are math or plain text.").font(Theme.small).foregroundStyle(Theme.quiet)
+            Banner(.amber, title: "Ambiguous math",
+                   message: "Anki needs to know whether these dollar signs are math or plain text.") {
                 ForEach(unique, id: \.source) { span in
                     HStack {
                         Text(span.source).font(.system(size: 12, design: .monospaced)).lineLimit(1)
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Theme.inset, in: RoundedRectangle(cornerRadius: 4))
+                            .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.s))
                         Spacer()
                         SegmentedControl(options: [(MathInterpretation?.some(.treatAsMath), "Math"), (MathInterpretation?.some(.keepAsText), "Text")],
                                          selection: Binding(get: { card.mathInterpretations[span.source] },
@@ -584,13 +561,11 @@ private struct MathChoices: View {
                                                                 guard let value else { return }
                                                                 Task { await model.dispatch(.setMathInterpretation(cardID: card.id, span: span.source, value)) }
                                                             }),
-                                         activeFill: Theme.ai)
+                                         size: .sm)
                             .disabled(model.readOnly)
                     }
                 }
             }
-            .padding(14)
-            .background(Theme.amberWash, in: RoundedRectangle(cornerRadius: 10))
         }
     }
 }
@@ -627,8 +602,8 @@ private struct ProposalCard: View {
                 if proposal.cards.count == 1, let draft = proposal.cards.first {
                     if let solve = draft.solve {
                         SolveExerciseView(content: solve.sample, mode: .browse, showsMistakeMessages: true)
-                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border))
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
                             .id(solve.sample)
                             .id(proposal.id)
                         Text(solve.skill).font(Theme.heading(16, weight: .semibold))
@@ -652,7 +627,7 @@ private struct ProposalCard: View {
                             Text(draft.back).font(Theme.body).foregroundStyle(Theme.quiet)
                         }
                         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
                     }
                     Text("Accepting replaces this card with the new ones, each Unreviewed.").font(Theme.caption).foregroundStyle(Theme.quiet)
                 }
@@ -667,8 +642,8 @@ private struct ProposalCard: View {
             .disabled(model.readOnly || proposal.state == .pending)
         }
         .padding(18)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.ai, lineWidth: 1))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.ai, lineWidth: 1))
     }
 
     @ViewBuilder private var proposalActions: some View {
@@ -819,7 +794,7 @@ private struct ReviewSourceSection: View {
                             model.editorSources = $0
                             model.editorChanged()
                         }))
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.plain).lecternField(size: .md)
                             .accessibilityLabel("Source slide numbers")
                         Button("Done") { showSourcePicker = false }
                             .buttonStyle(PrimaryButtonStyle())
@@ -867,13 +842,10 @@ private struct VerdictBar: View {
         if model.answerHidden {
             Button { model.revealAnswer() } label: {
                 HStack(spacing: 6) {
-                    Text("Show answer").font(.system(size: 12.5, weight: .semibold))
+                    Text("Show answer")
                     ShortcutKey(text: "Space")
                 }
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.borderStrong))
-            }.fixedSize()
+            }.buttonStyle(SecondaryButtonStyle(size: .sm)).fixedSize()
         } else { verdicts }
     }
 
@@ -886,8 +858,8 @@ private struct VerdictBar: View {
 
     private func verdictButton(_ title: String, key: String, value: CardVerdict) -> some View {
         let active = model.selectedCard?.verdict == value
-        let color = wholeCard && value == .good ? Theme.solveGreen : value.v2Color
-        let wash = wholeCard ? (value == .good ? Theme.goodWash : Theme.badWash) : color.opacity(0.08)
+        let color = value.v2Color
+        let wash = color.opacity(0.08)
         return Button {
             Task { await model.setVerdict(value) }
         } label: {
@@ -898,7 +870,7 @@ private struct VerdictBar: View {
             }
             .foregroundStyle(active ? color : Theme.quiet)
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(active ? wash : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .background(active ? wash : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
         }
         .accessibilityAddTraits(active ? .isSelected : [])
         .disabled(model.readOnly)

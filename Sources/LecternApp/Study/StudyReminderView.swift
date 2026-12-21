@@ -68,7 +68,7 @@ private struct StudyReminderTintLayer: View {
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
             let elapsed = fixedElapsed ?? (ProcessInfo.processInfo.systemUptime - start)
             StudyReminderTintShape(cueBounds: cueBounds)
-                .fill(Color(red: 0.92, green: 0.64, blue: 0.23), style: FillStyle(eoFill: true))
+                .fill(Theme.reminderPulse, style: FillStyle(eoFill: true))
                 .opacity(pulse.opacity(elapsed: elapsed))
         }
     }
@@ -245,11 +245,8 @@ struct StudyReminderSetting: View {
                     .foregroundStyle(Theme.quiet)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Picker("Study window pulse", selection: $pulseEnabled) {
-                Text("Off").tag(false)
-                Text("On").tag(true)
-            }
-            .pickerStyle(.segmented)
+            SegmentedControl(options: [(false, "Off"), (true, "On")],
+                             selection: $pulseEnabled, size: .sm, label: "Study window pulse")
             .fixedSize()
             if pulseEnabled {
                 Stepper(value: pulseInterval, in: StudyReminderPulse.intervalRange, step: 250) {

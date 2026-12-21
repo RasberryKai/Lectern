@@ -11,7 +11,7 @@ struct PrepareView: View {
         LecturePanes(model: model) {
             VStack(spacing: 0) {
                 SegmentedControl(options: [(PrepareFilter.all, "All"), (PrepareFilter.selected, "Selected")],
-                                 selection: $model.prepareFilter, activeFill: Theme.inset, activeText: Theme.ink)
+                                 selection: $model.prepareFilter)
                     .padding(10)
                 Divider().overlay(Theme.border)
                 thumbnails
@@ -118,8 +118,8 @@ struct PrepareView: View {
             .scrollContentBackground(.hidden)
             .padding(8)
             .frame(height: 58)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(focus.wrappedValue == .note ? Theme.ai : Theme.border))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(focus.wrappedValue == .note ? Theme.ai : Theme.border))
             .disabled(model.readOnly)
             .overlay(alignment: .topLeading) {
                 if model.noteText(for: index).isEmpty && focus.wrappedValue != .note {
@@ -157,10 +157,10 @@ private struct SlideCell: View {
                 .fontWeight(focused ? .bold : .regular)
                 .frame(minWidth: 15, alignment: .trailing)
             VStack(alignment: .trailing, spacing: 4) {
-                SlideImage(sourceURL: sourceURL, pageIndex: slide.pageIndex, width: width, cornerRadius: 6,
+                SlideImage(sourceURL: sourceURL, pageIndex: slide.pageIndex, width: width, cornerRadius: Radius.s,
                            layoutRevision: model.lecture.pdfLayoutRevision, sourcePageCount: model.lecture.pageCount)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: Radius.s)
                             .strokeBorder(focused || aiReading ? Theme.ai : Theme.border,
                                           lineWidth: focused || aiReading ? 2.5 : 1)
                     }
@@ -174,7 +174,7 @@ private struct SlideCell: View {
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: aiReading)
                     .overlay {
                         if aiReading, !reduceMotion {
-                            RoundedRectangle(cornerRadius: 6)
+                            RoundedRectangle(cornerRadius: Radius.s)
                                 .strokeBorder(Theme.ai.opacity(0.45), lineWidth: 4)
                                 .modifier(ChatActivityPulse(active: true))
                                 .allowsHitTesting(false)
@@ -204,8 +204,8 @@ private struct SlideCell: View {
             }
         }
         .padding(7)
-        .background(focused ? Theme.aiWash : .clear, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(focused ? Theme.ai : .clear, lineWidth: 1.5))
+        .background(focused ? Theme.aiWash : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(focused ? Theme.ai : .clear, lineWidth: 1.5))
         .help("Slide \(page) · \(Format.count(coverage, "card"))")
         .contentShape(Rectangle())
         .onTapGesture { model.focus(slide.pageIndex) }
@@ -226,37 +226,29 @@ struct LandingBanner: View {
         let cards = model.lecture.cards.filter { if case .generated(let id) = $0.origin { return id == job.id }; return false }
         let skipped = model.lecture.skippedSlides.filter { job.pages.contains($0.slide) }
         let warning = model.progress(job.id)?.warning
-        HStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.good)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Added \(Format.count(cards.count, "card")) from \(Format.count(job.pages.count, "slide"))\(skipped.isEmpty ? "" : " · \(skipped.count) skipped")")
-                    .font(.system(size: 13, weight: .semibold))
-                if let warning { Text(warning).font(Theme.small).foregroundStyle(Theme.amber) }
-            }
-            Spacer()
-            if !skipped.isEmpty {
-                Button("Why skipped?") { showSkipped = true }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
-                    .popover(isPresented: $showSkipped) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(skipped.enumerated()), id: \.offset) { _, item in
-                                Text("Slide \(item.slide): \(item.reason)").font(Theme.small)
+        let title = "Added \(Format.count(cards.count, "card")) from \(Format.count(job.pages.count, "slide"))\(skipped.isEmpty ? "" : " · \(skipped.count) skipped")"
+        Banner(.good, title: title, message: warning ?? "", onDismiss: { model.dismissedJobIDs.insert(job.id) }) {
+            HStack {
+                if !skipped.isEmpty {
+                    Button("Why skipped?") { showSkipped = true }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
+                        .popover(isPresented: $showSkipped) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(skipped.enumerated()), id: \.offset) { _, item in
+                                    Text("Slide \(item.slide): \(item.reason)").font(Theme.small)
+                                }
                             }
+                            .padding(14).frame(width: 340)
                         }
-                        .padding(14).frame(width: 340)
-                    }
-            }
-            if !cards.isEmpty {
-                Button("Review them") {
-                    model.setMode(.review)
-                    model.revealGenerated(job.id)
                 }
-                .buttonStyle(SecondaryButtonStyle())
+                if !cards.isEmpty {
+                    Button("Review them") {
+                        model.setMode(.review)
+                        model.revealGenerated(job.id)
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
             }
-            Button { model.dismissedJobIDs.insert(job.id) } label: { Image(systemName: "xmark") }
-                .buttonStyle(.plain).foregroundStyle(Theme.quiet)
         }
-        .padding(12)
-        .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 

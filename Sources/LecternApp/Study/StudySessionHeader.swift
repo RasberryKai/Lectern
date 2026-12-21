@@ -64,8 +64,7 @@ struct StudySessionHeader: View {
 
     private var progressGroup: some View {
         HStack(spacing: 10) {
-            ProgressView(value: Double(completedCount), total: Double(totalCount))
-                .tint(Theme.accent)
+            ProgressBar(value: Double(completedCount), total: Double(totalCount), tone: .accent)
                 .frame(minWidth: 0, maxWidth: 220)
                 .accessibilityHidden(true)
             Text("\(totalCount) of \(totalCount)")

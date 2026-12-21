@@ -185,7 +185,7 @@ struct SlideImage: View {
     /// Zero based.
     let pageIndex: Int
     var width: CGFloat
-    var cornerRadius: CGFloat = 6
+    var cornerRadius: CGFloat = Radius.s
     var layoutRevision: UUID? = nil
     var sourcePageCount: Int? = nil
     @State private var visiblePreview: (request: Request, image: NSImage?)?

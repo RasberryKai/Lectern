@@ -228,7 +228,7 @@ struct SolveExerciseView: View {
                 .foregroundStyle(Theme.ai)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 6))
+                .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: Radius.s))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -240,7 +240,7 @@ struct SolveExerciseView: View {
         let display = isShowingKey ? SolveChecker.displayedAnswers(for: input).first ?? "" : value.wrappedValue
         let hint = inputPlaceholder(input, compact: compact)
         let alignment: Alignment = alignTrailing ? .trailing : .leading
-        let layout = RoundedRectangle(cornerRadius: 8)
+        let layout = RoundedRectangle(cornerRadius: Radius.m)
         let focused = focusedInput == location && !isLocked
         Group {
             if isLocked {
@@ -342,7 +342,7 @@ struct SolveExerciseView: View {
         else { selected ? .selected : .plain }
         let option = feedback?.options.first { $0.label == label }
         let reason = option?.reason ?? (isNone ? choice.noneReason : choice.options.first { $0.label == label }?.reason)
-        let shape = RoundedRectangle(cornerRadius: 10)
+        let shape = RoundedRectangle(cornerRadius: Radius.m)
 
         return Button {
             selectChoice(label, at: field, choice: choice, none: isNone)
@@ -510,7 +510,7 @@ struct SolveExerciseView: View {
         _ item: String, position: Int, count: Int, field: Int, appearance: FieldAppearance,
         dragging: Bool, correction: String? = nil
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10)
+        let shape = RoundedRectangle(cornerRadius: Radius.m)
         return HStack(spacing: 10) {
             Text("\(position + 1)")
                 .font(Theme.body.weight(.semibold).monospacedDigit())
@@ -551,7 +551,7 @@ struct SolveExerciseView: View {
                                style: StrokeStyle(lineWidth: 1, dash: correction == nil ? [] : [4, 3]))
                 .allowsHitTesting(false)
         }
-        .shadow(color: .black.opacity(dragging ? 0.15 : 0), radius: 5, y: 3)
+        .shadow(color: Theme.shadow.opacity(dragging ? 0.15 : 0), radius: 5, y: 3)
     }
 
     private func orderButton(_ direction: String, item: String, disabled: Bool, action: @escaping () -> Void) -> some View {
@@ -560,8 +560,8 @@ struct SolveExerciseView: View {
                 .font(Theme.body.weight(.medium))
                 .foregroundStyle(Theme.quiet)
                 .frame(width: 32, height: 32)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.border))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -711,7 +711,7 @@ struct SolveExerciseView: View {
     }
 
     private func gridPickerLabel(_ display: String, appearance: FieldAppearance) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8)
+        let shape = RoundedRectangle(cornerRadius: Radius.m)
         return HStack(spacing: 6) {
             Text(display)
                 .fixedSize(horizontal: false, vertical: true)
@@ -746,7 +746,7 @@ struct SolveExerciseView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .overlay(RoundedRectangle(cornerRadius: 8)
+                    .overlay(RoundedRectangle(cornerRadius: Radius.m)
                         .strokeBorder(Theme.bad, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
             }
         }
@@ -787,7 +787,7 @@ struct SolveExerciseView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            .background(fill, in: RoundedRectangle(cornerRadius: 10))
+            .background(fill, in: RoundedRectangle(cornerRadius: Radius.m))
             .accessibilityAddTraits(.updatesFrequently)
     }
 
@@ -827,14 +827,13 @@ struct SolveExerciseView: View {
                     if canReveal {
                         Button(action: reveal) {
                             HStack(spacing: 6) {
-                                Text("Show answer").font(Theme.body.weight(.semibold))
+                                Text("Show answer")
                                 if usesKeyboardShortcuts {
                                     ShortcutKey(text: "Space").accessibilityHidden(true)
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Theme.quiet)
+                        .buttonStyle(SecondaryButtonStyle(size: .sm))
                     }
                     Spacer(minLength: 0)
                     Button(action: check) {
@@ -844,13 +843,13 @@ struct SolveExerciseView: View {
                                 Text("↩").font(Theme.caption.weight(.semibold))
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
-                                    .overlay(RoundedRectangle(cornerRadius: 3)
+                                    .overlay(RoundedRectangle(cornerRadius: Radius.s)
                                         .strokeBorder(Theme.onSolveGreen.opacity(0.7)))
                                     .accessibilityHidden(true)
                             }
                         }
                     }
-                    .buttonStyle(SolveCheckButtonStyle())
+                    .buttonStyle(PrimaryButtonStyle(size: .lg))
                     .keyboardShortcut(usesKeyboardShortcuts ? KeyboardShortcut(.return, modifiers: []) : nil)
                 }
             }
@@ -956,20 +955,6 @@ struct SolveExerciseView: View {
             }
             result = answers.map { SolveChecker.check(content, answers: $0) }
         }
-    }
-}
-
-private struct SolveCheckButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13.5, weight: .semibold))
-            .foregroundStyle(Theme.onSolveGreen)
-            .padding(.horizontal, 14)
-            .frame(height: 38)
-            .background(Theme.solveGreen, in: RoundedRectangle(cornerRadius: 9))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4)
     }
 }
 

@@ -183,9 +183,9 @@ struct StudySessionView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(stroke, lineWidth: 1).allowsHitTesting(false))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.l))
+        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(stroke, lineWidth: 1).allowsHitTesting(false))
     }
 
     private func studyCard(_ entry: StudyCard, stroke: Color) -> some View {
@@ -222,7 +222,7 @@ struct StudySessionView: View {
                     .disabled(session.isBusy || session.editDraft != nil)
                 }
                 .frame(maxWidth: .infinity, minHeight: 96)
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [5, 4])))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [5, 4])))
             }
         }
         .panel(padding: 26, stroke: stroke)
@@ -241,7 +241,7 @@ struct StudySessionView: View {
                 .foregroundStyle(Theme.ink)
                 .frame(minHeight: 90, idealHeight: 112, maxHeight: 160)
                 .padding(4)
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [4, 3])))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [4, 3])))
                 .focused($focus, equals: field)
                 .accessibilityLabel("Card \(side.lowercased())")
         }

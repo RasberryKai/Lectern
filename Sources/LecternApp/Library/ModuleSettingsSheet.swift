@@ -40,12 +40,8 @@ struct ModuleSettingsSheet: View {
                 if !loaded {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 } else {
-                    Picker("Module settings section", selection: $section) {
-                        Text("General").tag(Section.general)
-                        Text("Study").tag(Section.study)
-                        Text("Export").tag(Section.export)
-                    }
-                    .labelsHidden().pickerStyle(.segmented)
+                    SegmentedControl(options: [(Section.general, "General"), (Section.study, "Study"), (Section.export, "Export")],
+                                     selection: $section, size: .md, fillsWidth: true, label: "Module settings section")
                     switch section {
                     case .general: form
                     case .study:
@@ -62,8 +58,8 @@ struct ModuleSettingsSheet: View {
             }
             .padding(36)
             .frame(maxWidth: 560, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.border))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border))
             .frame(maxWidth: .infinity)
             .padding(32)
         }
@@ -84,7 +80,7 @@ struct ModuleSettingsSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Name").font(.system(size: 14, weight: .semibold))
             TextField("Module name", text: $name)
-                .textFieldStyle(.plain).moduleFormInput()
+                .textFieldStyle(.plain).lecternField(size: .lg)
                 .accessibilityLabel("Module name")
         }
         .disabled(archived)
@@ -100,7 +96,7 @@ struct ModuleSettingsSheet: View {
                     .accessibilityLabel("One fewer")
                     TextField("", value: $planned, format: .number)
                         .multilineTextAlignment(.center).textFieldStyle(.plain)
-                        .moduleFormInput().frame(width: 76)
+                        .lecternField(size: .lg).frame(width: 76)
                         .accessibilityLabel("Lectures planned")
                         .onSubmit { planned = min(max(planned, minimum), Module.maximumPlannedLectureCount) }
                     Button { planned = min(Module.maximumPlannedLectureCount, planned + 1) } label: {
@@ -125,7 +121,7 @@ struct ModuleSettingsSheet: View {
                         Spacer(minLength: 0)
                         Button("Clear") { hasExam = false }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
                     }
-                    .frame(minHeight: 20).moduleFormInput()
+                    .frame(minHeight: 20).lecternField(size: .lg)
                 } else {
                     Button { hasExam = true } label: {
                         Label("Add exam date", systemImage: "calendar")
@@ -147,7 +143,7 @@ struct ModuleSettingsSheet: View {
             }
             TextEditor(text: $instructions)
                 .font(Theme.body).scrollContentBackground(.hidden)
-                .frame(height: 84).moduleFormInput()
+                .lecternField(size: .lg, height: 84)
                 .accessibilityLabel("Module instructions").disabled(archived)
             Text("Added after your global card rules, before slide notes.")
                 .font(Theme.small).foregroundStyle(Theme.quiet)
@@ -178,11 +174,8 @@ struct ModuleSettingsSheet: View {
         let hasLectures = module?.lectureIDs.isEmpty == false
 
         if hasLectures {
-            Picker("Format", selection: $exportAnki) {
-                Text("Lecture ZIP").tag(false)
-                Text("Anki deck (.apkg)").tag(true)
-            }
-            .pickerStyle(.segmented)
+            SegmentedControl(options: [(false, "Lecture ZIP"), (true, "Anki deck (.apkg)")],
+                             selection: $exportAnki, size: .sm, fillsWidth: true, label: "Format")
             .onChange(of: exportAnki) { exportStatus = nil }
 
             if exportAnki {
@@ -358,19 +351,4 @@ struct ModuleSettingsSheet: View {
             error = nil
         } catch { self.error = error.localizedDescription }
     }
-}
-
-/// The generous bordered fields used by the module forms.
-private struct ModuleFormInput: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .font(.system(size: 14))
-            .padding(12)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong))
-    }
-}
-
-extension View {
-    func moduleFormInput() -> some View { modifier(ModuleFormInput()) }
 }

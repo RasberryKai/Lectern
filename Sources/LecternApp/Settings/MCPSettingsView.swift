@@ -206,8 +206,8 @@ struct MCPConnectionsTab: View {
                 Image(systemName: client == .codex ? "terminal" : "macwindow")
                     .font(.system(size: 14)).foregroundStyle(Theme.ink)
                     .frame(width: 34, height: 34)
-                    .background(Theme.inset, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
+                    .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(client.displayName).font(.system(size: 13, weight: .semibold))
@@ -289,11 +289,11 @@ struct MCPConnectionsTab: View {
                     Text(isUpdate ? "Update" : "Add to \(client.displayName)")
                 }
             }
-            .buttonStyle(CompactButtonStyle(primary: true))
+            .buttonStyle(PrimaryButtonStyle())
             .disabled(working || !canLaunch || (client == .codex && !FileManager.default.isExecutableFile(atPath: codexExecutable.path)))
         case .added, .disabled:
             Button("Remove") { perform(client, remove: true) }
-                .buttonStyle(CompactButtonStyle(primary: false))
+                .buttonStyle(SecondaryButtonStyle())
                 .disabled(working)
         case .clientMissing, .unreadable, nil:
             EmptyView()
@@ -301,19 +301,13 @@ struct MCPConnectionsTab: View {
     }
 
     private func hint(_ text: String, amber: Bool = false) -> some View {
-        Text(text)
-            .font(Theme.small).foregroundStyle(amber ? Theme.ink : Theme.quiet)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(amber ? Theme.amberWash : Theme.inset, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(amber ? Color.clear : Theme.border))
+        Banner(amber ? .amber : .neutral, message: text)
     }
 
     private func copyLink(key: String, label: String, value: String, copiedLabel: String = "Copied") -> some View {
         let done = copied == key
         return Button(done ? copiedLabel : label) { copy(value, key: key) }
-            .buttonStyle(QuietLinkStyle(done: done))
+            .buttonStyle(LinkButtonStyle(color: Theme.quiet, size: .sm, confirmed: done))
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -402,9 +396,9 @@ struct MCPConnectionsTab: View {
 
 private extension View {
     func block() -> some View {
-        background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+        background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.l))
     }
 }
 
@@ -419,9 +413,9 @@ private struct LecternSwitchStyle: ToggleStyle {
         Button { configuration.isOn.toggle() } label: {
             ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                 Capsule().fill(configuration.isOn ? Theme.accent : Theme.borderStrong)
-                Circle().fill(Color.white)
+                Circle().fill(Theme.toggleKnob)
                     .frame(width: height - 4, height: height - 4)
-                    .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
+                    .shadow(color: Theme.shadow.opacity(0.25), radius: 1, y: 1)
                     .padding(2)
             }
             .frame(width: width, height: height)
@@ -431,37 +425,5 @@ private struct LecternSwitchStyle: ToggleStyle {
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1 : 0.5)
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
-    }
-}
-
-/// 30 pt buttons from the design: green primary, hairline secondary.
-private struct CompactButtonStyle: ButtonStyle {
-    var primary: Bool
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12.5, weight: primary ? .semibold : .medium))
-            .foregroundStyle(primary ? Theme.onAccent : Theme.ink)
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background(primary ? Theme.accent : (configuration.isPressed ? Theme.inset : Theme.surface),
-                        in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(primary ? Theme.accent : Theme.borderStrong))
-            .opacity(isEnabled ? (configuration.isPressed && primary ? 0.85 : 1) : 0.45)
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-    }
-}
-
-/// Small grey link with a faint underline; turns into a green "Copied" for a moment.
-private struct QuietLinkStyle: ButtonStyle {
-    var done = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: done ? .semibold : .regular))
-            .foregroundStyle(done ? Theme.good : (configuration.isPressed ? Theme.ink : Theme.quiet))
-            .underline(!done, color: Theme.borderStrong)
-            .contentShape(Rectangle())
     }
 }

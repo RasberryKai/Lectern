@@ -36,7 +36,7 @@ struct StudyStateGlow: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             if let tint = state.tint {
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: Radius.l)
                     .fill(tint.opacity(0.22))
                     .padding(-2)
                     .blur(radius: 5)
