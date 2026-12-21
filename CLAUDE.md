@@ -23,6 +23,8 @@ AGENTS.md is authoritative and shared with Codex. Put project rules there. This 
 - Report mocks, live providers and native UI separately. A passing build is not UI QA.
 - For native QA, follow the QA slot steps in AGENTS.md and `Docs/QA-slots.md`. Never seed a fixture from Kai's real library, kill another session, or edit the slot registry.
 - Use Claude's own Computer Use, not Codex's saved approvals. If it is unavailable or declined, tell Kai the exact approval needed and run headless checks meanwhile.
+- Don't operate or visually check apps from the main session. Launch the `ui-qa` subagent (`.claude/agents/ui-qa.md`), which is pinned to Sonnet 5.6 at medium effort. Don't override its model or effort unless Kai asks. If that agent type isn't listed, launch a `general-purpose` subagent with model `sonnet` and effort `medium`, and tell it to follow that file.
+- The main session requests access, holds the QA slot, seeds the fixture, builds, runs and releases. Give the subagent the bundle ID, fixture path, exact checks and expected results. Combine checks into one run, and judge its report yourself. Open a saved screenshot only when a finding needs it.
 - QA apps disable live AI and MCP. Use focused integration checks for those and don't claim the QA app covered them.
 
 ## Hand off
