@@ -7,7 +7,7 @@ struct SQLiteMigrationTests {
     private let time = Date(timeIntervalSince1970: 1_767_312_000.125)
     private let utc = TimeZone(secondsFromGMT: 0)!
 
-    @Test(arguments: ["selected", "other", "all", "unset", "invalid"])
+    @Test(arguments: ["selected", "other", "all", "unset", "missing", "approved"])
     func removingSetsIsAtomicAndPreservesHistory(selection: String) async throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -20,16 +20,22 @@ struct SQLiteMigrationTests {
         let new = Card(sourcePages: [1], front: "B", back: "2", verdict: .good, origin: .generated(jobID: b))
         let child = Card(sourcePages: [1], front: "Child", back: "3", origin: .splitFrom(cardID: new.id))
         let other = Card(front: "Manual", back: "4", verdict: .good)
+        // Its manual parent was deleted, so it belongs to no set.
+        let orphan = Card(front: "Orphan", back: "5", origin: .splitFrom(cardID: UUID()))
         let source = folder.appendingPathComponent("Fixture.pdf")
         let pdf = PDFDocument()
         pdf.insert(PDFPage(), at: 0)
         try #require(pdf.write(to: source))
         let lecture = try await store.createLecture(Lecture(moduleID: module.id, name: "Example", pageCount: 1,
-            cards: [old, new, child, other]), sourceURL: source)
+            cards: [old, new, child, other, orphan]), sourceURL: source)
         let retained = selection == "other" ? other : new
         let entries = try await store.studyCatalog(now: time, timeZone: utc).decks.flatMap(\.approvedCards)
         let entry = try #require(entries.first { $0.id == retained.id })
         let grade = try await store.gradeStudyCard(entry, rating: .good, eventID: UUID(), now: time,
+            answeringTime: 2, permitEarly: false, extraNewPerModule: 0, timeZone: utc)
+        // Study history of a card in another set must not get in the way.
+        let removable = try #require(entries.first { $0.id == old.id })
+        _ = try await store.gradeStudyCard(removable, rating: .good, eventID: UUID(), now: time,
             answeringTime: 2, permitEarly: false, extraNewPerModule: 0, timeZone: utc)
         let file = LibraryLayout.database(in: root)
         do {
@@ -57,7 +63,8 @@ struct SQLiteMigrationTests {
             }
             let choice: LegacyCardSelection.Choice? = switch selection {
             case "selected": .generation(b)
-            case "invalid": .generation(UUID())
+            case "missing": .generation(UUID())
+            case "approved": .approved
             case "other": .other
             case "unset": nil
             default: .all
@@ -69,16 +76,11 @@ struct SQLiteMigrationTests {
             }
         }
         let original = try Data(contentsOf: file)
-        if selection == "invalid" {
-            await #expect(throws: LibraryError.self) { try await store.loadLecture(moduleID: module.id, lectureID: lecture.id) }
-            #expect(try Data(contentsOf: file) == original)
-            return
-        }
         #expect(throws: CancellationError.self) {
             try LibrarySQLite.upgradeStagedDatabase(in: root) { throw CancellationError() }
         }
         #expect(try Data(contentsOf: file) == original)
-        let expected = selection == "selected" ? [new, child] : selection == "other" ? [other] : lecture.cards
+        let expected = selection == "selected" ? [new, child] : selection == "other" ? [other, orphan] : lecture.cards
         let loaded = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(loaded.cards == expected)
         try LibrarySQLite.upgradeStagedDatabase(in: root)

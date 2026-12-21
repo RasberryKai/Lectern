@@ -39,16 +39,17 @@ struct LegacyCardSelection: Decodable {
         for card in lecture.cards {
             var current = card
             var visited = Set<UUID>()
-            while true {
-                guard visited.insert(current.id).inserted else { throw invalid }
+            // Same resolution as v3: a missing parent or a cycle means the card belongs to no set.
+            while visited.insert(current.id).inserted {
                 if let id = membership[current.id] { membership[card.id] = id; break }
                 switch current.origin {
                 case .generated(let id): membership[card.id] = id
                 case .manual: break
                 case .splitFrom(let parent):
-                    guard let ancestor = byID[parent] else { throw invalid }
-                    current = ancestor
-                    continue
+                    if let ancestor = byID[parent] {
+                        current = ancestor
+                        continue
+                    }
                 }
                 break
             }
@@ -71,10 +72,10 @@ struct LegacyCardSelection: Decodable {
         switch selection {
         case .generation(let id): keep = id
         case .other: keep = nil
-        case .approved: throw invalid
-        case .all: return
+        case .approved, .all: return
         }
-        guard lecture.cards.contains(where: { membership[$0.id] == keep }) else { throw invalid }
+        // v3 showed every card when the saved set no longer existed. Never delete cards for a set without any.
+        guard lecture.cards.contains(where: { !$0.isSuperseded && membership[$0.id] == keep }) else { return }
         let removed = Set(lecture.cards.filter { membership[$0.id] != keep }.map(\.id))
         guard !removed.isEmpty else { return }
         lecture.cards.removeAll { removed.contains($0.id) }
