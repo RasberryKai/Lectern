@@ -102,7 +102,7 @@ extension LectureWindowModel {
     /// Points whose discussion ended at this message: the chat marks the end of the concept there.
     func pointsEnding(at messageID: UUID) -> [LearningPoint] { lecture.learningPoints.filter { $0.episodeEndMessageID == messageID } }
     func cardNumber(replacedBy point: LearningPoint) -> Int? { point.draft?.replacesCardID.flatMap { cardNumbers[$0] } }
-    var runningChat: Job? { runningJobs.first { $0.kind == .chat || $0.kind == .ask } }
+    var runningChat: Job? { runningJobs.first { ($0.kind == .chat || $0.kind == .ask) && $0.threadID == displayedChat.id } }
     var chatFailures: [Job] {
         lecture.jobs.filter { ($0.kind == .chat || $0.kind == .ask) && $0.threadID == displayedChat.id && [.failed, .interrupted].contains($0.state) && !dismissedJobIDs.contains($0.id) }
     }
@@ -189,7 +189,7 @@ extension LectureWindowModel {
         let attachments = failure?.attachments ?? chatDraftAttachments
         let studyContext = failure == nil ? (studyFocus?.checkedExerciseContext ?? studySolveContext) : failure?.studyContext
         let followsOtherLecture = (studyFocus?.entry.lectureID ?? ref.lectureID) != ref.lectureID
-        let allowsCardCreation = failure?.allowsCardCreation ?? (mode == .review && studyContext == nil && !followsOtherLecture)
+        let allowsCardCreation = failure?.allowsCardCreation ?? (!isStudyChat && studyContext == nil && !followsOtherLecture)
         let cardScope = failure?.cardScope ?? reviewCardScope
         let sourceSelection = failure?.sources ?? sources ?? lecture.currentChat.sources ?? ChatSources()
         let shouldResolveSources = failure?.resolveSources ?? resolveSources
@@ -208,7 +208,7 @@ extension LectureWindowModel {
         guard !question.isEmpty || !attachments.isEmpty else { return }
         let messageID = failure?.messageID ?? UUID()
         let turn = AskTurn(chatID: chatID, questionID: messageID)
-        let activity = offersAskActivity && failure == nil && app.adhdModeEnabled ? app.adhdModeActivity.activity() : nil
+        let activity = offersAskActivity && !Job.requestsCards(question) && failure == nil && app.adhdModeEnabled ? app.adhdModeActivity.activity() : nil
         let consumesDraft = failure == nil ||
             (chatPreparationFailure?.messageID == messageID && chatPreparationFailure?.restoredInDraft == true)
         var message = ChatMessage(id: messageID, role: .user, text: question)
@@ -303,7 +303,7 @@ extension LectureWindowModel {
         }
     }
     func newChat() async {
-        guard !readOnly, pendingNewChat == nil, newChatSaveTask == nil, runningChat == nil,
+        guard !readOnly, pendingNewChat == nil, newChatSaveTask == nil,
               !isStartingChat, !isImportingChatImages, !isShowingAskActivity else { return }
         chatDraftSaveTask?.cancel()
         pendingNewChat = PendingNewChat(leavingChatID: lecture.currentChat.id, draft: chatDraft, attachments: chatDraftAttachments)
@@ -357,7 +357,7 @@ extension LectureWindowModel {
         }
     }
     func resumeChat(_ id: UUID) async {
-        guard pendingNewChat == nil, runningChat == nil, !isStartingChat, !isImportingChatImages, !isShowingAskActivity else { return }
+        guard pendingNewChat == nil, !isStartingChat, !isImportingChatImages, !isShowingAskActivity else { return }
         if readOnly {
             readOnlyChatID = id == lecture.currentChat.id ? nil : id
             return

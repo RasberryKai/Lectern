@@ -8,13 +8,13 @@ extension JobRunner {
         try ChatAttachment.validateSelection(attachments)
         guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { throw AIError.configuration("Ask a question first.") }
         guard providers[backend] != nil else { throw AIError.configuration("Configure this AI backend in Settings.") }
-        let key = "lecture-chat:\(lectureID)"
+        let lecture = try await store.loadEditableLecture(moduleID: moduleID, lectureID: lectureID)
+        let key = "lecture-chat:\(lectureID):\(lecture.currentChat.id)"
         guard reservations.insert(key).inserted else { throw AIError.configuration("An answer is already preparing.") }
         defer { reservations.remove(key); schedule() }
-        let lecture = try await store.loadEditableLecture(moduleID: moduleID, lectureID: lectureID)
         guard expectedChatID == nil || lecture.currentChat.id == expectedChatID else { throw AIError.configuration("The chat changed while preparing this answer.") }
         if let existing = lecture.currentChat.messages.first(where: { $0.id == messageID }), let jobID = existing.editJobID { return jobID }
-        guard !lecture.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("Wait for this answer or stop it first.") }
+        guard !lecture.hasRunningAnswer(in: lecture.currentChat.id) else { throw AIError.configuration("Wait for this answer or stop it first.") }
         let resolvedModel: String
         switch backend {
         case .claudeCLI: resolvedModel = model.isEmpty ? AISettings.defaultCLIModel : model
@@ -25,6 +25,7 @@ extension JobRunner {
         job.isLectureChat = true
         job.pdfLayoutRevision = lecture.pdfLayoutRevision
         job.allowsCardCreation = allowsCardCreation ? true : nil
+        job.isCardRun = allowsCardCreation && Job.requestsCards(question) ? true : nil
         job.preservesCardApproval = preservesCardApproval ? true : nil
         let directory = store.jobDirectory(moduleID: moduleID, lectureID: lectureID, jobID: job.id)
         var committed = false
@@ -209,7 +210,7 @@ extension JobRunner {
             try Task.checkCancellation()
             guard latest.pdfLayoutRevision == frozen.pdfLayoutRevision else { throw LectureError.staleSnapshot }
             if let currentPDFVersion { try ChatSlideAssetCache.verifySource(currentPDF, version: currentPDFVersion) }
-            guard latest.currentChat.id == frozen.threadID, !latest.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("The chat changed while preparing this answer.") }
+            guard latest.currentChat.id == frozen.threadID, !latest.hasRunningAnswer(in: latest.currentChat.id) else { throw AIError.configuration("The chat changed while preparing this answer.") }
             if latest.currentChat.pointCursor == nil, externalFocus == nil, !allowsCardCreation, !ChatDistillationRules.isCardContext(contextRefs) {
                 latest.currentChat.pointCursor = latest.currentChat.messages.count
             }
@@ -256,7 +257,7 @@ extension JobRunner {
     \(PromptBuilder.termClozeGuidance)
     """
     private static let chatCardCreationInstructions = """
-    Review chat can add flashcards to the current card selection. Only when the latest student message asks to add cards, put each new card in newCards with its own front, back and sourceSlides array. An explicit follow-up like "yeah add one" can refer to a card discussed earlier. Use earlier conversation to resolve what the student means, never as authorization on its own. For questions, advice, or draft-only requests, return an empty newCards array.
+    Chat can add flashcards to this lecture. Only when the latest student message asks to add cards, put each new card in newCards with its own front, back and sourceSlides array. An explicit follow-up like "yeah add one" can refer to a card discussed earlier. Use earlier conversation to resolve what the student means, never as authorization on its own. For questions, advice, or draft-only requests, return an empty newCards array.
     Make each new card self-contained and test one idea. Consult the lecture and avoid duplicating existing cards. Include the one-based slide numbers that support the card. Use an empty sourceSlides array when no slide supports it. Never invent a source. Give a brief accompanying message. The app saves and links the new cards after validating your response, so do not claim a save has already happened or invent a card number for a new card.
     """
     static func chatSnapshot(lecture: Lecture, refs: [ContextRef], source: URL, directory: URL, cardScope: ReviewCardScope = .all,
@@ -449,7 +450,7 @@ extension JobRunner {
         }
         let drafts = reply.newCards ?? []
         guard drafts.isEmpty || snapshot?.allowsCardCreation == true else {
-            throw AIError.invalidResponse("New flashcards can only be added from Review chat.")
+            throw AIError.invalidResponse("Card creation was not enabled for this request.")
         }
         let sourcePages = Set(work.job.pages)
         let newCards = try drafts.map { draft in
@@ -458,10 +459,7 @@ extension JobRunner {
             guard !front.isEmpty, !back.isEmpty, draft.sourceSlides.allSatisfy(sourcePages.contains) else {
                 throw AIError.invalidResponse("AI returned a new flashcard with an empty side or invalid source slides.")
             }
-            let revision = CardRevision(front: front, back: back, author: .ai, reason: "Added from Review chat")
-            var card = Card(sourcePages: Set(draft.sourceSlides).sorted(), front: front, back: back, history: [revision])
-            if case .generation(let id) = snapshot?.cardScope { card.inheritedGenerationJobID = id }
-            return card
+            return CardDraft(front: front, back: back, sourcePages: Set(draft.sourceSlides).sorted())
         }
         guard !reply.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reply.quiz?.isEmpty == false || !newCards.isEmpty || !deletionRequests.isEmpty else {
             throw AIError.invalidResponse("AI returned an empty answer.")
@@ -473,11 +471,11 @@ extension JobRunner {
         trace.phase("lecture_persistence")
         _ = try await store.scopedLectureTransaction(moduleID: work.moduleID, lectureID: work.lectureID) { lecture in
             try Task.checkCancellation()
-            guard let j = lecture.jobs.firstIndex(where: { $0.id == work.job.id }), lecture.jobs[j].state == .running, lecture.currentChat.id == work.job.threadID else { throw LectureError.jobNotRunning(work.job.id) }
+            guard let j = lecture.jobs.firstIndex(where: { $0.id == work.job.id }), lecture.jobs[j].state == .running, let destination = lecture.chatPath(work.job.threadID) else { throw LectureError.jobNotRunning(work.job.id) }
             var message = ChatMessage(role: .assistant, text: reply.message); message.editJobID = work.job.id; message.quiz = reply.quiz ?? []; message.read = response.read; message.searchedLecture = response.searchedLecture
             message.sourceReceipt = sourceReceipt
             message.webReceipt = webReceipt
-            let user = lecture.currentChat.messages.last { $0.role == .user && $0.editJobID == work.job.id }
+            let user = lecture[keyPath: destination].messages.last { $0.role == .user && $0.editJobID == work.job.id }
             message.sourceLectures = user?.sourceLectures
             message.context = user?.context ?? []
             message.studyFocusLabel = user?.studyFocusLabel
@@ -502,10 +500,13 @@ extension JobRunner {
                 } else { message.pendingEdits = edits; message.conflictingCardIDs = conflicts; lecture.jobs[j].chatEditDisposition = .proposed }
             }
             if !newCards.isEmpty {
-                try LectureReducer.reduce(&lecture, action: .addCards(newCards))
-                message.createdCardIDs = newCards.map(\.id)
+                let start = lecture.cards.count
+                lecture.jobs[j].isCardRun = true
+                try LectureReducer.reduce(&lecture, action: .landGeneration(jobID: work.job.id, cards: newCards, skipped: [], usage: response.usage))
+                message.createdCardIDs = lecture.cards.dropFirst(start).map(\.id)
+                if message.createdCardIDs?.isEmpty == true { message.text = "No cards added. These cards are already in the lecture." }
             }
-            lecture.currentChat.messages.append(message); lecture.currentChat.updatedAt = Date()
+            lecture[keyPath: destination].messages.append(message); lecture[keyPath: destination].updatedAt = Date()
             lecture.jobs[j].state = .succeeded; lecture.jobs[j].usage = response.usage; lecture.jobs[j].finishedAt = Date()
             try Task.checkCancellation()
         }
@@ -544,14 +545,16 @@ extension JobRunner {
                 }
                 guard latest.jobs[j].state == .running else { return latest.jobs[j].state }
                 latest.jobs[j].state = .cancelled; latest.jobs[j].finishedAt = Date()
-                var message = ChatMessage(role: .assistant, text: partial)
+                var message = ChatMessage(role: .assistant, text: latest.jobs[j].runsCardCreation ? "" : partial)
                 message.stopped = true; message.editJobID = jobID; message.read = read
-                let user = latest.currentChat.messages.last(where: { $0.editJobID == jobID && $0.role == .user })
+                guard let destination = latest.chatPath(latest.jobs[j].threadID) else { throw LectureError.missingJob(jobID) }
+                let user = latest[keyPath: destination].messages.last(where: { $0.editJobID == jobID && $0.role == .user })
                 message.context = user?.context ?? []
                 message.studyFocusLabel = user?.studyFocusLabel
                 message.sourceLectures = user?.sourceLectures
                 message.sourceReceipt = sourceReceipt
-                latest.currentChat.messages.append(message)
+                latest[keyPath: destination].messages.append(message)
+                latest[keyPath: destination].updatedAt = Date()
                 return .cancelled
             }
             switch result.result {
@@ -577,7 +580,7 @@ extension JobRunner {
         guard job.pdfLayoutRevision == lecture.pdfLayoutRevision else {
             throw AIError.configuration("The slide order changed since this answer. Send a new message.")
         }
-        guard !lecture.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else { throw AIError.configuration("An answer is already running.") }
+        guard !lecture.hasRunningAnswer(in: lecture.currentChat.id) else { throw AIError.configuration("An answer is already running.") }
         let directory = store.jobDirectory(moduleID: moduleID, lectureID: lectureID, jobID: jobID)
         var restored = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: directory.appendingPathComponent("snapshot.json")))
         restored.request.workingDirectory = directory
@@ -595,7 +598,7 @@ extension JobRunner {
             guard latest.currentChat.id == job.threadID, let j = latest.jobs.firstIndex(where: { $0.id == jobID }) else {
                 throw AIError.configuration("The original chat is unavailable.")
             }
-            guard !latest.jobs.contains(where: { ($0.kind == .chat || $0.kind == .ask) && $0.state == .running }) else {
+            guard !latest.hasRunningAnswer(in: latest.currentChat.id) else {
                 throw AIError.configuration("An answer is already running.")
             }
             // Check at commit time so a concurrent retry cannot erase a newly saved creation receipt.
@@ -648,5 +651,18 @@ extension JobRunner {
         pending.append(Work(moduleID: moduleID, lectureID: lectureID, job: retry.result, request: snapshot.request, learningPointIDs: snapshot.learningPointIDs))
         emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"), isLectureChat: true)
         schedule()
+    }
+}
+
+extension Lecture {
+    public func hasRunningAnswer(in chatID: UUID) -> Bool {
+        jobs.contains { $0.state == .running && ($0.kind == .chat || $0.kind == .ask) && $0.threadID == chatID }
+    }
+
+    // Resolve inside the write transaction. The user may have switched chats since submission.
+    fileprivate func chatPath(_ id: UUID?) -> WritableKeyPath<Lecture, LectureChat>? {
+        if currentChat.id == id { return \.currentChat }
+        guard let index = archivedChats.firstIndex(where: { $0.id == id }) else { return nil }
+        return \.archivedChats[index]
     }
 }

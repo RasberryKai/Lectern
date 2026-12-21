@@ -241,6 +241,7 @@ struct SegmentedControl<Value: Hashable>: View {
     enum Size { case md, sm }
     var size: Size = .md
     var fillsWidth = false
+    var disabledOptions: Set<Value> = []
     var label: String?
     @FocusState private var focusedIndex: Int?
     @Environment(\.isEnabled) private var enabled
@@ -249,10 +250,11 @@ struct SegmentedControl<Value: Hashable>: View {
         HStack(spacing: 0) {
             ForEach(Array(options.enumerated()), id: \.offset) { index, option in
                 let active = option.value == selection
+                let disabled = disabledOptions.contains(option.value)
                 Button { selection = option.value } label: {
                     Text(option.label)
                         .font(.system(size: size == .sm ? 12 : 13, weight: active ? .semibold : .regular))
-                        .foregroundStyle(active ? Theme.onAccent : Theme.ink)
+                        .foregroundStyle(disabled ? Theme.faint : (active ? Theme.onAccent : Theme.ink))
                         .padding(.horizontal, fillsWidth ? 0 : (size == .sm ? 10 : 13))
                         .padding(.vertical, size == .sm ? 5 : 6)
                         .frame(maxWidth: fillsWidth ? .infinity : nil)
@@ -260,11 +262,12 @@ struct SegmentedControl<Value: Hashable>: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(disabled)
                 .focused($focusedIndex, equals: index)
                 .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
                     guard label != nil, enabled else { return .ignored }
                     let next = index + (press.key == .leftArrow ? -1 : 1)
-                    guard options.indices.contains(next) else { return .ignored }
+                    guard options.indices.contains(next), !disabledOptions.contains(options[next].value) else { return .ignored }
                     selection = options[next].value
                     focusedIndex = next
                     return .handled

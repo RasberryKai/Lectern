@@ -130,7 +130,7 @@ struct ModuleView: View {
                                 if let lecture = progress?.lectures.first(where: { $0.id == id }) {
                                     LectureDestination.open(lecture, in: moduleID, model: model)
                                 } else { model.openLecture(LectureRef(moduleID: moduleID, lectureID: id), mode: nil) }
-                            } else { Task { await model.chooseAndImportPDFs(into: moduleID, slot: slot.id.index) } }
+                            } else { openSlot(slot) }
                         } label: {
                             Text(String(format: "%02d", slot.id.index)).font(Theme.caption.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(slotTextColor(status))
@@ -293,6 +293,19 @@ struct ModuleView: View {
         .padding(.horizontal, 10).padding(.vertical, 8)
     }
 
+    private func openSlot(_ slot: LectureSlot) {
+        guard !archived, !importing else { return }
+        importing = true
+        Task {
+            defer { importing = false }
+            do {
+                let lecture = try await model.store.createLecture(Lecture(moduleID: moduleID, name: ""), slot: slot.id.index)
+                try await model.reloadNow()
+                model.openLecture(LectureRef(moduleID: moduleID, lectureID: lecture.id), mode: .review)
+            } catch { model.errorMessage = error.localizedDescription }
+        }
+    }
+
     private func emptySlotRow(_ slot: LectureSlot) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: 6) {
@@ -306,6 +319,9 @@ struct ModuleView: View {
                 .buttonStyle(LinkButtonStyle()).disabled(archived || importing)
                 .frame(width: 76, alignment: .trailing)
                 .accessibilityLabel("Import PDF for lecture \(slot.id.index)")
+            Button("Open") { openSlot(slot) }
+                .buttonStyle(SecondaryButtonStyle()).disabled(archived || importing)
+                .frame(width: 76, alignment: .trailing)
         }
         .font(Theme.body)
         .padding(.horizontal, 20).padding(.vertical, 14)
@@ -448,8 +464,12 @@ private struct LectureRow: View {
     }
 
     @ViewBuilder private var status: some View {
-        if lecture.runningGenerationIDs.contains(where: { !model.unpersistedJobFailures.contains($0) }) {
-            LectureGenerationProgress()
+        let count = lecture.runningGenerationIDs.filter { !model.unpersistedJobFailures.contains($0) }.count
+        if count > 0 {
+            HStack(spacing: 6) {
+                SketchGlyph().accessibilityHidden(true)
+                Text(count == 1 ? "Writing cards" : "Writing cards · \(count)").font(Theme.small)
+            }
         } else if let progress {
             let label = Format.statusLabel(progress.status.cardMakingStatus)
             LectureSteps(status: progress.status)
@@ -497,27 +517,6 @@ struct LecturePDFExportMenu: View {
         .disabled(pageCount == 0)
     }
 }
-
-private struct LectureGenerationProgress: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
-            let period = 1.8
-            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
-            let position = reduceMotion ? 0.5 : (1 - cos(phase * 2 * .pi)) / 2
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.goodWash)
-                Capsule().fill(Theme.good).frame(width: 45).offset(x: 91 * position)
-            }
-        }
-        .frame(width: 136, height: 5)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Generating flashcards")
-        .help("Generating flashcards")
-    }
-}
-
 
 struct MoveLectureSheet: View {
     @Environment(AppModel.self) private var model

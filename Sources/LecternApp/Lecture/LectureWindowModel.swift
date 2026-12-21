@@ -61,7 +61,8 @@ final class LectureWindowModel {
     var reviewSidebarTab: CardSidebarTab = .ask
     var reviewShowsSources: Bool { activeReviewSidebarTab == .slide }
     var activeReviewSidebarTab: CardSidebarTab {
-        reviewSidebarTab == .variations && selectedCard?.solve == nil ? .slide : reviewSidebarTab
+        if reviewSidebarTab == .variations && selectedCard?.solve != nil { return .variations }
+        return reviewSidebarTab == .ask || lecture.pageCount == 0 ? .ask : .slide
     }
     var panes = LecturePaneState()
     var chatContext = ChatContext()
@@ -168,6 +169,7 @@ final class LectureWindowModel {
         thumbnailsVisible = prefs.sidebarVisible
         coverageShowsBacks = prefs.coverageShowsBacks
         if !visibleCards.contains(where: { $0.id == selectedCardID }) { selectedCardID = visibleCards.first?.id }
+        if !isStudyChat && lecture.pageCount == 0 && activeCards.isEmpty { showAsk() }
         chatDraft = lecture.currentChat.draft
         chatDraftAttachments = lecture.currentChat.draftAttachments
         loadEditor()
@@ -540,6 +542,12 @@ final class LectureWindowModel {
     /// Called when the session's lecture changes. Keeps the user's in-flight typing, but picks
     /// up text that changed elsewhere (accepted proposal, restore, undo, another window).
     func syncEditor() {
+        // The first chat landing has no prior selection. Preserve an existing
+        // selection (and any pending edits) on every subsequent landing.
+        if selectedCardID == nil, mode == .review, let first = visibleCards.first {
+            selectCard(first.id)
+            return
+        }
         if !reviewScopes.contains(where: { $0.scope == reviewCardScope }) { setReviewScope(.all) }
         if let card = selectedCard, !scopedCards.contains(where: { $0.id == card.id }) {
             selectCard(visibleCards.first?.id)

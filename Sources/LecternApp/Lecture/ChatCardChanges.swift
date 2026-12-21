@@ -174,19 +174,44 @@ private struct ChatChangeChevron: View {
 
 struct ChatAddedCardsReceipt: View {
     let model: LectureWindowModel
+    let messageID: UUID
     let cardIDs: [UUID]
+    let skipped: [SkippedSlide]
+    @State private var showsSkips = false
 
     var body: some View {
-        let singleCardIsAvailable = cardIDs.count == 1 && cardIDs.first.flatMap { model.cardNumbers[$0] } != nil
-        ChatChangeReceipt {
-            Text(singleCardIsAvailable ? "Added" : "Added \(Format.count(cardIDs.count, "card"))")
-                .fontWeight(.semibold)
-            ForEach(cardIDs, id: \.self) { id in
-                if let number = model.cardNumbers[id] { ChatCardChip(model: model, cardID: id, number: number) }
+        let numbers = model.cardNumbers
+        let live = cardIDs.filter { numbers[$0] != nil }
+        if let first = live.first {
+            VStack(alignment: .leading, spacing: 7) {
+                Banner(.good, title: "Added \(Format.count(cardIDs.count, "card"))",
+                       message: skipped.isEmpty ? "" : "\(Format.count(skipped.count, "slide")) skipped.")
+                HStack(spacing: 5) {
+                    ForEach(live.count > 4 ? Array(live.prefix(3)) : live, id: \.self) { id in
+                        if let number = numbers[id] { ChatCardChip(model: model, cardID: id, number: number) }
+                    }
+                    if live.count > 4, let last = live.last, let number = numbers[last] {
+                        Text("…")
+                        ChatCardChip(model: model, cardID: last, number: number)
+                    }
+                }
+                HStack(spacing: 10) {
+                    Button("Review them") { model.showReviewCard(first) }.buttonStyle(LinkButtonStyle())
+                    Button("Undo") { Task { await model.dispatch(.undoCreation(messageID: messageID)) } }
+                        .buttonStyle(QuietButtonStyle(color: Theme.ink, size: .sm))
+                        .disabled(model.readOnly || live.count != cardIDs.count)
+                    if !skipped.isEmpty {
+                        Button("Why skipped?") { showsSkips.toggle() }.buttonStyle(LinkButtonStyle())
+                    }
+                }
+                if showsSkips {
+                    ForEach(skipped.indices, id: \.self) { i in
+                        Text("Slide \(skipped[i].slide) · \(skipped[i].reason)").font(Theme.small)
+                    }
+                }
             }
-            if model.activeCards.contains(where: { cardIDs.contains($0.id) && model.lecture.needsReview($0) }) {
-                Text("· to review")
-            }
+        } else {
+            Text("Cards removed").font(Theme.small).foregroundStyle(Theme.quiet)
         }
     }
 }
@@ -678,7 +703,10 @@ struct CardSuggestionBlock: View {
             preview(readOnly: false)
         case .applied:
             if let id = suggestion.cardID ?? suggestion.createdCardID, !suggestion.isEdit {
-                ChatAddedCardsReceipt(model: model, cardIDs: [id])
+                ChatChangeReceipt {
+                    Text("Added")
+                    if let number = model.cardNumbers[id] { ChatCardChip(model: model, cardID: id, number: number) }
+                }
             } else {
                 ChatChangeReceipt {
                     Text(suggestion.isEdit ? "Edited" : "Added a card").fontWeight(.semibold)

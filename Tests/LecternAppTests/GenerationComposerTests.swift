@@ -7,6 +7,29 @@ import Testing
 
 @MainActor
 struct GenerationComposerTests {
+    @Test func firstChatLandingSelectsACardAndLaterRunsKeepSelection() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-first-run-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        let module = try await store.createModule(name: "Creation")
+        let lecture = try await store.createLecture(Lecture(moduleID: module.id, name: "No slides"))
+        let provider = FakeAIProvider(responses: ["First", "Second"].map { title in
+            AIResponse(content: #"{"message":"Done","edits":[],"newCards":[{"front":"\#(title)","back":"Answer","sourceSlides":[]}]}"#)
+        })
+        let app = AppModel(store: store, fixtureProviders: [provider])
+        let session = LectureSession(lecture: lecture, store: store, runner: app.runner)
+        let model = LectureWindowModel(ref: LectureRef(moduleID: module.id, lectureID: lecture.id), session: session, app: app)
+        #expect(model.isAskVisible)
+        for _ in 0..<2 {
+            try await session.chat(question: "Make cards", contextRefs: [], allowsCardCreation: true)
+            await app.runner.waitUntilIdle()
+            try await session.refresh()
+            model.syncEditor()
+            #expect(model.selectedCard?.front == "First")
+        }
+        #expect(model.activeCards.count == 2)
+    }
+
     @Test func generateButtonSendsPendingDraftsAndOtherLectureContextWithoutSavedCurrentCards() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-generation-composer-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

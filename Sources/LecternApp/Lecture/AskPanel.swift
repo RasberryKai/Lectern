@@ -28,7 +28,7 @@ struct AskPanel: View {
     @State private var followsTranscript = true
 
     private var streamingAnswer: ChatTranscriptRow? {
-        guard !model.isStoppingChat, let job = model.displayedRunningChat,
+        guard !model.isStoppingChat, let job = model.displayedRunningChat, !job.runsCardCreation,
               let progress = model.progress(job.id), progress.stage != "Persistence failed" else { return nil }
         return ChatTranscriptRow.streaming(jobID: job.id, text: progress.streamedText)
     }
@@ -253,18 +253,27 @@ struct AskPanel: View {
         }).first { return slide }
         return page > 0 ? page : nil
     }
+    private var emptyLecture: Bool {
+        !model.isStudyChat && model.lecture.pageCount == 0 && model.activeCards.isEmpty
+    }
     private var screenEyebrow: String {
+        if emptyLecture {
+            let slot = model.app.module(model.ref.moduleID)?.lectureSlots[model.ref.lectureID]
+            return "Lecture \(Format.lectureName(model.lecture.name, slotNumber: slot)) · No slides"
+        }
         let mode = model.isStudyChat ? "Study" : model.mode == .review ? "Review" : "Prepare"
         let context = [screenCardNumber.map { "Card \($0)" }, screenPage.map { "Slide \($0)" }].compactMap { $0 }
         return ([mode] + (context.isEmpty ? [model.lecture.name] : context)).joined(separator: " · ")
     }
     private var emptyTitle: String {
+        if emptyLecture { return "Ask, or make cards" }
         if let number = screenCardNumber { return "Ask about card \(number)" }
         if cardID != nil { return "Ask about this card" }
         return screenPage.map { "Ask about slide \($0)" } ?? "Ask about this lecture"
     }
     private var emptyLine: String {
         if model.readOnly { return "Resume this chat to ask a question." }
+        if emptyLecture { return "Paste a screenshot, drop a file, or just describe it. Ask for cards and they land in Review." }
         if cardID != nil {
             if model.mode == .review, !model.isStudyChat {
                 return "Ask about it, or tell it what to change on the card."
@@ -284,7 +293,7 @@ struct AskPanel: View {
                 .font(Theme.eyebrow).tracking(0.65).textCase(.uppercase)
                 .foregroundStyle(Theme.quiet).padding(.top, 19)
             Text(emptyTitle)
-                .font(Theme.heading(27)).tracking(-0.9).foregroundStyle(Theme.ink)
+                .font(Theme.heading(emptyLecture ? 24 : 27)).tracking(-0.9).foregroundStyle(Theme.ink)
                 .accessibilityAddTraits(.isHeader).padding(.top, 7)
             Text(emptyLine)
                 .font(.system(size: 13.5)).foregroundStyle(Theme.quiet)
@@ -304,6 +313,8 @@ struct AskPanel: View {
                     Banner(.bad, title: "Couldn’t save the answer", message: progress?.warning ?? "")
                 } else if model.isStoppingChat {
                     ChatWorkingIndicator(doing: "Stopping", done: nil)
+                } else if job.runsCardCreation {
+                    CardRunBlock(model: model, job: job)
                 } else if let hint = model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: job.id)) {
                     ChatWorkingIndicator(hint)
                 }
@@ -814,7 +825,7 @@ struct ChatHistoryControls: View {
                 .help("Earlier chats").popover(isPresented: $history, arrowEdge: .bottom) { historyList }
             Button { Task { await model.newChat() } } label: { Image(systemName: "square.and.pencil") }
                 .help("New chat · ⌘N").accessibilityLabel("New chat")
-                .disabled(model.readOnly || model.pendingNewChat != nil || model.runningChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
+                .disabled(model.readOnly || model.pendingNewChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
         }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.quiet)
     }
     private var historyList: some View {
@@ -831,8 +842,12 @@ struct ChatHistoryControls: View {
                                         Text(chat.title.isEmpty ? "Untitled chat" : chat.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
                                         Text("\(chat.updatedAt.formatted(date: .abbreviated, time: .omitted)) · \(chat.messages.count) messages").font(Theme.caption).foregroundStyle(Theme.faint)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                }.buttonStyle(.plain).disabled(model.pendingNewChat != nil || model.runningChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
-                                Button { deleting = chat.id } label: { Image(systemName: "trash").foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("Delete chat").disabled(model.readOnly || model.pendingNewChat != nil)
+                                }.buttonStyle(.plain).disabled(model.pendingNewChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
+                                if model.lecture.hasRunningAnswer(in: chat.id) {
+                                    SketchGlyph().accessibilityLabel("Running")
+                                } else {
+                                    Button { deleting = chat.id } label: { Image(systemName: "trash").foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("Delete chat").disabled(model.readOnly || model.pendingNewChat != nil)
+                                }
                             }
                             if deleting == chat.id {
                                 HStack { Text("Delete this chat?").font(Theme.small); Spacer(); Button("Cancel") { deleting = nil }; Button("Delete", role: .destructive) { Task { await model.deleteChat(chat.id); deleting = nil } } }.font(Theme.small)

@@ -451,7 +451,7 @@ public actor JobRunner {
             !lecture.cards.contains { !$0.isSuperseded && $0.learningPointID == draft.pointID }
     }
 
-    private static func normalizedCardKey(front: String, back: String, solve: SolveDraft?) -> String {
+    static func normalizedCardKey(front: String, back: String, solve: SolveDraft?) -> String {
         func normalize(_ text: String) -> String {
             text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }

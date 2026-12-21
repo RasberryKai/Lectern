@@ -89,7 +89,6 @@ struct PrepareView: View {
                 visibleSlides.indices.contains(offset) ? visibleSlides[offset].pageIndex : nil
             }
             VStack(alignment: .leading, spacing: 8) {
-                if let landed = model.landedGenerate { LandingBanner(model: model, job: landed) }
                 ForEach(Array(model.lecture.skippedSlides.filter { $0.slide == page }.suffix(1).enumerated()), id: \.offset) { _, skipped in
                     Label("AI skipped this slide: \(skipped.reason)", systemImage: "arrow.uturn.right")
                         .font(Theme.small).foregroundStyle(Theme.amber)
@@ -212,43 +211,6 @@ private struct SlideCell: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Slide \(page), \(slide.isSelected ? "selected" : "not selected"), \(coverage) cards")
         .accessibilityAddTraits(focused ? .isSelected : [])
-    }
-}
-
-// MARK: - Landing banner
-
-struct LandingBanner: View {
-    let model: LectureWindowModel
-    let job: Job
-    @State private var showSkipped = false
-
-    var body: some View {
-        let cards = model.lecture.cards.filter { if case .generated(let id) = $0.origin { return id == job.id }; return false }
-        let skipped = model.lecture.skippedSlides.filter { job.pages.contains($0.slide) }
-        let warning = model.progress(job.id)?.warning
-        let title = "Added \(Format.count(cards.count, "card")) from \(Format.count(job.pages.count, "slide"))\(skipped.isEmpty ? "" : " · \(skipped.count) skipped")"
-        Banner(.good, title: title, message: warning ?? "", onDismiss: { model.dismissedJobIDs.insert(job.id) }) {
-            HStack {
-                if !skipped.isEmpty {
-                    Button("Why skipped?") { showSkipped = true }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
-                        .popover(isPresented: $showSkipped) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(Array(skipped.enumerated()), id: \.offset) { _, item in
-                                    Text("Slide \(item.slide): \(item.reason)").font(Theme.small)
-                                }
-                            }
-                            .padding(14).frame(width: 340)
-                        }
-                }
-                if !cards.isEmpty {
-                    Button("Review them") {
-                        model.setMode(.review)
-                        model.revealGenerated(job.id)
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                }
-            }
-        }
     }
 }
 

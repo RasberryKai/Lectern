@@ -200,6 +200,8 @@ public struct Card: Codable, Equatable, Identifiable, Sendable {
     public var isSuperseded: Bool { supersededBy != nil }
     public var changedSinceExport: Bool { exported.map { $0.revisionID != currentRevisionID } ?? false }
     public var proposalIsStale: Bool { proposal.map { $0.baseRevisionID != currentRevisionID } ?? false }
+    /// Provenance for chat receipts, independent of whether the card cites a slide.
+    public var creationRunID: UUID? = nil
     public var requiresSourcePages: Bool {
         // Earlier builds stored self-contained solve exercises without source slides.
         guard solve == nil else { return false }
@@ -505,6 +507,14 @@ public struct Job: Codable, Equatable, Identifiable, Sendable {
     public var isLectureChat: Bool? = nil
     /// True for Review chat. Nil on older jobs.
     public var allowsCardCreation: Bool? = nil
+    public var isCardRun: Bool? = nil
+    /// Drives progress presentation only. Authorization and validation remain in the provider contract.
+    public static func requestsCards(_ question: String) -> Bool {
+        let text = question.lowercased()
+        return text.range(of: #"\b(make|add|generate|write|create|build|turn|erstelle|mach|schreib)\b.{0,100}\b(flash\s*cards?|cards?|karteikarten?|karten?)\b"#, options: .regularExpression) != nil
+    }
+    public var runsCardCreation: Bool { kind == .generate || isCardRun == true }
+    public var creationSkips: [SkippedSlide]? = nil
     /// Study edits retain an approved card's review status when the job applies.
     var preservesCardApproval: Bool? = nil
     public internal(set) var studyEditTarget: StudyEditTarget? = nil

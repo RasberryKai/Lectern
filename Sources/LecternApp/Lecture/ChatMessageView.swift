@@ -79,14 +79,18 @@ struct ChatMessageView: View {
             ChatWebSourcesPanel(sources: sources)
                 .transition(.offset(y: 3).combined(with: .opacity))
         }
-        if message.stopped { Text("Stopped").font(Theme.caption).foregroundStyle(Theme.faint) }
+        if message.stopped {
+            if lectureChatJob?.runsCardCreation == true {
+                Banner(.neutral, title: "Stopped while writing", message: "No cards added. Send again to start over.")
+            } else { Text("Stopped").font(Theme.caption).foregroundStyle(Theme.faint) }
+        }
         else if lectureChatJob?.state == .failed {
             Text("Partial answer").font(Theme.caption).foregroundStyle(Theme.faint)
         }
         if message.searchedLecture && message.sourceReceipt == nil { Text("Searched the lecture").font(Theme.caption).foregroundStyle(Theme.faint) }
         if !message.quiz.isEmpty { quiz }
         if let ids = message.createdCardIDs, !ids.isEmpty {
-            ChatAddedCardsReceipt(model: model, cardIDs: ids)
+            ChatAddedCardsReceipt(model: model, messageID: message.id, cardIDs: ids, skipped: lectureChatJob?.creationSkips ?? [])
         }
         if let requests = message.deletionRequests, !requests.isEmpty {
             ChatDeletionBlock(model: model, chatID: model.displayedChat.id, message: message, requests: requests)
