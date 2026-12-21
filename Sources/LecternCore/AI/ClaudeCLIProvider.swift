@@ -798,7 +798,10 @@ private final class CLIInvocation: @unchecked Sendable {
         process.standardInput = FileHandle(forReadingAtPath: promptURL.path) ?? FileHandle.nullDevice
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
-        process.terminationHandler = { [weak self] _ in self?.terminated() }
+        process.terminationHandler = { [weak self] process in
+            AIChildProcesses.unregister(process.processIdentifier)
+            self?.terminated()
+        }
     }
 
     func run() async throws -> CLIProcessResult {
@@ -815,6 +818,7 @@ private final class CLIInvocation: @unchecked Sendable {
         }
         do {
             try process.run()
+            AIChildProcesses.register(process)
             trace?.record("process_started", ["process": diagnosticPrefix, "pid": process.processIdentifier])
         }
         catch {
