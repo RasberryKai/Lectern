@@ -230,10 +230,10 @@ private struct CardList: View {
                                 let cards = groups[job.id] ?? []
                                 let showAll = expanded.contains(job.id) || cards.dropFirst(3).contains { $0.id == model.selectedCardID }
                                 if landed.count + running.count > 1 {
-                                    let title = model.runChat(job)?.title ?? "Chat"
+                                    let title = model.runChat(job)?.title
                                     let time = (job.finishedAt ?? job.startedAt).formatted(date: .omitted, time: .shortened)
-                                    Text("\(title) · \(Format.count(cards.count, "card")) from \(model.runOrigin(job)) · \(time)")
-                                        .font(Theme.caption).foregroundStyle(Theme.quiet).lineLimit(1).truncationMode(.middle)
+                                    RunCaption(title: title, details: "\(Format.count(cards.count, "card")) from \(model.runOrigin(job)) · \(time)")
+                                        .font(Theme.caption).foregroundStyle(Theme.quiet)
                                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.top, 8)
                                 }
                                 ForEach(showAll ? cards : Array(cards.prefix(3))) { card in

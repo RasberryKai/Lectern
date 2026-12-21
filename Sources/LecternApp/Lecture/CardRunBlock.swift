@@ -107,6 +107,20 @@ struct CardRunBlock: View {
     }
 }
 
+/// A chat title that shortens on its own, so the run details after it always stay readable.
+struct RunCaption: View {
+    let title: String?
+    let details: String
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(title ?? "Chat").lineLimit(1).truncationMode(.tail)
+            Text(" · \(details)").lineLimit(1).fixedSize()
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct CardRunRow: View {
     let model: LectureWindowModel
     let job: Job
@@ -118,9 +132,15 @@ struct CardRunRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Writing your cards").font(Theme.body.weight(.semibold))
                 TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
-                    let prefix = model.cardRuns.count > 1 ? "\(model.runChat(job)?.title ?? "Chat") · \(model.runSource(job)) · " : ""
-                    Text("\(prefix)\(job.elapsed(context.date))\(prefix.isEmpty ? " · they land here" : "")")
-                        .font(Theme.caption).monospacedDigit().foregroundStyle(Theme.quiet).lineLimit(1).truncationMode(.middle)
+                    Group {
+                        if model.cardRuns.count > 1 {
+                            RunCaption(title: model.runChat(job)?.title,
+                                       details: "\(model.runSource(job)) · \(job.elapsed(context.date))")
+                        } else {
+                            Text("\(job.elapsed(context.date)) · they land here").lineLimit(1)
+                        }
+                    }
+                    .font(Theme.caption).monospacedDigit().foregroundStyle(Theme.quiet)
                 }
                 ProgressBar(value: Double(job.cardStep(model.progress(job.id))), total: 3, tone: .ai)
             }
@@ -160,8 +180,8 @@ private struct HiddenRunRow: View {
                 GenerationAnimation().scaleEffect(0.15).frame(width: 42, height: 30)
                     .background(Theme.canvas).clipShape(RoundedRectangle(cornerRadius: Radius.m))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(model.runChat(job)?.title ?? "Chat") · from \(model.runOrigin(job))")
-                        .font(Theme.body.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    RunCaption(title: model.runChat(job)?.title, details: "from \(model.runOrigin(job))")
+                        .font(Theme.body.weight(.semibold)).foregroundStyle(Theme.ink)
                     TimelineView(.periodic(from: job.startedAt, by: 1)) { tick in
                         Text("\(stage) · \(job.elapsed(tick.date))")
                             .font(Theme.caption).monospacedDigit().foregroundStyle(Theme.quiet)
@@ -217,7 +237,7 @@ struct MakeCardsControl: View {
                                 Task { await model.openRun(run) }
                             }
                         }
-                    }.padding(6).frame(width: 300)
+                    }.padding(6).frame(width: 300).background(Theme.surface)
                 }
                 .transition(transition)
             } else if let receipt, !model.isAskVisible {
