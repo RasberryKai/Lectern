@@ -76,6 +76,9 @@ import LecternCore
         let sessionCommands: Set<String> = ["migrate-default", "generate", "revise", "ask", "retry", "demo"]
         let sessionLock = try sessionCommands.contains(command) ? LibrarySessionLock(rootURL: store.rootURL) : nil
         defer { withExtendedLifetime(sessionLock) {} }
+        if ["create-module", "demo", "restore", "restore-module", "migrate-slides", "migrate-reviewer", "migrate-default"].contains(command) {
+            try await store.initializeEmptyLibrary()
+        }
         let runner = JobRunner(store: store, providers: [ClaudeCLIProvider(settings: savedSettings), MessagesAPIProvider(settings: savedSettings), CodexCLIProvider(settings: savedSettings)])
         let service = LibraryService(store: store, runner: runner)
         func arg(_ index: Int) throws -> String {

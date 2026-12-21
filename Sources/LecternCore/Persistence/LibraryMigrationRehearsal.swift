@@ -62,14 +62,19 @@ public enum LibraryMigrationRehearsal {
         }
         if LibraryLayout.usesSQLite(root) {
             let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .upgrade)
-            guard try db.rows("PRAGMA user_version", map: { $0.int(0) }).first == 1 else {
-                throw LibraryError.invalid("This library is already using SQLite v2.")
+            guard try db.rows("PRAGMA user_version", map: { $0.int(0) }).first != LibrarySQLite.schemaVersion else {
+                throw LibraryError.invalid("This library is already using SQLite v3.")
             }
         }
         let work = previous.deletingLastPathComponent().appendingPathComponent(".cutover-\(UUID())")
         let report = try await run(from: root, to: work, sourceLocked: true)
         defer { try? files.removeItem(at: work) }
         let staged = work.appendingPathComponent("Library", isDirectory: true)
+        // In-place upgrades retain local consent. Rehearsals and imported backups never inherit it.
+        let consent = root.appendingPathComponent(LibraryMCPSettings.filename)
+        if try item(consent) == S_IFREG {
+            try files.copyItem(at: consent, to: staged.appendingPathComponent(LibraryMCPSettings.filename))
+        }
         let receipt = Cutover(path: root.path, old: live, new: try inode(staged), report: report)
         try JSONEncoder().encode(receipt).write(to: work.appendingPathComponent(receiptName))
         try Task.checkCancellation()
@@ -124,6 +129,7 @@ public enum LibraryMigrationRehearsal {
             guard before.filter({ $0.key != LibrarySQLite.filename }) == after.filter({ $0.key != LibrarySQLite.filename }) else {
                 throw LibraryError.invalid("Assets changed while upgrading the staged database.")
             }
+            _ = try LibrarySQLite.importSidecars(in: root)
             let store = LibraryStore(rootURL: root)
             try await store.recoverPendingExports()
             try await store.validateBackupLibrary()
@@ -161,11 +167,12 @@ public enum LibraryMigrationRehearsal {
             if let hash = afterRecovery[path], hash == beforeRecovery[path] { aliases[path] = (identity, hash) }
         }
         try write(snapshot, to: candidate, aliases: aliases)
+        let retired = try LibrarySQLite.importSidecars(in: root)
         let eventCount = try compare(snapshot, to: candidate)
         let report = LibraryMigrationReport(modules: snapshot.modules.count,
                                             lectures: snapshot.modules.reduce(0) { $0 + $1.lectures.count },
                                             committedReviewEvents: eventCount,
-                                            retainedAssets: retained.count,
+                                            retainedAssets: retained.count - retired,
                                             recoveredPaths: recovered,
                                             ignoredJournalTailBytes: snapshot.ignoredTailBytes)
         return try publish(report, staging: staging, destination: destination)

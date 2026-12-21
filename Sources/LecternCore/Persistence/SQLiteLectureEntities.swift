@@ -1,8 +1,12 @@
 import Foundation
 
 extension LibrarySQLite {
-    private enum Entity: String, CaseIterable {
-        case cards, jobs
+    enum Entity: String {
+        case cards, jobs, pdf_parts, messages, learning_points
+
+        var scope: String {
+            "module_id=? AND lecture_id=?" + (self == .messages || self == .learning_points ? " AND kind=? AND owner=?" : "")
+        }
 
         var schema: String {
             """
@@ -25,7 +29,7 @@ extension LibrarySQLite {
             PRIMARY KEY(module_id, lecture_id),
             FOREIGN KEY(module_id, lecture_id) REFERENCES lectures(module_id, id) ON DELETE CASCADE
         ) STRICT;
-        """ + Entity.allCases.map(\.schema).joined(separator: "\n") + """
+        """ + [Entity.cards, .jobs].map(\.schema).joined(separator: "\n") + """
         -- Study event identity includes module and card but no lecture.
         CREATE UNIQUE INDEX study_card_owner ON cards(module_id, id);
         """
@@ -57,12 +61,8 @@ extension LibrarySQLite {
             throw LibraryError.unsupportedSchema(lecture.schemaVersion)
         }
         let key = [Value.text(lecture.moduleID.uuidString), .text(lecture.id.uuidString)]
-        let body = residual(lecture)
-        if old.map(residual) != body {
-            try execute("""
-                INSERT INTO lectures (module_id,id,payload_version,payload) VALUES (?,?,2,?)
-                ON CONFLICT(module_id,id) DO UPDATE SET payload_version=2,payload=excluded.payload
-                """, key + [.blob(try JSONEncoder().encode(body))])
+        if old == nil {
+            try execute("INSERT INTO lectures(module_id,id) VALUES (?,?)",key)
         }
         try execute("""
             INSERT INTO lecture_headers VALUES (?,?,?,?,?)
@@ -72,33 +72,36 @@ extension LibrarySQLite {
                         .integer(lecture.cards.count), .integer(lecture.jobs.count)])
         try sync(.cards, key, old?.cards ?? [], lecture.cards)
         try sync(.jobs, key, old?.jobs ?? [], lecture.jobs)
+        try writeContent(lecture,old,key)
         lastLecture = lecture
     }
 
-    private func sync<T: Identifiable & Encodable & Equatable>(_ table: Entity, _ key: [Value],
+    func sync<T: Identifiable & Encodable & Equatable>(_ table: Entity, _ key: [Value],
         _ old: [T], _ new: [T]) throws where T.ID == UUID {
         guard Set(new.map(\.id)).count == new.count else {
             throw LibraryError.invalid("Duplicate identity in \(table.rawValue).")
         }
+        let identity = key.count == 2 ? "module_id,lecture_id,id" : "module_id,lecture_id,kind,owner,id"
+        let placeholders = Array(repeating: "?", count: key.count).joined(separator: ",")
         // Vacate changed positions first so swaps never violate ordinal uniqueness.
         for (i, item) in old.enumerated() where i >= new.count || new[i].id != item.id {
-            try execute("DELETE FROM \(table.rawValue) WHERE module_id=? AND lecture_id=? AND id=?",
+            try execute("DELETE FROM \(table.rawValue) WHERE \(table.scope) AND id=?",
                         key + [.text(item.id.uuidString)])
         }
         for (i, item) in new.enumerated() where i >= old.count || old[i] != item {
             try execute("""
-                INSERT INTO \(table.rawValue) VALUES (?,?,?,?,1,?)
-                ON CONFLICT(module_id,lecture_id,id) DO UPDATE SET payload=excluded.payload
+                INSERT INTO \(table.rawValue) VALUES (\(placeholders),?,?,1,?)
+                ON CONFLICT(\(identity)) DO UPDATE SET payload=excluded.payload
                 """, key + [.text(item.id.uuidString), .integer(i), .blob(try JSONEncoder().encode(item))])
         }
     }
 
-    private func entities<T: Identifiable & Decodable>(_ table: Entity, _ key: [Value], count: Int) throws -> [T]
+    func entities<T: Identifiable & Decodable>(_ table: Entity, _ key: [Value], count: Int) throws -> [T]
         where T.ID == UUID {
         var ordinal = 0
         let result = try rows("""
             SELECT id,ordinal,payload,payload_version FROM \(table.rawValue)
-            WHERE module_id=? AND lecture_id=? ORDER BY ordinal
+            WHERE \(table.scope) ORDER BY ordinal
             """, key) { row in
             let item = try row.decode(T.self, column: 2, version: 3)
             guard try row.id(0) == item.id, row.int(1) == ordinal else {
@@ -111,7 +114,7 @@ extension LibrarySQLite {
         return result
     }
 
-    func lecture(moduleID: UUID, id: UUID) throws -> Lecture {
+    private func v2Lecture(moduleID: UUID, id: UUID) throws -> Lecture {
         let key = [Value.text(moduleID.uuidString), .text(id.uuidString)]
         guard let (body, date, cards, jobs) = try rows("""
             SELECT l.payload,l.payload_version,h.updated_at,h.card_count,h.job_count
@@ -119,7 +122,11 @@ extension LibrarySQLite {
             WHERE l.module_id=? AND l.id=?
             """, key, map: { row in
             guard row.int(1) == 2 else { throw LibraryError.unsupportedSchema(row.int(1)) }
-            return (try JSONDecoder().decode(Lecture.self, from: row.data(0)), row.date(2), row.int(3), row.int(4))
+            let bytes = try row.data(0)
+            let lecture = try JSONDecoder().decode(Lecture.self, from: bytes)
+            try Self.checkFields(JSONSerialization.jsonObject(with: bytes),
+                                 against: JSONSerialization.jsonObject(with: JSONEncoder().encode(lecture)))
+            return (lecture, row.date(2), row.int(3), row.int(4))
         }).first, let date else { throw LibraryError.unavailable("Missing lecture or header.") }
         guard body.moduleID == moduleID, body.id == id, body == residual(body) else {
             throw LibraryError.invalid("Inconsistent lecture identity or residual.")
@@ -140,7 +147,7 @@ extension LibrarySQLite {
         if let source = original as? [String: Any], let output = encoded as? [String: Any] {
             for (key, value) in source where !(value is NSNull) {
                 guard let next = output[key] else {
-                    throw LibraryError.invalid("Unrecognized field in the original lecture: \\(key).")
+                    throw LibraryError.invalid("Unrecognized field in the original lecture: \(key).")
                 }
                 if key == "fullLectures", let oldPairs = value as? [Any], let newPairs = next as? [Any] {
                     // Codable writes UUID-keyed dictionaries as alternating keys and values.
@@ -170,29 +177,35 @@ extension LibrarySQLite {
     static func upgradeStagedDatabase(in root: URL, afterLecture: () throws -> Void = {}) throws {
         let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .upgrade)
         try db.validateIntegrity()
-        guard try db.rows("PRAGMA user_version", map: { $0.int(0) }).first == 1 else { return }
+        let version = try db.rows("PRAGMA user_version", map: { $0.int(0) }).first
+        guard version != schemaVersion else { return }
         try db.transaction {
-            try db.execute(entitySchema)
+            if version == 1 { try db.execute(entitySchema) }
+            try db.execute(contentSchema)
             for module in try db.moduleIDs() {
                 for id in try db.lectureIDs(moduleID: module) {
                     let key = [Value.text(module.uuidString), .text(id.uuidString)]
-                    guard let (original, bytes) = try db.rows("SELECT payload,payload_version FROM lectures WHERE module_id=? AND id=?",
-                        key, map: { try ($0.decode(Lecture.self, column: 0, version: 1), $0.data(0)) }).first,
-                        original.id == id, original.moduleID == module else {
-                        throw LibraryError.invalid("Inconsistent original lecture identity.")
+                    let original: Lecture
+                    if version == 1 {
+                        guard let (value, bytes) = try db.rows("SELECT payload,payload_version FROM lectures WHERE module_id=? AND id=?",
+                            key, map: { try ($0.decode(Lecture.self, column: 0, version: 1), $0.data(0)) }).first,
+                            value.id == id, value.moduleID == module else { throw Self.inconsistent }
+                        original = value
+                        try checkFields(JSONSerialization.jsonObject(with: bytes),
+                                        against: JSONSerialization.jsonObject(with: JSONEncoder().encode(value)))
+                        try db.execute("INSERT INTO lecture_headers VALUES (?,?,?,?,?)",
+                            key + [.real(value.updatedAt.timeIntervalSinceReferenceDate),.integer(value.cards.count),.integer(value.jobs.count)])
+                        try db.sync(.cards,key,[],value.cards)
+                        try db.sync(.jobs,key,[],value.jobs)
+                    } else {
+                        original = try db.v2Lecture(moduleID:module,id:id)
                     }
-                    guard original.schemaVersion == Lecture.currentSchemaVersion else {
-                        throw LibraryError.unsupportedSchema(original.schemaVersion)
-                    }
-                    try checkFields(JSONSerialization.jsonObject(with: bytes),
-                                    against: JSONSerialization.jsonObject(with: JSONEncoder().encode(original)))
-                    try db.writeLecture(original, replacing: nil)
-                    guard try db.lecture(moduleID: module, id: id) == original else {
-                        throw LibraryError.invalid("Lecture did not round-trip during migration.")
-                    }
+                    try db.writeContent(original,nil,key)
+                    guard try db.lecture(moduleID:module,id:id) == original else { throw Self.inconsistent }
                     try afterLecture()
                 }
             }
+            try db.execute("ALTER TABLE lectures DROP COLUMN payload; ALTER TABLE lectures DROP COLUMN payload_version")
             try db.validateIntegrity()
             try db.execute("PRAGMA user_version = \(schemaVersion)")
         }
