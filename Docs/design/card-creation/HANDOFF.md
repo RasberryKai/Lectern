@@ -1,6 +1,6 @@
 # Card creation: one chat makes cards (option A)
 
-Generate and the Ask AI chat become one way to make cards. The chat is the only AI surface: it hands every card ask to the Generate pipeline, and new cards are appended to the lecture (they never replace existing ones). One sketch-card animation shows every card job, at three sizes. Lectures can exist without slides.
+Generate and the Ask AI chat become one way to make cards. Card sets are removed. The chat is the only AI surface: it hands every card ask to the Generate pipeline, and new cards are appended to the lecture (they never replace existing ones). One sketch-card animation shows every card job, at three sizes. Lectures can exist without slides.
 
 Follow the Lectern design system: https://claude.ai/artifact/Qy1QgQHqu5tUtF2ZxWPBsX; map colours, radii and type to Theme.swift tokens.
 
@@ -46,12 +46,11 @@ Open `boards/*.html` in a browser (static, 1280×800). `screens/*.png` are the s
   - Add + New card (no AI) next to Search cards.
   - A card leaves Just added once it gets Good or Bad.
   - A later run on the same slides drops duplicates of cards that landed in the meantime.
-- **Open (wait for Kai, don't build these yet):**
-  - Sets become batch labels (filter only), and Practice takes all approved cards.
-  - On upgrade, archive the unpicked sets of old lectures (out of Practice, still viewable).
-- Not in the design system yet (drawn with its tokens): the composer + Send/Stop, the sketch-card scene, the set picker, slide thumbnails + the note field, the popover, and the card face type sizes (24/19).
+- **Sets are removed completely** (Kai, Dec 21). No set picker in the Review top bar, no batch labels, no set filter. A lecture just has its cards; Practice and Anki take all approved cards. Remove `ReviewCardScope.generation` / `selectedReviewCardScope` usage and the set menu.
+- **Migration:** on upgrade, every set that is not the lecture's selected set is deleted with its cards. The selected set's cards become the lecture's cards. Lectures with one set are unchanged. Write a one-time backup of the library before this migration runs.
+- Not in the design system yet (drawn with its tokens): the composer + Send/Stop, the sketch-card scene, slide thumbnails + the note field, the popover, and the card face type sizes (24/19).
 
 ## SwiftUI views touched
-`Review/GenerationOverlay.swift` (scene reused, overlay removed), `Review/ReviewView.swift` (Just added, + New card, row), `Lecture/AskPanel.swift` + `ChatMessageView.swift` (job block, receipt, Stop), `Lecture/JobBar.swift` (removed), `Lecture/GenerateCardsPane.swift` / `GenerationComposer.swift` (Generate pane folds into the chat), `Lecture/PrepareView.swift` + `LectureWindow.swift` (status button), `Library/ModuleView.swift` (empty slot Open, row status), `LecternCore/AI/JobRunner.swift` + `LectureChatRunner.swift` (one run per chat).
+`Review/GenerationOverlay.swift` (scene reused, overlay removed), `Review/ReviewView.swift` (Just added, + New card, row, set menu removed), `Lecture/AskPanel.swift` + `ChatMessageView.swift` (job block, receipt, Stop), `Lecture/JobBar.swift` (removed), `Lecture/GenerateCardsPane.swift` / `GenerationComposer.swift` (Generate pane folds into the chat), `Lecture/PrepareView.swift` + `LectureWindow.swift` (status button), `Library/ModuleView.swift` (empty slot Open, row status), `LecternCore/AI/JobRunner.swift` + `LectureChatRunner.swift` (one run per chat), LecternCore store + Practice/Anki export (sets removed, migration).
 
 `css/app.css` = board layout + token variables. `css/lectern-ds.css` = the design system's component CSS. `css/tokens.json` = the system's tokens.
