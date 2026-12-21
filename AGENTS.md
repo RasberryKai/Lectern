@@ -20,4 +20,5 @@ Status and acquire reclaim expired slots once their workers exit. If a slot repo
 - No local `ButtonStyle`s, tags, banners or field styles. No `Color(hex:)` or `cornerRadius:` literals in views: use `Theme` colours and `Radius.s/m/l`.
 - Need something the system lacks? Add it to `Design/` first, with light and dark values, then use it.
 - Check every changed screen in light and dark.
+- Whenever a design system re-sync is needed, include a short, copy-ready report for the design agent before the closing marker. Name the tokens and components that changed in code, specify what to update in the design artifact and its export, and flag any intentional exceptions to preserve.
 - If you changed anything under `Design/`, end your handoff with "Design system needs a re-sync".
