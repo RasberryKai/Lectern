@@ -4,6 +4,10 @@ Standalone repository: [RasberryKai/Lectern](https://github.com/RasberryKai/Lect
 
 Native macOS 26 / Swift 6 learning app: the `LecternCore` backend and the `LecternApp` SwiftUI frontend that consumes it. No third-party dependencies. The existing Slide Learning and Flashcard Reviewer applications are unchanged.
 
+## Library compatibility
+
+New libraries use SQLite schema 3. Before opening an older SQLite library, follow the [offline upgrade and rollback guide](Docs/Storage-v3.md). Use compatible app, CLI and MCP builds together. File assets stay on disk.
+
 ## Run the app
 
 ```sh

@@ -29,6 +29,7 @@ public struct LibraryService: Sendable {
     /// Restore and interrupted export recovery can change the authoritative library.
     public func prepareForLibraryAccess() async throws {
         try await store.assertNoPendingBackupImport()
+        try await store.initializeEmptyLibrary()
         try await store.recoverPendingExports()
         _ = try await store.loadRules()
     }
