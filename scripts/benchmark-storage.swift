@@ -49,9 +49,12 @@ import LecternCore
         let original = try await store.loadLecture(moduleID: module.id, lectureID: id)
         let session = LectureSession(lecture: original, store: store, runner: JobRunner(store: store, providers: []))
         let card = original.cards[0].id
-        for op in ["verdict", "edit", "job", "chat", "rows", "study", "grade"] {
+        let focused = CommandLine.arguments.contains("--study-only")
+        let operations = focused ? ["study", "grade"] : ["verdict", "edit", "job", "chat", "rows", "study", "grade"]
+        let count = focused ? 60 : 30
+        for op in operations {
             var samples: [Double] = []
-            for i in 0..<33 {
+            for i in 0..<(count + 3) {
                 let entry = op == "grade" ? try await store.studyCatalog().decks[0].approvedCards[0] : nil
                 let start = DispatchTime.now().uptimeNanoseconds
                 switch op {
@@ -73,8 +76,9 @@ import LecternCore
                 }
                 if i >= 3 { samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6) }
             }
+            if focused { print("samples", op, samples) }
             samples.sort()
-            print(op, "ms p50", samples[14], "p95", samples[28])
+            print(op, "ms p50", samples[count / 2 - 1], "p95", samples[count * 95 / 100 - 1])
         }
     }
 }

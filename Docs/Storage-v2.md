@@ -125,3 +125,48 @@ the read path. Study p95 increased in the first two pairs and grade p95
 increased in the second. The proposed 5% regression limit is not established.
 Repeat under controlled load before release. The later UUID map parity fix
 runs only during v1 conversion and was outside these timed operations.
+
+## Study and grading follow-up after #75 and #76
+
+Compared dev 2623cc3 (v1) with 54f5140 (v2) using the same release build
+instructions above and `.build/bench --study-only`. Each process seeds a new
+108-lecture fixture. It times Study catalog loading and grading only, in that
+order, with three warmups and 60 measured calls each. Grading uses the first
+approved entry with early review enabled and excludes fetching the catalog.
+Times below are nearest-rank p95 milliseconds pooled from the individual samples.
+
+| Comparison | Samples per operation per version | Study v1 | Study v2 | Grade v1 | Grade v2 |
+|---|---:|---:|---:|---:|---:|
+| All eight pairs | 480 | 179.205 | 128.421 | 21.966 | 18.380 |
+| Four matched pairs | 240 | 165.779 | 121.881 | 19.002 | 17.852 |
+
+I ran two blocks of v1, v2, v2, v1, v2, v1, v1, v2 after builds and tests
+finished. Preliminary attempts to wait for an idle Mac and match the second
+run to the first were discarded before starting these blocks. Each run waited
+for five consecutive one-second iostat samples with at least 40% CPU idle.
+Process names were sampled about once a second to exclude Swift and Xcode
+builds and tests. A pre-existing idle test helper was ignored at 0% CPU.
+No concurrent build or test was detected in either block. The shared Mac
+still had other work. CPU idle includes the benchmark itself and does not
+control for thermal state, disk contention or brief activity between samples.
+
+For the secondary comparison, select runs with minimum idle at least 25%
+and mean idle at least 35%. Match as many v1 and v2 runs as possible without
+replacement within three percentage points of mean idle, minimizing total
+absolute idle difference. Matching used CPU data only, after measurement.
+The v1/v2 run IDs were 3/4, 8/7, 11/9 and 13/12. See the
+[raw samples](Storage-v2-samples.json) for milliseconds and CPU idle percentages.
+
+Study p95 fell in all eight chronological pairs. Pooled matched p95 fell
+26.5% for Study and 6.1% for grading. Both pooled results satisfy the proposed
+5% ceiling. Grading p95 changed by +2.1%, −34.1%, −11.8% and +7.6% in the
+matched pairs. One exceeded the ceiling, so a consistent per-run grading
+bound is unproven. These fixture measurements do not predict personal results.
+
+The integrated build passed Swift tests (399 core and 59 app reported,
+three live-provider skips), the separate MCP script with real helper processes,
+release packaging and signature verification. The packaged CLI converted a
+new dev demo, repeated cutover, listed its lecture and passed the full offline
+demo. The dev CLI refused a v2 write with unchanged checksum. SQLite reported
+clean integrity and foreign keys. The interactive QA A smoke above predates
+these upstream merges.
