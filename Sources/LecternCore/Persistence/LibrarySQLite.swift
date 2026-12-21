@@ -6,7 +6,9 @@ import SQLite3
 final class LibrarySQLite {
     private static let applicationID: Int32 = 0x4C435452 // LCTR
     static let filename = "library.sqlite"
-    private static let schemaVersion = 1
+    static let schemaVersion = 2
+    // Only used to diff a read-modify-write on this operation's connection.
+    var lastLecture: Lecture?
 
     private let handle: OpaquePointer
 
@@ -45,13 +47,14 @@ final class LibrarySQLite {
                     try execute("PRAGMA application_id = \(Self.applicationID)")
                     try execute("PRAGMA user_version = \(Self.schemaVersion)")
                     try execute(Self.schema)
+                    try execute(Self.entitySchema)
                 }
             } else {
                 guard try rows("PRAGMA application_id", map: { $0.int(0) }).first == Int(Self.applicationID) else {
                     throw LibraryError.invalid("This file is not a Lectern library database.")
                 }
                 let version = try rows("PRAGMA user_version", map: { $0.int(0) }).first ?? 0
-                guard version == Self.schemaVersion else { throw LibraryError.unsupportedSchema(version) }
+                guard version == Self.schemaVersion || (version == 1 && access == .upgrade) else { throw LibraryError.unsupportedSchema(version) }
             }
             guard try rows("PRAGMA journal_mode", map: { try $0.text(0) }).first == "delete" else {
                 throw LibraryError.invalid("The Lectern library database has an unsupported journal mode.")
@@ -65,11 +68,11 @@ final class LibrarySQLite {
     deinit { sqlite3_close(handle) }
 
     enum Access {
-        case create, readOnly, readWrite
+        case create, readOnly, readWrite, upgrade
         var flags: Int32 {
             switch self {
             case .create: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_EXRESCODE
-            case .readWrite: SQLITE_OPEN_READWRITE | SQLITE_OPEN_EXRESCODE
+            case .readWrite, .upgrade: SQLITE_OPEN_READWRITE | SQLITE_OPEN_EXRESCODE
             case .readOnly: SQLITE_OPEN_READONLY | SQLITE_OPEN_EXRESCODE
             }
         }
@@ -170,6 +173,7 @@ final class LibrarySQLite {
             try execute("COMMIT")
             return result
         } catch {
+            lastLecture = nil
             try? execute("ROLLBACK")
             throw error
         }

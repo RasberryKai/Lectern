@@ -5,6 +5,33 @@ import Testing
 @testable import LecternCore
 
 struct SourceSearchServiceTests {
+    @Test func replacingOneModuleDoesNotChangeAnotherModulesIdenticalIDs() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let index = SourceSearchIndex(rootURL: root)
+        let id = UUID(), card = UUID()
+        func install(_ module: UUID, _ term: String) throws -> ChatSourceLecture {
+            let item = Lecture(id: id, moduleID: module, name: term, cards: [
+                Card(id: card, front: "Shared keyword", back: term, verdict: .good)
+            ])
+            _ = try index.replaceLecture(moduleName: term, lectureNumber: 1, lecture: item, slideTexts: [:])
+            return ChatSourceLecture(id: id, moduleID: module, moduleName: term, name: term,
+                                     number: 1, slideCount: 0, approvedCardCount: 1)
+        }
+        let a = try install(UUID(), "Alpha")
+        let b = try install(UUID(), "Beta")
+        _ = try install(a.moduleID, "Changed")
+        let service = try SourceSearchService.freeze(index: index, jobDirectory: root.appendingPathComponent("job"), lectures: [b])
+        let hits = try service.search(groups: [.init(idea: "Scope", terms: ["keyword"])])
+        #expect(hits.map(\.moduleID) == [b.moduleID])
+        let hit = try #require(hits.first)
+        #expect(try service.read(refs: [hit.ref]).first?.moduleID == b.moduleID)
+        #expect(try index.card(moduleID: a.moduleID, lectureID: id, cardID: card)?.back == "Changed")
+        #expect(throws: AIError.self) {
+            try SourceSearchService.freeze(index: index, jobDirectory: root.appendingPathComponent("ambiguous"), lectures: [a, b])
+        }
+    }
+
     @Test func duplicateNamesPageByIDAndRejectDetachedOrFocusedOnlyLectures() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

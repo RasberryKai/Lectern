@@ -25,6 +25,9 @@ extension LibraryStore {
             try files.removeItem(at: replacement)
             try files.moveItem(at: converted.appendingPathComponent("Library"), to: replacement)
         }
+        if LibraryLayout.usesSQLite(replacement) {
+            try LibrarySQLite.upgradeStagedDatabase(in: replacement)
+        }
         let replacementInfo = try Self.backupItemInfo(at: replacement)
 
         // External access requires a fresh local opt-in after replacing the library.
