@@ -122,15 +122,15 @@ private struct CoverageRow: View {
             Text("Slide \(page)").eyebrow()
             Button(action: enlargeSlide) {
                 SlideImage(sourceURL: sourceURL, pageIndex: slide.pageIndex,
-                           width: Self.slideWidth, cornerRadius: 6, layoutRevision: layoutRevision, sourcePageCount: sourcePageCount)
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.black.opacity(0.08)))
-                    .shadow(color: .black.opacity(0.12), radius: 1.5, y: 1)
+                           width: Self.slideWidth, cornerRadius: Radius.s, layoutRevision: layoutRevision, sourcePageCount: sourcePageCount)
+                    .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.shadow.opacity(0.08)))
+                    .shadow(color: Theme.shadow.opacity(0.12), radius: 1.5, y: 1)
                     .overlay {
                         if uncovered {
-                            RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.bad, lineWidth: 2).padding(-2)
+                            RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.bad, lineWidth: 2).padding(-2)
                         }
                         if isEntrySlide {
-                            RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.ai, lineWidth: 3).padding(-6)
+                            RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.ai, lineWidth: 3).padding(-6)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -215,10 +215,8 @@ private struct CoverageCard: View {
         Button(action: preview) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
-                    VerdictDot(verdict: card.verdict)
-                    Text("C\(number)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Theme.faint)
+                    StatusDot(card.verdict.status)
+                    Tag("C\(number)", tone: .neutral, shape: .square)
                     Spacer(minLength: 0)
                     if !otherPages.isEmpty {
                         Text("also slide\(otherPages.count == 1 ? "" : "s") \(otherPages.map(String.init).joined(separator: ", "))")
@@ -243,8 +241,8 @@ private struct CoverageCard: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.borderStrong))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -289,16 +287,3 @@ private struct CoverageCardSheet: View {
 }
 
 /// Green Good, red Bad, hollow To review.
-private struct VerdictDot: View {
-    let verdict: CardVerdict
-    var body: some View {
-        Group {
-            if verdict.isAwaitingReview {
-                Circle().strokeBorder(Theme.faint, lineWidth: 1.5)
-            } else {
-                Circle().fill(verdict.v2Color)
-            }
-        }
-        .frame(width: 7, height: 7)
-    }
-}

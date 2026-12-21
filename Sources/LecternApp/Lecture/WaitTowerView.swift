@@ -103,8 +103,8 @@ struct WaitTowerView: View {
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 3)
-                .background(Theme.surface, in: .rect(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.borderStrong))
+                .background(Theme.surface, in: .rect(cornerRadius: Radius.s))
+                .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.borderStrong))
             Text(action).font(Theme.caption).foregroundStyle(Theme.quiet)
         }
         .fixedSize()

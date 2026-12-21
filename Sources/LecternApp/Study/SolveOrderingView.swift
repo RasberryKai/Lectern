@@ -64,7 +64,7 @@ struct SolveOrderingView<Row: View>: View {
         }
         .background(alignment: .top) {
             if let drag, let height = heights[drag.item], let top = projectedTops[drag.item] {
-                let shape = RoundedRectangle(cornerRadius: 10)
+                let shape = RoundedRectangle(cornerRadius: Radius.m)
                 shape.fill(Theme.aiWash)
                     .overlay(shape.strokeBorder(Theme.ai.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                     .frame(height: height)

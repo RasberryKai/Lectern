@@ -7,7 +7,7 @@ private struct ChatChangeCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12)
+        let shape = RoundedRectangle(cornerRadius: Radius.l)
         VStack(alignment: .leading, spacing: 0) { content }
             .background(Theme.surface, in: shape)
             .clipShape(shape)
@@ -108,20 +108,6 @@ struct ChatChipFlow: Layout {
     }
 }
 
-private struct ChatQuietButtonStyle: ButtonStyle {
-    var color = Theme.quiet
-    var size: CGFloat = 13
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(color.opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.45))
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-    }
-}
-
 private struct ChatChangeWarning: View {
     let text: String
     var body: some View {
@@ -150,11 +136,7 @@ private struct ChatCardChip: View {
     }
 
     private var badge: some View {
-        Text("C\(number)")
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(Theme.ai)
-            .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 4))
+        Tag("C\(number)", tone: .ai, shape: .square)
     }
 }
 
@@ -249,7 +231,7 @@ struct ChatEditBlock: View {
 
     private var undo: some View {
         Button("Undo") { perform { await model.undoChatEdits(jobID: job.id) } }
-            .buttonStyle(ChatQuietButtonStyle(color: Theme.ink, size: 12))
+            .buttonStyle(QuietButtonStyle(color: Theme.ink, size: .sm))
             .disabled(resolving || model.readOnly || (job.studyEditTarget == nil && !model.lecture.canUndoChatEdits(jobID: job.id)))
     }
 
@@ -346,7 +328,7 @@ struct ChatEditBlock: View {
                         }
                     }
                     Button("Dismiss") { perform { await model.resolveChatEdits(job, apply: false) } }
-                        .buttonStyle(ChatQuietButtonStyle())
+                        .buttonStyle(QuietButtonStyle(size: .sm))
                         .disabled(resolving || model.readOnly)
                 }
             } else if showsReceiptActions {
@@ -547,7 +529,7 @@ struct ChatDeletionBlock: View {
                     .buttonStyle(SecondaryButtonStyle(foreground: Theme.bad))
                     .disabled(selected.isEmpty || resolving || model.readOnly)
                     Button("Keep all") { resolve(pending: pendingIDs, deleting: []) }
-                        .buttonStyle(ChatQuietButtonStyle())
+                        .buttonStyle(QuietButtonStyle(size: .sm))
                         .disabled(resolving || model.readOnly)
                 }
             }
@@ -658,7 +640,7 @@ private struct ChatDeleteCheckboxStyle: ToggleStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
-            let shape = RoundedRectangle(cornerRadius: 4)
+            let shape = RoundedRectangle(cornerRadius: Radius.s)
             ZStack {
                 if configuration.isOn {
                     shape.fill(Theme.ink)
@@ -770,7 +752,7 @@ struct CardSuggestionBlock: View {
                             .disabled(resolving || model.readOnly)
                     }
                     Button("Dismiss") { resolve(apply: false) }
-                        .buttonStyle(ChatQuietButtonStyle())
+                        .buttonStyle(QuietButtonStyle(size: .sm))
                         .disabled(resolving || model.readOnly)
                 }
             }

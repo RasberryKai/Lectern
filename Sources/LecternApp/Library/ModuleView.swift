@@ -66,11 +66,11 @@ struct ModuleView: View {
                     HStack(spacing: 8) {
                         Text(Format.examLine(module.examDate, now: model.studyNow)).eyebrow()
                         if let pace = progress?.cardMakingPaceCaption(now: model.studyNow) {
-                            Pill(text: pace, tone: .neutral)
+                            Tag(pace, tone: .neutral, shape: .pill)
                         }
                     }
                 }
-                Text(module?.name ?? "Module").font(Theme.heading(56)).tracking(-2.24).lineLimit(1)
+                Text(module?.name ?? "Module").modifier(Theme.display).lineLimit(1)
             }
             Spacer()
             Button("Module settings") { model.settingsModuleID = moduleID }.buttonStyle(SecondaryButtonStyle())
@@ -137,8 +137,8 @@ struct ModuleView: View {
                                 .padding(.leading, 8).padding(.bottom, 6)
                                 .frame(width: slotWidth, height: 44, alignment: .bottomLeading)
                                 .background(status == .notImported ? Theme.surface : Theme.stage(status),
-                                            in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(status == .notImported ? Theme.borderStrong : .clear))
+                                            in: RoundedRectangle(cornerRadius: Radius.s))
+                                .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(status == .notImported ? Theme.borderStrong : .clear))
                         }
                         .buttonStyle(.plain).disabled(archived && slot.lectureID == nil)
                         .help(slotHelp(slot)).accessibilityLabel(slotHelp(slot))
@@ -167,8 +167,8 @@ struct ModuleView: View {
     private func slotTextColor(_ status: LectureProgressStatus) -> Color {
         switch status {
         case .done, .toExport: Theme.onAccent
-        case .toReview: Color(hex: 0x0E1E30)
-        case .preparing: Color(hex: 0x3A2A12)
+        case .toReview: Theme.onStageToReview
+        case .preparing: Theme.onStagePreparing
         case .notImported: Theme.quiet
         }
     }
@@ -229,8 +229,8 @@ struct ModuleView: View {
                 }.padding(.horizontal, 20).padding(.vertical, 12)
             }
         }
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 1))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border, lineWidth: 1))
         .coordinateSpace(.named("lectureTable"))
         .onDrop(of: [.fileURL], delegate: PDFDropDelegate(count: $dropCount, lectureID: $dropLectureID, slot: $dropSlot, enabled: !archived,
                                                           lectureAt: lectureAccepting, slotAt: { point in
@@ -288,8 +288,8 @@ struct ModuleView: View {
         }
         .foregroundStyle(Theme.accentText)
         .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
+        .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
         .padding(.horizontal, 10).padding(.vertical, 8)
     }
 
@@ -433,8 +433,8 @@ private struct LectureRow: View {
         .foregroundStyle(Theme.accentText)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
+        .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
         .padding(.horizontal, 10).padding(.vertical, 4)
     }
 
@@ -552,7 +552,7 @@ struct MoveLectureSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("New lecture number").font(.system(size: 13, weight: .semibold))
                 TextField("e.g. 5", text: $destination)
-                    .textFieldStyle(.roundedBorder).focused($destinationFocused)
+                    .textFieldStyle(.plain).lecternField(size: .md, focus: $destinationFocused)
                     .accessibilityLabel("New lecture number").onSubmit(save)
             }
             Text("Slides, notes, cards, chats, history and status move together. The old slot becomes empty; other lectures keep their numbers.")
@@ -617,8 +617,7 @@ struct RenameLectureSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Rename presentation").font(Theme.heading(26))
             TextField("Presentation name", text: $name)
-                .textFieldStyle(.roundedBorder)
-                .focused($nameFocused)
+                .textFieldStyle(.plain).lecternField(size: .md, focus: $nameFocused)
                 .onSubmit(save)
             if let error { ErrorBanner(message: error) }
             HStack {

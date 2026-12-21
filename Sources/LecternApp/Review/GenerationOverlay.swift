@@ -139,8 +139,8 @@ private struct SketchCard: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 12).fill(Theme.surface)
-            RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: Radius.l).fill(Theme.surface)
+            RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border, lineWidth: 1)
             VStack(alignment: .leading, spacing: 7) {
                 line(0, height: 6, color: Theme.ink.opacity(0.72))
                 line(1, height: 6, color: Theme.ink.opacity(0.72))
@@ -161,7 +161,7 @@ private struct SketchCard: View {
         }
         .frame(width: 184, height: 116)
         .compositingGroup()
-        .shadow(color: .black.opacity(0.07), radius: 10, y: 4)
+        .shadow(color: Theme.shadow.opacity(0.07), radius: 10, y: 4)
     }
 
     private func line(_ index: Int, height: CGFloat, color: Color) -> some View {

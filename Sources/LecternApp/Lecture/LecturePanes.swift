@@ -133,7 +133,7 @@ struct ShortcutKey: View {
     var body: some View {
         Text(text).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.quiet)
             .padding(.horizontal, 4).padding(.vertical, 1)
-            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.borderStrong))
+            .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.borderStrong))
     }
 }
 
@@ -244,7 +244,7 @@ struct WorkspaceSidebar<Header: View, Content: View>: View {
         }
         .overlay {
             if imageDropTargeted && chatImageHandler != nil {
-                let shape = RoundedRectangle(cornerRadius: 10)
+                let shape = RoundedRectangle(cornerRadius: Radius.m)
                 VStack(spacing: 7) {
                     Image(systemName: "arrow.down.to.line").font(.system(size: 17, weight: .medium))
                     Text("Drop to attach").font(Theme.heading(14))
@@ -300,7 +300,7 @@ struct SidebarSlidePreview: View {
         if isHidden {
             image
                 .blur(radius: 18)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.s))
                 .accessibilityHidden(true)
                 .overlay {
                     Text(hiddenMessage)
@@ -308,7 +308,7 @@ struct SidebarSlidePreview: View {
                         .foregroundStyle(Theme.ink)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.s))
                         .padding(8)
                 }
         } else {

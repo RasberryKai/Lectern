@@ -4,10 +4,7 @@ import SwiftUI
 
 enum GenerationAttachmentStyle {
     static let tileSize: CGFloat = 64
-    static let tileShape = RoundedRectangle(cornerRadius: 8)
-    static let inset = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(hex: 0x252622) : NSColor(hex: 0xF5F5F2)
-    })
+    static let tileShape = RoundedRectangle(cornerRadius: Radius.m)
 }
 
 struct GenerationAttachmentStrip: View {
@@ -46,7 +43,7 @@ struct GenerationAttachmentStrip: View {
                     ProgressView()
                         .controlSize(.small)
                         .frame(width: GenerationAttachmentStyle.tileSize, height: GenerationAttachmentStyle.tileSize)
-                        .background(GenerationAttachmentStyle.inset, in: GenerationAttachmentStyle.tileShape)
+                        .background(Theme.inset, in: GenerationAttachmentStyle.tileShape)
                         .overlay { GenerationAttachmentStyle.tileShape.strokeBorder(Theme.borderStrong) }
                         .accessibilityLabel("Preparing attachment")
                 }
@@ -92,7 +89,7 @@ private struct GenerationAttachmentTile<Content: View>: View {
     var body: some View {
         let shape = GenerationAttachmentStyle.tileShape
         content()
-            .background(GenerationAttachmentStyle.inset, in: shape)
+            .background(Theme.inset, in: shape)
             .clipShape(shape)
             .overlay {
                 shape.strokeBorder(hovered && !failed ? Theme.quiet : Theme.borderStrong,
@@ -175,7 +172,7 @@ struct GenerationAttachmentPreview: View {
             let previewHeight = min((cardWidth - 28) * 0.675, max(110, geometry.size.height - 185))
             ZStack {
                 Button(action: close) {
-                    Color.black.opacity(0.58)
+                    Theme.previewScrim
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close attachment preview")
@@ -184,7 +181,7 @@ struct GenerationAttachmentPreview: View {
                     previewContent
                         .frame(maxWidth: .infinity)
                         .frame(height: previewHeight)
-                        .background(GenerationAttachmentStyle.inset, in: RoundedRectangle(cornerRadius: 8))
+                        .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
                     HStack(spacing: 10) {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 10) {
@@ -198,14 +195,14 @@ struct GenerationAttachmentPreview: View {
                         }
                         Spacer(minLength: 0)
                         Button("Remove", action: remove)
-                            .buttonStyle(GenerationToolButtonStyle())
+                            .buttonStyle(SecondaryButtonStyle(size: .sm))
                     }
                 }
                 .foregroundStyle(Theme.ink)
                 .padding(14)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.borderStrong).allowsHitTesting(false) }
-                .shadow(color: .black.opacity(0.32), radius: 25, y: 12)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+                .overlay { RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.borderStrong).allowsHitTesting(false) }
+                .shadow(color: Theme.shadow.opacity(0.32), radius: 25, y: 12)
                 .frame(width: cardWidth)
                 .padding(.horizontal, 22)
                 .accessibilityElement(children: .contain)

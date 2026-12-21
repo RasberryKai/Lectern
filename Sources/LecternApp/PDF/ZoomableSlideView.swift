@@ -24,7 +24,7 @@ struct ZoomableSlideView: View {
         VStack(spacing: 8) {
             SlidePDFView(request: request, prefetchPageIndices: prefetchPageIndices, controller: zoom)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.s))
                 .overlay {
                     if state?.failed == true {
                         Label("Slide \(pageIndex + 1) unavailable", systemImage: "exclamationmark.triangle")

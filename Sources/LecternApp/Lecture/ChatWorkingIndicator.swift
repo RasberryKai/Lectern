@@ -76,11 +76,7 @@ struct ChatActivityChip: View {
     var current = false
 
     var body: some View {
-        Text(label).font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
-            .foregroundStyle(current ? Theme.ai : Theme.quiet)
-            .padding(.horizontal, 5).frame(height: 18)
-            .background(current ? Theme.aiWash : Theme.inset, in: RoundedRectangle(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(current ? Theme.ai : Theme.border))
+        Tag(label, tone: current ? .ai : .neutral, shape: .square).monospacedDigit()
     }
 }
 
@@ -111,7 +107,7 @@ private struct ActivityGlyph: View {
                 switch kind {
                 case .mark: Color.clear
                 case .slides:
-                    RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.ai, lineWidth: 1.4)
+                    RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.ai, lineWidth: 1.4)
                         .background(alignment: .top) {
                             VStack(alignment: .leading, spacing: 2) {
                                 line(10); line(8); line(6)

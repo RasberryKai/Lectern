@@ -39,8 +39,8 @@ private struct RunningJobRow: View {
         let stage = model.progress(job.id)?.stage ?? "Queued"
         let index = Self.stages.firstIndex(of: stage) ?? 2
         HStack(spacing: 16) {
-            ProgressView(value: Double(index + 1), total: Double(Self.stages.count + 1))
-                .progressViewStyle(.linear).tint(Theme.accent).frame(width: 150)
+            ProgressBar(value: Double(index + 1), total: Double(Self.stages.count + 1), tone: .ai)
+                .frame(width: 150)
             Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
             HStack(spacing: 10) {
                 ForEach(Array(["Sent", "Writing", "Checking"].enumerated()), id: \.offset) { offset, name in

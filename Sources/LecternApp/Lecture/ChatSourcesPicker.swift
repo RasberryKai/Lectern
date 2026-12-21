@@ -60,8 +60,8 @@ struct ChatSourcesPicker: View {
                 .accessibilityLabel("Find a module or lecture")
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
         .padding(10)
 
         if isForGeneration {

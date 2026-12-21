@@ -17,7 +17,7 @@ struct OverviewView: View {
                         HStack(alignment: .bottom) {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text(Format.longDay(now)).eyebrow()
-                                Text("Overview").font(Theme.heading(56)).tracking(-2.7)
+                                Text("Overview").modifier(Theme.display)
                                     .accessibilityAddTraits(.isHeader)
                             }
                             Spacer()
@@ -84,8 +84,8 @@ struct OverviewView: View {
             .frame(minHeight: 58)
         }
         .padding(.horizontal, layout.panelInset)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border).allowsHitTesting(false))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border).allowsHitTesting(false))
     }
 
     private func separator(_ layout: TableLayout) -> some View {
@@ -143,15 +143,7 @@ struct OverviewView: View {
             Text(value).font(Theme.body.weight(.semibold)).monospacedDigit()
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(minWidth: 68, alignment: .leading)
-            GeometryReader { proxy in
-                let fraction = progress.map { Double($0.completed) / Double(max(1, $0.total)) } ?? 0
-                ZStack(alignment: .leading) {
-                    Theme.border
-                    Theme.accentText.frame(width: proxy.size.width * fraction)
-                }
-                .clipShape(Capsule())
-            }
-            .frame(height: 4)
+            ProgressBar(value: Double(progress?.completed ?? 0), total: Double(progress?.total ?? 0), tone: .accent)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
