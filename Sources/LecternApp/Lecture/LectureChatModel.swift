@@ -429,8 +429,13 @@ extension LectureWindowModel {
     }
     func hasChat(forPage page: Int) -> Bool { firstChatMessage(forPage: page) != nil }
     func firstChatMessage(forPage page: Int) -> (chatID: UUID, messageID: UUID)? {
+        // Card runs carry every ticked slide; only real questions mark a slide as discussed.
+        let cardRuns = Set(lecture.jobs.filter { $0.kind == .generate }.map(\.id))
         for chat in [lecture.currentChat] + lecture.archivedChats.sorted(by: { $0.updatedAt > $1.updatedAt }) {
-            if let message = chat.messages.first(where: { $0.context.contains(.slide(page)) || $0.read.contains(.slide(page)) || $0.citedPages.contains(page) }) { return (chat.id, message.id) }
+            if let message = chat.messages.first(where: { message in
+                if let id = message.editJobID, cardRuns.contains(id) { return false }
+                return message.context.contains(.slide(page)) || message.read.contains(.slide(page)) || message.citedPages.contains(page)
+            }) { return (chat.id, message.id) }
         }
         return nil
     }

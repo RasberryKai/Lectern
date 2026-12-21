@@ -320,7 +320,7 @@ struct ModuleView: View {
                 .frame(width: 76, alignment: .trailing)
                 .accessibilityLabel("Import PDF for lecture \(slot.id.index)")
             Button("Open") { openSlot(slot) }
-                .buttonStyle(SecondaryButtonStyle()).disabled(archived || importing)
+                .buttonStyle(LinkButtonStyle()).disabled(archived || importing)
                 .frame(width: 76, alignment: .trailing)
         }
         .font(Theme.body)

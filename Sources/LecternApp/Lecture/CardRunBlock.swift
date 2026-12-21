@@ -17,6 +17,11 @@ extension LectureWindowModel {
         return job.pages.isEmpty ? "your message" : Format.count(job.pages.count, "slide")
     }
 
+    func runOrigin(_ job: Job) -> String {
+        let source = runSource(job)
+        return source == "screenshot" || source == "pasted text" ? "your \(source)" : source
+    }
+
     func openRun(_ job: Job) async {
         if let id = job.threadID, displayedChat.id != id { await resumeChat(id) }
         showAsk()
@@ -25,6 +30,15 @@ extension LectureWindowModel {
 }
 
 extension Job {
+    /// Position in the read, write, check sequence.
+    func cardStep(_ progress: JobProgress?) -> Int {
+        switch progress?.stage {
+        case "Checking": 3
+        case "Writing": 2
+        default: 1
+        }
+    }
+
     func elapsed(_ date: Date) -> String {
         let seconds = max(0, Int(date.timeIntervalSince(startedAt)))
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
@@ -36,13 +50,7 @@ struct CardRunBlock: View {
     let job: Job
     var large = false
 
-    var step: Int {
-        switch model.progress(job.id)?.stage {
-        case "Checking": 3
-        case "Writing": 2
-        default: 1
-        }
-    }
+    private var step: Int { job.cardStep(model.progress(job.id)) }
 
     private var status: String {
         let name = job.backend.assistantName
@@ -62,9 +70,9 @@ struct CardRunBlock: View {
                 .font(large ? Theme.heading(28) : Theme.body.weight(.semibold))
             TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
                 Text("\(large ? "From " : "")\(model.runSource(job)) · \(job.backend.displayName) · \(job.elapsed(context.date))")
-                    .font(Theme.caption).monospacedDigit().foregroundStyle(Theme.quiet)
+                    .font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
             }
-            Text(status).font(Theme.small).foregroundStyle(Theme.quiet)
+            Text(status).font(Theme.caption).foregroundStyle(Theme.quiet)
             ProgressBar(value: Double(step), total: 3, tone: .ai).frame(maxWidth: 150)
         }
     }
@@ -86,10 +94,12 @@ struct CardRunBlock: View {
                 Divider()
                 HStack(spacing: 4) {
                     Text("Runs on if you leave · Stop with")
-                    Image(systemName: "stop.fill")
+                    Image(systemName: "stop.fill").font(.system(size: 7)).accessibilityLabel("the stop button")
                     Text("below or")
                     ShortcutKey(text: "esc")
-                }.font(Theme.caption).foregroundStyle(Theme.quiet).padding(.vertical, 7)
+                }.font(Theme.caption).foregroundStyle(Theme.quiet).lineLimit(1)
+                    .padding(.horizontal, 11).padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
             .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.borderStrong))
@@ -112,7 +122,7 @@ struct CardRunRow: View {
                     Text("\(prefix)\(job.elapsed(context.date))\(prefix.isEmpty ? " · they land here" : "")")
                         .font(Theme.caption).monospacedDigit().foregroundStyle(Theme.quiet).lineLimit(1).truncationMode(.middle)
                 }
-                ProgressBar(value: Double(CardRunBlock(model: model, job: job).step), total: 3, tone: .ai)
+                ProgressBar(value: Double(job.cardStep(model.progress(job.id))), total: 3, tone: .ai)
             }
         }
         .panel(padding: 8)
@@ -127,6 +137,44 @@ struct FoldRunRow: AnimatableModifier {
     }
     func body(content: Content) -> some View {
         content.frame(maxHeight: 70 * fraction).offset(y: -6 * (1 - fraction)).clipped().opacity(fraction)
+    }
+}
+
+private struct HiddenRunRow: View {
+    let model: LectureWindowModel
+    let job: Job
+    let open: () -> Void
+    @State private var hovering = false
+
+    private var stage: String {
+        switch job.cardStep(model.progress(job.id)) {
+        case 3: "Checking"
+        case 2: "Writing"
+        default: "Reading"
+        }
+    }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                GenerationAnimation().scaleEffect(0.15).frame(width: 42, height: 30)
+                    .background(Theme.canvas).clipShape(RoundedRectangle(cornerRadius: Radius.m))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(model.runChat(job)?.title ?? "Chat") · from \(model.runOrigin(job))")
+                        .font(Theme.body.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    TimelineView(.periodic(from: job.startedAt, by: 1)) { tick in
+                        Text("\(stage) · \(job.elapsed(tick.date))")
+                            .font(Theme.caption).monospacedDigit().foregroundStyle(Theme.quiet)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "sidebar.right").foregroundStyle(Theme.quiet).accessibilityHidden(true)
+            }
+            .padding(8)
+            .background(hovering ? Theme.inset : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -151,34 +199,25 @@ struct MakeCardsControl: View {
                 } label: {
                     HStack(spacing: 6) {
                         SketchGlyph().accessibilityHidden(true)
-                        if hidden.count > 1 { Text("\(hidden.count) runs") }
+                        if hidden.count > 1 { Text("Writing cards · \(hidden.count)") }
                         else {
                             TimelineView(.periodic(from: job.startedAt, by: 1)) { tick in
                                 Text("Writing cards · \(job.elapsed(tick.date))").monospacedDigit()
                             }
                         }
-                        Image(systemName: hidden.count > 1 ? "chevron.down" : "sidebar.right")
+                        Image(systemName: "sidebar.right").foregroundStyle(Theme.quiet).accessibilityHidden(true)
                     }
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .popover(isPresented: $choosingRun) {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(spacing: 0) {
                         ForEach(hidden) { run in
-                            Button {
+                            HiddenRunRow(model: model, job: run) {
                                 choosingRun = false
                                 Task { await model.openRun(run) }
-                            } label: {
-                                HStack {
-                                    SketchGlyph()
-                                    Text(model.runChat(run)?.title ?? "Chat").lineLimit(1)
-                                    Spacer()
-                                    TimelineView(.periodic(from: run.startedAt, by: 1)) { tick in
-                                        Text(run.elapsed(tick.date)).monospacedDigit()
-                                    }
-                                }
-                            }.buttonStyle(QuietButtonStyle(color: Theme.ink))
+                            }
                         }
-                    }.frame(width: 260).padding(12)
+                    }.padding(6).frame(width: 300)
                 }
                 .transition(transition)
             } else if let receipt, !model.isAskVisible {
@@ -188,7 +227,7 @@ struct MakeCardsControl: View {
                         .buttonStyle(SecondaryButtonStyle()).transition(transition)
                 }
             } else {
-                Button("Make cards", action: makeCards)
+                Button(action: makeCards) { Label("Make cards", systemImage: "sparkles") }
                     .buttonStyle(PrimaryButtonStyle()).disabled(model.readOnly).help("⌘G")
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -5)))
             }

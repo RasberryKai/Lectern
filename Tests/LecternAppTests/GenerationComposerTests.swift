@@ -43,6 +43,8 @@ struct GenerationComposerTests {
         #expect(saved.cards.first?.creationRunID == first.id)
         #expect(saved.archivedChats.first?.messages.last?.createdCardIDs == saved.cards.map(\.id))
         #expect(saved.currentChat.messages.last?.stopped == true)
+        // Both runs used slide 1, but nobody asked a question about it.
+        #expect(!model.hasChat(forPage: 1))
     }
 
     @Test func firstChatLandingSelectsACardAndLaterRunsKeepSelection() async throws {

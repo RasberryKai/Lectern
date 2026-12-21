@@ -414,12 +414,12 @@ struct AskPanel: View {
         let pins = model.usesTickedSlides ? [] : explicitPins
         let follows = !model.usesTickedSlides && explicitlyFollowsScreen && model.chatContext.followsScreen
         if model.usesTickedSlides {
-            HStack {
+            ChatComposerChip(isSource: true, title: "ticked slides", remove: model.readOnly ? nil : {
+                Task { await model.setSlideDraft(enabled: false) }
+            }) {
                 Label(Format.count(model.generationPages.count, "ticked slide"), systemImage: "checkmark.square")
-                Button { Task { await model.setSlideDraft(enabled: false) } } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.plain).accessibilityLabel("Remove ticked slides")
             }
-            .font(Theme.caption).foregroundStyle(Theme.ai)
+            .padding(.horizontal, 9).padding(.top, 8)
             .help("Slides " + model.generationPages.map(String.init).joined(separator: ", "))
         }
         if follows || sources?.isEmpty == false || !pins.isEmpty {

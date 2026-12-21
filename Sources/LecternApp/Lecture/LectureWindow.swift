@@ -411,7 +411,7 @@ struct LectureTopBar: View {
                 case .coverage: coverageTrailing
                 case .review: if !model.activeCards.isEmpty { reviewTrailing }
                 }
-                if model.mode != .coverage && (model.mode != .prepare || model.hiddenRuns.isEmpty) { paneToggles }
+                if model.mode != .coverage { paneToggles }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }

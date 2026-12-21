@@ -753,7 +753,8 @@ public actor JobRunner {
                     guard let path = lecture.chatPath(work.job.threadID) else { throw LectureError.staleSnapshot }
                     var receipt = ChatMessage(role: .assistant, text: "")
                     if firstNew == lecture.cards.count {
-                        receipt.text = (["No new cards."] + (output.skipped + missing).map { "Slide \($0.slide) · \($0.reason)" }).joined(separator: "\n")
+                        let skips = (output.skipped + missing).map { "- Slide \($0.slide) · \($0.reason)" }
+                        receipt.text = "No new cards." + (skips.isEmpty ? "" : "\n\n" + skips.joined(separator: "\n"))
                     }
                     receipt.editJobID = work.job.id
                     receipt.createdCardIDs = lecture.cards.dropFirst(firstNew).map(\.id)

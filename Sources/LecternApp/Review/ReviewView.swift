@@ -232,7 +232,7 @@ private struct CardList: View {
                                 if landed.count + running.count > 1 {
                                     let title = model.runChat(job)?.title ?? "Chat"
                                     let time = (job.finishedAt ?? job.startedAt).formatted(date: .omitted, time: .shortened)
-                                    Text("\(title) · \(Format.count(cards.count, "card")) from \(model.runSource(job)) · \(time)")
+                                    Text("\(title) · \(Format.count(cards.count, "card")) from \(model.runOrigin(job)) · \(time)")
                                         .font(Theme.caption).foregroundStyle(Theme.quiet).lineLimit(1).truncationMode(.middle)
                                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.top, 8)
                                 }

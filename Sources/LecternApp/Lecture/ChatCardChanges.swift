@@ -176,34 +176,32 @@ struct ChatAddedCardsReceipt: View {
     let model: LectureWindowModel
     let messageID: UUID
     let cardIDs: [UUID]
-    let skipped: [SkippedSlide]
+    let job: Job?
     @State private var showsSkips = false
 
     var body: some View {
         let numbers = model.cardNumbers
         let live = cardIDs.filter { numbers[$0] != nil }
+        let skipped = job?.creationSkips ?? []
         if let first = live.first {
-            VStack(alignment: .leading, spacing: 7) {
-                Banner(.good, title: "Added \(Format.count(cardIDs.count, "card"))",
-                       message: skipped.isEmpty ? "" : "\(Format.count(skipped.count, "slide")) skipped.")
-                HStack(spacing: 5) {
+            Banner(.good, title: "Added \(Format.count(cardIDs.count, "card"))", message: summary(skipped)) {
+                HStack(spacing: 4) {
                     ForEach(live.count > 4 ? Array(live.prefix(3)) : live, id: \.self) { id in
                         if let number = numbers[id] { ChatCardChip(model: model, cardID: id, number: number) }
                     }
                     if live.count > 4, let last = live.last, let number = numbers[last] {
-                        Text("…")
-                        ChatCardChip(model: model, cardID: last, number: number)
+                        Text("… C\(number)").font(Theme.caption).foregroundStyle(Theme.quiet)
                     }
                 }
                 HStack(spacing: 10) {
-                    Button("Review them") { model.showReviewCard(first) }.buttonStyle(LinkButtonStyle())
+                    Button("Review them") { model.showReviewCard(first) }.buttonStyle(SecondaryButtonStyle(size: .sm))
                     Button("Undo") { Task { await model.dispatch(.undoCreation(messageID: messageID)) } }
                         .buttonStyle(QuietButtonStyle(color: Theme.ink, size: .sm))
                         .disabled(model.readOnly || live.count != cardIDs.count)
                     if !skipped.isEmpty {
-                        Button("Why skipped?") { showsSkips.toggle() }.buttonStyle(LinkButtonStyle())
+                        Button("Why skipped?") { showsSkips.toggle() }.buttonStyle(LinkButtonStyle(size: .sm))
                     }
-                }
+                }.padding(.top, 4)
                 if showsSkips {
                     ForEach(skipped.indices, id: \.self) { i in
                         Text("Slide \(skipped[i].slide) · \(skipped[i].reason)").font(Theme.small)
@@ -213,6 +211,11 @@ struct ChatAddedCardsReceipt: View {
         } else {
             Text("Cards removed").font(Theme.small).foregroundStyle(Theme.quiet)
         }
+    }
+
+    private func summary(_ skipped: [SkippedSlide]) -> String {
+        let origin = job.map { "From \(model.runOrigin($0)), in Just added." } ?? "In Just added."
+        return skipped.isEmpty ? origin : origin + " \(Format.count(skipped.count, "slide")) skipped."
     }
 }
 

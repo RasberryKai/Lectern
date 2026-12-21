@@ -33,7 +33,7 @@ struct ChatMessageView: View {
                 if message.studyFocusLabel != nil || !message.context.isEmpty || message.sourceLectures?.isEmpty == false {
                     HStack(spacing: 5) {
                         if let label = message.studyFocusLabel { Text("on " + label) }
-                        if !message.context.isEmpty { Text("on " + model.chatContextLabel(message.context)) }
+                        if !message.context.isEmpty { Text("on " + (tickedSlidesLabel ?? model.chatContextLabel(message.context))) }
                         if message.sourceLectures?.isEmpty == false { Text("with " + ChatSourceLabel.messages(message.sourceLectures ?? [])) }
                     }.font(.system(size: 10.5)).foregroundStyle(Theme.faint)
                 }
@@ -47,12 +47,20 @@ struct ChatMessageView: View {
         }
     }
 
+    private var tickedSlidesLabel: String? {
+        guard let job = model.lecture.jobs.first(where: { $0.id == message.editJobID }),
+              job.kind == .generate, !job.pages.isEmpty else { return nil }
+        return Format.count(job.pages.count, "ticked slide")
+    }
+
     private var answer: some View {
         VStack(alignment: .leading, spacing: 10) {
             receipt
-            ChatCitedMarkdownView(model: model, text: message.text, jobID: message.editJobID,
-                                  sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []),
-                                  streaming: streaming, onRevealCompleted: onRevealCompleted)
+            if streaming || !message.text.isEmpty {
+                ChatCitedMarkdownView(model: model, text: message.text, jobID: message.editJobID,
+                                      sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []),
+                                      streaming: streaming, onRevealCompleted: onRevealCompleted)
+            }
             if !streaming { savedDetails }
         }.frame(maxWidth: .infinity, alignment: .leading).onHover { hovering = $0 }
     }
@@ -90,7 +98,7 @@ struct ChatMessageView: View {
         if message.searchedLecture && message.sourceReceipt == nil { Text("Searched the lecture").font(Theme.caption).foregroundStyle(Theme.faint) }
         if !message.quiz.isEmpty { quiz }
         if let ids = message.createdCardIDs, !ids.isEmpty {
-            ChatAddedCardsReceipt(model: model, messageID: message.id, cardIDs: ids, skipped: lectureChatJob?.creationSkips ?? [])
+            ChatAddedCardsReceipt(model: model, messageID: message.id, cardIDs: ids, job: lectureChatJob)
         }
         if let requests = message.deletionRequests, !requests.isEmpty {
             ChatDeletionBlock(model: model, chatID: model.displayedChat.id, message: message, requests: requests)
