@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Card-suggestions-dark</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&amp;family=Newsreader:opsz,wght@6..72,600&amp;family=STIX+Two+Text:ital,wght@0,400;0,500;0,700;1,400;1,700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-pm.css">
+<style>body{margin:0}
+.sc{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-12);padding:18px 20px;display:flex;flex-direction:column;gap:12px}
+.ans{border:0;background:var(--sunk);border-radius:var(--radius-8);padding:10px 12px;text-align:left;font:inherit;font-size:13.5px;line-height:1.5;color:var(--ink);cursor:pointer;width:100%}
+.stab{border:0;background:transparent;font:inherit;font-size:13.5px;color:var(--quiet);padding:8px 2px;cursor:pointer;box-shadow:inset 0 -2px 0 transparent}
+.stab.on{color:var(--ink);font-weight:600;box-shadow:inset 0 -2px 0 var(--ink)}
+</style>
+</head>
+<body>
+<div class="w dark" style="width:1440px;height:1000px">
+  <div class="tb" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="app">
+    <nav class="side" aria-label="Library">
+      <div class="wm"><svg width="24" height="24" viewBox="0 0 256 256" aria-hidden="true"><path d="M50 32h44v114.4l90.5-52.2 22 38.1L50 222.6z" fill="var(--pri)"></path></svg>Lectern</div>
+      <a class="lec-srow" href="Practice-home.html"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"></path></svg>Overview</a>
+      <p class="lec-eyebrow">Study</p>
+      <a class="lec-srow is-selected" href="Flashcards-band.html" aria-current="page"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 7h13v12H7zM4 4h13v3M4 4v12h3"></path></svg>Flashcards<span class="lec-srow__detail">42</span></a>
+      <a class="lec-srow" href="Practice-home.html"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20h16M14 5l4 4L9 18H5v-4z"></path></svg>Practice</a>
+      <p class="lec-eyebrow">Modules</p>
+      
+        <a class="lec-srow" href="Module-page-button.html"><span class="tile" style="width:20px;height:20px;background:#23263D;color:#A9B0EA"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19h18M6 21V3M6 15c2.5-7 4.5-8 6.5-4s4 5.5 8-2"></path></svg></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Math 1 &amp; 2</span><span class="lec-srow__detail">9 / 12</span></a>
+      
+        <a class="lec-srow" href="Module-page-button.html"><span class="tile" style="width:20px;height:20px;background:#1C2F2D;color:#8FCBC3"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 9.5h16M11 9.5V19"></path></svg></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Financial Accounting</span><span class="lec-srow__detail">6 / 12</span></a>
+      
+        <a class="lec-srow" href="Module-page-button.html"><span class="tile" style="width:20px;height:20px;background:#2F2337;color:#CDA8DF"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0M10.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0"></path></svg></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Psychology &amp; OB</span><span class="lec-srow__detail">10 / 12</span></a>
+      
+        <a class="lec-srow" href="Module-page-button.html"><span class="tile" style="width:20px;height:20px;background:#3A271E;color:#E6A585"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M8 20h8M5 7h14M5 7 2.5 13a2.5 2.5 0 0 0 5 0L5 7M19 7l-2.5 6a2.5 2.5 0 0 0 5 0L19 7"></path></svg></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Business &amp; Trade Law</span><span class="lec-srow__detail">6 / 12</span></a>
+      
+      <span style="flex:1"></span>
+      <span class="lec-srow is-muted" style="cursor:default"><span style="width:7px;height:7px;border-radius:50%;background:var(--good)"></span>Claude Code ready</span>
+    </nav>
+
+    <main class="lec-canvas" style="flex:1;min-width:0;padding:30px 48px;display:flex;flex-direction:column;gap:16px">
+      <a class="lec-btn lec-btn--quiet lec-btn--md" href="Flashcards-band.html" style="align-self:flex-start;display:inline-flex;align-items:center;gap:6px;text-decoration:none"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Flashcards</a>
+      <div style="display:flex;align-items:flex-end;gap:12px">
+        <div style="flex:1;display:flex;flex-direction:column;gap:6px">
+          <h1 class="hd" style="font-size:56px;letter-spacing:-2.24px">Card suggestions</h1>
+          <p class="q" style="font-size:13.5px">From what you missed in Practice. Adding one puts it straight into that lecture’s deck.</p>
+        </div>
+        <button type="button" class="lec-btn lec-btn--secondary lec-btn--md">Add all 7</button>
+      </div>
+      <div style="display:flex;gap:22px;border-bottom:1px solid var(--line)" role="tablist">
+        <button type="button" role="tab" class="stab on" aria-selected="true">To review · 7</button>
+        <button type="button" role="tab" class="stab" aria-selected="false">Added · 12</button>
+        <button type="button" role="tab" class="stab" aria-selected="false">Skipped · 3</button>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start">
+        
+          <article class="sc">
+            <div style="display:flex;align-items:center;gap:9px">
+              <span class="tile" style="width:22px;height:22px;background:#3A271E;color:#E6A585"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M8 20h8M5 7h14M5 7 2.5 13a2.5 2.5 0 0 0 5 0L5 7M19 7l-2.5 6a2.5 2.5 0 0 0 5 0L19 7"></path></svg></span>
+              <span style="font-size:13px">Business &amp; Trade Law</span>
+              <span style="flex:1"></span>
+              <span class="lec-tag">New card</span>
+            </div>
+            
+              <p class="hd" style="font-size:20px;line-height:1.25">Does an internal cap on a partner’s power to sign bind the other side?</p>
+              <button type="button" class="ans" aria-expanded="true">No. Inside the firm it binds the partner; towards third parties a limit on the scope of the power is ineffective (§ 720 (3) BGB).</button>
+            
+            
+            
+            <p class="q" style="font-size:12.5px">From your attempt · The courier partnership · § 720 (3)</p>
+            <div style="display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding-top:12px">
+              
+                <button type="button" class="lec-btn lec-btn--primary lec-btn--md">Add to Lecture 5</button>
+                <button type="button" class="lec-btn lec-btn--quiet lec-btn--md">Skip</button>
+                <span style="flex:1"></span>
+                <a class="lec-btn lec-btn--quiet lec-btn--md" href="Law-1-writing.html">See attempt</a>
+              
+              
+            </div>
+          </article>
+        
+          <article class="sc">
+            <div style="display:flex;align-items:center;gap:9px">
+              <span class="tile" style="width:22px;height:22px;background:#23263D;color:#A9B0EA"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19h18M6 21V3M6 15c2.5-7 4.5-8 6.5-4s4 5.5 8-2"></path></svg></span>
+              <span style="font-size:13px">Math 1 &amp; 2</span>
+              <span style="flex:1"></span>
+              <span class="lec-tag">Better wording</span>
+            </div>
+            
+            
+              <p class="q" style="font-size:13px">Your card, reworded so the step you missed is in it:</p>
+              <p style="font-size:13.5px;line-height:1.5"><span class="del">Derivative of (x² + 3)ⁿ?</span></p>
+              <p style="font-size:13.5px;line-height:1.5;font-weight:600"><span class="add">Differentiate (x² + 3)ⁿ. What does the chain rule add at the end?</span></p>
+            
+            
+            <p class="q" style="font-size:12.5px">From your attempt · Sketch a rational function, part A</p>
+            <div style="display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding-top:12px">
+              
+                <button type="button" class="lec-btn lec-btn--primary lec-btn--md">Use new wording</button>
+                <button type="button" class="lec-btn lec-btn--quiet lec-btn--md">Skip</button>
+                <span style="flex:1"></span>
+                <a class="lec-btn lec-btn--quiet lec-btn--md" href="Law-1-writing.html">See attempt</a>
+              
+              
+            </div>
+          </article>
+        
+          <article class="sc">
+            <div style="display:flex;align-items:center;gap:9px">
+              <span class="tile" style="width:22px;height:22px;background:#1C2F2D;color:#8FCBC3"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 9.5h16M11 9.5V19"></path></svg></span>
+              <span style="font-size:13px">Financial Accounting</span>
+              <span style="flex:1"></span>
+              <span class="lec-tag">New card</span>
+            </div>
+            
+              <p class="hd" style="font-size:20px;line-height:1.25">Indirect method: where does a fall in trade receivables go?</p>
+              <button type="button" class="ans" aria-expanded="false"><span class="q">▸ Show answer</span></button>
+            
+            
+            
+            <p class="q" style="font-size:12.5px">From your attempt · Tutorial 6, task 4b</p>
+            <div style="display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding-top:12px">
+              
+                <button type="button" class="lec-btn lec-btn--primary lec-btn--md">Add to Lecture 8</button>
+                <button type="button" class="lec-btn lec-btn--quiet lec-btn--md">Skip</button>
+                <span style="flex:1"></span>
+                <a class="lec-btn lec-btn--quiet lec-btn--md" href="Law-1-writing.html">See attempt</a>
+              
+              
+            </div>
+          </article>
+        
+          <article class="sc">
+            <div style="display:flex;align-items:center;gap:9px">
+              <span class="tile" style="width:22px;height:22px;background:#2F2337;color:#CDA8DF"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0M10.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0"></path></svg></span>
+              <span style="font-size:13px">Psychology &amp; OB</span>
+              <span style="flex:1"></span>
+              <span class="lec-tag">Due sooner</span>
+            </div>
+            
+            
+            
+              <p class="hd" style="font-size:20px;line-height:1.25">Diffusion of responsibility</p>
+              <p style="font-size:13.5px;line-height:1.5" class="q">You already have this card. After today’s miss it comes back tomorrow instead of in 12 days.</p>
+            
+            <p class="q" style="font-size:12.5px">From your attempt · Bystanders at the station</p>
+            <div style="display:flex;align-items:center;gap:14px;border-top:1px solid var(--line);padding-top:12px">
+              
+                <button type="button" class="lec-btn lec-btn--primary lec-btn--md">OK</button>
+                <button type="button" class="lec-btn lec-btn--quiet lec-btn--md">Skip</button>
+                <span style="flex:1"></span>
+                <a class="lec-btn lec-btn--quiet lec-btn--md" href="Law-1-writing.html">See attempt</a>
+              
+              
+            </div>
+          </article>
+        
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
