@@ -118,6 +118,40 @@ struct TopicAskTests {
         #expect(controller.error == nil)
     }
 
+    @Test func returnSendsAndEscapeStops() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let map = try #require(controller.workspace.map)
+        controller.askDraft = "wait for it"
+
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 700),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: TopicAskPanel(controller: controller, map: map).environment(app))
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap { descendants($0) } }
+        let editor = try #require(descendants(host).first { ChatComposerTextView.owns($0) })
+        func press(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            editor.keyDown(with: try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+        }
+
+        try press(Key.returnKey, "\r", .shift)
+        #expect(controller.asking == nil)
+        controller.askDraft = "wait for it"
+        try press(Key.returnKey, "\r")
+        #expect(controller.asking == "wait for it")
+        #expect(controller.askDraft.isEmpty)
+        try press(Key.escape, "\u{1b}")
+        try await settle(controller)
+        #expect(controller.askFailure?.stopped == true)
+    }
+
     @Test func mapsSavedBeforeEarlierChatsStillOpen() throws {
         var map = TopicMap()
         map.messages = ["Question", "Answer"]
