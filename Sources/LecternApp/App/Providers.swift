@@ -116,7 +116,14 @@ actor AskFixtureProvider: AIProvider {
                 try await Task.sleep(for: .seconds(2))
                 return AIResponse(content: #"{"kind":"Exam","questions":[{"text":"Explain hedge accounting","type":"Explanation","page":1}]}"#)
             }
-            if schema.contains(#""matches""#) { return AIResponse(content: #"{"matches":[{"question":1,"part":""}]}"#) }
+            if schema.contains(#""matches""#) {
+                let questions = request.prompt.split(separator: "\n").compactMap { line -> Int? in
+                    guard let end = line.firstIndex(of: ":") else { return nil }
+                    return Int(line[..<end])
+                }
+                let matches = questions.map { #"{"question":\#($0),"part":""}"# }.joined(separator: ",")
+                return AIResponse(content: #"{"matches":[\#(matches)]}"#)
+            }
             if schema.contains(#""explanation","question","answer""#) {
                 for text in [#"{"explanation":"Assign the bundle price "#, #"to its components.","question":"Split "#, #"€90 equally.","answer":"€45 "#] {
                     try await Task.sleep(for: .seconds(2))

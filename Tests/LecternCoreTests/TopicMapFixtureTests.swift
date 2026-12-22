@@ -111,4 +111,83 @@ struct TopicMapFixtureTests {
             try await seed(temporary)
         }
     }
+
+    @Test func selectionsAndDeletionSurviveRestartAndFailedReads() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let id = try await store.createModule(name: "Accounting").id
+        var lectures: [UUID] = []
+        for n in 1...2 {
+            let url = root.appendingPathComponent("Lecture \(n).pdf")
+            try lecturePDF(url, number: n)
+            lectures.append(try await store.importPDF(from: url, moduleID: id).id)
+        }
+        let first = lectures[0]
+        let responses = (1...2).map { n in
+            AIResponse(content: #"{"skills":[{"topic":"Topic \#(n)","part":"Test","pages":[1]},{"topic":"Other \#(n)","part":"More","pages":[1]}]}"#)
+        }
+        let provider = FakeAIProvider(responses: responses)
+        let runner = JobRunner(store: store, providers: [provider])
+        let generated = try await runner.generateMap(id, backend: .claudeCLI, model: "opus") { _, _, _ in }
+        var original = try #require(generated.map)
+        original.contents.topics[0].parts[0].edited = true
+        original.contents.topics[0].parts[0].detail = .init(explanation: "A", question: "B", answer: "C")
+        original.messages = ["Question", "Answer"]
+        original.savedChats = [.init(messages: ["Earlier", "Answer"], updatedAt: Date())]
+        let saved = try await store.publish(original, moduleID: id, revision: generated.revision)
+        await #expect(throws: LibraryError.self) {
+            _ = try await store.selectMapLectures(id, revision: saved.revision, excluding: Set(lectures))
+        }
+        let left = try await store.selectMapLectures(id, revision: saved.revision, excluding: [first])
+        #expect(left.map?.removedTopicCount == 1)
+        #expect(left.map?.topics.first?.parts.first?.sources.isEmpty == true)
+        let automatic = try await runner.generateMap(id, backend: .claudeCLI, model: "opus", automatic: true) { _, _, _ in }
+        #expect(automatic == left)
+        let restored = try await store.acknowledgeMap(id, revision: left.revision, undo: true)
+        #expect(restored.excluded.isEmpty && restored.map == original)
+        _ = try await store.selectMapLectures(id, revision: restored.revision, excluding: [first])
+        let included = try await runner.generateMap(id, backend: .claudeCLI, model: "opus", excluding: []) { _, _, _ in }
+        #expect(included.map?.lectureCount == 2)
+        #expect(await provider.requests.count == 2)
+        let again = try await store.acknowledgeMap(id, revision: included.revision, undo: true)
+        #expect(again.excluded == [first] && again.map?.lectureCount == 1)
+        let deleted = try await store.deleteMap(id, revision: again.revision)
+        #expect(deleted.cache.isEmpty && deleted.map == nil && deleted.excluded == [first])
+        let idle = try await runner.generateMap(id, backend: .claudeCLI, model: "opus", automatic: true) { _, _, _ in }
+        #expect(idle == deleted)
+        _ = try await store.selectMapLectures(id, revision: idle.revision, excluding: [])
+        let failure = JobRunner(store: store, providers: [FakeAIProvider(responses: [responses[0], .init(content: "{}")])])
+        await #expect(throws: (any Error).self) {
+            _ = try await failure.generateMap(id, backend: .claudeCLI, model: "opus") { _, _, _ in }
+        }
+        let reopened = LibraryStore(rootURL: root)
+        let partial = try await reopened.workspace(id)
+        #expect(partial.cache.count == 1 && partial.canRestoreMap)
+        let undo = try await reopened.restoreMap(id, revision: partial.revision)
+        #expect(undo.map == again.map && undo.excluded == again.excluded && undo.cache == again.cache)
+        _ = try await reopened.deleteMap(id, revision: undo.revision)
+        let fresh = JobRunner(store: reopened, providers: [FakeAIProvider(responses: [responses[1]])])
+        let replacement = try await fresh.generateMap(id, backend: .claudeCLI, model: "opus") { _, _, total in
+            #expect(total == 1)
+        }
+        #expect(!replacement.canRestoreMap && replacement.map?.messages.isEmpty == true)
+    }
+
+    @Test func splitNamesTheChosenGroupAndFallsBackWithoutLosingParts() async throws {
+        let page = TopicMap.Page(lectureID: UUID(), page: 1)
+        let names = ["Cost", "Price", "Lifetime", "Allocation", "Residual value", "Timing", "Tax", "Cash", "Margin"]
+        let edits = names.map { TopicMap.Edit(action: .add, topic: "Accounting", part: $0, value: "", sources: [page]) }
+        var map = TopicMap()
+        try await map.addReading(edits, read: [page]) { _, _ in
+            .init(title: "Calculate depreciation", indices: [1, 3, 5])
+        }
+        #expect(map.topics.map(\.title) == ["Accounting", "Calculate depreciation"])
+        #expect(map.topics[1].parts.map(\.title) == ["Cost", "Lifetime", "Residual value"])
+        var fallback = TopicMap()
+        try await fallback.addReading(edits, read: [page]) { _, _ in throw AIError.configuration("Offline") }
+        #expect(fallback.topics.map(\.title) == ["Accounting", "Accounting 2"])
+        #expect(Set(fallback.topics.flatMap(\.parts).map(\.title)) == Set(names))
+    }
 }
