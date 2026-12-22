@@ -234,7 +234,8 @@ private struct CardList: View {
             let running = model.hiddenRuns
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 2) {
+                    // Progress rows stay out of the lazy stack: it doesn't bring back a row that folded to zero height.
+                    VStack(spacing: 2) {
                         // The first cards of a lecture go straight into the main list.
                         if !list.justAdded.isEmpty || (!running.isEmpty && !model.activeCards.isEmpty) {
                             Text("Just added").eyebrow().frame(maxWidth: .infinity, alignment: .leading).padding(8)
@@ -245,16 +246,18 @@ private struct CardList: View {
                         }
                         if list.justAdded.isEmpty && !running.isEmpty && !list.rest.isEmpty { Divider().padding(8) }
                         // One ForEach for every row: a card that moves between two keeps a stale copy in the lazy stack.
-                        ForEach(items) { item in
-                            switch item {
-                            case .run(let job, let count):
-                                let time = (job.finishedAt ?? job.startedAt).formatted(date: .omitted, time: .shortened)
-                                Text("\(model.runChatName(job)) · \(Format.count(count, "card")) from \(model.runOrigin(job)) · \(time)")
-                                    .lineLimit(1)
-                                    .font(Theme.caption).foregroundStyle(Theme.quiet)
-                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.top, 8)
-                            case .card(let card): row(card, numbers: numbers).transition(.opacity)
-                            case .divider: Divider().padding(8)
+                        LazyVStack(spacing: 2) {
+                            ForEach(items) { item in
+                                switch item {
+                                case .run(let job, let count):
+                                    let time = (job.finishedAt ?? job.startedAt).formatted(date: .omitted, time: .shortened)
+                                    Text("\(model.runChatName(job)) · \(Format.count(count, "card")) from \(model.runOrigin(job)) · \(time)")
+                                        .lineLimit(1)
+                                        .font(Theme.caption).foregroundStyle(Theme.quiet)
+                                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.top, 8)
+                                case .card(let card): row(card, numbers: numbers).transition(.opacity)
+                                case .divider: Divider().padding(8)
+                                }
                             }
                         }
                     }
