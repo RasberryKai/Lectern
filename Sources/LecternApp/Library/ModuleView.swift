@@ -20,6 +20,7 @@ struct ModuleView: View {
     @State private var emptyRowFrames: [Int: CGRect] = [:]
     @State private var dropSlot: Int?
     @State private var importing = false
+    @State private var workspace = ModuleWorkspace()
 
     private var module: Module? { model.module(moduleID) }
     private var progress: ModuleProgress? { model.progress(moduleID) }
@@ -42,14 +43,21 @@ struct ModuleView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     header
-                    HStack {
-                        Text(summaryLine).font(Theme.body).foregroundStyle(Theme.quiet)
-                        Spacer()
-                        if !archived && !model.studyLoading { flashcardsLink }
+                    HStack(alignment: .top, spacing: 24) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack(spacing: 14) {
+                                Text("Lectures").font(Theme.heading(20))
+                                Text(summaryLine).font(Theme.body).foregroundStyle(Theme.quiet)
+                                Spacer()
+                                if !archived && !model.studyLoading { flashcardsLink }
+                            }.frame(height: 30)
+                            if !slots.isEmpty { numberedSlots }
+                            table
+                            lectureArchive
+                        }
+                        PracticeMaterialBox(moduleID: moduleID, workspace: $workspace, archived: archived)
+                            .frame(width: 316)
                     }
-                    if !slots.isEmpty { numberedSlots }
-                    table
-                    lectureArchive
                 }
                 .padding(.horizontal, 40).padding(.vertical, 36)
                 .frame(maxWidth: 1240, alignment: .leading)
@@ -74,13 +82,7 @@ struct ModuleView: View {
             }
             Spacer()
             Button("Module settings") { model.settingsModuleID = moduleID }.buttonStyle(SecondaryButtonStyle())
-            Button {
-                Task { importing = true; await model.chooseAndImportPDFs(into: moduleID); importing = false }
-            } label: {
-                if importing { ProgressView().controlSize(.small) } else { Text("Import PDFs") }
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(archived || importing)
+
         }
     }
 
@@ -195,10 +197,6 @@ struct ModuleView: View {
             .eyebrow()
             .padding(.horizontal, 20).padding(.vertical, 12)
             Divider().overlay(Theme.border)
-            if lectures.isEmpty && (module?.plannedLectureCount ?? 0) == 0 {
-                Text("No lectures yet. Drop lecture PDFs here or use Import PDFs….")
-                    .font(Theme.body).foregroundStyle(Theme.quiet).padding(24)
-            }
             ForEach(allSlots.prefix(visibleCount)) { slot in
                 if let lectureID = slot.lectureID, let lecture = lectures.first(where: { $0.id == lectureID }) {
                     LectureRow(slotNumber: slot.id.index, lecture: lecture,
@@ -227,6 +225,15 @@ struct ModuleView: View {
                     Spacer()
                     Button(showAll ? "Show fewer" : "Show all") { showAll.toggle() }.buttonStyle(LinkButtonStyle())
                 }.padding(.horizontal, 20).padding(.vertical, 12)
+            }
+            if !archived {
+                HStack {
+                    Text("Drop PDFs here to add lectures").font(Theme.body).foregroundStyle(Theme.quiet)
+                    Spacer()
+                    Button("Choose files") {
+                        Task { importing = true; await model.chooseAndImportPDFs(into: moduleID); importing = false }
+                    }.buttonStyle(LinkButtonStyle()).disabled(importing)
+                }.padding(.horizontal, 20).frame(height: 46)
             }
         }
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))

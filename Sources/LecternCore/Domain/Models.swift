@@ -4,6 +4,7 @@ public struct Module: Codable, Equatable, Identifiable, Sendable {
     public static let maximumPlannedLectureCount = 10_000
     public var id: UUID
     public var name: String
+    public var look: ModuleLook
     public var instructions: String
     public var lectureIDs: [UUID]
     /// One-based positions for imported lectures; gaps remain empty planned slots.
@@ -15,14 +16,16 @@ public struct Module: Codable, Equatable, Identifiable, Sendable {
     public var archivedAt: Date?
     public var isArchived: Bool { archivedAt != nil }
     public init(id: UUID = UUID(), name: String, instructions: String = "", lectureIDs: [UUID] = [], plannedLectureCount: Int? = nil, examDate: ExamDate? = nil, archivedAt: Date? = nil) {
+        self.look = ModuleLook(name: name)
         self.id = id; self.name = name; self.instructions = instructions; self.lectureIDs = lectureIDs
         self.plannedLectureCount = plannedLectureCount ?? lectureIDs.count; self.examDate = examDate; self.archivedAt = archivedAt
     }
-    private enum CodingKeys: String, CodingKey { case id, name, instructions, lectureIDs, lectureSlots, plannedLectureCount, slotStatusOverrides, examDate, archivedAt }
+    private enum CodingKeys: String, CodingKey { case id, name, look, instructions, lectureIDs, lectureSlots, plannedLectureCount, slotStatusOverrides, examDate, archivedAt }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(UUID.self, forKey: .id)
         name = try values.decode(String.self, forKey: .name)
+        look = try values.decodeIfPresent(ModuleLook.self, forKey: .look) ?? ModuleLook(name: name)
         instructions = try values.decode(String.self, forKey: .instructions)
         lectureIDs = try values.decode([UUID].self, forKey: .lectureIDs)
         lectureSlots = try values.decodeIfPresent([UUID: Int].self, forKey: .lectureSlots) ?? [:]

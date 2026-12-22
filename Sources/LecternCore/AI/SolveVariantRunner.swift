@@ -88,7 +88,7 @@ extension JobRunner {
         }.joined(separator: "\n\n")
     }
 
-    private func acquireSolveVariantSlot() async throws {
+    func acquireSolveVariantSlot() async throws {
         let id = UUID()
         let acquired = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
