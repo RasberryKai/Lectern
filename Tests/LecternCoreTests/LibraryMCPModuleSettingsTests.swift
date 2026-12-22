@@ -165,4 +165,115 @@ struct LibraryMCPModuleSettingsTests {
         #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(!LibraryLayout.usesSQLite(root))
     }
+
+    @Test func customStudySettingsReadChangeAndReset() async throws {
+        let f = try await Fixture()
+        defer { try? FileManager.default.removeItem(at: f.directory) }
+        #expect(JSONSerialization.isValidJSONObject(LibraryMCPReader.customStudyPatchSchema))
+        func revision() throws -> String { try #require(try f.reader.customStudySettings()["revision"] as? String) }
+        func values(_ response: [String: Any], _ key: String = "customStudy") -> NSDictionary? { response[key] as? NSDictionary }
+
+        let first = try f.reader.customStudySettings()
+        #expect(values(first) == [:] && first["canWrite"] as? Bool == true)
+        #expect(values(first, "appDefaults")?["stop"] as? String == "complete")
+        let start = try revision()
+        // The value equal to the default isn't custom.
+        let changed = try f.reader.updateCustomStudySettings(expectedRevision: start, patch: [
+            "stop": ["cards": 25], "queueOrder": "mixed", "newCardOrder": "sequential"])
+        #expect(values(changed) == ["stop": ["cards": 25], "queueOrder": "mixed"])
+        #expect(try changed["revision"] as? String == revision())
+        #expect(try await f.store.studyPreferences().activeCustom.stop == .cards(25))
+        #expect(throws: LibraryError.self) { try f.reader.updateCustomStudySettings(expectedRevision: start, patch: nil) }
+
+        let invalid: [[String: Any]] = [[:], ["newCardLimit": 5], ["stop": ["cards": 0]], ["queueOrder": "bad"],
+                                        ["queueOrder": NSNull(), "spaceRelatedCards": 1]]
+        for patch in invalid {
+            #expect(throws: LibraryError.self) { try f.reader.updateCustomStudySettings(expectedRevision: revision(), patch: patch) }
+        }
+        #expect(try revision() == changed["revision"] as? String)
+        let cleared = try f.reader.updateCustomStudySettings(expectedRevision: revision(), patch: ["queueOrder": NSNull()])
+        #expect(values(cleared) == ["stop": ["cards": 25]])
+
+        // A change made in the app makes the revision stale.
+        let old = try revision()
+        try await f.store.resetCustomStudyOptions()
+        #expect(throws: LibraryError.self) { try f.reader.updateCustomStudySettings(expectedRevision: old, patch: ["queueOrder": "mixed"]) }
+        _ = try f.reader.updateCustomStudySettings(expectedRevision: revision(), patch: ["queueOrder": "mixed"])
+        var preferences = StudyPreferences()
+        preferences.defaults.newCardLimit = 33
+        try await f.store.saveStudyPreferences(preferences)
+        #expect(values(try f.reader.updateCustomStudySettings(expectedRevision: revision(), patch: nil)) == [:])
+        let saved = try await f.store.studyPreferences()
+        #expect(saved.activeCustom.isEmpty && saved.defaults.newCardLimit == 33)
+    }
+
+    @Test func customStudySettingsNeedConsentAndNeverNameModules() async throws {
+        var f = try await Fixture()
+        defer { try? FileManager.default.removeItem(at: f.directory) }
+        let root = f.store.rootURL
+        let hidden = try await f.store.createModule(name: "HIDDEN-MODULE", instructions: "HIDDEN-TEXT")
+        var overrides = StudyOverrides()
+        overrides.stop = .minutes(47)
+        try await f.store.saveStudyOverrides(moduleID: hidden.id, overrides)
+        let read = try f.reader.customStudySettings()
+        let revision = try #require(read["revision"] as? String)
+        let written = try f.reader.updateCustomStudySettings(expectedRevision: revision, patch: ["queueOrder": "mixed"])
+        for response in [read, written] {
+            let text = String(decoding: try JSONSerialization.data(withJSONObject: response), as: UTF8.self)
+            for secret in ["HIDDEN", "Biology", "private text", hidden.id.uuidString, f.id.uuidString] {
+                #expect(!text.contains(secret))
+            }
+            #expect(!text.contains(#""minutes":47"#))
+        }
+        let current = try #require(written["revision"] as? String)
+        func expectNoWrite() { #expect(throws: LibraryError.self) { try f.reader.updateCustomStudySettings(expectedRevision: current, patch: nil) } }
+
+        f.consent.moduleSettingsWrites = false
+        try f.consent.save(root: root)
+        #expect(try f.reader.customStudySettings()["canWrite"] as? Bool == false)
+        expectNoWrite()
+        f.consent.moduleSettingsWrites = true
+        f.consent.moduleIDs = []
+        try f.consent.save(root: root)
+        #expect(throws: LibraryError.self) { try f.reader.customStudySettings() }
+        expectNoWrite()
+        f.consent.moduleIDs = [f.id]
+        f.consent.enabled = false
+        try f.consent.save(root: root)
+        #expect(throws: LibraryError.self) { try f.reader.customStudySettings() }
+        expectNoWrite()
+        f.consent.enabled = true
+        try f.consent.save(root: root)
+        try await f.store.setModuleArchived(moduleID: f.id, archived: true)
+        #expect(throws: LibraryError.self) { try f.reader.customStudySettings() }
+        expectNoWrite()
+        #expect(try await f.store.studyPreferences().activeCustom.queueOrder == .mixed)
+    }
+
+    @Test func moduleSettingsShowWhereCustomOptionsWin() async throws {
+        let f = try await Fixture()
+        defer { try? FileManager.default.removeItem(at: f.directory) }
+        try f.patch(["studyOverrides": ["stop": ["minutes": 30], "queueOrder": "mixed"]], revision: f.revision())
+        #expect((try f.read()["customStudyInEffect"] as? NSDictionary) == [:])
+        let custom = try #require(try f.reader.customStudySettings()["revision"] as? String)
+        _ = try f.reader.updateCustomStudySettings(expectedRevision: custom, patch: ["stop": ["cards": 25], "queueOrder": "mixed"])
+        let module = try f.read()
+        #expect((module["customStudyInEffect"] as? NSDictionary)
+                == ["stop": ["custom": ["cards": 25], "moduleValue": ["minutes": 30]]])
+        #expect((module["effectiveStudy"] as? NSDictionary)?["stop"] as? NSDictionary == ["cards": 25])
+        #expect((module["studyOverrides"] as? NSDictionary)?["stop"] as? NSDictionary == ["minutes": 30])
+    }
+
+    @Test func legacyCustomStudySettingsAreReadOnly() async throws {
+        let f = try await Fixture(legacy: true)
+        defer { try? FileManager.default.removeItem(at: f.directory) }
+        var options = StudySessionOptions()
+        options.queueOrder = .mixed
+        try await f.store.saveCustomStudyChanges(from: StudySessionOptions(), to: options)
+        let read = try f.reader.customStudySettings()
+        #expect(read["canWrite"] as? Bool == false)
+        #expect((read["customStudy"] as? NSDictionary) == ["queueOrder": "mixed"])
+        let revision = try #require(read["revision"] as? String)
+        #expect(throws: LibraryError.self) { try f.reader.updateCustomStudySettings(expectedRevision: revision, patch: nil) }
+    }
 }
