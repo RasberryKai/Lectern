@@ -56,7 +56,7 @@ struct SettingsView: View {
                             .font(.system(size: 13, weight: .medium))
                             .padding(.horizontal, 12).padding(.vertical, 7)
                             .foregroundStyle(selected == section ? Theme.accentText : Theme.quiet)
-                            .background(selected == section ? Theme.goodWash : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            .background(selected == section ? Theme.goodWash : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -143,12 +143,6 @@ extension View {
         font(.system(size: 28, weight: .bold)).tracking(-1.1)
             .accessibilityAddTraits(.isHeader)
     }
-
-    func settingsField() -> some View {
-        textFieldStyle(.plain).font(Theme.body).padding(.horizontal, 10).padding(.vertical, 7)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong).allowsHitTesting(false))
-    }
 }
 
 // MARK: - AI backends
@@ -189,13 +183,8 @@ private struct AISettingsTab: View {
                     Toggle("ADHD mode", isOn: $model.adhdModeEnabled)
                         .toggleStyle(.switch)
                         .font(Theme.body.weight(.semibold))
-                    Picker("Ask AI activity", selection: $model.adhdModeActivity) {
-                        ForEach(AskWaitPreference.allCases, id: \.self) { preference in
-                            Text(preference.title).tag(preference)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    SegmentedControl(options: AskWaitPreference.allCases.map { ($0, $0.title) },
+                                     selection: $model.adhdModeActivity, size: .sm, fillsWidth: true, label: "Ask AI activity")
                     .disabled(!model.adhdModeEnabled)
                     Text("Random gives both activities an equal chance. Press Esc to return to chat.")
                         .font(Theme.small).foregroundStyle(Theme.quiet)
@@ -242,8 +231,8 @@ private struct AISettingsTab: View {
                 Spacer()
             }
             .padding(14)
-            .background(selected ? Theme.goodWash : Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Theme.accentText : Theme.border))
+            .background(selected ? Theme.goodWash : Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(selected ? Theme.accentText : Theme.border))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -260,14 +249,14 @@ private struct AISettingsTab: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Model").font(Theme.small.weight(.medium))
             TextField("Model", text: codex ? settingsBinding.codexModel : settingsBinding.cliModel,
-                      prompt: Text(codex ? AISettings.defaultCodexModel : AISettings.defaultCLIModel)).settingsField()
+                      prompt: Text(codex ? AISettings.defaultCodexModel : AISettings.defaultCLIModel)).textFieldStyle(.plain).lecternField(size: .md)
         }
         VStack(alignment: .leading, spacing: 6) {
             Text("CLI path").font(Theme.small.weight(.medium))
             HStack {
                 TextField("CLI path", text: Binding(get: { configuredPath.wrappedValue ?? "" },
                                                     set: { configuredPath.wrappedValue = $0.isEmpty ? nil : $0 }),
-                          prompt: Text(resolve(nil).path)).settingsField()
+                          prompt: Text(resolve(nil).path)).textFieldStyle(.plain).lecternField(size: .md)
                 Button("Choose…") { chooseCLI(codex: codex) }.buttonStyle(SecondaryButtonStyle())
             }
             .disabled(codex && codexBusy)
@@ -295,15 +284,15 @@ private struct AISettingsTab: View {
         Text("Anthropic API").font(.system(size: 19, weight: .bold))
         VStack(alignment: .leading, spacing: 6) {
             Text("Model").font(Theme.small.weight(.medium))
-            TextField("Model", text: settingsBinding.messagesAPIModel, prompt: Text(AISettings.defaultMessagesAPIModel)).settingsField()
+            TextField("Model", text: settingsBinding.messagesAPIModel, prompt: Text(AISettings.defaultMessagesAPIModel)).textFieldStyle(.plain).lecternField(size: .md)
         }
         VStack(alignment: .leading, spacing: 6) {
             Text("API version").font(Theme.small.weight(.medium))
-            TextField("API version", text: settingsBinding.messagesAPIVersion).settingsField()
+            TextField("API version", text: settingsBinding.messagesAPIVersion).textFieldStyle(.plain).lecternField(size: .md)
         }
         Stepper("Max output tokens · \(draft.maxOutputTokens.formatted())", value: settingsBinding.maxOutputTokens, in: 256...128_000, step: 1024)
         Divider()
-        SecureField(model.apiKeySaved ? "Paste a replacement API key" : "Paste an API key", text: $apiKey).settingsField()
+        SecureField(model.apiKeySaved ? "Paste a replacement API key" : "Paste an API key", text: $apiKey).textFieldStyle(.plain).lecternField(size: .md)
         HStack {
             Button("Save key") { saveKey() }.buttonStyle(PrimaryButtonStyle()).disabled(apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
             if model.apiKeySaved { Button("Remove key", role: .destructive) { removeKey() }.buttonStyle(SecondaryButtonStyle(foreground: Theme.bad)) }
@@ -426,45 +415,23 @@ private struct RulesTab: View {
         )
     }
 
-    private var presetBinding: Binding<CardRulesPreset> {
-        Binding(
-            get: { selection?.preset ?? .v2 },
-            set: { selected in
-                guard let selection, selected != selection.preset, !busy else { return }
-                busy = true
-                let task = model.selectCardRulesPreset(selected)
-                Task { await select(task) }
-            }
-        )
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Global card rules").settingsHeading()
-                Text("Preset").font(Theme.small.weight(.medium)).foregroundStyle(Theme.quiet)
-                Picker("Card rules preset", selection: presetBinding) {
-                    ForEach(CardRulesPreset.allCases, id: \.self) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(busy || selection == nil)
                 Text(savedRules.map { "version \(String(PromptBuilder.hash($0).prefix(8)))" } ?? "version —")
                     .font(Theme.caption.monospaced()).foregroundStyle(Theme.faint)
                 Spacer()
             }
-            Text("Sent with every Generate and revision. Module instructions come after these, and slide notes win over both.")
+            Text("Sent with every Generate, revision and lecture chat that can add cards. Module instructions come after these, and slide notes win over both.")
                 .font(Theme.small).foregroundStyle(Theme.quiet)
             TextEditor(text: rulesBinding)
                 .font(.system(size: 13, design: .monospaced))
                 .accessibilityLabel("Global card rules")
                 .scrollContentBackground(.hidden)
                 .padding(14)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border).allowsHitTesting(false))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+                .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border).allowsHitTesting(false))
                 .id(selection?.preset)
                 .disabled(busy || selection == nil)
             if let error = error ?? model.cardRulesAutosave.error {
@@ -503,18 +470,6 @@ private struct RulesTab: View {
             error = nil
         } catch {
             self.error = error.localizedDescription
-        }
-    }
-
-    private func select(_ task: Task<CardRulesSelection, Error>) async {
-        defer { busy = false }
-        error = nil
-        do {
-            let selection = try await task.value
-            self.selection = selection
-            draft = selection.rules
-        } catch {
-            if model.cardRulesAutosave.error == nil { self.error = error.localizedDescription }
         }
     }
 }
@@ -680,7 +635,7 @@ private struct LibraryTab: View {
                     HStack {
                         Text((model.store.rootURL.path as NSString).abbreviatingWithTildeInPath)
                             .font(Theme.small.monospaced()).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading).settingsField()
+                            .frame(maxWidth: .infinity, alignment: .leading).textFieldStyle(.plain).lecternField(size: .md)
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.rootURL]) }
                             .buttonStyle(SecondaryButtonStyle())
                     }

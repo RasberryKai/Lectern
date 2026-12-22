@@ -128,10 +128,7 @@ struct SolveExerciseView: View {
         let cloze = field.input?.kind == .term ? inlinePrompt ?? SolveTermCloze(field.prompt) : nil
         VStack(alignment: .leading, spacing: 8) {
             if cloze == nil && showsFieldLabel(field.prompt) {
-                Text(field.prompt)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                RenderedCardText(text: field.prompt, size: 14, emphasized: true, style: .label(Theme.ink), inlineEmphasis: true)
             }
             if let input = field.input {
                 scalarField(input, label: field.prompt, index: index, cloze: cloze,
@@ -199,7 +196,7 @@ struct SolveExerciseView: View {
             }
             if cue != nil || !gradingHint.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    if let cue { Text(cue) }
+                    if let cue { SolveLabelEmphasis.nativeText(cue) }
                     if !gradingHint.isEmpty { Text(gradingHint) }
                 }
                 .font(.system(size: 15))
@@ -231,7 +228,7 @@ struct SolveExerciseView: View {
                 .foregroundStyle(Theme.ai)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 6))
+                .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: Radius.s))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -243,7 +240,7 @@ struct SolveExerciseView: View {
         let display = isShowingKey ? SolveChecker.displayedAnswers(for: input).first ?? "" : value.wrappedValue
         let hint = inputPlaceholder(input, compact: compact)
         let alignment: Alignment = alignTrailing ? .trailing : .leading
-        let layout = RoundedRectangle(cornerRadius: 8)
+        let layout = RoundedRectangle(cornerRadius: Radius.m)
         let focused = focusedInput == location && !isLocked
         Group {
             if isLocked {
@@ -345,7 +342,7 @@ struct SolveExerciseView: View {
         else { selected ? .selected : .plain }
         let option = feedback?.options.first { $0.label == label }
         let reason = option?.reason ?? (isNone ? choice.noneReason : choice.options.first { $0.label == label }?.reason)
-        let shape = RoundedRectangle(cornerRadius: 10)
+        let shape = RoundedRectangle(cornerRadius: Radius.m)
 
         return Button {
             selectChoice(label, at: field, choice: choice, none: isNone)
@@ -353,7 +350,7 @@ struct SolveExerciseView: View {
             Group {
                 if binary {
                     HStack(spacing: 8) {
-                        Text(label).font(.system(size: 15, weight: .semibold))
+                        SolveLabelEmphasis.nativeText(label).font(.system(size: 15, weight: .semibold))
                         if isLocked, let symbol = appearance.symbol {
                             Image(systemName: symbol).font(Theme.small).accessibilityHidden(true)
                         } else if usesChoiceKeys, let key = binaryShortcut(label), key != "t" || !canReveal {
@@ -371,7 +368,7 @@ struct SolveExerciseView: View {
                             .accessibilityHidden(true)
                         choiceIndicator(multiple: choice.multiple, selected: selected, appearance: appearance)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(label).font(.system(size: 15))
+                            RenderedCardText(text: label, size: 15, emphasized: false, style: .label(appearance.ink), inlineEmphasis: true)
                             if appearance == .incorrect || appearance == .missed {
                                 Text(appearance == .missed ? "Missed" : "Wrongly selected")
                                     .font(Theme.caption.weight(.semibold))
@@ -501,7 +498,7 @@ struct SolveExerciseView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Correct order").eyebrow()
                     ForEach(Array(expected.enumerated()), id: \.element) { index, item in
-                        Text("\(index + 1). \(item)").font(Theme.body)
+                        SolveLabelEmphasis.nativeText("\(index + 1). \(item)").font(Theme.body)
                     }
                 }
                 .padding(.top, 4)
@@ -513,17 +510,15 @@ struct SolveExerciseView: View {
         _ item: String, position: Int, count: Int, field: Int, appearance: FieldAppearance,
         dragging: Bool, correction: String? = nil
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10)
+        let shape = RoundedRectangle(cornerRadius: Radius.m)
         return HStack(spacing: 10) {
             Text("\(position + 1)")
                 .font(Theme.body.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Theme.faint)
                 .frame(minWidth: 18, alignment: .leading)
                 .accessibilityHidden(true)
-            Text(item)
-                .font(.system(size: 15))
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            RenderedCardText(text: item, size: 15, emphasized: false,
+                             style: .label(appearance.ink), inlineEmphasis: true)
             if isLocked {
                 if let symbol = appearance.symbol {
                     Image(systemName: symbol)
@@ -556,7 +551,7 @@ struct SolveExerciseView: View {
                                style: StrokeStyle(lineWidth: 1, dash: correction == nil ? [] : [4, 3]))
                 .allowsHitTesting(false)
         }
-        .shadow(color: .black.opacity(dragging ? 0.15 : 0), radius: 5, y: 3)
+        .shadow(color: Theme.shadow.opacity(dragging ? 0.15 : 0), radius: 5, y: 3)
     }
 
     private func orderButton(_ direction: String, item: String, disabled: Bool, action: @escaping () -> Void) -> some View {
@@ -565,8 +560,8 @@ struct SolveExerciseView: View {
                 .font(Theme.body.weight(.medium))
                 .foregroundStyle(Theme.quiet)
                 .frame(width: 32, height: 32)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.border))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -608,7 +603,7 @@ struct SolveExerciseView: View {
                 }
                 ForEach(grid.columns.indices, id: \.self) { column in
                     let alignTrailing = grid.rows.allSatisfy { $0[column].kind == .number }
-                    Text(grid.columns[column])
+                    SolveLabelEmphasis.nativeText(grid.columns[column])
                         .font(Theme.small.weight(.semibold))
                         .foregroundStyle(Theme.quiet)
                         .frame(maxWidth: .infinity, alignment: alignTrailing ? .trailing : .leading)
@@ -618,7 +613,7 @@ struct SolveExerciseView: View {
             ForEach(grid.rows.indices, id: \.self) { row in
                 GridRow(alignment: .top) {
                     if let label = grid.rowLabels?[safe: row] {
-                        Text(label)
+                        SolveLabelEmphasis.nativeText(label)
                             .font(.system(size: 14))
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: 150, alignment: .leading)
@@ -643,7 +638,7 @@ struct SolveExerciseView: View {
                 if row > 0 { Divider().overlay(Theme.border) }
                 let cell = feedback?.cells[safe: row]?[safe: 0]
                 SolveMatchingRowLayout {
-                    Text(labels[row])
+                    SolveLabelEmphasis.nativeText(labels[row])
                         .font(.system(size: 17))
                         .foregroundStyle(Theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -716,7 +711,7 @@ struct SolveExerciseView: View {
     }
 
     private func gridPickerLabel(_ display: String, appearance: FieldAppearance) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8)
+        let shape = RoundedRectangle(cornerRadius: Radius.m)
         return HStack(spacing: 6) {
             Text(display)
                 .fixedSize(horizontal: false, vertical: true)
@@ -751,7 +746,7 @@ struct SolveExerciseView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .overlay(RoundedRectangle(cornerRadius: 8)
+                    .overlay(RoundedRectangle(cornerRadius: Radius.m)
                         .strokeBorder(Theme.bad, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
             }
         }
@@ -792,7 +787,7 @@ struct SolveExerciseView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            .background(fill, in: RoundedRectangle(cornerRadius: 10))
+            .background(fill, in: RoundedRectangle(cornerRadius: Radius.m))
             .accessibilityAddTraits(.updatesFrequently)
     }
 
@@ -832,14 +827,13 @@ struct SolveExerciseView: View {
                     if canReveal {
                         Button(action: reveal) {
                             HStack(spacing: 6) {
-                                Text("Show answer").font(Theme.body.weight(.semibold))
+                                Text("Show answer")
                                 if usesKeyboardShortcuts {
                                     ShortcutKey(text: "Space").accessibilityHidden(true)
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Theme.quiet)
+                        .buttonStyle(SecondaryButtonStyle(size: .sm))
                     }
                     Spacer(minLength: 0)
                     Button(action: check) {
@@ -849,13 +843,13 @@ struct SolveExerciseView: View {
                                 Text("↩").font(Theme.caption.weight(.semibold))
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
-                                    .overlay(RoundedRectangle(cornerRadius: 3)
+                                    .overlay(RoundedRectangle(cornerRadius: Radius.s)
                                         .strokeBorder(Theme.onSolveGreen.opacity(0.7)))
                                     .accessibilityHidden(true)
                             }
                         }
                     }
-                    .buttonStyle(SolveCheckButtonStyle())
+                    .buttonStyle(PrimaryButtonStyle(size: .lg))
                     .keyboardShortcut(usesKeyboardShortcuts ? KeyboardShortcut(.return, modifiers: []) : nil)
                 }
             }
@@ -961,20 +955,6 @@ struct SolveExerciseView: View {
             }
             result = answers.map { SolveChecker.check(content, answers: $0) }
         }
-    }
-}
-
-private struct SolveCheckButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13.5, weight: .semibold))
-            .foregroundStyle(Theme.onSolveGreen)
-            .padding(.horizontal, 14)
-            .frame(height: 38)
-            .background(Theme.solveGreen, in: RoundedRectangle(cornerRadius: 9))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4)
     }
 }
 

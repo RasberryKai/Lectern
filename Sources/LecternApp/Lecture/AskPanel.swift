@@ -28,7 +28,7 @@ struct AskPanel: View {
     @State private var followsTranscript = true
 
     private var streamingAnswer: ChatTranscriptRow? {
-        guard !model.isStoppingChat, let job = model.displayedRunningChat,
+        guard !model.isStoppingChat, let job = model.displayedRunningChat, !job.runsCardCreation,
               let progress = model.progress(job.id), progress.stage != "Persistence failed" else { return nil }
         return ChatTranscriptRow.streaming(jobID: job.id, text: progress.streamedText)
     }
@@ -68,7 +68,7 @@ struct AskPanel: View {
     }
     private var sourceSuggestion: ChatSources? {
         guard case let .resolved(sources, _)? = parsedSourceRange else { return nil }
-        return sources
+        return sources.inheritingFullSelections(from: model.displayedChat.sources)
     }
     private var hasUnresolvedSourceRange: Bool {
         if case .unresolved? = parsedSourceRange { return true }
@@ -118,8 +118,7 @@ struct AskPanel: View {
             }
         }
         .task(id: model.displayedChat.id) {
-            guard model.currentWaitTower == nil, !model.readOnly,
-                  !(model.mode == .review && model.runningGenerate != nil) else { return }
+            guard model.currentWaitTower == nil, !model.readOnly else { return }
             focus.wrappedValue = .ask
         }
         .onChange(of: announcedChatStage) { _, stage in
@@ -127,12 +126,15 @@ struct AskPanel: View {
         }
         .onChange(of: model.displayedChat.id) { _, _ in
             sourcePickerPresented = false
+            model.chatAttachmentPreview = nil
             mentionNavigation.reset()
             explicitlyFollowsScreen = false
             explicitlyPinnedStudyCards.removeAll()
         }
+        .onDisappear { model.chatAttachmentPreview = nil }
         .onChange(of: model.currentWaitTower != nil) { _, showing in
             if showing {
+                model.chatAttachmentPreview = nil
                 if focus.wrappedValue == .ask { focus.wrappedValue = nil }
             } else if !model.readOnly, !model.app.showSettings, focus.wrappedValue == nil {
                 focus.wrappedValue = .ask
@@ -157,7 +159,9 @@ struct AskPanel: View {
                                 let message = row.message
                                 ChatMessageView(model: model, message: message,
                                                 hasLaterUserMessage: latestUserIndex.map { $0 > index } == true,
-                                                streaming: row.isStreaming)
+                                                streaming: row.isStreaming, openAttachment: { attachment in
+                                                    openAttachment(attachment, isDraft: false)
+                                                })
                                     .id(row.id)
                                 let ended = model.pointsEnding(at: message.id)
                                 if !ended.isEmpty { ConceptEndLine(points: ended) }
@@ -203,7 +207,26 @@ struct AskPanel: View {
                         proxy.scrollTo("chat-end", anchor: .bottom)
                     }
                 }
+                // Let the menu cover the transcript without changing its viewport.
+                .overlay(alignment: .bottom) {
+                    if let query = mentionQuery, let menu = matchedMentions {
+                        mentionMenu(menu).id(query)
+                            .padding(.horizontal, 12)
+                    }
+                }
                 composer(maximumChipHeight: chipTrayLimit(for: geometry.size.height))
+            }
+            .allowsHitTesting(model.chatAttachmentPreview == nil)
+            .accessibilityHidden(model.chatAttachmentPreview != nil)
+            .overlay {
+                if let preview = model.chatAttachmentPreview {
+                    ChatAttachmentPreview(model: model, attachment: preview.attachment, close: closeAttachment,
+                                          remove: preview.isDraft && canRemoveDraftAttachment ? {
+                        model.removeChatImage(preview.attachment.id)
+                        closeAttachment()
+                    } : nil)
+                    .id(preview.attachment.id)
+                }
             }
         }
     }
@@ -229,18 +252,27 @@ struct AskPanel: View {
         }).first { return slide }
         return page > 0 ? page : nil
     }
+    private var emptyLecture: Bool {
+        !model.isStudyChat && model.lecture.pageCount == 0 && model.activeCards.isEmpty
+    }
     private var screenEyebrow: String {
+        if emptyLecture {
+            let slot = model.app.module(model.ref.moduleID)?.lectureSlots[model.ref.lectureID]
+            return "Lecture \(Format.lectureName(model.lecture.name, slotNumber: slot)) · No slides"
+        }
         let mode = model.isStudyChat ? "Study" : model.mode == .review ? "Review" : "Prepare"
         let context = [screenCardNumber.map { "Card \($0)" }, screenPage.map { "Slide \($0)" }].compactMap { $0 }
         return ([mode] + (context.isEmpty ? [model.lecture.name] : context)).joined(separator: " · ")
     }
     private var emptyTitle: String {
+        if emptyLecture { return "Ask, or make cards" }
         if let number = screenCardNumber { return "Ask about card \(number)" }
         if cardID != nil { return "Ask about this card" }
         return screenPage.map { "Ask about slide \($0)" } ?? "Ask about this lecture"
     }
     private var emptyLine: String {
         if model.readOnly { return "Resume this chat to ask a question." }
+        if emptyLecture { return "Paste a screenshot, drop a file, or just describe it. Ask for cards and they land in Review." }
         if cardID != nil {
             if model.mode == .review, !model.isStudyChat {
                 return "Ask about it, or tell it what to change on the card."
@@ -252,7 +284,7 @@ struct AskPanel: View {
 
     private var emptyState: some View {
         VStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 12).fill(Theme.ink)
+            RoundedRectangle(cornerRadius: Radius.l).fill(Theme.ink)
                 .overlay(LogoMark().fill(Theme.surface).frame(width: 19, height: 19))
                 .frame(width: 47, height: 47)
                 .accessibilityHidden(true)
@@ -260,7 +292,7 @@ struct AskPanel: View {
                 .font(Theme.eyebrow).tracking(0.65).textCase(.uppercase)
                 .foregroundStyle(Theme.quiet).padding(.top, 19)
             Text(emptyTitle)
-                .font(Theme.heading(27)).tracking(-0.9).foregroundStyle(Theme.ink)
+                .font(Theme.heading(emptyLecture ? 24 : 27)).tracking(-0.9).foregroundStyle(Theme.ink)
                 .accessibilityAddTraits(.isHeader).padding(.top, 7)
             Text(emptyLine)
                 .font(.system(size: 13.5)).foregroundStyle(Theme.quiet)
@@ -277,12 +309,11 @@ struct AskPanel: View {
             let progress = model.progress(job.id)
             VStack(alignment: .leading, spacing: 10) {
                 if progress?.stage == "Persistence failed" {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Couldn’t save the answer", systemImage: "exclamationmark.triangle").font(.system(size: 12.5, weight: .semibold))
-                        if let warning = progress?.warning { Text(warning).font(Theme.small).textSelection(.enabled) }
-                    }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.badWash, in: RoundedRectangle(cornerRadius: 9))
+                    Banner(.bad, title: "Couldn’t save the answer", message: progress?.warning ?? "")
                 } else if model.isStoppingChat {
                     ChatWorkingIndicator(doing: "Stopping", done: nil)
+                } else if job.runsCardCreation {
+                    CardRunBlock(model: model, job: job)
                 } else if let hint = model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: job.id)) {
                     ChatWorkingIndicator(hint)
                 }
@@ -293,30 +324,26 @@ struct AskPanel: View {
     }
     @ViewBuilder private var errors: some View {
         if let failure = model.chatPreparationFailure, failure.chatID == model.displayedChat.id {
-            VStack(alignment: .leading, spacing: 9) {
-                Label(failure.wasStopped ? "Stopped" : "Couldn’t prepare your question",
-                      systemImage: failure.wasStopped ? "stop.fill" : "exclamationmark.triangle")
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text(failure.message).font(Theme.small).textSelection(.enabled)
+            Banner(.bad, title: failure.wasStopped ? "Stopped" : "Couldn’t prepare your question",
+                   message: failure.message) {
                 HStack {
                     Button("Try again") { Task { await model.sendChat(retrying: failure) } }.buttonStyle(SecondaryButtonStyle())
                     if needsSettings(failure.message) { Button("Open Settings") { model.app.showSettings = true }.buttonStyle(SecondaryButtonStyle()) }
-                    Button("Dismiss") { model.chatPreparationFailure = nil }.buttonStyle(.plain)
+                    Button("Dismiss") { model.chatPreparationFailure = nil }.buttonStyle(QuietButtonStyle(size: .sm))
                 }.disabled(model.readOnly || model.isStartingChat || model.runningChat != nil || waitingFlashcard != nil)
-            }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.badWash, in: RoundedRectangle(cornerRadius: 9))
+            }
         }
         ForEach(model.chatFailures) { job in
-            VStack(alignment: .leading, spacing: 9) {
-                Label("AI couldn’t finish", systemImage: "exclamationmark.triangle").font(.system(size: 12.5, weight: .semibold))
-                Text(job.error ?? "Lectern closed before the answer finished.").font(Theme.small).textSelection(.enabled)
+            Banner(.bad, title: "AI couldn’t finish",
+                   message: job.error ?? "Lectern closed before the answer finished.") {
                 HStack {
                     Button("Try again") { Task { await model.retry(job.id) } }.buttonStyle(SecondaryButtonStyle())
                     if needsSettings(job.error ?? "") {
                         Button("Open Settings") { model.app.showSettings = true }.buttonStyle(SecondaryButtonStyle())
                     }
-                    Button("Dismiss") { model.dismissedJobIDs.insert(job.id) }.buttonStyle(.plain)
+                    Button("Dismiss") { model.dismissedJobIDs.insert(job.id) }.buttonStyle(QuietButtonStyle(size: .sm))
                 }.disabled(model.readOnly || waitingFlashcard != nil)
-            }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.badWash, in: RoundedRectangle(cornerRadius: 9))
+            }
         }
     }
     private func needsSettings(_ message: String) -> Bool {
@@ -324,15 +351,12 @@ struct AskPanel: View {
     }
     private func composer(maximumChipHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let query = mentionQuery, let menu = matchedMentions {
-                mentionMenu(menu).id(query)
-            }
-            if mentionQuery == nil, let suggestion = sourceSuggestion {
+            if let suggestion = sourceSuggestion {
                 sourceChip(suggestion, suggested: true)
                     .accessibilityHint("Suggested from your message")
             }
             VStack(spacing: 0) {
-                if mentionQuery == nil && waitingFlashcard == nil && !model.newChatLearningPoints.isEmpty {
+                if waitingFlashcard == nil && !model.newChatLearningPoints.isEmpty {
                     LearningPointDrawer(model: model, expanded: $learningPointsExpanded)
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                         .zIndex(0)
@@ -367,7 +391,8 @@ struct AskPanel: View {
     private var canStop: Bool { model.runningChat != nil || model.chatPreparationTask != nil }
     private var canSend: Bool {
         !model.readOnly && model.pendingNewChat == nil && !model.isStartingChat && !model.isImportingChatImages
-            && waitingFlashcard == nil && !canStop
+            && (!model.usesTickedSlides || (1...100).contains(model.generationPages.count))
+            && model.canSendStudyFocus && waitingFlashcard == nil && !canStop
             && (model.chatDraft.contains { !$0.isWhitespace } || !model.chatDraftAttachments.isEmpty)
     }
     private var explicitPins: [ContextRef] {
@@ -386,9 +411,18 @@ struct AskPanel: View {
 
     @ViewBuilder private func composerChips(maximumHeight: CGFloat) -> some View {
         let sources = model.displayedChat.sources
-        let pins = explicitPins
-        let follows = explicitlyFollowsScreen && model.chatContext.followsScreen
-        if follows || sources?.isEmpty == false || !pins.isEmpty || !model.chatDraftAttachments.isEmpty {
+        let pins = model.usesTickedSlides ? [] : explicitPins
+        let follows = !model.usesTickedSlides && explicitlyFollowsScreen && model.chatContext.followsScreen
+        if model.usesTickedSlides {
+            ChatComposerChip(isSource: true, title: "ticked slides", remove: model.readOnly ? nil : {
+                Task { await model.setSlideDraft(enabled: false) }
+            }) {
+                Label(Format.count(model.generationPages.count, "ticked slide"), systemImage: "checkmark.square")
+            }
+            .padding(.horizontal, 9).padding(.top, 8)
+            .help("Slides " + model.generationPages.map(String.init).joined(separator: ", "))
+        }
+        if follows || sources?.isEmpty == false || !pins.isEmpty {
             ScrollView {
                 chipRows(sources: sources, pins: pins, follows: follows)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerChipHeight = $0 }
@@ -417,79 +451,100 @@ struct AskPanel: View {
                     model.chatContext.pins.removeAll { $0 == ref }
                 }) { Text(title) }
             }
-            ForEach(model.chatDraftAttachments) { attachment in
-                ChatComposerAttachment(model: model, attachment: attachment,
-                    remove: model.readOnly || model.isStartingChat ? nil : { model.removeChatImage(attachment.id) })
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func composerBox(maximumChipHeight: CGFloat) -> some View {
         let focused = focus.wrappedValue == .ask
-        let shape = RoundedRectangle(cornerRadius: 12)
+        return composerSurface(maximumChipHeight: maximumChipHeight, focused: focused)
+            .onChange(of: sourcePickerPresented) { _, isPresented in
+                if !isPresented, !model.readOnly, !model.app.showSettings { focus.wrappedValue = .ask }
+            }
+            .popover(isPresented: $sourcePickerPresented, arrowEdge: .bottom) {
+                composerSourcesPicker
+            }
+    }
+
+    private func composerSurface(maximumChipHeight: CGFloat, focused: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.l)
         return VStack(alignment: .leading, spacing: 0) {
+            composerAttachmentStrip
             composerChips(maximumHeight: maximumChipHeight)
             HStack(alignment: .bottom, spacing: 7) {
-                ZStack(alignment: .leading) {
-                    if model.chatDraft.isEmpty {
-                        Text(composerPlaceholder)
-                            .font(.system(size: ChatComposerTextView.fontSize)).foregroundStyle(Theme.faint)
-                            .lineLimit(1).allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                    ChatComposerTextView(
-                        text: Binding(get: { model.chatDraft }, set: { model.setChatDraft($0) }),
-                        height: $composerHeight, hasContentAbove: $composerHasContentAbove,
-                        placeholder: composerPlaceholder, sourceRange: promptSourceRange,
-                        focused: focused, editable: !model.readOnly,
-                        onFocus: { hasFocus in
-                            if hasFocus { focus.wrappedValue = .ask }
-                            else if focus.wrappedValue == .ask { focus.wrappedValue = nil }
-                        }, onSend: send, onMenuKey: menuKey,
-                        onFlashcardKey: model.handleAskFlashcardKey,
-                        onImages: { images in Task { await model.importChatImages(images) } },
-                        onPastedTextAttachment: { text in Task { await model.importChatText(text) } })
-                        .focused(focus, equals: .ask)
-                        .frame(height: composerHeight)
-                        .mask(alignment: .top) {
-                            if composerHasContentAbove {
-                                VStack(spacing: 0) {
-                                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                                        .frame(height: 10)
-                                    Color.black
-                                }
-                            } else {
-                                Color.black
-                            }
-                        }
-                }
-                if model.isImportingChatImages {
-                    ProgressView().controlSize(.mini).accessibilityLabel("Preparing attachment")
-                        .frame(height: 28)
-                }
+                composerEditor(focused: focused)
                 if canStop { stopButton }
                 else { composerAction(icon: "arrow.up", label: "Send", disabled: !canSend, action: send) }
             }
             .padding(.leading, 13).padding(.trailing, 9).padding(.vertical, 9)
         }
-        .background(Theme.surface, in: shape)
+        .background { shape.fill(Theme.surface) }
         .overlay {
             if focused {
                 shape.strokeBorder(Theme.aiWash, lineWidth: 3).padding(-2)
             }
             shape.strokeBorder(focused ? Theme.ai : Theme.borderStrong)
         }
-        .onChange(of: sourcePickerPresented) { _, isPresented in
-            if !isPresented, !model.readOnly, !model.app.showSettings { focus.wrappedValue = .ask }
+    }
+
+    @ViewBuilder private var composerAttachmentStrip: some View {
+        if !model.chatDraftAttachments.isEmpty || model.isImportingChatImages || model.chatAttachmentError != nil {
+            let remove: ((UUID) -> Void)? = canRemoveDraftAttachment ? { model.removeChatImage($0) } : nil
+            ChatAttachmentStrip(model: model, attachments: model.chatDraftAttachments, isDraft: true,
+                                pendingCount: model.pendingChatAttachmentCount, error: model.chatAttachmentError,
+                                remove: remove,
+                                dismissError: dismissAttachmentError) { attachment in
+                openAttachment(attachment, isDraft: true)
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 8)
         }
-        .popover(isPresented: $sourcePickerPresented, arrowEdge: .bottom) {
-            ChatSourcesPicker(model: model, isPresented: $sourcePickerPresented, catalog: $sourceCatalog,
-                              initialSelection: pickerInitialSelection ?? model.displayedChat.sources,
-                              onSaved: {
-                                  if let draft = pickerSuggestedDraft { dismissedSourceSuggestionDraft = draft }
-                                  pickerSuggestedDraft = nil
-                              })
+    }
+
+    private func composerEditor(focused: Bool) -> some View {
+        ZStack(alignment: .leading) {
+            if model.chatDraft.isEmpty {
+                Text(composerPlaceholder)
+                    .font(.system(size: ChatComposerTextView.fontSize)).foregroundStyle(Theme.faint)
+                    .lineLimit(1).allowsHitTesting(false).accessibilityHidden(true)
+            }
+            ChatComposerTextView(
+                text: Binding(get: { model.chatDraft }, set: { model.setChatDraft($0) }),
+                height: $composerHeight, hasContentAbove: $composerHasContentAbove,
+                placeholder: composerPlaceholder, sourceRange: promptSourceRange,
+                focused: focused, editable: !model.readOnly && model.chatAttachmentPreview == nil,
+                onFocus: { hasFocus in
+                    if hasFocus { focus.wrappedValue = .ask }
+                    else if focus.wrappedValue == .ask { focus.wrappedValue = nil }
+                }, onSend: send, onMenuKey: menuKey,
+                onFlashcardKey: model.handleAskFlashcardKey,
+                onImages: { images in Task { await model.importChatImages(images) } },
+                onPastedTextAttachment: { text in Task { await model.importChatText(text) } })
+                .focused(focus, equals: .ask)
+                .frame(height: composerHeight)
+                .mask(alignment: .top) { composerEditorMask }
         }
+    }
+
+    @ViewBuilder private var composerEditorMask: some View {
+        if composerHasContentAbove {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 10)
+                Color.black
+            }
+        } else {
+            Color.black
+        }
+    }
+
+    private var composerSourcesPicker: some View {
+        ChatSourcesPicker(model: model, isPresented: $sourcePickerPresented, catalog: $sourceCatalog,
+                          initialSelection: pickerInitialSelection ?? model.displayedChat.sources,
+                          onSaved: {
+                              if let draft = pickerSuggestedDraft { dismissedSourceSuggestionDraft = draft }
+                              pickerSuggestedDraft = nil
+                          })
     }
 
     private func composerAction(icon: String, label: String, disabled: Bool, action: @escaping () -> Void) -> some View {
@@ -498,7 +553,7 @@ struct AskPanel: View {
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: 28, height: 28)
                 .foregroundStyle(Theme.surface)
-                .background(disabled ? Theme.borderStrong : Theme.ink, in: .rect(cornerRadius: 8))
+                .background(disabled ? Theme.borderStrong : Theme.ink, in: .rect(cornerRadius: Radius.m))
         }
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -523,52 +578,87 @@ struct AskPanel: View {
             }
         }
     }
+    private var canRemoveDraftAttachment: Bool { !model.readOnly && !model.isStartingChat }
+
+    private func openAttachment(_ attachment: ChatAttachment, isDraft: Bool) {
+        model.chatAttachmentPreview = ChatAttachmentPreviewSelection(attachment: attachment, isDraft: isDraft)
+        if focus.wrappedValue == .ask { focus.wrappedValue = nil }
+    }
+
+    private func closeAttachment() {
+        model.chatAttachmentPreview = nil
+        if !model.readOnly, !model.app.showSettings { focus.wrappedValue = .ask }
+    }
+
+    private func dismissAttachmentError() { model.chatAttachmentError = nil }
+
     @ViewBuilder private var attachmentError: some View {
         if let error = model.chatAttachmentError {
-            HStack(alignment: .top) {
-                Text(error).font(Theme.caption).foregroundStyle(Theme.bad)
-                Spacer(minLength: 4)
-                Button { model.chatAttachmentError = nil } label: { Image(systemName: "xmark").font(.system(size: 10)) }
-                    .buttonStyle(.plain).help("Dismiss attachment error")
+            Text(error).font(Theme.caption).foregroundStyle(Theme.bad)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func mentionMenu(_ menu: ChatMentionMenu) -> some View {
+        let rowHeight: CGFloat = 30
+        let padding: CGFloat = 4
+        let dividerHeight: CGFloat = 7
+        let hasDivider = menu.rows.contains { $0.action == .attachFile }
+            && menu.rows.contains { $0.action != .attachFile }
+        let menuHeight = CGFloat(max(1, menu.rows.count)) * rowHeight + padding * 2
+            + (hasDivider ? dividerHeight : 0)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if menu.rows.isEmpty {
+                        Text("No matching context").font(Theme.small)
+                            .padding(.horizontal, 9).frame(height: rowHeight)
+                    }
+                    ForEach(menu.rows) { mention in
+                        if hasDivider && mention.action == .attachFile {
+                            Divider().padding(.horizontal, 6).frame(height: dividerHeight)
+                        }
+                        mentionRow(mention, highlighted: mention.id == menu.highlighted?.id)
+                            .frame(height: rowHeight)
+                            .id(mention.id)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(padding)
+            }
+            .frame(maxHeight: min(menuHeight, 190))
+            .scrollBounceBehavior(.basedOnSize)
+            .focusable(false)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border).allowsHitTesting(false))
+            .onChange(of: menu.highlighted?.id, initial: true) { _, id in
+                if let id { proxy.scrollTo(id) }
             }
         }
     }
-    private func mentionMenu(_ menu: ChatMentionMenu) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) {
-                    if menu.rows.isEmpty { Text("No matching context").font(Theme.small).padding(9) }
-                    ForEach(menu.rows) { mention in
-                        let isHighlighted = mention.id == menu.highlighted?.id
-                        let scopeBackground = mention.isSelected ? Theme.aiWash : Color.clear
-                        Button { pick(mention) } label: {
-                            HStack {
-                                Image(systemName: mention.icon)
-                                Text(mention.action == .openSources ? "Sources…" : mention.label).lineLimit(1)
-                                Spacer(minLength: 4)
-                                if let detail = mentionDetail(mention) {
-                                    Text(detail).font(Theme.caption).foregroundStyle(Theme.quiet).lineLimit(1)
-                                }
-                                if mention.isSelected { Image(systemName: "checkmark").accessibilityHidden(true) }
-                            }
-                            .font(Theme.small).padding(.horizontal, 9).padding(.vertical, 7)
-                            .foregroundStyle(mention.isSelected ? Theme.ai : Theme.ink)
-                            .background(isHighlighted ? Theme.borderStrong.opacity(0.55) : scopeBackground,
-                                        in: RoundedRectangle(cornerRadius: 5))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).focusable(false).disabled(mention.isSelected)
-                        .accessibilityAddTraits(mention.isSelected ? .isSelected : [])
-                    }
-                }.padding(4)
-            }.focusable(false)
-                .frame(maxHeight: 190).background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
-                .onChange(of: menu.highlighted?.id, initial: true) { _, id in
-                    if let id { proxy.scrollTo(id) }
+
+    private func mentionRow(_ mention: ChatMention, highlighted: Bool) -> some View {
+        let scopeBackground = mention.isSelected ? Theme.aiWash : Color.clear
+        return Button { pick(mention) } label: {
+            HStack {
+                Image(systemName: mention.icon)
+                Text(mention.action == .openSources ? "Sources…" : mention.label).lineLimit(1)
+                Spacer(minLength: 4)
+                if let detail = mentionDetail(mention) {
+                    Text(detail).font(Theme.caption).foregroundStyle(Theme.quiet).lineLimit(1)
                 }
+                if mention.isSelected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }
+            .font(Theme.small).padding(.horizontal, 9).frame(maxHeight: .infinity)
+            .foregroundStyle(mention.isSelected ? Theme.ai : Theme.ink)
+            .background(highlighted ? Theme.borderStrong.opacity(0.55) : scopeBackground,
+                        in: RoundedRectangle(cornerRadius: Radius.s))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain).focusable(false).disabled(mention.isSelected)
+        .accessibilityAddTraits(mention.isSelected ? .isSelected : [])
     }
+
     private func mentionDetail(_ mention: ChatMention) -> String? {
         switch mention.action {
         case .followScreen:
@@ -629,6 +719,10 @@ struct AskPanel: View {
     }
     private func menuKey(_ key: UInt16) -> Bool {
         if key == Key.escape {
+            if model.chatAttachmentPreview != nil {
+                closeAttachment()
+                return true
+            }
             if sourcePickerPresented {
                 sourcePickerPresented = false
                 return true
@@ -675,7 +769,7 @@ struct AskPanel: View {
         }
     }
     private func send() {
-        guard !sourcePickerPresented, canSend else { return }
+        guard !sourcePickerPresented, model.chatAttachmentPreview == nil, canSend else { return }
         let selection = sourceSuggestion
         let resolveSources = !sourceCatalogLoaded && parsedSourceRange != nil
         Task {
@@ -740,7 +834,7 @@ struct ChatHistoryControls: View {
                 .help("Earlier chats").popover(isPresented: $history, arrowEdge: .bottom) { historyList }
             Button { Task { await model.newChat() } } label: { Image(systemName: "square.and.pencil") }
                 .help("New chat · ⌘N").accessibilityLabel("New chat")
-                .disabled(model.readOnly || model.pendingNewChat != nil || model.runningChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
+                .disabled(model.readOnly || model.pendingNewChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
         }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.quiet)
     }
     private var historyList: some View {
@@ -757,13 +851,17 @@ struct ChatHistoryControls: View {
                                         Text(chat.title.isEmpty ? "Untitled chat" : chat.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
                                         Text("\(chat.updatedAt.formatted(date: .abbreviated, time: .omitted)) · \(chat.messages.count) messages").font(Theme.caption).foregroundStyle(Theme.faint)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                }.buttonStyle(.plain).disabled(model.pendingNewChat != nil || model.runningChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
-                                Button { deleting = chat.id } label: { Image(systemName: "trash").foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("Delete chat").disabled(model.readOnly || model.pendingNewChat != nil)
+                                }.buttonStyle(.plain).disabled(model.pendingNewChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
+                                if model.lecture.hasRunningAnswer(in: chat.id) {
+                                    SketchGlyph().accessibilityLabel("Running")
+                                } else {
+                                    Button { deleting = chat.id } label: { Image(systemName: "trash").foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("Delete chat").disabled(model.readOnly || model.pendingNewChat != nil)
+                                }
                             }
                             if deleting == chat.id {
                                 HStack { Text("Delete this chat?").font(Theme.small); Spacer(); Button("Cancel") { deleting = nil }; Button("Delete", role: .destructive) { Task { await model.deleteChat(chat.id); deleting = nil } } }.font(Theme.small)
                             }
-                        }.padding(9).background(Theme.inset, in: RoundedRectangle(cornerRadius: 7))
+                        }.padding(9).background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
                     }
                 }
             }.frame(maxHeight: 330)

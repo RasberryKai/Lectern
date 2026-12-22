@@ -65,8 +65,8 @@ public struct MessagesAPIProvider: AIProvider {
             }
 
             let response: AIResponse
-            if request.kind == .chat, let snapshot = request.chatSnapshot {
-                response = try await executeChat(request, snapshot: snapshot, apiKey: apiKey, onEvent: forwardEvent)
+            if (request.kind == .chat && request.chatSnapshot != nil) || request.hasSourceTools {
+                response = try await executeWithTools(request, apiKey: apiKey, onEvent: forwardEvent)
             } else {
                 let pdf = try Self.pdfData(for: request)
                 if let pdf, pdf.count > 96 * 1_024 * 1_024 {
@@ -143,33 +143,35 @@ public struct MessagesAPIProvider: AIProvider {
         }
     }
 
-    private func executeChat(_ request: AIRequest, snapshot: ChatSnapshot, apiKey: String,
+    private func executeWithTools(_ request: AIRequest, apiKey: String,
                              onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         let trace = AIDiagnostics.current
-        let context = ChatProviderContext(request: request, snapshot: snapshot)
-        ChatSourceToolContract.reportPastedTextIfPresent(in: snapshot, onEvent: onEvent)
-        let sourceService: SourceSearchService?
-        if ChatSourceToolContract.isEnabled(in: snapshot) {
-            sourceService = try SourceSearchService(jobDirectory: request.workingDirectory)
-        } else {
-            sourceService = nil
+        let context = request.chatSnapshot.map { ChatProviderContext(request: request, snapshot: $0) }
+        if let snapshot = request.chatSnapshot {
+            ChatSourceToolContract.reportPastedTextIfPresent(in: snapshot, onEvent: onEvent)
         }
-        let tools = Self.chatTools + (sourceService == nil ? [] : ChatSourceToolContract.messagesTools)
-        let maximumRounds = sourceService == nil ? 16 : 20
-        let initial = try context.initialContent()
+        let sourceService = request.hasSourceTools ? try SourceSearchService(jobDirectory: request.workingDirectory) : nil
+        let tools = (context == nil ? [] : Self.chatTools) + (sourceService == nil ? [] : ChatSourceToolContract.messagesTools)
+        let maximumRounds = sourceService == nil ? 16 : 24
+        let initial = try context?.initialContent() ?? (blocks: [], refs: [])
         var read = initial.refs
         for ref in read { onEvent(.activity(.provided(ref))) }
         var messages: [[String: Any]] = [["role": "user", "content": initial.blocks]]
         var total = AIUsage()
         var proposed: [ChatCardEdit] = []
         var searched = false
-        for _ in 0..<maximumRounds {
-            try Task.checkCancellation()
-            var urlRequest = try Self.makeURLRequest(prompt: request.prompt, kind: .chat, pdf: nil,
+        var urlRequest = try Self.makeURLRequest(prompt: request.prompt, kind: request.kind, pdf: request.pdf,
                 systemPrompt: request.systemPrompt, apiKey: apiKey,
                 model: request.model.hasPrefix("claude-") ? request.model : model,
-                apiVersion: apiVersion, endpoint: endpoint, maxOutputTokens: maxOutputTokens, outputSchema: request.outputSchema)
-            var body = try JSONSerialization.jsonObject(with: urlRequest.httpBody!) as! [String: Any]
+                apiVersion: apiVersion, endpoint: endpoint, maxOutputTokens: maxOutputTokens, outputSchema: request.outputSchema,
+                supportingImages: (request.generationImages ?? []).map { ($0, try $0.verifiedData(in: request.workingDirectory)) })
+        var body = try JSONSerialization.jsonObject(with: urlRequest.httpBody!) as! [String: Any]
+        if context == nil {
+            guard let primary = body["messages"] as? [[String: Any]] else { throw AIError.invalidResponse("Missing primary input.") }
+            messages = primary
+        }
+        for _ in 0..<maximumRounds {
+            try Task.checkCancellation()
             body["messages"] = messages
             body["stream"] = true
             body["tools"] = tools
@@ -186,6 +188,7 @@ public struct MessagesAPIProvider: AIProvider {
             if tools.isEmpty {
                 let text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
                 try Self.validateStopReason(round.stopReason, response: text)
+                if request.kind == .generate { return AIResponse(content: text, usage: total) }
                 var reply: ChatReply
                 do { reply = try JSONDecoder().decode(ChatReply.self, from: Data(text.utf8)) }
                 catch { throw AIError.invalidResponse("Claude returned invalid structured chat JSON.") }
@@ -209,77 +212,67 @@ public struct MessagesAPIProvider: AIProvider {
                       let input = tool["input"] as? [String: Any] else { throw AIError.invalidResponse("Malformed chat tool call.") }
                 var content: [[String: Any]]
                 var isToolError = false
-                switch name {
-                case "read_slides":
-                    guard let pages = input["pages"] as? [Int], !pages.isEmpty, pages.count <= 100 else { throw AIError.invalidResponse("read_slides requires 1–100 page numbers.") }
-                    for page in pages { onEvent(.activity(.loading(.slide(page)))) }
-                    content = try context.slides(pages)
-                    for page in pages { let ref = ContextRef.slide(page); if !read.contains(ref) { read.append(ref) }; onEvent(.read(ref)) }
-                    if pages.contains(where: { !initial.refs.contains(.slide($0)) }) { searched = true }
-                case "get_cards":
-                    let lookup = try context.cardLookup(input) { onEvent(.activity(.loading($0))) }
-                    content = [["type": "text", "text": lookup.text]]
-                    for ref in lookup.refs { if !read.contains(ref) { read.append(ref) }; onEvent(.read(ref)) }
-                    if input["all_sets"] as? Bool == true ||
-                        (!initial.refs.contains(.allCards) && lookup.refs.contains(where: { !initial.refs.contains($0) })) { searched = true }
-                case "get_solve_cases":
-                    guard let strings = input["ids"] as? [String] else {
-                        throw AIError.invalidResponse("get_solve_cases requires an array of solve-card references, such as [\"C12\"].")
-                    }
-                    let ids = try context.solveCaseCardIDs(strings)
-                    content = [["type": "text", "text": try context.solveCases(strings)]]
-                    for id in ids {
-                        let ref = ContextRef.card(id)
-                        if !read.contains(ref) { read.append(ref) }
-                        onEvent(.read(ref))
-                    }
-                    if !initial.refs.contains(.allCards), ids.contains(where: { !initial.refs.contains(.card($0)) }) { searched = true }
-                case "read_images":
-                    guard let strings = input["ids"] as? [String], !strings.isEmpty, strings.count <= 4,
-                          strings.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw AIError.invalidResponse("read_images requires 1–4 valid uploaded image IDs.") }
-                    onEvent(.stage("Reading uploaded images…"))
-                    content = try context.uploadedImages(strings.compactMap(UUID.init(uuidString:)))
-                case ChatSourceToolContract.searchName:
-                    guard let sourceService else { throw AIError.invalidResponse("search_sources is unavailable without selected source lectures.") }
-                    onEvent(.stage("Searching sources…"))
+                if let stage = ChatSourceToolContract.stage(for: name) {
+                    guard let sourceService else { throw AIError.invalidResponse("No source lectures attached.") }
+                    onEvent(.stage(stage))
                     do {
-                        let groups = try ChatSourceToolContract.searchGroups(from: input)
+                        content = try ChatSourceToolContract.execute(name, arguments: input, service: sourceService, transport: .messages)
                         searched = true
-                        let hits = try sourceService.search(groups: groups)
-                        content = [["type": "text", "text": try ChatSourceToolContract.searchResultText(hits)]]
                     } catch {
                         guard let message = ChatSourceToolContract.recoverableToolError(error) else { throw error }
                         content = [["type": "text", "text": message]]
                         isToolError = true
                     }
-                case ChatSourceToolContract.readName:
-                    guard let sourceService else { throw AIError.invalidResponse("read_source is unavailable without selected source lectures.") }
-                    onEvent(.stage("Reading sources…"))
-                    do {
-                        let refs = try ChatSourceToolContract.sourceRefs(from: input)
-                        searched = true
-                        content = try ChatSourceToolContract.anthropicReadContent(sourceService.read(refs: refs))
-                    } catch {
-                        guard let message = ChatSourceToolContract.recoverableToolError(error) else { throw error }
-                        content = [["type": "text", "text": message]]
-                        isToolError = true
+                } else {
+                    guard let context, let snapshot = request.chatSnapshot else {
+                        throw AIError.invalidResponse("Only attached source tools are available during generation.")
                     }
-                case "edit_cards":
-                    guard let edits = input["edits"], JSONSerialization.isValidJSONObject(edits) else { throw AIError.invalidResponse("edit_cards requires edits.") }
-                    let decoded = try JSONDecoder().decode([ChatCardEdit].self, from: JSONSerialization.data(withJSONObject: edits))
-                    guard !decoded.isEmpty, decoded.allSatisfy({ edit in
-                        snapshot.cards.contains { $0.id == edit.cardID && $0.currentRevisionID == edit.baseRevisionID }
-                    }) else { throw AIError.invalidResponse("Card edit does not match the frozen card revision.") }
-                    if snapshot.allowsSolveCardEdits == true, decoded.contains(where: { edit in
-                        edit.solve != nil || edit.caseEdits != nil ||
-                            snapshot.cards.contains { $0.id == edit.cardID && $0.solve != nil }
-                    }) {
-                        content = [["type": "text", "text": "Use the final edits array for solve-card edits or flip-to-solve replacements. Resubmit every edit from this call there."]]
-                        break
+                    switch name {
+                    case "read_slides":
+                        guard let pages = input["pages"] as? [Int], !pages.isEmpty, pages.count <= 100 else { throw AIError.invalidResponse("read_slides requires 1–100 page numbers.") }
+                        for page in pages { onEvent(.activity(.loading(.slide(page)))) }
+                        content = try context.slides(pages)
+                        for page in pages { let ref = ContextRef.slide(page); if !read.contains(ref) { read.append(ref) }; onEvent(.read(ref)) }
+                        if pages.contains(where: { !initial.refs.contains(.slide($0)) }) { searched = true }
+                    case "get_cards":
+                        let lookup = try context.cardLookup(input) { onEvent(.activity(.loading($0))) }
+                        content = [["type": "text", "text": lookup.text]]
+                        for ref in lookup.refs { if !read.contains(ref) { read.append(ref) }; onEvent(.read(ref)) }
+                        if (!initial.refs.contains(.allCards) && lookup.refs.contains(where: { !initial.refs.contains($0) })) { searched = true }
+                    case "get_solve_cases":
+                        guard let strings = input["ids"] as? [String] else {
+                            throw AIError.invalidResponse("get_solve_cases requires an array of solve-card references, such as [\"C12\"].")
+                        }
+                        let ids = try context.solveCaseCardIDs(strings)
+                        content = [["type": "text", "text": try context.solveCases(strings)]]
+                        for id in ids {
+                            let ref = ContextRef.card(id)
+                            if !read.contains(ref) { read.append(ref) }
+                            onEvent(.read(ref))
+                        }
+                        if !initial.refs.contains(.allCards), ids.contains(where: { !initial.refs.contains(.card($0)) }) { searched = true }
+                    case "read_images":
+                        guard let strings = input["ids"] as? [String], !strings.isEmpty, strings.count <= 4,
+                              strings.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw AIError.invalidResponse("read_images requires 1–4 valid uploaded image IDs.") }
+                        onEvent(.stage("Reading uploaded images…"))
+                        content = try context.uploadedImages(strings.compactMap(UUID.init(uuidString:)))
+                    case "edit_cards":
+                        guard let edits = input["edits"], JSONSerialization.isValidJSONObject(edits) else { throw AIError.invalidResponse("edit_cards requires edits.") }
+                        let decoded = try JSONDecoder().decode([ChatCardEdit].self, from: JSONSerialization.data(withJSONObject: edits))
+                        guard !decoded.isEmpty, decoded.allSatisfy({ edit in
+                            snapshot.editableCards.contains { $0.id == edit.cardID && $0.currentRevisionID == edit.baseRevisionID }
+                        }) else { throw AIError.invalidResponse("Card edit does not match the frozen card revision.") }
+                        if snapshot.allowsSolveCardEdits == true, decoded.contains(where: { edit in
+                            edit.solve != nil || edit.caseEdits != nil ||
+                                snapshot.editableCards.contains { $0.id == edit.cardID && $0.solve != nil }
+                        }) {
+                            content = [["type": "text", "text": "Use the final edits array for solve-card edits or flip-to-solve replacements. Resubmit every edit from this call there."]]
+                            break
+                        }
+                        proposed += decoded
+                        content = [["type": "text", "text": "Changes proposed for review. Do not repeat card contents in the answer."]]
+                    default: throw AIError.invalidResponse("Unknown chat tool: \(name).")
                     }
-                    proposed += decoded
-                    content = [["type": "text", "text": "Changes proposed for review. Do not repeat card contents in the answer."]]
-                default: throw AIError.invalidResponse("Unknown chat tool: \(name).")
                 }
                 var result: [String: Any] = ["type": "tool_result", "tool_use_id": id, "content": content]
                 if isToolError { result["is_error"] = true }

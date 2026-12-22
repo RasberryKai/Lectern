@@ -4,6 +4,9 @@ import SwiftUI
 
 struct StudySessionView: View {
     @Bindable var session: StudySessionModel
+    let isSettingsOpen: Bool
+    @AppStorage(StudyReminder.preferenceKey) private var reminderEnabled = false
+    @State private var reminder = StudyReminder()
     @FocusState private var focus: EditorField?
     @State private var enlargedSource: StudySource?
     @State private var caseToRemove: UUID?
@@ -12,6 +15,9 @@ struct StudySessionView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+            if reminderEligible {
+                StudyReminderCueView(cue: reminder.cue)
+            }
             if let entry = session.current {
                 GeometryReader { geometry in
                     let maxSidebarWidth = min(680, geometry.size.width - 366)
@@ -42,6 +48,7 @@ struct StudySessionView: View {
             }
         }
         .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
+        .modifier(StudyReminderTint(cue: reminderEligible ? reminder.cue : .hidden))
         .navigationTitle("Study")
         .navigationSubtitle(session.scopeLabel)
         .onChange(of: session.chatModel?.lecture.cards, initial: true) { _, _ in
@@ -66,29 +73,32 @@ struct StudySessionView: View {
         } message: { _ in
             Text("Study will keep the card and its review history.")
         }
+        .background(StudyReminderWindow(eligible: reminderEligible, reminder: reminder))
         .background(KeyMonitor(allowsShortcutsInReadOnlyText: true) { event, editing in
             handleKey(event, editing: editing)
         })
     }
 
+    private var reminderEligible: Bool {
+        reminderEnabled && !isSettingsOpen && session.current != nil && session.editDraft == nil
+            && enlargedSource == nil && caseToRemove == nil
+    }
+
     private var topBar: some View {
-        StudySessionHeader(
+        let progress = session.queueProgress
+        return StudySessionHeader(
             scopeLabel: session.scopeLabel,
             backLabel: session.backLabel,
-            totalCount: session.totalCount,
-            cardNumber: session.cardNumber,
-            progress: session.progress,
-            againCount: session.status == .studying ? session.againCount : 0,
+            totalCount: progress.total,
+            completedCount: progress.completed,
             isStudying: session.status == .studying,
             isEditing: session.editDraft != nil,
             isPaneOpen: session.pane != nil,
-            cannotEndSession: !session.isBusy && session.hasPendingGrade,
             goBack: { Task { await session.back() } },
             togglePane: {
                 if session.pane == nil { session.showSlide() }
                 else { closePane() }
-            },
-            endSession: { Task { await session.stop() } }
+            }
         )
     }
 
@@ -118,10 +128,7 @@ struct StudySessionView: View {
                 } else if let notice = session.toast {
                     toast(notice)
                 }
-                Group {
-                    if entry.card.solve != nil { solveCard }
-                    else { studyCard(entry) }
-                }
+                activeCard(entry)
                     .frame(maxWidth: 640)
                 HStack(spacing: 14) {
                     shortcuts
@@ -142,7 +149,20 @@ struct StudySessionView: View {
         }
     }
 
-    private var solveCard: some View {
+    private func activeCard(_ entry: StudyCard) -> some View {
+        let state: StudyCardState = session.isRetry ? .again : (entry.memory == nil ? .new : .review)
+        let isSolve = entry.card.solve != nil
+        return Group {
+            if isSolve { solveCard(stroke: state.stroke) }
+            else { studyCard(entry, stroke: state.stroke) }
+        }
+        // Outside the Solve card's clip so the glow can extend past its edge.
+        .modifier(StudyStateGlow(state: state))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(state.accessibilityLabel(isSolve: isSolve))
+    }
+
+    private func solveCard(stroke: Color) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let exercise = session.currentSolveCase {
                 SolveExerciseView(content: exercise.content, answers: session.currentSolveAnswers,
@@ -163,32 +183,13 @@ struct StudySessionView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border).allowsHitTesting(false))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Solve card")
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.l))
+        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(stroke, lineWidth: 1).allowsHitTesting(false))
     }
 
-    private func studyCard(_ entry: StudyCard) -> some View {
+    private func studyCard(_ entry: StudyCard, stroke: Color) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 9) {
-                Text("Flip card").eyebrow()
-                cardStatus(entry)
-                Spacer(minLength: 0)
-                if session.revealed, let page = session.sourcePage {
-                    Button {
-                        session.showSlide(cycle: true)
-                        focus = nil
-                    } label: {
-                        Label(sourceLabel(entry, page: page), systemImage: "display")
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .help("Show source slide")
-                    .disabled(session.editDraft != nil)
-                }
-            }
             if let draft = session.editDraft {
                 editor("Front", field: .front, text: draftText(\.front))
                     .onAppear { focus = .front }
@@ -221,12 +222,10 @@ struct StudySessionView: View {
                     .disabled(session.isBusy || session.editDraft != nil)
                 }
                 .frame(maxWidth: .infinity, minHeight: 96)
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [5, 4])))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [5, 4])))
             }
         }
-        .panel(padding: 26)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Flashcard")
+        .panel(padding: 26, stroke: stroke)
     }
 
     private func draftText(_ side: WritableKeyPath<StudySessionModel.EditDraft, String>) -> Binding<String> {
@@ -242,7 +241,7 @@ struct StudySessionView: View {
                 .foregroundStyle(Theme.ink)
                 .frame(minHeight: 90, idealHeight: 112, maxHeight: 160)
                 .padding(4)
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [4, 3])))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong, style: StrokeStyle(dash: [4, 3])))
                 .focused($focus, equals: field)
                 .accessibilityLabel("Card \(side.lowercased())")
         }
@@ -360,7 +359,7 @@ struct StudySessionView: View {
     }
 
     private var navigationHints: some View {
-        Text(session.current?.card.solve == nil ? "E edit · D disable · Esc end" : "D disable · Esc end")
+        Text(session.current?.card.solve == nil ? "E edit · D disable" : "D disable")
     }
 
     private func toast(_ message: String) -> some View {
@@ -369,12 +368,6 @@ struct StudySessionView: View {
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(Theme.surface, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.border))
-    }
-
-    @ViewBuilder private func cardStatus(_ entry: StudyCard) -> some View {
-        if session.isRetry { studyBadge("Again", fill: Theme.amberWash, text: Theme.amber) }
-        else if entry.memory == nil { studyBadge("New", fill: Theme.goodWash, text: Theme.accentText) }
-        else { studyBadge("Review", fill: Theme.inset, text: Theme.quiet) }
     }
 
     private var completion: some View {
@@ -445,7 +438,6 @@ struct StudySessionView: View {
         case .done:
             session.continuationDueCount > 0 || session.readySolveCount > 0 || session.deferredSolveCount > 0
                 ? "Session complete" : "Done for today"
-        case .ended: "Session ended"
         case .limited:
             switch session.options.stop {
             case .minutes(let minutes): "\(Format.count(minutes, "minute")), done"
@@ -466,7 +458,7 @@ struct StudySessionView: View {
             else if session.nextDue != nil { "Your scheduled cards are up to date." }
             else if session.unseenCount > 0 { "You’ve reached your new-card limit for today." }
             else { "Your scheduled cards are up to date." }
-        case .done, .ended:
+        case .done:
             "\(Format.count(session.distinctGradeCount, "card")) in \(elapsedLabel). \(session.missCount) missed."
         case .limited:
             "\(Format.count(session.gradeCount, "grade")) in \(elapsedLabel). \(session.missCount) missed. \(Format.count(session.dueRemaining, "due card")) left for today."
@@ -486,7 +478,7 @@ struct StudySessionView: View {
 
     private var completionActions: some View {
         HStack(spacing: 8) {
-            if (session.status == .limited || session.status == .ended), session.canKeepGoing {
+            if session.status == .limited, session.canKeepGoing {
                 Button("Keep going") { session.keepGoing() }.buttonStyle(PrimaryButtonStyle())
             }
             if (session.status == .done || session.status == .empty), session.continuationDueCount > 0 {
@@ -559,19 +551,6 @@ struct StudySessionView: View {
     private func askPane(_ entry: StudyCard, model: LectureWindowModel?) -> some View {
         VStack(spacing: 0) {
             if let model {
-                if model.ref.moduleID != entry.moduleID || model.ref.lectureID != entry.lectureID {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("AI conversation for \(model.lecture.name)")
-                            .font(Theme.caption).foregroundStyle(Theme.quiet)
-                        Button("Ask about the current lecture") {
-                            Task { await session.loadAsk(for: entry, switchingLecture: true) }
-                        }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .disabled(!session.canSwitchAskLecture)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                }
                 if let error = session.chatError { ErrorBanner(message: error).padding(10) }
                 AskPanel(model: model, page: model.focusedPage ?? 0, cardID: model.selectedCardID, focus: $focus)
                     .onChange(of: model.enlargedPage) { _, page in
@@ -635,11 +614,6 @@ struct StudySessionView: View {
         }
     }
 
-    private func sourceLabel(_ entry: StudyCard, page: Int) -> String {
-        let module = session.scope == .all ? "\(entry.moduleName) · " : ""
-        return "\(module)\(entry.lectureName) · Slide \(page)"
-    }
-
     private func studySource(_ entry: StudyCard, page: Int) -> StudySource {
         let lecture = session.app.studyCatalog.decks.first { $0.module.id == entry.moduleID }?
             .lectures.first { $0.id == entry.lectureID }
@@ -685,6 +659,7 @@ struct StudySessionView: View {
 
     private func handleKey(_ event: NSEvent, editing: Bool) -> Bool {
         guard !session.app.showSettings else { return false }
+        if session.pane == .ask, session.chatModel?.chatAttachmentPreview != nil { return false }
         let mods = Key.modifiers(event)
         let letter = Key.letter(event)
         if event.keyCode == Key.escape, mods.isEmpty, SolveOrderingDragCancellation.cancel(in: event.window) {
@@ -721,9 +696,8 @@ struct StudySessionView: View {
             }
         }
         guard mods.isEmpty, !editing else { return false }
-        if event.keyCode == Key.escape {
-            if session.status == .studying { Task { await session.stop() } }
-            else { Task { await session.back() } }
+        if event.keyCode == Key.escape, session.status != .studying {
+            Task { await session.back() }
             return true
         }
         if letter == "u", session.canUndo { Task { await session.undoLast() }; return true }

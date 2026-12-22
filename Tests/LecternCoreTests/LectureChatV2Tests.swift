@@ -303,6 +303,7 @@ private struct PartialThenOfflineProvider: AIProvider {
         let requests = await provider.requests
         let request = try #require(requests.first)
         #expect(request.prompt.contains("missing a card about the median"))
+        #expect(request.prompt.contains("# Lectern card rules v3"))
         #expect(request.systemPrompt.contains("yeah add one"))
         let schema = try #require(request.outputSchema)
         let object = try #require(JSONSerialization.jsonObject(with: Data(schema.utf8)) as? [String: Any])
@@ -315,16 +316,10 @@ private struct PartialThenOfflineProvider: AIProvider {
         #expect(session.lecture.currentChat.messages.last == answer)
     }
 
-    @Test @MainActor func addsTwoCardsToTheSetSelectedAtSendTime() async throws {
+    @Test @MainActor func addsTwoCardsAndUndoesOnlyTheReceipt() async throws {
         let (store, module, fixtureLecture, root) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
-        let selectedSet = UUID(), otherSet = UUID()
-        var lecture = fixtureLecture
-        lecture = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
-            $0.cards[0].inheritedGenerationJobID = otherSet
-            $0.cards[1].inheritedGenerationJobID = selectedSet
-            $0.viewPreferences.reviewCardScope = .generation(otherSet)
-        }
+        let lecture = fixtureLecture
         let reply = ChatReply(message: "Two cards", newCards: [
             .init(front: "First new card", back: "First answer", sourceSlides: []),
             .init(front: "Second new card", back: "Second answer", sourceSlides: [])
@@ -333,10 +328,7 @@ private struct PartialThenOfflineProvider: AIProvider {
         let runner = JobRunner(store: store, providers: [provider])
         let session = LectureSession(lecture: lecture, store: store, runner: runner)
         let jobID = try await session.chat(question: "Add two cards", contextRefs: [.allCards],
-                                           allowsCardCreation: true, cardScope: .generation(selectedSet))
-        _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
-            $0.viewPreferences.reviewCardScope = .other
-        }
+                                           allowsCardCreation: true)
         await provider.release()
         await runner.waitUntilIdle()
         try await session.refresh()
@@ -344,28 +336,11 @@ private struct PartialThenOfflineProvider: AIProvider {
         let saved = session.lecture
         let newIDs = try #require(saved.currentChat.messages.last?.createdCardIDs)
         #expect(newIDs.count == 2)
-        #expect(saved.cards(in: .generation(selectedSet)).map(\.id) == [lecture.cards[1].id] + newIDs)
-        #expect(saved.cards(in: .generation(otherSet)).map(\.id) == [lecture.cards[0].id])
-        #expect(saved.chatCitationCardID(number: 2, jobID: jobID) == lecture.cards[1].id)
-
-        let directory = store.jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: jobID)
-        let request = try JSONDecoder().decode(JobRunner.Snapshot.self,
-            from: Data(contentsOf: directory.appendingPathComponent("snapshot.json"))).request
-        let snapshot = try #require(request.chatSnapshot)
-        let context = ChatProviderContext(request: request, snapshot: snapshot)
-        try context.verifyAssets()
-        #expect(snapshot.cards.map(\.id) == [lecture.cards[1].id])
-        #expect(snapshot.cardPath(at: 0) == "cards/C2.json")
-        #expect(try context.cardIDs(["C2"]) == [lecture.cards[1].id])
-        #expect(throws: AIError.self) { try context.cardLookup(["ids": ["C1"]]) }
-        #expect(throws: AIError.self) { try context.cardLookup(["ids": [lecture.cards[0].id.uuidString]]) }
-        let currentSet = try JSONDecoder().decode([ChatCardContent].self, from: Data(context.cardLookup([:]).text.utf8))
-        #expect(currentSet.map(\.number) == [2])
-        let allSets = try JSONDecoder().decode([ChatCardContent].self, from: Data(context.cardLookup(["all_sets": true]).text.utf8))
-        #expect(allSets.map(\.number) == Array(1...lecture.cards.count))
-        #expect(allSets.allSatisfy { $0.cardID == nil && $0.baseRevisionID == nil })
-        #expect(try context.data("cards-all-sets.json") == Data(ChatContextJSON.encode(allSets).utf8))
-        #expect(!request.prompt.contains(lecture.cards[0].front))
+        #expect(saved.cards.map(\.id) == lecture.cards.map(\.id) + newIDs)
+        #expect(saved.cards.suffix(2).allSatisfy { $0.creationRunID == jobID && $0.verdict == .unreviewed })
+        let receipt = try #require(saved.currentChat.messages.last)
+        try await session.dispatch(.undoCreation(messageID: receipt.id))
+        #expect(session.lecture.cards.filter { !$0.isSuperseded } == lecture.cards)
     }
 
     @Test(arguments: [false, true])
@@ -387,7 +362,7 @@ private struct PartialThenOfflineProvider: AIProvider {
 
         let job = try #require(session.lecture.jobs.first(where: { $0.id == jobID }))
         #expect(job.state == .failed)
-        let reason = allowsCreation ? "invalid source slides" : "only be added from Review"
+        let reason = allowsCreation ? "invalid source slides" : "not enabled"
         #expect(job.error?.contains(reason) == true)
         #expect(session.lecture.cards == lecture.cards)
         #expect(session.lecture.currentChat.messages.allSatisfy { $0.role == .user })
@@ -712,6 +687,30 @@ private struct PartialThenOfflineProvider: AIProvider {
         #expect(session.lecture.currentChat.messages.count == 2); #expect(session.lecture.currentChat.messages.last?.text == "Edited.")
         #expect(session.lecture.currentChat.messages.last?.context == [.card(lecture.cards[0].id)])
         #expect(session.lecture.cards.first?.back == "Revised")
+    }
+
+    @Test @MainActor func switchingChatsKeepsAnswersAndCancellationIsolated() async throws {
+        let (store, _, lecture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = V2Gate(try response(lecture.cards, count: 0))
+        let runner = JobRunner(store: store, providers: [gate])
+        let session = LectureSession(lecture: lecture, store: store, runner: runner)
+        let first = try await session.chat(question: "First", contextRefs: [])
+        await #expect(throws: AIError.self) {
+            try await session.chat(question: "Duplicate", contextRefs: [])
+        }
+        try await session.newChat()
+        let second = try await session.chat(question: "Second", contextRefs: [])
+        try await session.stopChat()
+        await gate.release()
+        await runner.waitUntilIdle()
+        try await session.refresh()
+        let saved = session.lecture
+        #expect(saved.jobs.first { $0.id == first }?.state == .succeeded)
+        #expect(saved.jobs.first { $0.id == second }?.state == .cancelled)
+        #expect(saved.currentChat.messages.last?.stopped == true)
+        #expect(saved.archivedChats.first?.messages.last?.editJobID == first)
+        #expect(saved.archivedChats.first?.messages.last?.role == .assistant)
     }
 
     @Test func stoppingAQueuedChatNeverCallsTheProvider() async throws {

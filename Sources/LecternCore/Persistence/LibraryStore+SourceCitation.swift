@@ -13,7 +13,7 @@ extension LibraryStore {
                 _ = try index.warmLecture(moduleName: module.name, lectureNumber: module.lectureSlots[lecture.id] ?? 1,
                                           lecture: lecture, pdfURL: sourceURL(moduleID: lecture.moduleID, lectureID: lecture.id))
             }
-            guard let metadata = try index.metadata(for: lecture.id),
+            guard let metadata = try index.metadata(for: lecture.id, moduleID: lecture.moduleID),
                   metadata.moduleID == reference.moduleID,
                   metadata.pageCount == lecture.pageCount,
                   metadata.pdfLayoutRevision == reference.pdfLayoutRevision else { return false }
@@ -25,7 +25,7 @@ extension LibraryStore {
             switch reference.kind {
             case .slide:
                 guard let page = reference.page, page > 0, page <= lecture.pageCount,
-                      let document = try index.slide(lectureID: lecture.id, page: page) else { return false }
+                      let document = try index.slide(moduleID: lecture.moduleID, lectureID: lecture.id, page: page) else { return false }
                 return document.moduleID == reference.moduleID
                     && document.pdfLayoutRevision == reference.pdfLayoutRevision
                     && document.pdfLayoutRevision == lecture.pdfLayoutRevision

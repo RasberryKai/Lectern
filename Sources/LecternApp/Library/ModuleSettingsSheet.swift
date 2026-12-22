@@ -1,10 +1,12 @@
+import AppKit
 import LecternCore
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Draft-based module settings. Cancel writes nothing; Save uses the narrow settings API;
-/// Archive/Unarchive is a separate, immediate and reversible action.
+/// General fields use a draft. Study overrides and archive actions are saved independently.
 struct ModuleSettingsSheet: View {
-    private enum Section { case general, study }
+    private enum Section { case general, study, export }
+    private enum ExportStatus: Equatable { case exporting, saved(URL), failed(String) }
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -25,8 +27,11 @@ struct ModuleSettingsSheet: View {
     @State private var runningJobCount = 0
     @State private var confirmCancelJobs = false
     @State private var section: Section = .general
-    @State private var studyDraft = StudyOverrides()
-    @State private var savedStudy = StudyOverrides()
+    @State private var studyDraft: StudyOverrides?
+    @State private var initialStudy = StudyOverrides()
+    @State private var exportAnki = false
+    @State private var exportContents: ModuleExportContents = .lectures
+    @State private var exportStatus: ExportStatus?
 
     var body: some View {
         ScrollView {
@@ -35,28 +40,32 @@ struct ModuleSettingsSheet: View {
                 if !loaded {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 } else {
-                    Picker("Module settings section", selection: $section) {
-                        Text("General").tag(Section.general)
-                        Text("Study").tag(Section.study)
-                    }
-                    .labelsHidden().pickerStyle(.segmented)
+                    SegmentedControl(options: [(Section.general, "General"), (Section.study, "Study"), (Section.export, "Export")],
+                                     selection: $section, size: .md, fillsWidth: true, label: "Module settings section")
                     switch section {
                     case .general: form
                     case .study:
-                        ModuleStudySettings(moduleID: moduleID, archived: archived, draft: $studyDraft, saved: $savedStudy)
+                        if let draft = Binding($studyDraft) {
+                            ModuleStudySettings(moduleID: moduleID, archived: archived, draft: draft,
+                                                initial: $initialStudy, autosave: model.moduleStudyAutosave(for: moduleID))
+                        } else {
+                            ErrorBanner(message: error ?? "This module’s study settings couldn't be loaded.")
+                        }
                         Button("Back", action: close).buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+                    case .export: exportForm
                     }
                 }
             }
             .padding(36)
             .frame(maxWidth: 560, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.border))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border))
             .frame(maxWidth: .infinity)
             .padding(32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .disabled(saving).interactiveDismissDisabled(saving)
+        .disabled(saving || exportStatus == .exporting)
+        .interactiveDismissDisabled(saving || exportStatus == .exporting)
         .task { await load() }
         .confirmationDialog("AI is still working on \(Format.count(runningJobCount, "job")) in this module",
                             isPresented: $confirmCancelJobs) {
@@ -71,7 +80,7 @@ struct ModuleSettingsSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Name").font(.system(size: 14, weight: .semibold))
             TextField("Module name", text: $name)
-                .textFieldStyle(.plain).moduleFormInput()
+                .textFieldStyle(.plain).lecternField(size: .lg)
                 .accessibilityLabel("Module name")
         }
         .disabled(archived)
@@ -87,7 +96,7 @@ struct ModuleSettingsSheet: View {
                     .accessibilityLabel("One fewer")
                     TextField("", value: $planned, format: .number)
                         .multilineTextAlignment(.center).textFieldStyle(.plain)
-                        .moduleFormInput().frame(width: 76)
+                        .lecternField(size: .lg).frame(width: 76)
                         .accessibilityLabel("Lectures planned")
                         .onSubmit { planned = min(max(planned, minimum), Module.maximumPlannedLectureCount) }
                     Button { planned = min(Module.maximumPlannedLectureCount, planned + 1) } label: {
@@ -112,7 +121,7 @@ struct ModuleSettingsSheet: View {
                         Spacer(minLength: 0)
                         Button("Clear") { hasExam = false }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
                     }
-                    .frame(minHeight: 20).moduleFormInput()
+                    .frame(minHeight: 20).lecternField(size: .lg)
                 } else {
                     Button { hasExam = true } label: {
                         Label("Add exam date", systemImage: "calendar")
@@ -134,7 +143,7 @@ struct ModuleSettingsSheet: View {
             }
             TextEditor(text: $instructions)
                 .font(Theme.body).scrollContentBackground(.hidden)
-                .frame(height: 84).moduleFormInput()
+                .lecternField(size: .lg, height: 84)
                 .accessibilityLabel("Module instructions").disabled(archived)
             Text("Added after your global card rules, before slide notes.")
                 .font(Theme.small).foregroundStyle(Theme.quiet)
@@ -160,8 +169,124 @@ struct ModuleSettingsSheet: View {
         .padding(.top, 8)
     }
 
+    @ViewBuilder private var exportForm: some View {
+        let module = model.module(moduleID)
+        let hasLectures = module?.lectureIDs.isEmpty == false
+
+        if hasLectures {
+            SegmentedControl(options: [(false, "Lecture ZIP"), (true, "Anki deck (.apkg)")],
+                             selection: $exportAnki, size: .sm, fillsWidth: true, label: "Format")
+            .onChange(of: exportAnki) { exportStatus = nil }
+
+            if exportAnki {
+                Text("Save approved front and back cards from each active lecture, just like Flashcards. Each lecture gets its own subdeck. Solve cards and study progress are excluded.")
+                    .font(Theme.body).foregroundStyle(Theme.quiet)
+            } else {
+                Text("Save lecture PDFs, including archived lectures, in a single ZIP file.")
+                    .font(Theme.body).foregroundStyle(Theme.quiet)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Include in export", selection: $exportContents) {
+                        Text("Lectures only").tag(ModuleExportContents.lectures)
+                        Text("Lectures and notes").tag(ModuleExportContents.lecturesAndNotes)
+                        Text("Lectures, notes, and flashcards").tag(ModuleExportContents.lecturesNotesAndFlashcards)
+                    }
+                    .pickerStyle(.radioGroup)
+                    .labelsHidden()
+                    Text("Notes go in the PDFs. If there are approved flashcards, the last option adds an Anki text file.")
+                        .font(Theme.small).foregroundStyle(Theme.quiet)
+                }
+            }
+        } else if module != nil {
+            Text("Import a lecture to export this module.")
+                .font(Theme.body).foregroundStyle(Theme.quiet)
+        } else {
+            ErrorBanner(message: error ?? "This module couldn't be loaded.")
+        }
+
+        Divider().overlay(Theme.border)
+        switch exportStatus {
+        case .exporting:
+            ProgressView("Exporting module…").controlSize(.small)
+        case .saved(let url):
+            HStack {
+                Label("Saved \(url.lastPathComponent)", systemImage: "checkmark.circle")
+                    .font(Theme.small).foregroundStyle(Theme.good).textSelection(.enabled)
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    .buttonStyle(LinkButtonStyle())
+            }
+        case .failed(let message):
+            ErrorBanner(message: message)
+        case nil:
+            EmptyView()
+        }
+
+        HStack(spacing: 10) {
+            Spacer()
+            Button("Back", action: close)
+                .buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+            Button(exportAnki ? "Export Anki…" : "Export ZIP…") { Task { await exportModule() } }
+                .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
+                .disabled(!hasLectures)
+        }
+    }
+
+    private func exportModule() async {
+        guard exportStatus != .exporting, let module = model.module(moduleID), !module.lectureIDs.isEmpty else { return }
+        let contents = exportContents
+        let panel = NSSavePanel()
+        let anki = exportAnki
+        let suffix = anki ? "apkg" : "zip"
+        if let type = UTType(filenameExtension: suffix) { panel.allowedContentTypes = [type] }
+        let filename = module.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        panel.nameFieldStringValue = "\(filename).\(suffix)"
+        panel.prompt = "Export"
+        let response = if let window = NSApp.keyWindow {
+            await panel.beginSheetModal(for: window)
+        } else {
+            await panel.begin()
+        }
+        guard response == .OK, let url = panel.url else { return }
+
+        exportStatus = .exporting
+        do {
+            if anki {
+                try await model.exportAnkiPackage(moduleID: moduleID, to: url)
+            } else {
+                try await model.exportModule(moduleID: moduleID, contents: contents, to: url)
+            }
+            exportStatus = .saved(url)
+        } catch is CancellationError {
+            exportStatus = nil
+        } catch {
+            exportStatus = .failed(error.localizedDescription)
+        }
+    }
+
     private func close() {
+        guard model.hasPendingModuleStudySettings(for: moduleID) else {
+            dismissSettings()
+            return
+        }
+        Task {
+            saving = true
+            defer { saving = false }
+            if await flushStudy() { dismissSettings() }
+        }
+    }
+
+    private func dismissSettings() {
         if let onClose { onClose() } else { dismiss() }
+    }
+
+    private func flushStudy() async -> Bool {
+        do {
+            try await model.flushModuleStudySettings(for: moduleID)
+            return true
+        } catch {
+            section = .study
+            return false
+        }
     }
 
     private func load() async {
@@ -174,14 +299,17 @@ struct ModuleSettingsSheet: View {
             planned = module.plannedLectureCount
             archived = module.isArchived
             if let exam = module.examDate { hasExam = true; examDate = exam.date(in: .current) }
-            savedStudy = try await model.store.studyOverrides(moduleID: moduleID)
-            studyDraft = savedStudy
+            try await model.flushModuleStudySettings(for: moduleID)
+            initialStudy = try await model.store.studyOverrides(moduleID: moduleID)
+            model.beginModuleStudyDraft(for: moduleID, initial: initialStudy)
+            studyDraft = initialStudy
             loaded = true
         } catch { self.error = error.localizedDescription; loaded = true }
     }
 
     private func save() async {
         saving = true; defer { saving = false }
+        guard await flushStudy() else { return }
         do {
             let exam = hasExam ? try ExamDate(date: examDate, timeZone: .current) : nil
             try await model.store.updateModuleSettings(moduleID: moduleID, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -189,7 +317,7 @@ struct ModuleSettingsSheet: View {
                                                        instructions: instructions == originalInstructions ? nil : instructions,
                                                        expectedInstructions: originalInstructions)
             try await model.reloadNow()
-            close()
+            dismissSettings()
         } catch {
             // An import may have raced this draft; show the new minimum.
             if let module = try? await model.store.loadModule(moduleID: moduleID) {
@@ -208,6 +336,7 @@ struct ModuleSettingsSheet: View {
     }
 
     private func archive(cancellingJobs: Bool) async {
+        guard await flushStudy() else { return }
         do {
             try await model.archive(moduleID: moduleID, cancellingJobs: cancellingJobs)
             archived = true
@@ -222,19 +351,4 @@ struct ModuleSettingsSheet: View {
             error = nil
         } catch { self.error = error.localizedDescription }
     }
-}
-
-/// The generous bordered fields used by the module forms.
-private struct ModuleFormInput: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .font(.system(size: 14))
-            .padding(12)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong))
-    }
-}
-
-extension View {
-    func moduleFormInput() -> some View { modifier(ModuleFormInput()) }
 }

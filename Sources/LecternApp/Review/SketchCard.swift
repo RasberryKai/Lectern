@@ -1,70 +1,12 @@
 import LecternCore
 import SwiftUI
 
-/// Covers Review while Generate runs and fades away when the new set lands.
-struct GenerationOverlay: View {
-    let model: LectureWindowModel
-    let job: Job
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 24)
-            GenerationAnimation()
-            VStack(spacing: 8) {
-                Text("Writing your cards").font(Theme.heading(28))
-                TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
-                    Text(detail(now: context.date))
-                        .font(Theme.body).foregroundStyle(Theme.quiet).monospacedDigit()
-                }
-                Text(status).font(Theme.small).foregroundStyle(Theme.faint)
-                if let warning = model.progress(job.id)?.warning {
-                    Text(warning).font(Theme.small).foregroundStyle(Theme.amber).frame(maxWidth: 420)
-                }
-            }
-            .multilineTextAlignment(.center)
-            .padding(.top, 30)
-            HStack(spacing: 16) {
-                Button("Back to Prepare") { model.setMode(.prepare) }
-                    .buttonStyle(LinkButtonStyle(color: Theme.quiet))
-                    .help("⌘1 · Generation keeps running")
-                Button("Cancel") { Task { await model.cancel(job.id) } }
-                    .buttonStyle(SecondaryButtonStyle())
-            }
-            .padding(.top, 22)
-            Spacer(minLength: 24)
-        }
-        .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.canvas)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Generating cards")
-    }
-
-    private func detail(now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(job.startedAt)))
-        let elapsed = "\(seconds / 60):" + String(format: "%02d", seconds % 60)
-        return "From \(Format.count(job.pages.count, "slide")) · \(job.backend.displayName) · \(elapsed)"
-    }
-
-    /// Honest stage wording; the CLI backend doesn't stream generate output, so there's no card count.
-    private var status: String {
-        switch model.progress(job.id)?.stage ?? "Queued" {
-        case "Queued": "Waiting for a free slot"
-        case "Sending": "Sending your slides and notes"
-        case "Starting Claude", "Starting Codex": "\(job.backend.assistantName) is reading your slides"
-        case "Writing", "Checking": "Checking the new cards"
-        case let other: other
-        }
-    }
-}
-
 // MARK: - Animation
 
 /// A card is written line by line, stamped with the Lectern mark, and dealt onto the pile.
 /// The stamp fades as the card lands, so pile cards stay plain and the loop has no seam.
 /// Pure function of time, so Reduce Motion simply freezes it on a finished card.
-private struct GenerationAnimation: View {
+struct GenerationAnimation: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let period: Double = 3.2
 
@@ -134,13 +76,14 @@ private struct SketchCard: View {
     let lines: [CGFloat]
     let divider: CGFloat
     let stamp: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     private static let widths: [CGFloat] = [118, 78, 140, 132, 92]
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 12).fill(Theme.surface)
-            RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: Radius.l).fill(Theme.surface)
+            RoundedRectangle(cornerRadius: Radius.l).strokeBorder(colorScheme == .dark ? Theme.faint : Theme.border, lineWidth: 1)
             VStack(alignment: .leading, spacing: 7) {
                 line(0, height: 6, color: Theme.ink.opacity(0.72))
                 line(1, height: 6, color: Theme.ink.opacity(0.72))
@@ -161,7 +104,7 @@ private struct SketchCard: View {
         }
         .frame(width: 184, height: 116)
         .compositingGroup()
-        .shadow(color: .black.opacity(0.07), radius: 10, y: 4)
+        .shadow(color: Theme.shadow.opacity(0.07), radius: 10, y: 4)
     }
 
     private func line(_ index: Int, height: CGFloat, color: Color) -> some View {
@@ -169,5 +112,52 @@ private struct SketchCard: View {
         return Capsule().fill(color)
             .frame(width: width * lines[index], height: height)
             .frame(width: width, alignment: .leading)
+    }
+}
+
+/// The compact 18pt board glyph has its own writing and dealing sequence.
+struct SketchGlyph: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { tick in
+            let time = tick.date.timeIntervalSinceReferenceDate
+            let phase = reduceMotion ? 0.8 : time.truncatingRemainder(dividingBy: 3.2) / 3.2
+            let deal = ease(phase, 0.82, 0.96)
+            let enter = ease(phase, 0, 0.08)
+            ZStack {
+                page(Theme.borderStrong).rotationEffect(.degrees(-12)).offset(x: 0.5, y: 1)
+                page(Theme.ink)
+                    .overlay {
+                        VStack(alignment: .leading, spacing: 1.4) {
+                            Capsule().frame(width: 6 * ease(phase, 0.1, 0.24), height: 1.3)
+                            Capsule().frame(width: 4 * ease(phase, 0.22, 0.32), height: 1.3)
+                            Rectangle().fill(Theme.borderStrong).frame(width: 6, height: 1)
+                            Capsule().fill(Theme.accent).frame(width: 5.5 * ease(phase, 0.5, 0.64), height: 1.3)
+                        }.foregroundStyle(Theme.ink)
+                    }
+                    .scaleEffect(1 - 0.1 * deal).rotationEffect(.degrees(-12 * deal))
+                    .offset(x: deal - 0.5, y: 2 * (1 - enter - deal)).opacity(enter * (1 - deal))
+            }
+        }.frame(width: 18, height: 18)
+    }
+
+    private func page(_ stroke: Color) -> some View {
+        RoundedRectangle(cornerRadius: Radius.s).fill(Theme.surface)
+            .strokeBorder(stroke, lineWidth: 1.2).frame(width: 11, height: 14)
+    }
+
+    // CSS ease = cubic-bezier(.25,.1,.25,1). Invert the x coordinate.
+    private func ease(_ phase: Double, _ start: Double, _ end: Double) -> Double {
+        if phase <= start { return 0 }
+        if phase >= end { return 1 }
+        let x = (phase - start) / (end - start)
+        var low = 0.0, high = 1.0
+        for _ in 0..<12 {
+            let t = (low + high) / 2
+            if 0.75 * t * (1 - t) + t * t * t < x { low = t } else { high = t }
+        }
+        let t = (low + high) / 2
+        return 0.3 * t * (1 - t) * (1 - t) + t * t * (3 - 2 * t)
     }
 }

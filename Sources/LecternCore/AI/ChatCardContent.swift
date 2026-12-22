@@ -50,12 +50,6 @@ extension ChatSnapshot {
         cards.enumerated().map { ChatCardContent($0.element, number: cardNumber(at: $0.offset)) }
     }
 
-    var allSetsCardDeck: [ChatCardContent] {
-        (cardDeck + (otherSetCards ?? [])).sorted { $0.number < $1.number }
-    }
-
-    var allSetsCardPath: String? { otherSetCards == nil ? nil : "cards-all-sets.json" }
-
     /// Legacy retry assets keep UUID filenames; new jobs use short displayed card numbers.
     func cardPath(at index: Int) -> String {
         cardContextVersion == 1 ? "cards/C\(cardNumber(at: index)).json" : "cards/\(cards[index].id.uuidString).json"

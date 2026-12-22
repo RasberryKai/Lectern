@@ -34,6 +34,32 @@ import Testing
         return (store, module, try await store.loadLecture(moduleID: module.id, lectureID: created.id), root)
     }
 
+    @Test func reopenedLibraryAcceptsApprovedSolveWithoutSources() async throws {
+        let (store, module, lecture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
+            $0.cards[0].origin = .generated(jobID: UUID())
+            $0.cards[0].sourcePages = []
+        }
+
+        let reopened = LibraryStore(rootURL: store.rootURL)
+        let rows = try await reopened.libraryRows()
+        #expect(rows.rowsByModule[module.id]?.count == 1)
+        let saved = try await reopened.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        var card = try #require(saved.cards.first)
+        #expect(card.verdict == .good)
+        #expect(card.sourcePages.isEmpty)
+        #expect(card.canBeApproved)
+        #expect(card.solve == lecture.cards.first?.solve)
+
+        card.sourcePages = [2]
+        #expect(saved.issues(for: card).contains { $0.kind == .invalidSource })
+        card.sourcePages = []
+        card.solve = nil
+        #expect(!card.canBeApproved)
+        #expect(saved.issues(for: card).contains { $0.kind == .invalidSource })
+    }
+
     private func edit(_ card: Card, cases: [ChatSolveCaseEdit]) -> ChatCardEdit {
         ChatCardEdit(cardID: card.id, baseRevisionID: card.currentRevisionID!,
                      front: "model must not set the parent front", back: "model must not set the parent back",
@@ -110,7 +136,7 @@ import Testing
         return (message.id, LectureSession(lecture: latest, store: store, runner: JobRunner(store: store, providers: [])))
     }
 
-    @Test @MainActor func sampleCaseProposalWaitsForApprovalThenAppliesAndUndoesWithJournalIdentity() async throws {
+    @Test(arguments: [false, true]) @MainActor func sampleCaseProposalWaitsForApprovalThenAppliesAndUndoesWithJournalIdentity(migrate: Bool) async throws {
         let (store, module, before, root) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let original = try #require(before.cards.first)
@@ -130,6 +156,9 @@ import Testing
         #expect(session.lecture.jobs.last?.chatEditDisposition == .proposed)
 
         try await session.resolveChatEdits(messageID: messageID, apply: true)
+        if migrate {
+            _ = try await LibraryMigrationRehearsal.cutOver(from: store.rootURL, retainingAt: root.appendingPathComponent("Original"))
+        }
         let reopened = LibraryStore(rootURL: root.appendingPathComponent("Library"))
         let applied = try await reopened.loadLecture(moduleID: module.id, lectureID: before.id)
         let saved = try #require(applied.cards.first)

@@ -4,12 +4,11 @@ public enum StudyScope: Hashable, Sendable {
     case all
     case module(UUID)
     case lectures(moduleID: UUID, lectureIDs: Set<UUID>)
-    case lectureSet(moduleID: UUID, lectureID: UUID, reviewScope: ReviewCardScope)
 
     public var moduleID: UUID? {
         switch self {
         case .all: nil
-        case .module(let id), .lectures(let id, _), .lectureSet(let id, _, _): id
+        case .module(let id), .lectures(let id, _): id
         }
     }
 
@@ -18,8 +17,15 @@ public enum StudyScope: Hashable, Sendable {
         switch self {
         case .all, .module: return true
         case .lectures(_, let lectureIDs): return lectureIDs.contains(lecture.id)
-        case .lectureSet(_, let lectureID, _): return lectureID == lecture.id
         }
+    }
+}
+
+extension Lecture {
+    /// Practice eligibility before scheduling, daily limits, or card-type filters.
+    func approvedStudyCards(in module: Module, scope: StudyScope = .all) -> [Card] {
+        guard !module.isArchived, !isArchived, moduleID == module.id, scope.includes(self) else { return [] }
+        return cards.filter { !$0.isSuperseded && $0.verdict == .good }
     }
 }
 
@@ -94,14 +100,8 @@ public struct StudyDeck: Identifiable, Equatable, Sendable {
     public var approvedCards: [StudyCard] { approvedCards(in: .all) }
 
     fileprivate func approvedCards(in scope: StudyScope) -> [StudyCard] {
-        guard !module.isArchived else { return [] }
-        return lectures.filter { !$0.isArchived && $0.moduleID == id && scope.includes($0) }.flatMap { lecture in
-            let reviewScope = if case .lectureSet(_, _, let selection) = scope {
-                selection
-            } else {
-                lecture.selectedReviewCardScope
-            }
-            return lecture.cards(in: reviewScope).filter { $0.verdict == .good }.map { card in
+        lectures.flatMap { lecture in
+            lecture.approvedStudyCards(in: module, scope: scope).map { card in
                 StudyCard(moduleID: id, lectureID: lecture.id, lectureName: lecture.name, moduleName: module.name,
                           card: card, memory: memory[card.id], seenSolveCaseIDs: seenSolveCases[card.id, default: []])
             }

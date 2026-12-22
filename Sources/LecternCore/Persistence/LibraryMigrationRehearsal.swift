@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-public struct LibraryMigrationReport: Encodable, Sendable {
+public struct LibraryMigrationReport: Codable, Sendable {
     public let modules: Int
     public let lectures: Int
     public let committedReviewEvents: Int
@@ -19,9 +19,9 @@ public enum LibraryMigrationRehearsal {
     /// Explicit conversion of a closed library. The old generation remains at retained/Library.
     public static func cutOver(from input: URL, retainingAt retained: URL) async throws -> LibraryMigrationReport {
         let root = input.standardizedFileURL.resolvingSymlinksInPath()
-        let previous = try candidateDestination(retained, outside: root)
-        guard try item(root) == S_IFDIR, !LibraryLayout.usesSQLite(root) else {
-            throw LibraryError.invalid("Choose an existing legacy library directory.")
+        let previous = try candidateDestination(retained, outside: root, allowExisting: true)
+        guard try item(root) == S_IFDIR else {
+            throw LibraryError.invalid("Choose an existing library directory.")
         }
         let session = try LibrarySessionLock(rootURL: root)
         defer { withExtendedLifetime(session) {} }
@@ -35,34 +35,80 @@ public enum LibraryMigrationRehearsal {
             throw LibraryError.unavailable("Cannot lock the library for SQLite conversion.")
         }
         try rejectPendingRestore(root)
-        guard !LibraryLayout.usesSQLite(root) else {
-            throw LibraryError.invalid("This library is already using SQLite.")
-        }
-
-        let report = try await run(from: root, to: previous, sourceLocked: true)
-        let candidate = previous.appendingPathComponent("Library", isDirectory: true)
         let files = FileManager.default
-        do {
-            try Task.checkCancellation()
-            for name in [".library.lock", ".session.lock"] {
-                let source = root.appendingPathComponent(name)
-                let target = candidate.appendingPathComponent(name)
-                guard link(source.path, target.path) == 0 else {
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                }
+        let live = try inode(root)
+        let candidate = previous.appendingPathComponent("Library", isDirectory: true)
+        let receiptName = "Cutover.json"
+        if try item(previous) != nil {
+            guard try item(previous) == S_IFDIR, try item(candidate) == S_IFDIR,
+                  let receipt = try? JSONDecoder().decode(Cutover.self, from: Data(contentsOf: previous.appendingPathComponent(receiptName))),
+                  receipt.path == root.path else {
+                throw LibraryError.invalid("Choose a new retention directory.")
             }
-            try LibraryLayout.synchronize(candidate)
-            // Publication and retention use one swap. Waiters on either path keep the same lock inodes.
-            guard renamex_np(root.path, candidate.path, UInt32(RENAME_SWAP)) == 0 else {
+            let other = try inode(candidate)
+            if live == receipt.new, other == receipt.old {
+                // Publication already happened. Never swap back over subsequent edits.
+                _ = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .readOnly)
+                try LibraryLayout.synchronize(root.deletingLastPathComponent())
+                try LibraryLayout.synchronize(previous)
+                return receipt.report
+            }
+            guard live == receipt.old, other == receipt.new else {
+                throw LibraryError.invalid("The interrupted migration no longer matches these directories.")
+            }
+            // A writer may have changed the original since interruption. Rebuild under lock.
+            try files.moveItem(at: previous, to: previous.deletingLastPathComponent()
+                .appendingPathComponent(".interrupted-\(UUID())"))
+        }
+        if LibraryLayout.usesSQLite(root) {
+            let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .upgrade)
+            guard try db.rows("PRAGMA user_version", map: { $0.int(0) }).first != LibrarySQLite.schemaVersion else {
+                throw LibraryError.invalid("This library is already using SQLite v4.")
+            }
+        }
+        let work = previous.deletingLastPathComponent().appendingPathComponent(".cutover-\(UUID())")
+        let report = try await run(from: root, to: work, sourceLocked: true)
+        defer { try? files.removeItem(at: work) }
+        let staged = work.appendingPathComponent("Library", isDirectory: true)
+        // In-place upgrades retain local consent. Rehearsals and imported backups never inherit it.
+        let consent = root.appendingPathComponent(LibraryMCPSettings.filename)
+        if try item(consent) == S_IFREG {
+            try files.copyItem(at: consent, to: staged.appendingPathComponent(LibraryMCPSettings.filename))
+        }
+        let receipt = Cutover(path: root.path, old: live, new: try inode(staged), report: report)
+        try JSONEncoder().encode(receipt).write(to: work.appendingPathComponent(receiptName))
+        try Task.checkCancellation()
+        for name in [".library.lock", ".session.lock"] {
+            let source = root.appendingPathComponent(name)
+            let target = staged.appendingPathComponent(name)
+            guard link(source.path, target.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
-        } catch {
-            try? files.removeItem(at: previous)
-            throw error
+        }
+        try LibraryLayout.synchronizeTree(work)
+        guard renamex_np(work.path, previous.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try LibraryLayout.synchronize(previous.deletingLastPathComponent())
+        // Publication and retention use one swap. Waiters on either path keep the same lock inodes.
+        guard renamex_np(root.path, candidate.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         try LibraryLayout.synchronize(root.deletingLastPathComponent())
         try LibraryLayout.synchronize(previous)
         return report
+    }
+
+    private struct Cutover: Codable {
+        let path: String
+        let old, new: UInt64
+        let report: LibraryMigrationReport
+    }
+
+    private static func inode(_ url: URL) throws -> UInt64 {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return info.st_ino
     }
 
     private static func run(from input: URL, to output: URL, sourceLocked: Bool) async throws -> LibraryMigrationReport {
@@ -74,8 +120,27 @@ public enum LibraryMigrationRehearsal {
         try files.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? files.removeItem(at: staging) }
         let (root, sourcePDFIdentities) = try prepareCopy(from: source, in: staging, sourceLocked: sourceLocked)
-        guard try item(root.appendingPathComponent(LibrarySQLite.filename)) == nil else {
-            throw LibraryError.invalid("Rehearsal requires a legacy JSON library.")
+        if LibraryLayout.usesSQLite(root) {
+            let index = root.appendingPathComponent("index")
+            if try item(index) != nil { try files.removeItem(at: index) }
+            let before = try inventory(root)
+            try LibrarySQLite.upgradeStagedDatabase(in: root)
+            let after = try inventory(root)
+            guard before.filter({ $0.key != LibrarySQLite.filename }) == after.filter({ $0.key != LibrarySQLite.filename }) else {
+                throw LibraryError.invalid("Assets changed while upgrading the staged database.")
+            }
+            _ = try LibrarySQLite.importSidecars(in: root)
+            let store = LibraryStore(rootURL: root)
+            try await store.recoverPendingExports()
+            try await store.validateBackupLibrary()
+            try files.removeItem(at: root.appendingPathComponent(".library.lock"))
+            let db = try LibrarySQLite(url: LibraryLayout.database(in: root), access: .readOnly)
+            let modules = try db.moduleIDs()
+            let report = LibraryMigrationReport(modules: modules.count,
+                lectures: try modules.reduce(0) { try $0 + db.lectureIDs(moduleID: $1).count },
+                committedReviewEvents: try modules.reduce(0) { try $0 + db.reviewEventCount(moduleID: $1) },
+                retainedAssets: try inventory(root).count - 1, recoveredPaths: [], ignoredJournalTailBytes: [:])
+            return try publish(report, staging: staging, destination: destination)
         }
         let beforeRecovery = try inventory(root)
         let store = LibraryStore(rootURL: root)
@@ -102,13 +167,18 @@ public enum LibraryMigrationRehearsal {
             if let hash = afterRecovery[path], hash == beforeRecovery[path] { aliases[path] = (identity, hash) }
         }
         try write(snapshot, to: candidate, aliases: aliases)
+        let retired = try LibrarySQLite.importSidecars(in: root)
         let eventCount = try compare(snapshot, to: candidate)
         let report = LibraryMigrationReport(modules: snapshot.modules.count,
                                             lectures: snapshot.modules.reduce(0) { $0 + $1.lectures.count },
                                             committedReviewEvents: eventCount,
-                                            retainedAssets: retained.count,
+                                            retainedAssets: retained.count - retired,
                                             recoveredPaths: recovered,
                                             ignoredJournalTailBytes: snapshot.ignoredTailBytes)
+        return try publish(report, staging: staging, destination: destination)
+    }
+
+    private static func publish(_ report: LibraryMigrationReport, staging: URL, destination: URL) throws -> LibraryMigrationReport {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(report).write(to: staging.appendingPathComponent("MigrationReport.json"), options: .atomic)
@@ -121,13 +191,13 @@ public enum LibraryMigrationRehearsal {
         return report
     }
 
-    private static func candidateDestination(_ output: URL, outside source: URL) throws -> URL {
+    private static func candidateDestination(_ output: URL, outside source: URL, allowExisting: Bool = false) throws -> URL {
         let destination = output.standardizedFileURL.deletingLastPathComponent().resolvingSymlinksInPath()
             .appendingPathComponent(output.standardizedFileURL.lastPathComponent, isDirectory: true)
         guard destination.path != source.path && !destination.path.hasPrefix(source.path + "/") else {
             throw LibraryError.invalid("Choose a candidate directory outside the source library.")
         }
-        guard try item(destination) == nil else {
+        guard try allowExisting || item(destination) == nil else {
             throw LibraryError.invalid("Choose a candidate directory that does not exist.")
         }
 
@@ -158,7 +228,7 @@ public enum LibraryMigrationRehearsal {
                 if try item(local) != nil { try files.removeItem(at: local) }
             }
         default:
-            throw LibraryError.invalid("Choose a legacy library folder or a Lectern backup ZIP.")
+            throw LibraryError.invalid("Choose a library folder or a Lectern backup ZIP.")
         }
         return (root, identities)
     }

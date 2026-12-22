@@ -146,6 +146,39 @@ extension LibraryStore {
         }
     }
 
+    /// Only write fields changed in the draft. A separate process may have changed other overrides.
+    @discardableResult public func saveStudyOverrideChanges(moduleID: UUID, from baseline: StudyOverrides, to draft: StudyOverrides) throws -> StudyOverrides {
+        try locked {
+            try requireEditable(moduleUnlocked(moduleID))
+            var current = try studyOverridesUnlocked(in: moduleID)
+            func merge<Value: Equatable>(_ key: WritableKeyPath<StudyOverrides, Value?>) throws {
+                let old = baseline[keyPath: key]
+                let new = draft[keyPath: key]
+                guard old != new else { return }
+                guard current[keyPath: key] == old || current[keyPath: key] == new else {
+                    throw LibraryError.invalid("Study settings changed elsewhere. Reload the latest settings before editing.")
+                }
+                current[keyPath: key] = new
+            }
+            try merge(\.newCardLimit)
+            try merge(\.desiredRetention)
+            try merge(\.flipFirstCorrect)
+            try merge(\.solveFirstCorrect)
+            try merge(\.retryAfterMiss)
+            try merge(\.newRetryMinutes)
+            try merge(\.establishedRetryMinutes)
+            try merge(\.maximumInterval)
+            try merge(\.spreadReviewDates)
+            try merge(\.cardTypes)
+            try merge(\.queueOrder)
+            try merge(\.newCardOrder)
+            try merge(\.spaceRelatedCards)
+            try merge(\.stop)
+            try saveStudyOverridesUnlocked(moduleID: moduleID, current)
+            return current
+        }
+    }
+
     public func setStudyNewCardLimit(moduleID: UUID, limit: Int) throws {
         try locked {
             try requireEditable(moduleUnlocked(moduleID))
@@ -172,8 +205,7 @@ extension LibraryStore {
                 return saved.after
             }
             try requireEditable(moduleUnlocked(entry.moduleID))
-            let lecture = try readLecture(entry.moduleID, entry.lectureID)
-            let card = lecture.cards[try Self.studyCardIndex(entry, in: lecture, verdict: .good)]
+            let card = try gradingCard(entry)
             if let solve = card.solve {
                 // The journal also checks that this exact case was presented for this card and schedule.
                 guard let solveResponse, let exercise = solve.cases.first(where: { $0.id == solveResponse.caseID })?.content.checkedContent,
@@ -361,8 +393,16 @@ extension LibraryStore {
         }.result
     }
 
-    public func previewStudyReschedule(moduleID: UUID? = nil) throws -> StudyReschedulePreview {
-        try locked { try previewStudyRescheduleUnlocked(moduleID: moduleID) }
+    public func previewStudyReschedule(moduleID: UUID? = nil, expectedConfiguration: StudyConfiguration? = nil) throws -> StudyReschedulePreview {
+        try locked {
+            if let moduleID, let expectedConfiguration {
+                let current = try studyOverridesUnlocked(in: moduleID).applying(to: studyPreferencesUnlocked().defaults)
+                guard current == expectedConfiguration else {
+                    throw LibraryError.invalid("Study settings changed elsewhere. Reopen module settings before rescheduling.")
+                }
+            }
+            return try previewStudyRescheduleUnlocked(moduleID: moduleID)
+        }
     }
 
     public func applyStudyReschedule(_ preview: StudyReschedulePreview) throws {
@@ -387,22 +427,50 @@ extension LibraryStore {
         }
     }
 
+    /// Fetch the current card under the same write transaction as the event.
+    /// Grading does not need the lecture’s prompts, attachments or conversations.
+    private func gradingCard(_ entry: StudyCard) throws -> Card {
+        guard let sqlite else {
+            let lecture = try readLecture(entry.moduleID, entry.lectureID)
+            return lecture.cards[try Self.studyCardIndex(entry, in: lecture, verdict: .good)]
+        }
+        try finishPDFEdit(in: lectureDirectory(entry.moduleID, entry.lectureID))
+        let key: [LibrarySQLite.Value] = [.text(entry.moduleID.uuidString), .text(entry.lectureID.uuidString),
+                                          .text(entry.id.uuidString)]
+        guard let card = try sqlite.rows("""
+            SELECT c.payload,c.payload_version,d.schema_version FROM cards c
+            JOIN lecture_details d USING(module_id,lecture_id)
+            WHERE module_id=? AND lecture_id=? AND c.id=? AND d.archived IS NULL
+            """, key, map: { row in
+                guard row.int(2) == Lecture.currentSchemaVersion else { throw LibraryError.unsupportedSchema(row.int(2)) }
+                return try row.decode(Card.self, column: 0, version: 1)
+            }).first, card.id == entry.id else { throw LibraryError.studyCardChanged }
+        try Self.checkStudyCard(entry, card: card, verdict: .good, requiresSameRevision: true)
+        return card
+    }
+
     private static func studyCardIndex(
         _ entry: StudyCard, in lecture: Lecture, verdict: CardVerdict, requiresSameRevision: Bool = true
     ) throws -> Int {
-        guard !lecture.isArchived, let index = lecture.cards.firstIndex(where: { $0.id == entry.id }),
-              !lecture.cards[index].isSuperseded, lecture.cards[index].verdict == verdict,
-              lecture.cards[index].studyScheduleID == entry.card.studyScheduleID,
-              !requiresSameRevision || (
-                lecture.cards[index].currentRevisionID == entry.card.currentRevisionID &&
-                lecture.cards[index].sourcePages == entry.card.sourcePages
-              ) else {
+        guard !lecture.isArchived, let index = lecture.cards.firstIndex(where: { $0.id == entry.id }) else {
             throw LibraryError.studyCardChanged
         }
+        try checkStudyCard(entry, card: lecture.cards[index], verdict: verdict, requiresSameRevision: requiresSameRevision)
         return index
     }
 
-    private static func studyMemory(in lectures: [Lecture], journal: StudyJournalState) -> [UUID: StudyMemoryState] {
+    private static func checkStudyCard(_ entry: StudyCard, card: Card, verdict: CardVerdict, requiresSameRevision: Bool) throws {
+        guard !card.isSuperseded, card.verdict == verdict,
+              card.studyScheduleID == entry.card.studyScheduleID,
+              !requiresSameRevision || (
+                card.currentRevisionID == entry.card.currentRevisionID &&
+                card.sourcePages == entry.card.sourcePages
+              ) else {
+            throw LibraryError.studyCardChanged
+        }
+    }
+
+    static func studyMemory(in lectures: [Lecture], journal: StudyJournalState) -> [UUID: StudyMemoryState] {
         var memory: [UUID: StudyMemoryState] = [:]
         for card in lectures.flatMap(\.cards) {
             if let state = journal.memory(for: card.id, studyScheduleID: card.studyScheduleID) {

@@ -34,9 +34,38 @@ extension AIOutputSchema {
     "strings":{"type":"array","items":{"type":"string"}}
     """##
 
-    static let solveVariants = ##"""
-    {"type":"object","additionalProperties":false,"required":["cases"],"properties":{"cases":{"type":"array","items":{"$ref":"#/$defs/case"}}},"$defs":{\##(solveCaseDefinitions)}}
-    """##
+    static func solveVariants(for sample: SolveCaseContent) -> String {
+        var shapes: [String] = []
+        func add(_ name: String, _ payload: String) {
+            shapes.append(##"{"type":"object","additionalProperties":false,"required":["prompt","\##(name)"],"properties":{"prompt":{"type":"string"},"\##(name)":\##(payload)}}"##)
+        }
+        let input = ##"{"type":"object","additionalProperties":false,"required":["answers"],"properties":{"answers":{"$ref":"#/$defs/strings"}}}"##
+        if sample.fields.contains(where: { $0.input != nil }) {
+            add("input", input)
+        }
+        if sample.fields.contains(where: { $0.choice != nil }) {
+            add("choice", ##"""
+            {"type":"object","additionalProperties":false,"required":["options","correct","noneReason"],"properties":{
+            "options":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["label","reason"],"properties":{"label":{"type":"string"},"reason":{"type":"string"}}}},
+            "correct":{"$ref":"#/$defs/strings"},"noneReason":{"type":["string","null"]}}}
+            """##)
+        }
+        if sample.fields.contains(where: { $0.order != nil }) {
+            add("order", ##"{"type":"object","additionalProperties":false,"required":["items","sequences"],"properties":{"items":{"$ref":"#/$defs/strings"},"sequences":{"type":"array","items":{"$ref":"#/$defs/strings"}}}}"##)
+        }
+        if sample.fields.contains(where: { $0.grid != nil }) {
+            add("grid", ##"""
+            {"type":"object","additionalProperties":false,"required":["rows","rowLabels","options"],"properties":{
+            "rows":{"type":"array","items":{"type":"array","items":\##(input)}},"rowLabels":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/strings"}]},"options":{"$ref":"#/$defs/strings"}}}
+            """##)
+        }
+        return ##"""
+        {"type":"object","additionalProperties":false,"required":["cases"],"properties":{"cases":{"type":"array","items":{
+        "type":"object","additionalProperties":false,"required":["prompt","fields","explanation"],"properties":{
+        "prompt":{"type":"string"},"fields":{"type":"array","items":{"anyOf":[\##(shapes.joined(separator: ","))]}},"explanation":{"type":"string"}}}}},
+        "$defs":{"strings":{"type":"array","items":{"type":"string"}}}}
+        """##
+    }
 
     static let verifiedSolveVariants = """
     {"type":"object","additionalProperties":false,"required":["cases"],"properties":{"cases":{"type":"array","items":{

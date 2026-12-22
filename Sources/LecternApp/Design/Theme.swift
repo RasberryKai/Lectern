@@ -2,7 +2,27 @@ import AppKit
 import LecternCore
 import SwiftUI
 
+enum Radius {
+    static let s: CGFloat = 4
+    static let m: CGFloat = 8
+    static let l: CGFloat = 12
+}
+
 enum Theme {
+    struct Display: ViewModifier {
+        func body(content: Content) -> some View {
+            content.font(Theme.heading(56)).tracking(-2.24)
+        }
+    }
+    static let display = Display()
+    static let onStageToReview = Color(hex: 0x0E1E30)
+    static let onStagePreparing = Color(hex: 0x3A2A12)
+
+    static let reminderPulse = Color(red: 0.92, green: 0.64, blue: 0.23)
+    static let toggleKnob = Color.white
+    static let shadow = Color.black
+    static let previewScrim = Color.black.opacity(0.58)
+
     static let canvas = dynamic(light: 0xF4F4F1, dark: 0x141513)
     static let sidebar = dynamic(light: 0xFAFAF8, dark: 0x181917)
     static let surface = dynamic(light: 0xFFFFFF, dark: 0x1E1F1D)
@@ -29,14 +49,14 @@ enum Theme {
     static let bad = dynamic(light: 0xB3412E, dark: 0xE88E7D)
     static let badWash = dynamic(light: 0xF8E6E2, dark: 0x3C2520)
 
-    static let solveGreen = dynamic(light: 0x3E5C41, dark: 0x7FA884)
+    static let solveGreen = accent
     static let solveGreenInk = dynamic(light: 0x2D4430, dark: 0xA9CBAD)
     static let solveRedInk = dynamic(light: 0x7E2A1B, dark: 0xF0AE9E)
-    static let onSolveGreen = dynamic(light: 0xFFFFFF, dark: 0x10170F)
+    static let onSolveGreen = onAccent
 
     static let diffRemovedText = dynamic(light: 0xA9661A, dark: 0xF0B072)
     static let diffRemovedWash = dynamic(light: 0xFBE6D5, dark: 0x45301C)
-    static let diffAddedText = dynamic(light: 0x244A70, dark: 0xA9CBEE)
+    static let diffAddedText = aiStrong
     static let diffAddedWash = dynamic(light: 0xDCE8F5, dark: 0x1F3448)
 
     static func stage(_ status: LectureProgressStatus) -> Color {
@@ -138,16 +158,31 @@ struct Wordmark: View {
 
 // MARK: - Buttons
 
+enum ButtonSize {
+    case sm, md, lg
+
+    var height: CGFloat {
+        switch self { case .sm: 26; case .md: 30; case .lg: 38 }
+    }
+    var fontSize: CGFloat {
+        switch self { case .sm: 12; case .md: 13; case .lg: 13.5 }
+    }
+    var padding: CGFloat {
+        switch self { case .sm: 10; case .md: 12; case .lg: 16 }
+    }
+}
+
 struct PrimaryButtonStyle: ButtonStyle {
     var tint: Color = Theme.accent
+    var size: ButtonSize = .md
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: size.fontSize, weight: .semibold))
             .foregroundStyle(Theme.onAccent)
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(tint.opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4), in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, size == .md ? 14 : size.padding).frame(height: size.height)
+            .background(tint.opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.4), in: RoundedRectangle(cornerRadius: Radius.m))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.m))
     }
 }
 
@@ -155,40 +190,47 @@ struct SecondaryButtonStyle: ButtonStyle {
     var foreground: Color = Theme.ink
     var stroke: Color = Theme.borderStrong
     var fill: Color = Theme.surface
+    var size: ButtonSize = .md
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: size.fontSize, weight: .medium))
             .foregroundStyle(foreground.opacity(isEnabled ? 1 : 0.45))
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(configuration.isPressed ? Theme.inset : fill, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(stroke, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, size.padding).frame(height: size.height)
+            .background(configuration.isPressed ? Theme.inset : fill, in: RoundedRectangle(cornerRadius: Radius.m))
+            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(stroke, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.m))
     }
 }
 
 struct LinkButtonStyle: ButtonStyle {
     var color: Color = Theme.accentText
+    var size: ButtonSize = .md
+    var confirmed = false
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .medium))
-            .underline()
-            .foregroundStyle(color.opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4))
+            .font(.system(size: size.fontSize, weight: confirmed ? .semibold : .medium))
+            .underline(!confirmed)
+            .frame(height: size.height)
+            .foregroundStyle((confirmed ? Theme.good : color).opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4))
             .contentShape(Rectangle())
     }
 }
 
-struct ChipButtonStyle: ButtonStyle {
-    var isOn: Bool
+struct QuietButtonStyle: ButtonStyle {
+    var color: Color = Theme.quiet
+    var size: ButtonSize = .md
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12, weight: isOn ? .semibold : .regular))
-            .foregroundStyle(isOn ? Theme.aiStrong : Theme.ink)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(isOn ? Theme.aiWash : Theme.surface, in: Capsule())
-            .overlay(Capsule().strokeBorder(isOn ? Theme.ai : Theme.borderStrong, lineWidth: 1))
-            .contentShape(Capsule())
+            .font(.system(size: size.fontSize, weight: .medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 2)
+            .frame(height: size.height)
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
     }
 }
 
@@ -196,32 +238,50 @@ struct ChipButtonStyle: ButtonStyle {
 struct SegmentedControl<Value: Hashable>: View {
     let options: [(value: Value, label: String)]
     @Binding var selection: Value
-    var activeFill: Color = Theme.accent
-    var activeText: Color = Theme.onAccent
+    enum Size { case md, sm }
+    var size: Size = .md
     var fillsWidth = false
+    var disabledOptions: Set<Value> = []
+    var label: String?
+    @FocusState private var focusedIndex: Int?
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(Array(options.enumerated()), id: \.offset) { index, option in
                 let active = option.value == selection
+                let disabled = disabledOptions.contains(option.value)
                 Button { selection = option.value } label: {
                     Text(option.label)
-                        .font(.system(size: 13, weight: active ? .semibold : .regular))
-                        .foregroundStyle(active ? activeText : Theme.ink)
-                        .padding(.horizontal, fillsWidth ? 0 : 13).padding(.vertical, 6)
+                        .font(.system(size: size == .sm ? 12 : 13, weight: active ? .semibold : .regular))
+                        .foregroundStyle(disabled ? Theme.faint : (active ? Theme.onAccent : Theme.ink))
+                        .padding(.horizontal, fillsWidth ? 0 : (size == .sm ? 10 : 13))
+                        .padding(.vertical, size == .sm ? 5 : 6)
                         .frame(maxWidth: fillsWidth ? .infinity : nil)
-                        .background(active ? activeFill : Color.clear)
+                        .background(active ? Theme.accent : Color.clear)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(disabled)
+                .focused($focusedIndex, equals: index)
+                .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                    guard label != nil, enabled else { return .ignored }
+                    let next = index + (press.key == .leftArrow ? -1 : 1)
+                    guard options.indices.contains(next), !disabledOptions.contains(options[next].value) else { return .ignored }
+                    selection = options[next].value
+                    focusedIndex = next
+                    return .handled
+                }
                 .accessibilityAddTraits(active ? .isSelected : [])
                 if index < options.count - 1 { Rectangle().fill(Theme.border).frame(width: 1) }
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label ?? "")
         .fixedSize(horizontal: !fillsWidth, vertical: true)
         .background(Theme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong, lineWidth: 1))
     }
 }
 
@@ -234,8 +294,8 @@ struct PanelModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(padding)
-            .background(fill, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(stroke, lineWidth: 1))
+            .background(fill, in: RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(stroke, lineWidth: 1))
     }
 }
 
@@ -249,7 +309,7 @@ extension View {
 }
 
 enum Tone {
-    case neutral, good, ai, amber, bad, outline
+    case neutral, good, ai, amber, bad, outline, onAccent
     var text: Color {
         switch self {
         case .neutral, .outline: Theme.quiet
@@ -257,6 +317,7 @@ enum Tone {
         case .ai: Theme.aiStrong
         case .amber: Theme.amber
         case .bad: Theme.bad
+        case .onAccent: Theme.onAccent
         }
     }
     var wash: Color {
@@ -267,26 +328,117 @@ enum Tone {
         case .amber: Theme.amberWash
         case .bad: Theme.badWash
         case .outline: .clear
+        case .onAccent: Theme.onAccent.opacity(0.18)
         }
     }
 }
 
-struct Pill: View {
+struct Tag: View {
+    enum Shape { case pill, square }
     let text: String
-    var tone: Tone = .neutral
+    let tone: Tone
+    let shape: Shape
+
+    init(_ text: String, tone: Tone, shape: Shape) {
+        self.text = text
+        self.tone = tone
+        self.shape = shape
+    }
+
     var body: some View {
+        let mask = shape == .pill ? AnyShape(Capsule()) : AnyShape(RoundedRectangle(cornerRadius: Radius.s))
         Text(text)
-            .font(.system(size: 11.5, weight: .medium))
+            .font(Theme.caption.weight(.semibold))
             .foregroundStyle(tone.text)
-            .padding(.horizontal, 8).padding(.vertical, 2.5)
-            .background(tone.wash, in: Capsule())
+            .padding(.horizontal, shape == .pill ? 8 : 6)
+            .frame(height: 18)
+            .background(tone.wash, in: mask)
             .overlay {
                 if tone == .outline {
-                    Capsule().strokeBorder(Theme.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                    mask.stroke(Theme.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
                 }
             }
             .lineLimit(1)
-            .fixedSize()
+    }
+}
+
+enum FieldSize { case md, lg }
+
+private struct LecternField: ViewModifier {
+    let size: FieldSize
+    let height: CGFloat?
+    let focus: FocusState<Bool>.Binding?
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.m)
+        let binding = focus ?? $focused
+        content
+            .focused(binding)
+            .font(size == .md ? Theme.body : .system(size: 14))
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, size == .md ? 10 : 12)
+            .frame(minHeight: height ?? (size == .md ? 30 : 44), maxHeight: height)
+            .background(Theme.surface, in: shape)
+            .overlay {
+                shape.strokeBorder(binding.wrappedValue ? Theme.ai : Theme.borderStrong).allowsHitTesting(false)
+                if binding.wrappedValue {
+                    shape.inset(by: -3).strokeBorder(Theme.ai.opacity(0.28), lineWidth: 3).allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+extension View {
+    func lecternField(size: FieldSize = .md, height: CGFloat? = nil, focus: FocusState<Bool>.Binding? = nil) -> some View {
+        modifier(LecternField(size: size, height: height, focus: focus))
+    }
+}
+
+extension CardVerdict {
+    var status: StatusDot.Status {
+        switch self {
+        case .good: .good
+        case .bad: .bad
+        case .unreviewed, .needsAdjustment: .waiting
+        }
+    }
+}
+
+struct StatusDot: View {
+    enum Status { case good, bad, waiting }
+    let status: Status
+    init(_ status: Status) { self.status = status }
+
+    var body: some View {
+        Group {
+            switch status {
+            case .good: Circle().fill(Theme.good)
+            case .bad: Circle().fill(Theme.bad)
+            case .waiting: Circle().strokeBorder(Theme.faint, lineWidth: 1.5)
+            }
+        }
+        .frame(width: 7, height: 7)
+    }
+}
+
+struct ProgressBar: View {
+    enum Tone { case accent, ai }
+    let value: Double
+    let total: Double
+    var tone: Tone = .accent
+
+    var body: some View {
+        let fraction = total > 0 ? min(max(value / total, 0), 1) : 0
+        Capsule().fill(Theme.border)
+            .overlay(alignment: .leading) {
+                GeometryReader { proxy in
+                    Capsule().fill(tone == .ai ? Theme.ai : Theme.accentText)
+                        .frame(width: proxy.size.width * fraction)
+                }
+            }
+            .frame(height: 4)
+            .accessibilityRepresentation { ProgressView(value: fraction) }
     }
 }
 
@@ -312,15 +464,70 @@ struct LectureStatusOptions: View {
     }
 }
 
+struct Banner<Actions: View>: View {
+    let tone: Tone
+    let title: String?
+    let message: String
+    let onDismiss: (() -> Void)?
+    let edge: Bool
+    let actions: Actions
+
+    init(_ tone: Tone, title: String? = nil, message: String = "",
+         onDismiss: (() -> Void)? = nil, edge: Bool = false,
+         @ViewBuilder actions: () -> Actions) {
+        self.tone = tone
+        self.title = title
+        self.message = message
+        self.onDismiss = onDismiss
+        self.edge = edge
+        self.actions = actions()
+    }
+
+    private var icon: String {
+        switch tone {
+        case .good: "checkmark.circle.fill"
+        case .bad: "exclamationmark.triangle.fill"
+        case .amber: edge ? "archivebox" : "exclamationmark.triangle.fill"
+        default: "info.circle"
+        }
+    }
+
+    var body: some View {
+        let padding: CGFloat = title == nil ? 10 : 12
+        HStack(alignment: edge ? .center : .top, spacing: 10) {
+            Image(systemName: icon).foregroundStyle(tone.text).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                if let title { Text(title).font(Theme.body.weight(.semibold)).foregroundStyle(Theme.ink) }
+                if !message.isEmpty {
+                    Text(message).font(Theme.small).foregroundStyle(title == nil ? Theme.ink : Theme.quiet)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                if title != nil { actions }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if title == nil { actions }
+            if let onDismiss {
+                Button(action: onDismiss) { Image(systemName: "xmark").frame(width: 22, height: 22) }
+                    .buttonStyle(.plain).foregroundStyle(Theme.quiet).accessibilityLabel("Dismiss")
+            }
+        }
+        .padding(.horizontal, edge ? 12 : padding).padding(.vertical, edge ? 7 : padding)
+        .background(tone.wash, in: RoundedRectangle(cornerRadius: edge ? 0 : Radius.m))
+    }
+}
+
+extension Banner where Actions == EmptyView {
+    init(_ tone: Tone, title: String? = nil, message: String, edge: Bool = false) {
+        self.init(tone, title: title, message: message, edge: edge) { EmptyView() }
+    }
+}
+
 struct ErrorBanner: View {
     let message: String
     var copyTrace: (() -> Void)? = nil
     var dismiss: (() -> Void)?
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.bad)
-            Text(message).font(Theme.small).foregroundStyle(Theme.ink).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        Banner(.bad, message: message) {
             if let copyTrace {
                 Button("Copy trace", action: copyTrace)
                     .buttonStyle(LinkButtonStyle(color: Theme.quiet))
@@ -330,21 +537,31 @@ struct ErrorBanner: View {
                 Button("Dismiss", action: dismiss).buttonStyle(LinkButtonStyle(color: Theme.quiet))
             }
         }
-        .padding(10)
-        .background(Theme.badWash, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
 struct ReadOnlyBanner: View {
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "archivebox")
-            Text("This module is archived and read-only. Export still works; unarchive it in Module settings to make changes.")
-        }
-        .font(Theme.small)
-        .foregroundStyle(Theme.amber)
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.amberWash)
+        Banner(.amber, message: "This module is archived and read-only. Export still works; unarchive it in Module settings to make changes.", edge: true)
+    }
+}
+
+struct VariationRowButtonStyle: ButtonStyle {
+    var hovering: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed || hovering ? Theme.inset : .clear)
+    }
+}
+
+struct DrawerIconButtonStyle: ButtonStyle {
+    let tint: Color
+    @State private var hovering = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(hovering ? tint : Theme.quiet)
+            .background(hovering ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.s))
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .onHover { hovering = $0 }
     }
 }

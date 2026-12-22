@@ -55,7 +55,6 @@ struct KeyboardShortcutsTab: View {
                             ("Jump to slide in Prepare", "G"),
                             ("Edit card / Disable / Undo", "E  D  U"),
                             ("Save card edit", "⇧ ↩"),
-                            ("End session", "Esc"),
                             ("Toggle AI chat / source", "⌘ ⇧ A  /  ⌘ ⇧ S"),
                             ("Toggle right pane", "⌘ ⌥ B")
                         ])

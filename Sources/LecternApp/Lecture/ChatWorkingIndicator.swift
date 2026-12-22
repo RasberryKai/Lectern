@@ -1,7 +1,7 @@
 import LecternCore
 import SwiftUI
 
-struct ChatWorkHint {
+struct ChatWorkHint: Equatable {
     enum Glyph: Equatable { case mark, slides, deck, card, web, writing }
     var doing: String
     var done: String?
@@ -9,7 +9,6 @@ struct ChatWorkHint {
     var detail: String?
     var chips: [String] = []
     var groups = 1
-    var holdsLastActivity = false
 }
 
 struct ChatWorkingIndicator: View {
@@ -67,7 +66,7 @@ struct ChatWorkingIndicator: View {
         if hint.glyph == .mark {
             if reduceMotion { LogoMark().fill(Theme.ai) } else { DrawingLogoMark() }
         } else {
-            ActivityGlyph(kind: hint.glyph, reduceMotion: reduceMotion || hint.holdsLastActivity)
+            ActivityGlyph(kind: hint.glyph)
         }
     }
 }
@@ -77,11 +76,7 @@ struct ChatActivityChip: View {
     var current = false
 
     var body: some View {
-        Text(label).font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
-            .foregroundStyle(current ? Theme.ai : Theme.quiet)
-            .padding(.horizontal, 5).frame(height: 18)
-            .background(current ? Theme.aiWash : Theme.inset, in: RoundedRectangle(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(current ? Theme.ai : Theme.border))
+        Tag(label, tone: current ? .ai : .neutral, shape: .square).monospacedDigit()
     }
 }
 
@@ -99,7 +94,7 @@ struct ChatActivityPulse: ViewModifier {
 
 private struct ActivityGlyph: View {
     let kind: ChatWorkHint.Glyph
-    let reduceMotion: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
@@ -112,7 +107,7 @@ private struct ActivityGlyph: View {
                 switch kind {
                 case .mark: Color.clear
                 case .slides:
-                    RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.ai, lineWidth: 1.4)
+                    RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.ai, lineWidth: 1.4)
                         .background(alignment: .top) {
                             VStack(alignment: .leading, spacing: 2) {
                                 line(10); line(8); line(6)
@@ -227,7 +222,7 @@ extension ChatWorkHint {
         }.first
         let held = !answering && !isGeneric(current) && activity.last.map(isGeneric) == true && current != .writing
         var hint = ChatWorkHint(doing: activityLabel(visible, sourceLabel: sourceLabel, cardNumbers: cardNumbers, held: held),
-                                done: prior, glyph: glyph, holdsLastActivity: held)
+                                done: prior, glyph: glyph)
         let groups = steps.map(activityGlyph)
         hint.groups = min(7, max(1, zip(groups, groups.dropFirst()).filter { $0 != $1 }.count + 1))
         if case .searchingWeb(let query) = visible, let query, !query.isEmpty {
@@ -304,7 +299,7 @@ extension ChatWorkHint {
         case .images: return held ? "Your images" : "Reading your images"
         case .pastedText: return "Read pasted text"
         case .searchingSources: return (held ? "Search · " : "Searching ") + selection
-        case .readingSources: return (held ? "Sources · " : "Reading ") + selection
+        case .readingSources: return held ? "Source lookup" : "Reading attached material"
         case .accessingWeb: return held ? "Web activity" : "Using the web"
         case .searchingWeb: return held ? "Web search" : "Searching the web"
         case .readingWebPage(let host): return held ? "Web page · " + host : "Reading " + host

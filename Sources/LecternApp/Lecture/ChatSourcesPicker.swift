@@ -40,43 +40,7 @@ struct ChatSourcesPicker: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.quiet)
-                TextField("Find a module or lecture", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .accessibilityLabel("Find a module or lecture")
-            }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border))
-            .padding(10)
-
-            if isForGeneration {
-                Text("Supporting lectures can clarify material on the selected slides or guide question style.")
-                    .font(Theme.small).foregroundStyle(Theme.quiet)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.bottom, 10)
-            }
-
-            if loading {
-                ProgressView("Loading lectures…").font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if catalog.isEmpty {
-                Text("No lectures are available.").font(Theme.small).foregroundStyle(Theme.quiet)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(searchableModules.filter { !$0.isArchived }) { module in
-                            moduleSection(module)
-                        }
-                        if !archivedModules.isEmpty {
-                            archivedSection
-                        }
-                    }
-                    .padding(.horizontal, 8).padding(.bottom, 8)
-                }
-            }
+                sourceList
 
             Divider()
             footer.padding(.horizontal, 12).padding(.vertical, 9)
@@ -84,6 +48,47 @@ struct ChatSourcesPicker: View {
         .frame(width: 450, height: 540)
         .background(Theme.surface)
         .task { await loadCatalog() }
+    }
+
+    @ViewBuilder
+    private var sourceList: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.quiet)
+            TextField("Find a module or lecture", text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .accessibilityLabel("Find a module or lecture")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
+        .padding(10)
+
+        if isForGeneration {
+            Text("Supporting lectures can clarify material on the selected slides or guide question style.")
+                .font(Theme.small).foregroundStyle(Theme.quiet)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12).padding(.bottom, 10)
+        }
+
+        if loading {
+            ProgressView("Loading lectures…").font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if catalog.isEmpty {
+            Text("No lectures are available.").font(Theme.small).foregroundStyle(Theme.quiet)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(searchableModules.filter { !$0.isArchived }) { module in
+                        moduleSection(module)
+                    }
+                    if !archivedModules.isEmpty {
+                        archivedSection
+                    }
+                }
+                .padding(.horizontal, 8).padding(.bottom, 8)
+            }
+        }
     }
 
     private var archivedSection: some View {
@@ -153,7 +158,7 @@ struct ChatSourcesPicker: View {
 
             if isExpanded {
                 ForEach(visibleLectures(in: module)) { lecture in
-                    lectureRow(lecture, module: module)
+                    lectureRow(lecture, module: module).id(lecture.id)
                 }
                 if module.plannedLectureCount > (module.lectures.map(\.number).max() ?? 0) {
                     unimportedRow(in: module)
@@ -168,32 +173,35 @@ struct ChatSourcesPicker: View {
         let selectable = canSelect(lecture)
         let chosen = isCurrent ? !isForGeneration : selectable && isSelected(lecture)
         let summary = isCurrent && isForGeneration ? "Primary lecture" : lectureSummary(lecture)
-        return Button {
-            toggleLecture(lecture)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: chosen ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(chosen ? Theme.ai : Theme.borderStrong)
-                    .frame(width: 20, height: 20)
-                Text(String(format: "%02d", lecture.number))
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.quiet)
-                    .frame(width: 27, alignment: .leading)
-                Text(lecture.name).font(.system(size: 12.5)).lineLimit(1)
-                    .foregroundStyle(Theme.ink)
-                Spacer(minLength: 4)
-                Text(summary)
-                    .font(.system(size: 10.5)).foregroundStyle(Theme.quiet).lineLimit(1)
+        return HStack(spacing: 0) {
+            Button {
+                toggleLecture(lecture)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: chosen ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(chosen ? Theme.ai : Theme.borderStrong)
+                        .frame(width: 20, height: 20)
+                    Text(String(format: "%02d", lecture.number))
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.quiet)
+                        .frame(width: 27, alignment: .leading)
+                    Text(lecture.name).font(.system(size: 12.5)).lineLimit(1)
+                        .foregroundStyle(Theme.ink)
+                    Spacer(minLength: 4)
+                    Text(summary)
+                        .font(.system(size: 10.5, weight: .regular))
+                        .foregroundStyle(Theme.quiet).lineLimit(1)
+                }
+                .padding(.leading, 36).padding(.trailing, 5).padding(.vertical, 6)
+                .contentShape(Rectangle())
             }
-            .padding(.leading, 36).padding(.trailing, 7).padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .disabled(!selectable || saving)
+            .accessibilityLabel("\(lecture.name), \(isCurrent && !isForGeneration ? "current lecture, always included" : summary)")
+            .accessibilityValue(chosen ? "Selected" : "Not selected")
+            .accessibilityAddTraits(.isToggle)
+            .help(isCurrent ? (isForGeneration ? "Use the slide checkboxes to choose primary slides." : "The current lecture is always included.") : lecture.name)
         }
-        .buttonStyle(.plain)
-        .disabled(!selectable || saving)
-        .accessibilityLabel("\(lecture.name), \(isCurrent && !isForGeneration ? "current lecture, always included" : summary)")
-        .accessibilityValue(chosen ? "Selected" : "Not selected")
-        .accessibilityAddTraits(.isToggle)
-        .help(isCurrent ? (isForGeneration ? "Use the slide checkboxes to choose primary slides." : "The current lecture is always included.") : lecture.name)
     }
 
     private func visibleLectures(in module: ChatSourceModule) -> [ChatSourceLecture] {
@@ -216,8 +224,11 @@ struct ChatSourcesPicker: View {
     }
 
     private func lectureSummary(_ lecture: ChatSourceLecture) -> String {
-        let slideText = "\(lecture.slideCount) slides"
-        let cards = lecture.approvedCardCount == 0 ? "no approved cards" : "\(lecture.approvedCardCount) approved cards"
+        if let legacy = selection.fullLectures[lecture.id], !legacy.includeSlides || legacy.cardIDs != nil {
+            return "Limited · reattach to include all"
+        }
+        let slideText = Format.count(lecture.slideCount, "slide")
+        let cards = lecture.approvedCardCount == 0 ? "no approved cards" : Format.count(lecture.approvedCardCount, "approved card")
         let textState = lecture.hasSearchableSlideText == false ? " · no text" : ""
         if isForGeneration, !canSelect(lecture) { return "No readable text or approved cards" }
         return "\(slideText) · \(cards)\(textState)"
@@ -228,17 +239,15 @@ struct ChatSourcesPicker: View {
         return isForGeneration ? chosen.filter(canSelect) : chosen
     }
 
+    private var canFinish: Bool { !loading && !saving }
+
     private var footer: some View {
         let selected = selectedLectures
-        let slides = selected.reduce(0) { $0 + $1.slideCount }
-        let cards = selected.reduce(0) { $0 + $1.approvedCardCount }
         return VStack(alignment: .leading, spacing: 7) {
             if let error { Text(error).font(Theme.caption).foregroundStyle(Theme.bad).lineLimit(2) }
             HStack(spacing: 3) {
                 Text(Format.count(selected.count, "lecture")).fontWeight(.semibold)
-                Text("· \(slides) slides · \(cards) approved cards").foregroundStyle(Theme.quiet)
-                Spacer(minLength: 8)
-                Text("⇧-click: range").font(.system(size: 10.5)).foregroundStyle(Theme.quiet).fixedSize()
+                Spacer(minLength: 4)
                 Button {
                     saveSelection()
                 } label: {
@@ -247,8 +256,13 @@ struct ChatSourcesPicker: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.ink)
-                .disabled(loading || saving)
+                .disabled(!canFinish)
                 .keyboardShortcut(.return, modifiers: [])
+            }
+            HStack(spacing: 3) {
+                Text("AI reads slides and approved cards as needed.").font(Theme.caption).foregroundStyle(Theme.quiet)
+                Spacer(minLength: 8)
+                Text("⇧-click: range").font(.system(size: 10.5)).foregroundStyle(Theme.quiet).fixedSize()
             }
         }
     }
@@ -265,9 +279,15 @@ struct ChatSourcesPicker: View {
     }
 
     private func saveSelection() {
-        guard !loading, !saving else { return }
+        guard canFinish else { return }
+        let selected = selectedLectures.filter(canSelect)
+        var savedSelection = selection
+        let selectedIDs = Set(selected.map(\.id))
+        savedSelection.fullLectures = selection.fullLectures.filter { selectedIDs.contains($0.key) }
+        savedSelection.lectureIDs = selected.map(\.id)
+        savedSelection.wholeModuleIDs = []
         if let onSupportingSelection {
-            onSupportingSelection(ChatSources(lectureIDs: selectedLectures.map(\.id)))
+            onSupportingSelection(savedSelection)
             isPresented = false
             return
         }
@@ -275,11 +295,10 @@ struct ChatSourcesPicker: View {
         saving = true
         error = nil
         let chatID = model.displayedChat.id
+        let selectionToSave = savedSelection
         Task {
             do {
-                let selected = selectedLectures
-                try await model.app.store.prepareChatSources(selected)
-                try await model.session.setChatSources(selection, chatID: chatID)
+                try await model.session.setChatSources(selectionToSave, chatID: chatID)
                 model.app.scheduleReload()
                 onSaved()
                 isPresented = false
@@ -301,11 +320,11 @@ struct ChatSourcesPicker: View {
 
     private func canSelect(_ lecture: ChatSourceLecture) -> Bool {
         guard lecture.id != model.ref.lectureID else { return false }
-        return !isForGeneration || lecture.hasSearchableSlideText != false || lecture.approvedCardCount > 0
+        return lecture.slideCount > 0 || lecture.approvedCardCount > 0
     }
 
     private func selectableLectures(in module: ChatSourceModule) -> [ChatSourceLecture] {
-        isForGeneration ? module.lectures.filter(canSelect) : module.lectures
+        module.lectures.filter(canSelect)
     }
 
     private func toggleModule(_ module: ChatSourceModule) {
@@ -314,6 +333,7 @@ struct ChatSourcesPicker: View {
         if !selectable.isEmpty && selectedCount == selectable.count {
             selection.wholeModuleIDs.removeAll { $0 == module.id }
             selection.lectureIDs.removeAll { id in module.lectures.contains(where: { $0.id == id }) }
+            for lecture in module.lectures { selection.fullLectures.removeValue(forKey: lecture.id) }
         } else {
             if !selection.wholeModuleIDs.contains(module.id) { selection.wholeModuleIDs.append(module.id) }
             selection.lectureIDs.removeAll { id in module.lectures.contains(where: { $0.id == id }) }
@@ -353,6 +373,7 @@ struct ChatSourcesPicker: View {
     }
 
     private func setLecture(_ lecture: ChatSourceLecture, selected shouldSelect: Bool) {
+        if !shouldSelect { selection.fullLectures.removeValue(forKey: lecture.id) }
         let isWholeModule = selection.wholeModuleIDs.contains(lecture.moduleID)
         if isWholeModule {
             guard !shouldSelect else { return }

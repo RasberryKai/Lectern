@@ -7,7 +7,7 @@ private struct ChatChangeCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12)
+        let shape = RoundedRectangle(cornerRadius: Radius.l)
         VStack(alignment: .leading, spacing: 0) { content }
             .background(Theme.surface, in: shape)
             .clipShape(shape)
@@ -108,20 +108,6 @@ struct ChatChipFlow: Layout {
     }
 }
 
-private struct ChatQuietButtonStyle: ButtonStyle {
-    var color = Theme.quiet
-    var size: CGFloat = 13
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(color.opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.45))
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-    }
-}
-
 private struct ChatChangeWarning: View {
     let text: String
     var body: some View {
@@ -150,11 +136,7 @@ private struct ChatCardChip: View {
     }
 
     private var badge: some View {
-        Text("C\(number)")
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(Theme.ai)
-            .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 4))
+        Tag("C\(number)", tone: .ai, shape: .square)
     }
 }
 
@@ -192,20 +174,48 @@ private struct ChatChangeChevron: View {
 
 struct ChatAddedCardsReceipt: View {
     let model: LectureWindowModel
+    let messageID: UUID
     let cardIDs: [UUID]
+    let job: Job?
+    @State private var showsSkips = false
 
     var body: some View {
-        let singleCardIsAvailable = cardIDs.count == 1 && cardIDs.first.flatMap { model.cardNumbers[$0] } != nil
-        ChatChangeReceipt {
-            Text(singleCardIsAvailable ? "Added" : "Added \(Format.count(cardIDs.count, "card"))")
-                .fontWeight(.semibold)
-            ForEach(cardIDs, id: \.self) { id in
-                if let number = model.cardNumbers[id] { ChatCardChip(model: model, cardID: id, number: number) }
+        let numbers = model.cardNumbers
+        let live = cardIDs.filter { numbers[$0] != nil }
+        let skipped = job?.creationSkips ?? []
+        if let first = live.first {
+            Banner(.good, title: "Added \(Format.count(cardIDs.count, "card"))", message: summary(skipped)) {
+                HStack(spacing: 4) {
+                    ForEach(live.count > 4 ? Array(live.prefix(3)) : live, id: \.self) { id in
+                        if let number = numbers[id] { ChatCardChip(model: model, cardID: id, number: number) }
+                    }
+                    if live.count > 4, let last = live.last, let number = numbers[last] {
+                        Text("… C\(number)").font(Theme.caption).foregroundStyle(Theme.quiet)
+                    }
+                }
+                HStack(spacing: 10) {
+                    Button("Review them") { model.showReviewCard(first) }.buttonStyle(SecondaryButtonStyle(size: .sm))
+                    Button("Undo") { Task { await model.dispatch(.undoCreation(messageID: messageID)) } }
+                        .buttonStyle(QuietButtonStyle(color: Theme.ink, size: .sm))
+                        .disabled(model.readOnly || live.count != cardIDs.count)
+                    if !skipped.isEmpty {
+                        Button("Why skipped?") { showsSkips.toggle() }.buttonStyle(LinkButtonStyle(size: .sm))
+                    }
+                }.padding(.top, 4)
+                if showsSkips {
+                    ForEach(skipped.indices, id: \.self) { i in
+                        Text("Slide \(skipped[i].slide) · \(skipped[i].reason)").font(Theme.small)
+                    }
+                }
             }
-            if model.activeCards.contains(where: { cardIDs.contains($0.id) && model.lecture.needsReview($0) }) {
-                Text("· to review")
-            }
+        } else {
+            Text("Cards removed").font(Theme.small).foregroundStyle(Theme.quiet)
         }
+    }
+
+    private func summary(_ skipped: [SkippedSlide]) -> String {
+        let origin = job.map { "From \(model.runOrigin($0)), in Just added." } ?? "In Just added."
+        return skipped.isEmpty ? origin : origin + " \(Format.count(skipped.count, "slide")) skipped."
     }
 }
 
@@ -249,8 +259,8 @@ struct ChatEditBlock: View {
 
     private var undo: some View {
         Button("Undo") { perform { await model.undoChatEdits(jobID: job.id) } }
-            .buttonStyle(ChatQuietButtonStyle(color: Theme.ink, size: 12))
-            .disabled(resolving || model.readOnly || !model.lecture.canUndoChatEdits(jobID: job.id))
+            .buttonStyle(QuietButtonStyle(color: Theme.ink, size: .sm))
+            .disabled(resolving || model.readOnly || (job.studyEditTarget == nil && !model.lecture.canUndoChatEdits(jobID: job.id)))
     }
 
     private func receipt(diffs: [ChatEditDiff], undone: Bool, dismissed: Bool) -> some View {
@@ -346,7 +356,7 @@ struct ChatEditBlock: View {
                         }
                     }
                     Button("Dismiss") { perform { await model.resolveChatEdits(job, apply: false) } }
-                        .buttonStyle(ChatQuietButtonStyle())
+                        .buttonStyle(QuietButtonStyle(size: .sm))
                         .disabled(resolving || model.readOnly)
                 }
             } else if showsReceiptActions {
@@ -382,7 +392,9 @@ struct ChatEditBlock: View {
     }
 
     @ViewBuilder private func chip(_ diff: ChatEditDiff) -> some View {
-        if let number = diff.number {
+        if let target = job.studyEditTarget {
+            Text("\(target.label) · C\(target.number)").fixedSize(horizontal: false, vertical: true)
+        } else if let number = diff.number {
             ChatCardChip(model: model, cardID: diff.cardID, number: number)
         }
     }
@@ -545,7 +557,7 @@ struct ChatDeletionBlock: View {
                     .buttonStyle(SecondaryButtonStyle(foreground: Theme.bad))
                     .disabled(selected.isEmpty || resolving || model.readOnly)
                     Button("Keep all") { resolve(pending: pendingIDs, deleting: []) }
-                        .buttonStyle(ChatQuietButtonStyle())
+                        .buttonStyle(QuietButtonStyle(size: .sm))
                         .disabled(resolving || model.readOnly)
                 }
             }
@@ -656,7 +668,7 @@ private struct ChatDeleteCheckboxStyle: ToggleStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
-            let shape = RoundedRectangle(cornerRadius: 4)
+            let shape = RoundedRectangle(cornerRadius: Radius.s)
             ZStack {
                 if configuration.isOn {
                     shape.fill(Theme.ink)
@@ -694,7 +706,10 @@ struct CardSuggestionBlock: View {
             preview(readOnly: false)
         case .applied:
             if let id = suggestion.cardID ?? suggestion.createdCardID, !suggestion.isEdit {
-                ChatAddedCardsReceipt(model: model, cardIDs: [id])
+                ChatChangeReceipt {
+                    Text("Added")
+                    if let number = model.cardNumbers[id] { ChatCardChip(model: model, cardID: id, number: number) }
+                }
             } else {
                 ChatChangeReceipt {
                     Text(suggestion.isEdit ? "Edited" : "Added a card").fontWeight(.semibold)
@@ -768,7 +783,7 @@ struct CardSuggestionBlock: View {
                             .disabled(resolving || model.readOnly)
                     }
                     Button("Dismiss") { resolve(apply: false) }
-                        .buttonStyle(ChatQuietButtonStyle())
+                        .buttonStyle(QuietButtonStyle(size: .sm))
                         .disabled(resolving || model.readOnly)
                 }
             }

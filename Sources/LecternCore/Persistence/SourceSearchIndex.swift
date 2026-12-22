@@ -14,19 +14,19 @@ public final class SourceSearchIndex: @unchecked Sendable {
 
     public init(rootURL: URL) {
         self.rootURL = rootURL.standardizedFileURL
-        databaseURL = rootURL.appendingPathComponent("index/sources.sqlite", isDirectory: false)
+        databaseURL = rootURL.appendingPathComponent("index/sources-v2.sqlite", isDirectory: false)
     }
 
     /// Reuses extracted text only while both the PDF layout revision and page count match.
     public func cachedSlideTexts(moduleID: UUID, lectureID: UUID, pdfLayoutRevision: UUID?, pageCount: Int) throws -> [Int: String]? {
         try withDatabase { db in
-            guard let metadata = try Self.lectureMetadata(db, lectureID: lectureID),
+            guard let metadata = try Self.lectureMetadata(db, moduleID: moduleID, lectureID: lectureID),
                   metadata.moduleID == moduleID,
                   metadata.pdfLayoutRevision == pdfLayoutRevision,
                   metadata.pageCount == pageCount else { return nil }
             let pdfURL = LibraryLayout.source(in: rootURL, moduleID: moduleID, lectureID: lectureID)
             guard try Self.pdfIdentityIfPresent(pdfURL) == metadata.pdfIdentity else { return nil }
-            let texts = try Self.slideTexts(db, lectureID: lectureID)
+            let texts = try Self.slideTexts(db, moduleID: moduleID, lectureID: lectureID)
             return texts.count == pageCount ? texts : nil
         }
     }
@@ -34,15 +34,16 @@ public final class SourceSearchIndex: @unchecked Sendable {
     /// `nil` means the lecture has not been indexed for this exact layout key.
     public func hasSlideText(moduleID: UUID, lectureID: UUID, pdfLayoutRevision: UUID?, pageCount: Int) throws -> Bool? {
         try withDatabase { db in
-            guard let metadata = try Self.lectureMetadata(db, lectureID: lectureID),
+            guard let metadata = try Self.lectureMetadata(db, moduleID: moduleID, lectureID: lectureID),
                   metadata.moduleID == moduleID,
                   metadata.pdfLayoutRevision == pdfLayoutRevision,
                   metadata.pageCount == pageCount else { return nil }
             let pdfURL = LibraryLayout.source(in: rootURL, moduleID: moduleID, lectureID: lectureID)
             guard try Self.pdfIdentityIfPresent(pdfURL) == metadata.pdfIdentity else { return nil }
-            let statement = try prepare(db, "SELECT COUNT(*) FROM source_documents WHERE lecture_id=? AND kind='slide'")
+            let statement = try prepare(db, "SELECT COUNT(*) FROM source_documents WHERE lecture_id=? AND module_id=? AND kind='slide'")
             defer { sqlite3_finalize(statement) }
             bind(lectureID.uuidString, to: statement, at: 1)
+            bind(moduleID.uuidString, to: statement, at: 2)
             let status = sqlite3_step(statement)
             guard status == SQLITE_ROW else { throw SourceSearchIndexError.storage(String(cString: sqlite3_errmsg(db))) }
             guard Int(sqlite3_column_int64(statement, 0)) == pageCount else { return nil }
@@ -85,12 +86,12 @@ public final class SourceSearchIndex: @unchecked Sendable {
         let cardsHash = try Self.cardsHash(eligible)
 
         return try withDatabase { db in
-            let old = try Self.lectureMetadata(db, lectureID: lecture.id)
+            let old = try Self.lectureMetadata(db, moduleID: lecture.moduleID, lectureID: lecture.id)
             let samePDF = old?.moduleID == lecture.moduleID
                 && old?.pdfLayoutRevision == lecture.pdfLayoutRevision
                 && old?.pageCount == lecture.pageCount
                 && old?.pdfIdentity == sourcePDFIdentity
-            let cached = samePDF ? try Self.slideTexts(db, lectureID: lecture.id) : nil
+            let cached = samePDF ? try Self.slideTexts(db, moduleID: lecture.moduleID, lectureID: lecture.id) : nil
             let slideTexts: [Int: String]
             if let cached, cached.count == lecture.pageCount {
                 slideTexts = cached
@@ -125,8 +126,8 @@ public final class SourceSearchIndex: @unchecked Sendable {
         }
     }
 
-    func metadata(for lectureID: UUID) throws -> SourceLectureMetadata? {
-        try withDatabase { try Self.lectureMetadata($0, lectureID: lectureID) }
+    func metadata(for lectureID: UUID, moduleID: UUID) throws -> SourceLectureMetadata? {
+        try withDatabase { try Self.lectureMetadata($0, moduleID: moduleID, lectureID: lectureID) }
     }
 
     func livePDFIdentity(moduleID: UUID, lectureID: UUID) throws -> String? {
@@ -162,11 +163,12 @@ public final class SourceSearchIndex: @unchecked Sendable {
         return indexed.revisionID == reference.cardRevisionID && indexed.hash == reference.cardContentHash
     }
 
-    func approvedCardVersions(lectureID: UUID) throws -> [UUID: SourceCardVersion] {
+    func approvedCardVersions(moduleID: UUID, lectureID: UUID) throws -> [UUID: SourceCardVersion] {
         try withDatabase { db in
-            let statement = try prepare(db, "SELECT card_id,card_revision_id,card_hash,card_number FROM source_documents WHERE lecture_id=? AND kind='card' ORDER BY card_number")
+            let statement = try prepare(db, "SELECT card_id,card_revision_id,card_hash,card_number FROM source_documents WHERE lecture_id=? AND module_id=? AND kind='card' ORDER BY card_number")
             defer { sqlite3_finalize(statement) }
             bind(lectureID.uuidString, to: statement, at: 1)
+            bind(moduleID.uuidString, to: statement, at: 2)
             var result: [UUID: SourceCardVersion] = [:]
             while true {
                 let status = sqlite3_step(statement)
@@ -182,8 +184,8 @@ public final class SourceSearchIndex: @unchecked Sendable {
         }
     }
 
-    func search(terms: [String], lectureIDs: [UUID], cardVersions: [String: SourceCardVersion], limit: Int) throws -> [SourceIndexDocument] {
-        guard !terms.isEmpty, !lectureIDs.isEmpty, limit > 0 else { return [] }
+    func search(terms: [String], scope: [String], cardVersions: [String: SourceCardVersion], limit: Int) throws -> [SourceIndexDocument] {
+        guard !terms.isEmpty, !scope.isEmpty, limit > 0 else { return [] }
         let normalizedTerms = Array(Set(terms.map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
             .filter { $0.count >= 3 })).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         guard !normalizedTerms.isEmpty else { return [] }
@@ -194,15 +196,15 @@ public final class SourceSearchIndex: @unchecked Sendable {
                        d.kind,d.page,d.card_id,d.card_number,d.text,d.source_pages,d.front,d.back,d.solve_sample,
                        d.pdf_revision,d.card_revision_id,d.card_hash
                 FROM source_fts f JOIN source_documents d ON d.id=f.rowid
-                WHERE source_fts MATCH ? AND d.lecture_id IN (SELECT value FROM json_each(?))
-                  AND (d.kind='slide' OR (d.kind='card' AND d.card_hash=json_extract(?,'$.'||d.lecture_id||'_'||d.card_id)))
+                WHERE source_fts MATCH ? AND (d.module_id||'_'||d.lecture_id) IN (SELECT value FROM json_each(?))
+                  AND (d.kind='slide' OR (d.kind='card' AND d.card_hash=json_extract(?,'$.'||d.module_id||'_'||d.lecture_id||'_'||d.card_id)))
                 ORDER BY bm25(source_fts),d.module_id,d.lecture_number,d.kind,d.page,d.card_number,d.card_id
                 LIMIT ?
                 """
             let statement = try prepare(db, sql)
             defer { sqlite3_finalize(statement) }
             bind(match, to: statement, at: 1)
-            let scopeJSON = try JSONEncoder.sourceSearchEncoder.encode(lectureIDs.map(\.uuidString))
+            let scopeJSON = try JSONEncoder.sourceSearchEncoder.encode(scope)
             bind(String(decoding: scopeJSON, as: UTF8.self), to: statement, at: 2)
             let versions = Dictionary(uniqueKeysWithValues: cardVersions.map { ($0.key, $0.value.contentHash) })
             let versionsJSON = try JSONEncoder.sourceSearchEncoder.encode(versions)
@@ -219,27 +221,28 @@ public final class SourceSearchIndex: @unchecked Sendable {
         }
     }
 
-    func slide(lectureID: UUID, page: Int) throws -> SourceIndexDocument? {
-        try document(lectureID: lectureID, kind: .slide, page: page, cardID: nil)
+    func slide(moduleID: UUID, lectureID: UUID, page: Int) throws -> SourceIndexDocument? {
+        try document(moduleID: moduleID, lectureID: lectureID, kind: .slide, page: page, cardID: nil)
     }
 
-    func card(lectureID: UUID, cardID: UUID) throws -> SourceIndexDocument? {
-        try document(lectureID: lectureID, kind: .card, page: nil, cardID: cardID)
+    func card(moduleID: UUID, lectureID: UUID, cardID: UUID) throws -> SourceIndexDocument? {
+        try document(moduleID: moduleID, lectureID: lectureID, kind: .card, page: nil, cardID: cardID)
     }
 
-    private func document(lectureID: UUID, kind: SourceDocumentKind, page: Int?, cardID: UUID?) throws -> SourceIndexDocument? {
+    private func document(moduleID: UUID, lectureID: UUID, kind: SourceDocumentKind, page: Int?, cardID: UUID?) throws -> SourceIndexDocument? {
         try withDatabase { db in
             let statement = try prepare(db, """
                 SELECT d.id,d.module_id,d.lecture_id,d.module_name,d.lecture_name,d.lecture_number,d.language,
                        d.kind,d.page,d.card_id,d.card_number,d.text,d.source_pages,d.front,d.back,d.solve_sample,
                        d.pdf_revision,d.card_revision_id,d.card_hash
-                FROM source_documents d WHERE d.lecture_id=? AND d.kind=? AND \(kind == .slide ? "d.page=?" : "d.card_id=?")
+                FROM source_documents d WHERE d.lecture_id=? AND d.module_id=? AND d.kind=? AND \(kind == .slide ? "d.page=?" : "d.card_id=?")
                 """)
             defer { sqlite3_finalize(statement) }
             bind(lectureID.uuidString, to: statement, at: 1)
-            bind(kind.rawValue, to: statement, at: 2)
-            if let page { bind(Int64(page), to: statement, at: 3) }
-            if let cardID { bind(cardID.uuidString, to: statement, at: 3) }
+            bind(moduleID.uuidString, to: statement, at: 2)
+            bind(kind.rawValue, to: statement, at: 3)
+            if let page { bind(Int64(page), to: statement, at: 4) }
+            if let cardID { bind(cardID.uuidString, to: statement, at: 4) }
             let status = sqlite3_step(statement)
             if status == SQLITE_DONE { return nil }
             guard status == SQLITE_ROW else { throw SourceSearchIndexError.storage(String(cString: sqlite3_errmsg(db))) }
@@ -277,9 +280,9 @@ public final class SourceSearchIndex: @unchecked Sendable {
     private func ensureSchema(_ db: OpaquePointer) throws {
         try execute(db, """
             CREATE TABLE IF NOT EXISTS source_lectures(
-              lecture_id TEXT PRIMARY KEY,module_id TEXT NOT NULL,module_name TEXT NOT NULL,lecture_name TEXT NOT NULL,
+              lecture_id TEXT NOT NULL,module_id TEXT NOT NULL,module_name TEXT NOT NULL,lecture_name TEXT NOT NULL,
               lecture_number INTEGER NOT NULL,page_count INTEGER NOT NULL,pdf_revision TEXT,pdf_identity TEXT,updated_at REAL NOT NULL,
-              cards_updated_at REAL NOT NULL,cards_hash TEXT NOT NULL,approved_card_count INTEGER NOT NULL,has_text INTEGER NOT NULL,language TEXT
+              cards_updated_at REAL NOT NULL,cards_hash TEXT NOT NULL,approved_card_count INTEGER NOT NULL,has_text INTEGER NOT NULL,language TEXT,PRIMARY KEY(module_id,lecture_id)
             )
             """)
         try execute(db, """
@@ -290,7 +293,7 @@ public final class SourceSearchIndex: @unchecked Sendable {
               source_pages TEXT,front TEXT,back TEXT,solve_sample TEXT,pdf_revision TEXT,card_revision_id TEXT,card_hash TEXT
             )
             """)
-        try execute(db, "CREATE INDEX IF NOT EXISTS source_documents_lecture ON source_documents(lecture_id,kind,page,card_number)")
+        try execute(db, "CREATE INDEX IF NOT EXISTS source_documents_lecture ON source_documents(module_id,lecture_id,kind,page,card_number)")
         try execute(db, "CREATE VIRTUAL TABLE IF NOT EXISTS source_fts USING fts5(text,tokenize='trigram')")
     }
 
@@ -299,8 +302,8 @@ public final class SourceSearchIndex: @unchecked Sendable {
                                      language: String?, replaceSlides: Bool, replaceCards: Bool, pdfIdentity: String?, metadataChanged: Bool = true) throws {
         try execute(db, "BEGIN IMMEDIATE")
         do {
-            if replaceSlides { try deleteRows(db, lectureID: lecture.id, kind: .slide) }
-            if replaceCards { try deleteRows(db, lectureID: lecture.id, kind: .card) }
+            if replaceSlides { try deleteRows(db, moduleID: lecture.moduleID, lectureID: lecture.id, kind: .slide) }
+            if replaceCards { try deleteRows(db, moduleID: lecture.moduleID, lectureID: lecture.id, kind: .card) }
             if replaceSlides {
                 for zeroBasedPage in 0..<lecture.pageCount {
                     let page = zeroBasedPage + 1
@@ -320,12 +323,12 @@ public final class SourceSearchIndex: @unchecked Sendable {
             }
             let hasText = slideTexts.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             let updatedAt = lecture.updatedAt.timeIntervalSince1970
-            let cardsUpdatedAt = replaceCards ? updatedAt : (try Self.lectureMetadata(db, lectureID: lecture.id)?.cardsUpdatedAt.timeIntervalSince1970 ?? updatedAt)
+            let cardsUpdatedAt = replaceCards ? updatedAt : (try Self.lectureMetadata(db, moduleID: lecture.moduleID, lectureID: lecture.id)?.cardsUpdatedAt.timeIntervalSince1970 ?? updatedAt)
             if metadataChanged || replaceSlides || replaceCards {
                 let statement = try prepare(db, """
                     INSERT INTO source_lectures(lecture_id,module_id,module_name,lecture_name,lecture_number,page_count,pdf_revision,pdf_identity,updated_at,cards_updated_at,cards_hash,approved_card_count,has_text,language)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                    ON CONFLICT(lecture_id) DO UPDATE SET module_id=excluded.module_id,module_name=excluded.module_name,
+                    ON CONFLICT(module_id,lecture_id) DO UPDATE SET module_id=excluded.module_id,module_name=excluded.module_name,
                     lecture_name=excluded.lecture_name,lecture_number=excluded.lecture_number,page_count=excluded.page_count,
                     pdf_revision=excluded.pdf_revision,pdf_identity=excluded.pdf_identity,updated_at=excluded.updated_at,cards_updated_at=excluded.cards_updated_at,
                     cards_hash=excluded.cards_hash,approved_card_count=excluded.approved_card_count,has_text=excluded.has_text,language=excluded.language
@@ -340,11 +343,12 @@ public final class SourceSearchIndex: @unchecked Sendable {
                 bind(hasText ? Int64(1) : Int64(0), to: statement, at: 13); bind(language, to: statement, at: 14)
                 try stepDone(db, statement)
                 // Metadata changes must also be reflected on rows that did not need rebuilding.
-                let updateRows = try prepare(db, "UPDATE source_documents SET module_name=?,lecture_name=?,lecture_number=?,language=?,pdf_revision=? WHERE lecture_id=?")
+                let updateRows = try prepare(db, "UPDATE source_documents SET module_name=?,lecture_name=?,lecture_number=?,language=?,pdf_revision=? WHERE lecture_id=? AND module_id=?")
                 defer { sqlite3_finalize(updateRows) }
                 bind(moduleName, to: updateRows, at: 1); bind(lecture.name, to: updateRows, at: 2)
                 bind(Int64(lectureNumber), to: updateRows, at: 3); bind(language, to: updateRows, at: 4)
                 bind(lecture.pdfLayoutRevision?.uuidString, to: updateRows, at: 5); bind(lecture.id.uuidString, to: updateRows, at: 6)
+                bind(lecture.moduleID.uuidString, to: updateRows, at: 7)
                 try stepDone(db, updateRows)
             }
             try execute(db, "COMMIT")
@@ -383,19 +387,22 @@ public final class SourceSearchIndex: @unchecked Sendable {
         try stepDone(db, fts)
     }
 
-    private static func deleteRows(_ db: OpaquePointer, lectureID: UUID, kind: SourceDocumentKind) throws {
-        let removeFTS = try prepare(db, "DELETE FROM source_fts WHERE rowid IN (SELECT id FROM source_documents WHERE lecture_id=? AND kind=?)")
-        bind(lectureID.uuidString, to: removeFTS, at: 1); bind(kind.rawValue, to: removeFTS, at: 2)
+    private static func deleteRows(_ db: OpaquePointer, moduleID: UUID, lectureID: UUID, kind: SourceDocumentKind) throws {
+        let removeFTS = try prepare(db, "DELETE FROM source_fts WHERE rowid IN (SELECT id FROM source_documents WHERE lecture_id=? AND module_id=? AND kind=?)")
+        bind(lectureID.uuidString, to: removeFTS, at: 1); bind(moduleID.uuidString, to: removeFTS, at: 2)
+        bind(kind.rawValue, to: removeFTS, at: 3)
         try stepDone(db, removeFTS); sqlite3_finalize(removeFTS)
-        let removeDocs = try prepare(db, "DELETE FROM source_documents WHERE lecture_id=? AND kind=?")
-        bind(lectureID.uuidString, to: removeDocs, at: 1); bind(kind.rawValue, to: removeDocs, at: 2)
+        let removeDocs = try prepare(db, "DELETE FROM source_documents WHERE lecture_id=? AND module_id=? AND kind=?")
+        bind(lectureID.uuidString, to: removeDocs, at: 1); bind(moduleID.uuidString, to: removeDocs, at: 2)
+        bind(kind.rawValue, to: removeDocs, at: 3)
         try stepDone(db, removeDocs); sqlite3_finalize(removeDocs)
     }
 
-    private static func lectureMetadata(_ db: OpaquePointer, lectureID: UUID) throws -> SourceLectureMetadata? {
-        let statement = try prepare(db, "SELECT lecture_id,module_id,module_name,lecture_name,lecture_number,page_count,pdf_revision,pdf_identity,updated_at,cards_updated_at,cards_hash,approved_card_count,has_text,language FROM source_lectures WHERE lecture_id=?")
+    private static func lectureMetadata(_ db: OpaquePointer, moduleID: UUID, lectureID: UUID) throws -> SourceLectureMetadata? {
+        let statement = try prepare(db, "SELECT lecture_id,module_id,module_name,lecture_name,lecture_number,page_count,pdf_revision,pdf_identity,updated_at,cards_updated_at,cards_hash,approved_card_count,has_text,language FROM source_lectures WHERE lecture_id=? AND module_id=?")
         defer { sqlite3_finalize(statement) }
         bind(lectureID.uuidString, to: statement, at: 1)
+        bind(moduleID.uuidString, to: statement, at: 2)
         let status = sqlite3_step(statement)
         if status == SQLITE_DONE { return nil }
         guard status == SQLITE_ROW else { throw SourceSearchIndexError.storage(String(cString: sqlite3_errmsg(db))) }
@@ -415,10 +422,11 @@ public final class SourceSearchIndex: @unchecked Sendable {
                                      hasText: sqlite3_column_int(statement, 12) != 0, language: columnText(statement, 13))
     }
 
-    private static func slideTexts(_ db: OpaquePointer, lectureID: UUID) throws -> [Int: String] {
-        let statement = try prepare(db, "SELECT page,text FROM source_documents WHERE lecture_id=? AND kind='slide' ORDER BY page")
+    private static func slideTexts(_ db: OpaquePointer, moduleID: UUID, lectureID: UUID) throws -> [Int: String] {
+        let statement = try prepare(db, "SELECT page,text FROM source_documents WHERE lecture_id=? AND module_id=? AND kind='slide' ORDER BY page")
         defer { sqlite3_finalize(statement) }
         bind(lectureID.uuidString, to: statement, at: 1)
+        bind(moduleID.uuidString, to: statement, at: 2)
         var result: [Int: String] = [:]
         while true {
             let status = sqlite3_step(statement)

@@ -49,9 +49,13 @@ struct ChatWorkHintTests {
         let title = studyMode ? "Read card 1" : "Read slide 1"
         let showThinking = AIEvent.activity(.thinking)
         try await waitFor { await provider.attemptCount == 1 }
-        await provider.send([.activity(.loading(ref)), .read(ref), showThinking, showThinking], attempt: 1)
+        await provider.send([.activity(.loading(ref)), .read(ref)], attempt: 1)
+        try await waitFor { model.progress(jobID)?.activity.last == .reading(ref) }
+        let visible = try #require(model.chatWorkingHint(model.progress(jobID)))
+        #expect(visible.doing == title)
+        await provider.send([showThinking, showThinking], attempt: 1)
         try await waitFor { model.progress(jobID)?.activity.last == .thinking }
-        #expect(model.chatWorkingHint(model.progress(jobID))?.doing == title)
+        #expect(model.chatWorkingHint(model.progress(jobID)) == visible)
 
         await model.cancel(jobID)
         await app.runner.waitUntilIdle()
@@ -119,8 +123,7 @@ struct ChatWorkHintTests {
             #expect(hint.doing == "Read " + name)
             #expect(hint.glyph == sourceGlyph)
             #expect(hint.chips == [chip])
-            #expect(hint.groups == completed.groups)
-            #expect(hint.holdsLastActivity)
+            #expect(hint == completed)
         }
 
         progress.apply(.activity(.searchingWeb(query: "sample")))
@@ -144,6 +147,46 @@ struct ChatWorkHintTests {
         #expect(ChatWorkHint.current(progress)?.glyph == .writing)
         progress.apply(.stage("Succeeded"))
         #expect(ChatWorkHint.current(progress) == nil)
+    }
+
+    @Test(arguments: [
+        JobActivity.provided(.slide(3)),
+        .provided(.allCards),
+        .searchedWeb,
+    ])
+    func thinkingLeavesTheRenderedActivityUnchanged(activity: JobActivity) throws {
+        var progress = pending()
+        progress.apply(.stage("Sending"))
+        progress.apply(.activity(activity))
+        let visible = try #require(ChatWorkHint.current(progress))
+        #expect(visible.glyph != .mark)
+
+        progress.apply(.activity(.thinking))
+        #expect(ChatWorkHint.current(progress) == visible)
+        progress.apply(.activity(.thinking))
+        #expect(ChatWorkHint.current(progress) == visible)
+    }
+
+    @Test func firstAndLaterProvidedSlidesStayActiveAfterContactingTheProvider() throws {
+        var progress = pending()
+        progress.apply(.stage("Sending"))
+        progress.apply(.activity(.waitingForProvider))
+        #expect(ChatWorkHint.current(progress)?.doing == "Contacting your AI provider")
+
+        for page in [3, 6] {
+            progress.apply(.activity(.provided(.slide(page))))
+            let visible = try #require(ChatWorkHint.current(progress))
+            #expect(visible.doing == "Using slide \(page)")
+            #expect(visible.glyph == .slides)
+            #expect(visible.chips.last == "S\(page)")
+            for _ in 0..<3 {
+                progress.apply(.activity(.thinking))
+                #expect(ChatWorkHint.current(progress) == visible)
+            }
+        }
+        #expect(ChatWorkHint.current(progress)?.done == "Using slide 3")
+        progress.apply(.text("Here is the answer."))
+        #expect(ChatWorkHint.current(progress)?.glyph == .writing)
     }
 
     @Test func newSourceReplacesHeldActivityWithoutInventingACompletedRead() throws {

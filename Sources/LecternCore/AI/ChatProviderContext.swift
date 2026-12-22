@@ -18,7 +18,7 @@ struct ChatProviderContext {
             [String(format: "slides/%03d.png", slide.page), String(format: "slides/%03d.txt", slide.page)]
         }
         let files = (snapshot.images ?? []).map(\.relativePath) + ["cards.json"]
-            + [snapshot.allSetsCardPath].compactMap { $0 }
+            + [snapshot.studySlideImagePath].compactMap { $0 }
             + snapshot.cards.indices.map { snapshot.cardPath(at: $0) } + solveCasePaths + slidePaths
         allowedFiles = files
         allowedFileSet = Set(files)
@@ -73,20 +73,14 @@ struct ChatProviderContext {
             return [["type": "text", "text": "[S\(page)]\n\(slide.text)\nNote: \(slide.note)"], try image(page: page)]
         }
     }
-    static let cardLookupDescription = "Read cards in the current selection. Omit ids to view the selection, or pass references such as C12 or UUIDs for individual cards with edit revision IDs. To view all sets read-only, pass all_sets: true without ids."
+    static let cardLookupDescription = "Read lecture cards. Omit ids to view the deck, or pass references such as C12 or UUIDs for individual cards with edit revision IDs."
     static var cardLookupSchema: [String: Any] {
         ["type": "object", "additionalProperties": false, "properties": [
-            "ids": ["type": "array", "minItems": 1, "items": ["type": "string"]],
-            "all_sets": ["type": "boolean"]
+            "ids": ["type": "array", "minItems": 1, "items": ["type": "string"]]
         ]]
     }
 
     func cardLookup(_ arguments: [String: Any], onLookup: (ContextRef) -> Void = { _ in }) throws -> (text: String, refs: [ContextRef]) {
-        if arguments["all_sets"] as? Bool == true {
-            guard arguments["ids"] == nil else { throw AIError.invalidResponse("Omit ids when viewing all sets.") }
-            onLookup(.allCards)
-            return (try ChatContextJSON.encode(snapshot.allSetsCardDeck), [.allCards])
-        }
         guard let input = arguments["ids"] else {
             onLookup(.allCards)
             return (try ChatContextJSON.encode(snapshot.cardDeck), [.allCards])
@@ -180,7 +174,7 @@ struct ChatProviderContext {
         return request.prompt[start.upperBound..<end.lowerBound].split(separator: "\n")
     }
     func reference(for relative: String) -> ContextRef? {
-        if relative == "cards.json" || relative == snapshot.allSetsCardPath { return .allCards }
+        if relative == "cards.json" { return .allCards }
         if let index = snapshot.cards.indices.first(where: { snapshot.cardPath(at: $0) == relative }) { return .card(snapshot.cards[index].id) }
         if let index = snapshot.cards.indices.first(where: { snapshot.solveCasePath(at: $0) == relative }) { return .card(snapshot.cards[index].id) }
         if relative.hasPrefix("slides/"), let page = Int(URL(fileURLWithPath: relative).deletingPathExtension().lastPathComponent), snapshot.slides.contains(where: { $0.page == page }) { return .slide(page) }
@@ -208,6 +202,10 @@ struct ChatProviderContext {
                 }
                 record(ref)
             }
+        }
+        if let path = snapshot.studySlideImagePath {
+            let image = try data(path)
+            blocks.append(["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": image.base64EncodedString()]])
         }
         blocks += try uploadedImages((snapshot.images ?? []).filter(\.isCurrent).map { $0.attachment.id })
         return (blocks, refs)

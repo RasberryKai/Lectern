@@ -51,11 +51,10 @@ private actor RetriedAskProvider: AIProvider {
 }
 
 @Suite struct JobRunnerTests {
-    @Test(arguments: CardRulesPreset.allCases)
-    func generateAndReviseCarryASolveDraftThroughNormalReview(preset: CardRulesPreset) async throws {
+    @Test func generateAndReviseCarryASolveDraftThroughNormalReview() async throws {
         let (store, module, lecture, root) = try await setup()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rules = try await store.selectCardRulesPreset(preset).rules
+        let rules = try await store.loadRules()
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
             $0.slides[0].note = "Practice with discrete probability tables."
         }
@@ -109,17 +108,12 @@ private actor RetriedAskProvider: AIProvider {
         let requests = await provider.requests
         #expect(requests.count == 3)
         #expect(requests[1].outputSchema?.contains(#""maxItems":1"#) == true)
-        let heading = "# Lectern card rules \(preset.title)\n"
-        #expect(requests.allSatisfy { $0.prompt.contains(heading) })
+        #expect(requests.allSatisfy { $0.prompt.contains("# Lectern card rules v3\n") })
         #expect(updated.jobs.filter { $0.kind == .generate || $0.kind == .revise }
             .allSatisfy { $0.rulesVersion == PromptBuilder.hash(rules) })
-        let usesSolveRules = preset == .v2Solve
-        #expect(requests[0].prompt.contains("avoid repeating an existing learning objective") == usesSolveRules)
-        #expect(requests[1].prompt.contains("If the student explicitly asks to add a solve") == usesSolveRules)
-        #expect(requests[1].prompt.contains("the original flip card can keep teaching recall") != usesSolveRules)
-        #expect(requests.allSatisfy {
-            $0.prompt.contains("Use solve cards for locally checkable practice") != usesSolveRules
-        })
+        #expect(requests[0].prompt.contains("Set solve to null on every card."))
+        #expect(!requests[0].prompt.contains("worked sample"))
+        #expect(requests[1].prompt.contains("Keep it a solve card"))
         #expect(requests[0].prompt.contains("Practice with discrete probability tables."))
         #expect(requests[0].pdf != nil)
         #expect(requests[1].prompt.contains("CURRENT SOLVE DESIGN"))
@@ -194,7 +188,6 @@ private actor RetriedAskProvider: AIProvider {
             $0.cards = [old, draft]
             $0.skippedSlides = [SkippedSlide(slide: 2, reason: "Old skip")]
             $0.viewPreferences.selectedCardID = draft.id
-            $0.viewPreferences.reviewCardScope = .generation(oldJob.id)
         }
         let other = try await store.importPDF(from: root.appendingPathComponent("test.pdf"), moduleID: module.id)
         let otherCard = Card(sourcePages: [1], front: "Other lecture card", back: "Keep")
@@ -203,14 +196,14 @@ private actor RetriedAskProvider: AIProvider {
         let provider = GateProvider()
         let runner = JobRunner(store: store, providers: [provider])
         let id = try await runner.generate(moduleID: module.id, lectureID: lecture.id,
-            additionalInstructions: "Cover every vocabulary entry. Prefer definitions.", createNewSet: true)
+            additionalInstructions: "Cover every vocabulary entry. Prefer definitions.", includeReplacementDrafts: true)
         for _ in 0..<100 { if await provider.count() > 0 { break }; try await Task.sleep(for: .milliseconds(5)) }
         let pending = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(pending.cards.count == 2)
         #expect(pending.jobs.last?.pages == [1, 2])
         let request = try #require(await provider.requests.first)
         #expect(request.prompt.contains("Cover every vocabulary entry. Prefer definitions."))
-        #expect(request.prompt.contains("Other lecture card"))
+        #expect(!request.prompt.contains("Other lecture card"))
         #expect(!request.prompt.contains("Old approved card"))
         #expect(!request.prompt.contains("Old edited card"))
         await provider.release()
@@ -224,21 +217,16 @@ private actor RetriedAskProvider: AIProvider {
         #expect(newCard.front == "Why?")
         #expect(newCard.origin == .generated(jobID: id))
         #expect(result.viewPreferences.selectedCardID == draft.id)
-        #expect(result.viewPreferences.reviewCardScope == .generation(oldJob.id))
-        let generationIDs = result.cardGenerationIDs
-        #expect(result.cards.filter { ReviewCardScope.generation(oldJob.id).contains($0, generationID: generationIDs[$0.id]) }.map(\.id) == [old.id, draft.id])
-        #expect(result.cards.filter { ReviewCardScope.generation(id).contains($0, generationID: generationIDs[$0.id]) }.map(\.id) == [newCard.id])
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
             try LectureReducer.reduce(&$0, action: .setVerdict(cardID: newCard.id, .good))
         }
         let approved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(approved.cardGenerationIDs == generationIDs)
-        #expect(approved.cards.filter { ReviewCardScope.generation(id).contains($0, generationID: generationIDs[$0.id]) }.map(\.id) == [newCard.id])
+        #expect(approved.cards.last?.id == newCard.id && approved.cards.last?.verdict == .good)
         #expect(!result.skippedSlides.contains { $0.reason == "Old skip" })
         #expect(try await store.loadLecture(moduleID: module.id, lectureID: other.id).cards == savedOther.cards)
     }
 
-    @Test func failedGenerationKeepsCardsAndRetryAddsOneSet() async throws {
+    @Test(arguments: [false, true]) func failedGenerationKeepsCardsAndRetryAddsOneSet(migrate: Bool) async throws {
         let (store, module, lecture, root) = try await setup()
         defer { try? FileManager.default.removeItem(at: root) }
         let old = Card(sourcePages: [1], front: "Keep until success", back: "Original")
@@ -248,11 +236,14 @@ private actor RetriedAskProvider: AIProvider {
             AIResponse(content: #"{"cards":[{"front":"Alternative","back":"New","sourceSlides":[1],"flag":null}],"skipped":[]}"#)])
         let runner = JobRunner(store: store, providers: [provider])
         let id = try await runner.generate(moduleID: module.id, lectureID: lecture.id,
-            additionalInstructions: "My retry instructions", createNewSet: true)
+            additionalInstructions: "My retry instructions", includeReplacementDrafts: true)
         await runner.waitUntilIdle()
         let failed = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(failed.cards == saved.cards)
         #expect(failed.jobs.last?.state == .failed)
+        if migrate {
+            _ = try await LibraryMigrationRehearsal.cutOver(from: store.rootURL, retainingAt: root.appendingPathComponent("Original"))
+        }
         let restarted = JobRunner(store: store, providers: [provider])
         try await restarted.retry(moduleID: module.id, lectureID: lecture.id, jobID: id)
         await restarted.waitUntilIdle()

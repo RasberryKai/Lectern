@@ -30,6 +30,9 @@ struct StudySettingsTab: View {
                 if let error = error ?? model.studyPreferencesAutosave.error {
                     ErrorBanner(message: error)
                 }
+                studyBlock("Screen-facing reminder") {
+                    StudyReminderSetting()
+                }
                 studyBlock("Daily workload") {
                     studyRow("New cards per module per day") {
                         StudyNumber(value: preferences.defaults.newCardLimit, range: 0...Int.max, unit: "cards", label: "New cards per module per day")
@@ -37,15 +40,13 @@ struct StudySettingsTab: View {
                     Divider()
                     studyRow("Overall new cards per day") {
                         HStack {
-                            Picker("Overall new cards per day", selection: Binding(
+                            SegmentedControl(options: [(false, "Off"), (true, "Limit")],
+                                             selection: Binding(
                                 get: { draft.overallNewLimit != nil },
                                 set: { enabled in
                                     preferences.overallNewLimit.wrappedValue = enabled ? draft.overallNewLimit ?? 20 : nil
                                 }
-                            )) {
-                                Text("Off").tag(false)
-                                Text("Limit").tag(true)
-                            }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                            ), size: .sm, label: "Overall new cards per day").fixedSize()
                             if draft.overallNewLimit != nil {
                                 StudyNumber(value: Binding(
                                     get: { draft.overallNewLimit ?? 0 },
@@ -114,18 +115,40 @@ struct ModuleStudySettings: View {
     let moduleID: UUID
     let archived: Bool
     @Binding var draft: StudyOverrides
-    @Binding var saved: StudyOverrides
-    @State private var applying = false
-    @State private var timingChanged = false
-    @State private var error: String?
+    @Binding var initial: StudyOverrides
+    let autosave: SettingsAutosave<StudyOverrides>
 
+    @State private var reloading = false
+    @State private var reloadError: String?
     private var defaults: StudyConfiguration { model.studyCatalog.preferences.defaults }
     private var effective: StudyConfiguration { draft.applying(to: defaults) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
             if archived { Text("Unarchive this module to change its study settings.").font(Theme.small).foregroundStyle(Theme.quiet) }
-            if let error { ErrorBanner(message: error) }
+            if let error = autosave.error {
+                ErrorBanner(message: error)
+                Button("Retry autosave") { Task { try? await autosave.flush() } }
+                    .buttonStyle(SecondaryButtonStyle())
+                Button("Discard unsaved study changes and reload") {
+                    reloading = true
+                    Task {
+                        defer { reloading = false }
+                        do {
+                            let latest = try await model.store.studyOverrides(moduleID: moduleID)
+                            autosave.discardFailedChanges()
+                            model.beginModuleStudyDraft(for: moduleID, initial: latest)
+                            initial = latest
+                            draft = latest
+                            reloadError = nil
+                        } catch { reloadError = error.localizedDescription }
+                    }
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                if let reloadError { ErrorBanner(message: reloadError) }
+            } else if autosave.hasPendingChanges {
+                Text("Saving…").font(Theme.small).foregroundStyle(Theme.quiet)
+            }
             studyBlock("Daily workload") {
                 override("New cards per day", \.newCardLimit, default: defaults.newCardLimit, describe: { "\($0) cards" }) {
                     StudyNumber(value: $0, range: 0...Int.max, unit: "cards", label: "New cards per day")
@@ -175,18 +198,16 @@ struct ModuleStudySettings: View {
                          describe: { $0 ? "On" : "Off" }, help: reviewDateSpreadHelp, control: reviewDateSpreadToggle)
                 Divider()
                 StudyRescheduleControls(moduleID: moduleID, recordCount: model.studyCatalog.decks.first { $0.id == moduleID }?.seenCount ?? 0,
-                                        settingsChanged: timingChanged || !sameSchedule(effective, saved.applying(to: defaults)),
-                                        hasUnsavedSettings: draft != saved)
-            }
-            if !archived {
-                HStack {
-                    Spacer()
-                    Button("Save study settings") { Task { await save() } }
-                        .buttonStyle(PrimaryButtonStyle()).disabled(draft == saved)
-                }
+                                        settingsChanged: !sameSchedule(effective, initial.applying(to: defaults)),
+                                        hasUnsavedSettings: autosave.hasPendingChanges, moduleSaveFailed: autosave.error != nil,
+                                        expectedConfiguration: effective)
             }
         }
-        .disabled(archived || applying)
+        .disabled(archived || reloading)
+        .onChange(of: autosave.hasPendingChanges, initial: true) { _, pending in
+            guard !pending, let merged = model.reconcileModuleStudyDraft(for: moduleID, draft: draft) else { return }
+            draft = merged
+        }
     }
 
     private func override<Value: Sendable, Control: View>(
@@ -200,34 +221,27 @@ struct ModuleStudySettings: View {
                     Text(describe(draft[keyPath: key] ?? inherited)).font(Theme.small).foregroundStyle(Theme.quiet)
                 }
                 Spacer()
-                Picker(name, selection: Binding(
+                SegmentedControl(options: [(false, "App default"), (true, "Override")],
+                                 selection: Binding(
                     get: { draft[keyPath: key] != nil },
-                    set: { draft[keyPath: key] = $0 ? (draft[keyPath: key] ?? inherited) : nil }
-                )) {
-                    Text("App default").tag(false)
-                    Text("Override").tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    set: { setOverride(key, to: $0 ? (draft[keyPath: key] ?? inherited) : nil) }
+                ), size: .sm, label: name).fixedSize()
             }
             if draft[keyPath: key] != nil {
                 HStack {
                     Spacer(minLength: 0)
-                    control(Binding(get: { draft[keyPath: key] ?? inherited }, set: { draft[keyPath: key] = $0 }))
+                    control(Binding(get: { draft[keyPath: key] ?? inherited }, set: { setOverride(key, to: $0) }))
                 }
             }
         }
     }
 
-    private func save() async {
-        applying = true
-        defer { applying = false }
-        do {
-            try await model.store.saveStudyOverrides(moduleID: moduleID, draft)
-            timingChanged = timingChanged || !sameSchedule(effective, saved.applying(to: defaults))
-            saved = draft
-            error = nil
-            await model.refreshStudy()
-        } catch { self.error = error.localizedDescription }
+    private func setOverride<Value>(_ key: WritableKeyPath<StudyOverrides, Value?>, to value: Value?) {
+        var updated = draft
+        updated[keyPath: key] = value
+        guard !archived, updated != draft else { return }
+        draft = updated
+        autosave.schedule(updated)
     }
 }
 
@@ -257,6 +271,8 @@ private struct StudyRescheduleControls: View {
     let recordCount: Int
     let settingsChanged: Bool
     let hasUnsavedSettings: Bool
+    var moduleSaveFailed = false
+    var expectedConfiguration: StudyConfiguration? = nil
     @State private var preview: StudyReschedulePreview?
     @State private var showingPreview = false
     @State private var busy = false
@@ -304,8 +320,10 @@ private struct StudyRescheduleControls: View {
 
     private var rescheduleDetail: String? {
         guard hasUnsavedSettings else { return nil }
-        if moduleID != nil { return "Save changes to preview updated due dates." }
-        if model.studyPreferencesAutosave.error != nil { return "Study settings must be saved before previewing updated due dates." }
+        if moduleSaveFailed { return "Retry autosave to preview updated due dates." }
+        if moduleID == nil, model.studyPreferencesAutosave.error != nil {
+            return "Study settings must be saved before previewing updated due dates."
+        }
         return "Saving study settings…"
     }
 
@@ -313,7 +331,7 @@ private struct StudyRescheduleControls: View {
         busy = true
         defer { busy = false }
         do {
-            preview = try await model.store.previewStudyReschedule(moduleID: moduleID)
+            preview = try await model.store.previewStudyReschedule(moduleID: moduleID, expectedConfiguration: expectedConfiguration)
             failure = nil
             showingPreview = true
         } catch { failure = error.localizedDescription }
@@ -456,15 +474,13 @@ private func retryMinutes(_ title: String, _ value: Binding<Int>) -> some View {
 }
 
 private func cardTypes(_ value: Binding<StudyCardTypes>) -> some View {
-    Picker("Card types", selection: value) {
-        ForEach(StudyCardTypes.allCases, id: \.self) { Text($0.title).tag($0) }
-    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+    SegmentedControl(options: StudyCardTypes.allCases.map { ($0, $0.title) },
+                     selection: value, size: .sm, label: "Card types").fixedSize()
 }
 
 private func queueOrder(_ value: Binding<StudyQueueOrder>) -> some View {
-    Picker("Queue order", selection: value) {
-        ForEach(StudyQueueOrder.allCases, id: \.self) { Text($0.title).tag($0) }
-    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+    SegmentedControl(options: StudyQueueOrder.allCases.map { ($0, $0.title) },
+                     selection: value, size: .sm, label: "Queue order").fixedSize()
 }
 
 private func newCardOrder(_ value: Binding<StudyNewCardOrder>) -> some View {
@@ -532,10 +548,8 @@ private func maximumInterval(_ value: Binding<StudyIntervalLimit>) -> some View 
         return nil
     }, set: { value.wrappedValue = $0.map(StudyIntervalLimit.days) ?? .automatic })
     return HStack(spacing: 8) {
-        Picker("Maximum review interval", selection: Binding(get: { days.wrappedValue != nil }, set: { days.wrappedValue = $0 ? 365 : nil })) {
-            Text("Automatic").tag(false)
-            Text("Limit").tag(true)
-        }.labelsHidden().pickerStyle(.segmented).fixedSize()
+        SegmentedControl(options: [(false, "Automatic"), (true, "Limit")],
+                         selection: Binding(get: { days.wrappedValue != nil }, set: { days.wrappedValue = $0 ? 365 : nil }), size: .sm, label: "Maximum review interval").fixedSize()
         if days.wrappedValue != nil {
             StudyNumber(value: Binding(get: { days.wrappedValue ?? 365 }, set: { days.wrappedValue = $0 }),
                         range: 1...36_500, unit: "days", label: "Maximum review days")
@@ -550,14 +564,8 @@ private func timingFlow(_ configuration: StudyConfiguration) -> some View {
     case .repeatAfter(let minutes): correct = "Got it → Back in \(minutes) min → Got it → FSRS schedules"
     }
     let retry = configuration.retryAfterMiss ? "After up to 15 cards" : "Back in \(configuration.newRetryMinutes) min"
-    return VStack(alignment: .leading, spacing: 3) {
-        Text(correct)
-        Text("Missed → " + retry + " → " + correct)
-    }
-    .font(Theme.small).foregroundStyle(Theme.quiet)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(10).background(Theme.goodWash, in: RoundedRectangle(cornerRadius: 8))
-    .accessibilityElement(children: .combine)
+    return Banner(.neutral, message: correct + "\nMissed → " + retry + " → " + correct)
+        .accessibilityElement(children: .combine)
 }
 
 private func sameSchedule(_ lhs: StudyConfiguration, _ rhs: StudyConfiguration) -> Bool {

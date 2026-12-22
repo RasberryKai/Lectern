@@ -48,10 +48,10 @@ struct LearningPointDrawer: View {
         // Extra bottom room tucks under the composer, so the drawer reads as sliding out from behind it.
         .padding(.bottom, 12)
         .background {
-            UnevenRoundedRectangle(topLeadingRadius: 11, topTrailingRadius: 11).fill(Theme.inset)
+            UnevenRoundedRectangle(topLeadingRadius: Radius.l, topTrailingRadius: Radius.l).fill(Theme.inset)
         }
         .overlay {
-            UnevenRoundedRectangle(topLeadingRadius: 11, topTrailingRadius: 11).strokeBorder(Theme.border)
+            UnevenRoundedRectangle(topLeadingRadius: Radius.l, topTrailingRadius: Radius.l).strokeBorder(Theme.border)
         }
         .padding(.horizontal, 8)
         .padding(.bottom, -12)
@@ -100,7 +100,7 @@ struct LearningPointDrawer: View {
                     Button("Slide \(page)") { model.previewLearningPointSlide(page) }
                         .buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(Theme.ai)
                         .padding(.horizontal, 5).padding(.vertical, 1.5)
-                        .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 4))
+                        .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: Radius.s))
                         .help("Open slide \(page)")
                 }
                 if let number = model.cardNumber(replacedBy: point) {
@@ -114,8 +114,8 @@ struct LearningPointDrawer: View {
                     Divider().overlay(Theme.border)
                     TextField("Back", text: $editBack, axis: .vertical).textFieldStyle(.plain).font(.system(size: 12)).padding(8)
                 }
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.ai))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.ai))
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(draft.front).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).padding(8)
@@ -124,8 +124,8 @@ struct LearningPointDrawer: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.border))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
             }
             HStack(spacing: 10) {
                 Spacer()
@@ -168,7 +168,7 @@ struct LearningPointDrawer: View {
     }
     private func chip(_ text: String, tint: Color, wash: Color) -> some View {
         Text(text).font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
-            .padding(.horizontal, 5).padding(.vertical, 1.5).background(wash, in: RoundedRectangle(cornerRadius: 4))
+            .padding(.horizontal, 5).padding(.vertical, 1.5).background(wash, in: RoundedRectangle(cornerRadius: Radius.s))
     }
 
     /// Points from before card drafts: keep or drop, as before.
@@ -183,7 +183,7 @@ struct LearningPointDrawer: View {
                             Button("Slide \(page)") { model.previewLearningPointSlide(page) }
                                 .buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(Theme.ai)
                                 .padding(.horizontal, 5).padding(.vertical, 1.5)
-                                .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: 4))
+                                .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: Radius.s))
                                 .help("Open slide \(page)")
                         }
                     }
@@ -208,17 +208,5 @@ struct LearningPointDrawer: View {
         }
         .buttonStyle(DrawerIconButtonStyle(tint: tint))
         .help(help).accessibilityLabel(help).disabled(model.readOnly)
-    }
-}
-
-private struct DrawerIconButtonStyle: ButtonStyle {
-    let tint: Color
-    @State private var hovering = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(hovering ? tint : Theme.quiet)
-            .background(hovering ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: 5))
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .onHover { hovering = $0 }
     }
 }

@@ -4,13 +4,33 @@ import Foundation
 public struct ChatSources: Codable, Equatable, Sendable {
     public var lectureIDs: [UUID]
     public var wholeModuleIDs: [UUID]
+    public var fullLectures: [UUID: ChatSourceFullSelection]
 
-    public init(lectureIDs: [UUID] = [], wholeModuleIDs: [UUID] = []) {
+    public init(lectureIDs: [UUID] = [], wholeModuleIDs: [UUID] = [],
+                fullLectures: [UUID: ChatSourceFullSelection] = [:]) {
         self.lectureIDs = lectureIDs
         self.wholeModuleIDs = wholeModuleIDs
+        self.fullLectures = fullLectures
+    }
+
+    private enum CodingKeys: String, CodingKey { case lectureIDs, wholeModuleIDs, fullLectures }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        lectureIDs = try container.decode([UUID].self, forKey: .lectureIDs)
+        wholeModuleIDs = try container.decode([UUID].self, forKey: .wholeModuleIDs)
+        fullLectures = try container.decodeIfPresent([UUID: ChatSourceFullSelection].self, forKey: .fullLectures) ?? [:]
     }
 
     public var isEmpty: Bool { lectureIDs.isEmpty && wholeModuleIDs.isEmpty }
+
+    /// Recognized lecture ranges choose the lectures, while explicit per-lecture controls still apply.
+    public func inheritingFullSelections(from existing: ChatSources?) -> Self {
+        var result = self
+        let ids = Set(lectureIDs)
+        result.fullLectures = existing?.fullLectures.filter { ids.contains($0.key) } ?? [:]
+        return result
+    }
 
     public func selectedLectures(in catalog: [ChatSourceModule], excluding currentLectureID: UUID) -> [ChatSourceLecture] {
         let individual = Set(lectureIDs)
@@ -19,6 +39,20 @@ public struct ChatSources: Codable, Equatable, Sendable {
             module.lectures.filter { $0.id != currentLectureID && (whole.contains(module.id) || individual.contains($0.id)) }
         }
     }
+}
+
+/// Legacy attachment limits remain in force until the lecture is detached.
+public struct ChatSourceFullSelection: Codable, Equatable, Sendable {
+    public var includeSlides: Bool
+    /// Nil includes every approved card. An empty set includes none.
+    public var cardIDs: Set<UUID>?
+
+    public init(includeSlides: Bool = true, cardIDs: Set<UUID>? = nil) {
+        self.includeSlides = includeSlides
+        self.cardIDs = cardIDs
+    }
+
+    func includesCard(_ id: UUID) -> Bool { cardIDs?.contains(id) ?? true }
 }
 
 public struct ChatSourceModule: Equatable, Identifiable, Sendable {

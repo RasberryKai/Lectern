@@ -133,7 +133,7 @@ struct ShortcutKey: View {
     var body: some View {
         Text(text).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.quiet)
             .padding(.horizontal, 4).padding(.vertical, 1)
-            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.borderStrong))
+            .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.borderStrong))
     }
 }
 
@@ -198,12 +198,13 @@ struct SidebarHeader<Tabs: View, Tools: View>: View {
 struct CardSidebarTabs: View {
     let selection: CardSidebarTab
     let includesVariations: Bool
+    var includesSlides = true
     var askEnabled = true
     let select: (CardSidebarTab) -> Void
 
     var body: some View {
         ForEach(CardSidebarTab.allCases, id: \.self) { tab in
-            if tab != .variations || includesVariations {
+            if (tab != .variations || includesVariations) && (tab != .slide || includesSlides) {
                 Button { select(tab) } label: {
                     Label(tab.title, systemImage: tab.icon)
                         .font(Theme.small.weight(.semibold))
@@ -244,9 +245,18 @@ struct WorkspaceSidebar<Header: View, Content: View>: View {
         }
         .overlay {
             if imageDropTargeted && chatImageHandler != nil {
-                RoundedRectangle(cornerRadius: 10).fill(Theme.aiWash.opacity(0.4))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.ai, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
-                    .padding(6).allowsHitTesting(false)
+                let shape = RoundedRectangle(cornerRadius: Radius.m)
+                VStack(spacing: 7) {
+                    Image(systemName: "arrow.down.to.line").font(.system(size: 17, weight: .medium))
+                    Text("Drop to attach").font(Theme.heading(14))
+                    Text("Images, PDFs and text files").font(Theme.small).foregroundStyle(Theme.quiet)
+                }
+                .foregroundStyle(Theme.ink)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.surface.opacity(0.92), in: shape)
+                .overlay { shape.strokeBorder(Theme.ai, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])) }
+                .padding(6)
+                .allowsHitTesting(false)
             }
         }
     }
@@ -291,7 +301,7 @@ struct SidebarSlidePreview: View {
         if isHidden {
             image
                 .blur(radius: 18)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.s))
                 .accessibilityHidden(true)
                 .overlay {
                     Text(hiddenMessage)
@@ -299,7 +309,7 @@ struct SidebarSlidePreview: View {
                         .foregroundStyle(Theme.ink)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.s))
                         .padding(8)
                 }
         } else {
@@ -364,7 +374,7 @@ struct LectureSidebar: View {
         if model.mode == .review {
             SidebarHeader {
                 CardSidebarTabs(selection: model.activeReviewSidebarTab,
-                                includesVariations: model.selectedCard?.solve != nil, select: select)
+                                includesVariations: model.selectedCard?.solve != nil, includesSlides: model.lecture.pageCount > 0, select: select)
             } tools: {
                 chatHistory
             }

@@ -17,11 +17,12 @@ struct LibraryWindow: View {
                 ModuleSettingsSheet(moduleID: moduleID) {
                     model.settingsModuleID = nil
                 }
+                    .id(moduleID)
                     .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
             } else if let ref = model.activeLecture {
                 LectureWindow(ref: ref).id(ref)
             } else if let session = model.studySession {
-                StudySessionView(session: session)
+                StudySessionView(session: session, isSettingsOpen: model.showSettings)
             } else if case .ready = model.phase, model.modules.isEmpty {
                 ModuleCreationForm()
             } else {
@@ -129,7 +130,7 @@ private struct Sidebar: View {
                         Text("+ New module").font(Theme.body).foregroundStyle(Theme.accentText)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12).padding(.vertical, 9)
-                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -159,11 +160,7 @@ private struct Sidebar: View {
             Image(systemName: icon).frame(width: 15).accessibilityHidden(true)
             Text(title)
             Spacer()
-            Text("Soon")
-                .font(Theme.caption.weight(.semibold))
-                .foregroundStyle(Theme.accentText)
-                .padding(.horizontal, 8).padding(.vertical, 2)
-                .background(Theme.goodWash, in: Capsule())
+            Tag("Soon", tone: .good, shape: .pill)
         }
         .font(Theme.body).foregroundStyle(Theme.quiet)
         .padding(.horizontal, 24).padding(.vertical, 7)
@@ -241,8 +238,8 @@ private struct SidebarRow: View {
             }
             .foregroundStyle(isSelected ? Theme.accentText : muted ? Theme.quiet : Theme.ink)
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(isSelected ? Theme.goodWash : .clear, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isSelected ? Theme.accentText.opacity(0.25) : .clear))
+            .background(isSelected ? Theme.goodWash : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
+            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(isSelected ? Theme.accentText.opacity(0.25) : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -265,16 +262,15 @@ struct ModuleCreationForm: View {
             ScrollView {
                 VStack(spacing: 24) {
                     LogoMark().fill(Theme.accent).padding(10).frame(width: 64, height: 64)
-                        .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: 14))
+                        .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.l))
                     VStack(spacing: 10) {
-                        Text("Start with a module.").font(Theme.heading(60)).tracking(-2.4)
+                        Text("Start with a module.").modifier(Theme.display)
                         Text("A module is one course. Name it, then drop its lecture PDFs on it.")
                             .font(Theme.body).foregroundStyle(Theme.quiet)
                     }
                     HStack(spacing: 10) {
                         TextField("Module name", text: $name)
-                            .textFieldStyle(.plain).moduleFormInput()
-                            .focused($nameFocused)
+                            .textFieldStyle(.plain).lecternField(size: .lg, focus: $nameFocused)
                             .accessibilityLabel("Module name").onSubmit(save)
                         Button(action: save) {
                             Image(systemName: "arrow.right").frame(width: 16, height: 28)
@@ -300,8 +296,8 @@ struct ModuleCreationForm: View {
                 }
                 .padding(40)
                 .frame(maxWidth: 760, minHeight: 440)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20))
-                .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Theme.border))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+                .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border))
                 .padding(32)
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }

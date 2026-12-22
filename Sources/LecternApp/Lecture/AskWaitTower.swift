@@ -53,7 +53,7 @@ extension LectureWindowModel {
         waitTowerTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             guard let self, app.adhdModeEnabled, !app.showSettings, !readOnly, isAskVisible,
-                  !(mode == .review && runningGenerate != nil), displayedChat.id == turn.chatID,
+                  displayedChat.id == turn.chatID,
                   isStillWaiting(for: turn) else { return }
             waitTower = AskWaitTower(turn: turn, round: WaitTowerRound())
         }

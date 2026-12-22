@@ -83,7 +83,7 @@ public struct ExamOverview: Equatable, Sendable {
         var count = 0
         var seen = 0
         for lecture in deck.lectures where !lecture.isArchived && lecture.moduleID == deck.id {
-            for card in lecture.cards(in: lecture.selectedReviewCardScope) where card.verdict != .bad || card.proposal != nil {
+            for card in lecture.cards.filter({ !$0.isSuperseded }) where card.verdict != .bad || card.proposal != nil {
                 count += 1
                 if deck.memory[card.id] != nil { seen += 1 }
             }

@@ -38,6 +38,7 @@ import LecternCore
                 throw LibraryError.invalid("mcp-library requires exactly --root <absolute-library-directory>.")
             }
             let reader = LibraryMCPReader(root: URL(fileURLWithPath: arguments[2], isDirectory: true))
+            try reader.validateRootForLaunch()
             try LibraryMCPServer(reader: reader).run()
             return
         }
@@ -75,6 +76,9 @@ import LecternCore
         let sessionCommands: Set<String> = ["migrate-default", "generate", "revise", "ask", "retry", "demo"]
         let sessionLock = try sessionCommands.contains(command) ? LibrarySessionLock(rootURL: store.rootURL) : nil
         defer { withExtendedLifetime(sessionLock) {} }
+        if ["create-module", "demo", "restore", "restore-module", "migrate-slides", "migrate-reviewer", "migrate-default"].contains(command) {
+            try await store.initializeEmptyLibrary()
+        }
         let runner = JobRunner(store: store, providers: [ClaudeCLIProvider(settings: savedSettings), MessagesAPIProvider(settings: savedSettings), CodexCLIProvider(settings: savedSettings)])
         let service = LibraryService(store: store, runner: runner)
         func arg(_ index: Int) throws -> String {
@@ -263,8 +267,8 @@ import LecternCore
     archive MODULE_ID                        Read-only; wait/cancel jobs first
     unarchive MODULE_ID
     import-pdf MODULE_ID FILE.pdf
-    rehearse-sqlite-migration INPUT OUTPUT   Compare a legacy fixture or backup with an offline SQLite candidate
-    cut-over-sqlite LIBRARY RETAINED          Explicitly convert a closed legacy library and retain the original
+    rehearse-sqlite-migration INPUT OUTPUT   Compare a JSON or SQLite fixture or backup with an offline SQLite candidate
+    cut-over-sqlite LIBRARY RETAINED          Explicitly convert a closed JSON or SQLite v1/v2 library and retain the original
     migrate-default                          Read-only import of your installed legacy apps
     migrate-slides LEGACY_FOLDER             Also supports a friend's copied Projects folder
     migrate-reviewer SESSIONS_OR_BACKUP.json

@@ -28,7 +28,7 @@ struct ReviewVariationsPane: View {
                         NotGoodYetVariations()
                     }
                     Button("Request a change…") { showRequest = true }
-                        .buttonStyle(QuietTextButtonStyle())
+                        .buttonStyle(QuietButtonStyle(size: .sm))
                         .disabled(model.readOnly || card.proposal?.state == .pending)
                 }
             }
@@ -122,7 +122,7 @@ struct SolveVariationsList: View {
                     Text("Couldn't prepare \(missing) more. \(error)").foregroundStyle(Theme.quiet)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let action = refill.action {
-                        Button("Retry", action: action).buttonStyle(VariationButtonStyle())
+                        Button("Retry", action: action).buttonStyle(SecondaryButtonStyle(size: .sm))
                     }
                 }
             }
@@ -131,7 +131,7 @@ struct SolveVariationsList: View {
                 HStack(spacing: 8) {
                     Text("Room for \(missing) more").foregroundStyle(Theme.faint)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Prepare \(missing) more", action: action).buttonStyle(VariationButtonStyle())
+                    Button("Prepare \(missing) more", action: action).buttonStyle(SecondaryButtonStyle(size: .sm))
                 }
             }
         }
@@ -202,7 +202,7 @@ private struct VariationRow: View {
                         HStack(spacing: 8) {
                             Text("Answer it in your head first.").foregroundStyle(Theme.faint)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Button("Show key", action: showKey).buttonStyle(VariationButtonStyle())
+                            Button("Show key", action: showKey).buttonStyle(SecondaryButtonStyle(size: .sm))
                         }
                     }
                     footer
@@ -231,8 +231,8 @@ private struct VariationRow: View {
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.good))
+            .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.m))
+            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.good))
         }
     }
 
@@ -241,18 +241,18 @@ private struct VariationRow: View {
             HStack(spacing: 6) {
                 Text("Remove this variation? Study keeps its history.")
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Remove", action: confirmRemove).buttonStyle(VariationButtonStyle(foreground: Theme.bad))
-                Button("Keep", action: keep).buttonStyle(QuietTextButtonStyle())
+                Button("Remove", action: confirmRemove).buttonStyle(SecondaryButtonStyle(foreground: Theme.bad, size: .sm))
+                Button("Keep", action: keep).buttonStyle(QuietButtonStyle(size: .sm))
             }
             .font(.system(size: 12))
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(Theme.inset, in: RoundedRectangle(cornerRadius: 8))
+            .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
         } else {
             HStack {
                 Text(seen ? "Seen in Study" : "Not seen yet").font(.system(size: 11.5)).foregroundStyle(Theme.faint)
                 Spacer()
                 if let askRemove {
-                    Button("Remove", action: askRemove).buttonStyle(QuietTextButtonStyle(color: Theme.bad))
+                    Button("Remove", action: askRemove).buttonStyle(QuietButtonStyle(color: Theme.bad, size: .sm))
                 }
             }
             .frame(minHeight: 24)
@@ -268,7 +268,7 @@ private struct HiddenVariations: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 3).fill(Theme.border).frame(width: 84, height: 7)
+                RoundedRectangle(cornerRadius: Radius.s).fill(Theme.border).frame(width: 84, height: 7)
                 VariationSquares(ready: 3, preparing: false)
             }
             VariationBlock {
@@ -276,7 +276,7 @@ private struct HiddenVariations: View {
                     if index > 0 { VariationDivider() }
                     HStack(spacing: 10) {
                         VariationSquare(state: .ready)
-                        RoundedRectangle(cornerRadius: 3).fill(Theme.border)
+                        RoundedRectangle(cornerRadius: Radius.s).fill(Theme.border)
                             .frame(width: Self.widths[index], height: 7)
                         Spacer(minLength: 0)
                     }
@@ -295,9 +295,9 @@ private struct HiddenVariations: View {
             .font(Theme.small.weight(.semibold))
             .foregroundStyle(Theme.ink)
             .padding(.horizontal, 11).padding(.vertical, 7)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
-            .shadow(color: .black.opacity(0.08), radius: 7, y: 3)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
+            .shadow(color: Theme.shadow.opacity(0.08), radius: 7, y: 3)
         }
     }
 }
@@ -393,9 +393,9 @@ private struct VariationBlock<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.borderStrong).allowsHitTesting(false))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.borderStrong).allowsHitTesting(false))
     }
 }
 
@@ -416,44 +416,6 @@ private struct VariationSlot<Marker: View, Content: View>: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(.leading, 10).padding(.trailing, 10).padding(.vertical, 9)
         .frame(minHeight: 44)
-    }
-}
-
-private struct VariationRowButtonStyle: ButtonStyle {
-    var hovering: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(configuration.isPressed || hovering ? Theme.inset : .clear)
-    }
-}
-
-/// Small outlined button used inside the list (Prepare, Retry, Show key, Remove).
-private struct VariationButtonStyle: ButtonStyle {
-    var foreground: Color = Theme.ink
-    @Environment(\.isEnabled) private var isEnabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(foreground.opacity(isEnabled ? 1 : 0.45))
-            .lineLimit(1)
-            .padding(.horizontal, 10).frame(height: 26)
-            .background(configuration.isPressed ? Theme.inset : Theme.surface, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderStrong))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-            .fixedSize()
-    }
-}
-
-/// Plain text button, grey unless a colour is given; no underline.
-struct QuietTextButtonStyle: ButtonStyle {
-    var color: Color = Theme.quiet
-    @Environment(\.isEnabled) private var isEnabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(color.opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4))
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
     }
 }
 

@@ -86,13 +86,17 @@ final class CodexRPCConnection: @unchecked Sendable {
             let data = handle.availableData
             self?.receiveStderr(data)
         }
-        process.terminationHandler = { [weak self] _ in self?.didExit() }
+        process.terminationHandler = { [weak self] process in
+            AIChildProcesses.unregister(process.processIdentifier)
+            self?.didExit()
+        }
         trace?.writeJSON("codex-invocation.json", ["executable": executable.path,
             "resolvedExecutable": executable.resolvingSymlinksInPath().path,
             "arguments": process.arguments ?? [], "workingDirectory": directory.path,
             "codexHome": codexHome.path, "timeoutSeconds": timeout])
         do {
             try process.run()
+            AIChildProcesses.register(process)
             lock.withLock { started = true }
             trace?.record("process_started", ["process": "codex", "pid": process.processIdentifier])
         } catch {

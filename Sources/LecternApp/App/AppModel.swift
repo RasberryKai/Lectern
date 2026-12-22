@@ -115,6 +115,7 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var aiSettingsAutosave = makeAISettingsAutosave()
     @ObservationIgnored private(set) lazy var cardRulesAutosave = makeCardRulesAutosave()
     @ObservationIgnored private(set) lazy var studyPreferencesAutosave = makeStudyPreferencesAutosave()
+    @ObservationIgnored private var moduleStudyAutosaves: [UUID: SettingsAutosave<StudyOverrides>] = [:]
 
     @ObservationIgnored private var lectureWindows: [UUID: LectureWindowModel] = [:]
     @ObservationIgnored private var eventTask: Task<Void, Never>? = nil
@@ -129,7 +130,6 @@ final class AppModel {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var started = false
     @ObservationIgnored private var librarySessionLock: LibrarySessionLock?
-    @ObservationIgnored private var cardRulesSelectionTask: Task<CardRulesSelection, Error>?
     private var solveRefillTasks: [SolveRefillKey: Task<Void, Never>] = [:]
     private var solveRefillFailures: [SolveRefillKey: (date: Date, message: String)] = [:]
 
@@ -570,6 +570,31 @@ final class AppModel {
         }
     }
 
+    func exportAnkiPackage(moduleID: UUID, to url: URL) async throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        for window in lectureWindows.values.filter({ $0.ref.moduleID == moduleID }) {
+            try await window.flushForAnkiExport()
+        }
+        try await store.exportAnkiPackage(moduleID: moduleID, to: url)
+    }
+
+    func exportModule(moduleID: UUID, contents: ModuleExportContents, to url: URL) async throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        if contents.includesNotes {
+            let windows = lectureWindows.values.filter { $0.ref.moduleID == moduleID }
+            for window in windows {
+                if contents.includesFlashcards {
+                    try await window.flushAllThrowing()
+                } else {
+                    try await window.flushNoteNow()
+                }
+            }
+        }
+        try await store.exportModule(moduleID: moduleID, contents: contents, to: url)
+    }
+
     func saveInstructions(moduleID: UUID, instructions: String) async throws {
         var module = try await store.loadModule(moduleID: moduleID)
         module.instructions = instructions
@@ -724,7 +749,7 @@ final class AppModel {
 
     private func makeCardRulesAutosave() -> SettingsAutosave<CardRulesSelection> {
         SettingsAutosave { [store] selection in
-            try await store.saveRules(selection.rules, for: selection.preset)
+            try await store.saveRules(selection.rules)
         }
     }
 
@@ -733,6 +758,49 @@ final class AppModel {
             try await store.saveStudyPreferences(value)
             await self?.refreshStudy()
         }
+    }
+
+    @ObservationIgnored private var moduleStudyBaselines: [UUID: StudyOverrides] = [:]
+    @ObservationIgnored private var moduleStudyCommitted: [UUID: StudyOverrides] = [:]
+
+    func beginModuleStudyDraft(for moduleID: UUID, initial: StudyOverrides) {
+        moduleStudyBaselines[moduleID] = initial
+        moduleStudyCommitted[moduleID] = nil
+    }
+
+    func reconcileModuleStudyDraft(for moduleID: UUID, draft: StudyOverrides) -> StudyOverrides? {
+        guard !hasPendingModuleStudySettings(for: moduleID), draft == moduleStudyBaselines[moduleID],
+              let committed = moduleStudyCommitted.removeValue(forKey: moduleID) else { return nil }
+        moduleStudyBaselines[moduleID] = committed
+        return committed
+    }
+
+    func moduleStudyAutosave(for moduleID: UUID) -> SettingsAutosave<StudyOverrides> {
+        if let autosave = moduleStudyAutosaves[moduleID] { return autosave }
+        let autosave = SettingsAutosave<StudyOverrides> { [weak self, store] overrides in
+            let committed: StudyOverrides
+            if let baseline = self?.moduleStudyBaselines[moduleID] {
+                committed = try await store.saveStudyOverrideChanges(moduleID: moduleID, from: baseline, to: overrides)
+            } else {
+                try await store.saveStudyOverrides(moduleID: moduleID, overrides)
+                committed = overrides
+            }
+            // Queued edits compare with what was in the UI when submitted. Reconcile
+            // independently merged values into the UI only after the queue drains.
+            self?.moduleStudyCommitted[moduleID] = committed
+            self?.moduleStudyBaselines[moduleID] = overrides
+            await self?.refreshStudy()
+        }
+        moduleStudyAutosaves[moduleID] = autosave
+        return autosave
+    }
+
+    func flushModuleStudySettings(for moduleID: UUID) async throws {
+        try await moduleStudyAutosaves[moduleID]?.flush()
+    }
+
+    func hasPendingModuleStudySettings(for moduleID: UUID) -> Bool {
+        moduleStudyAutosaves[moduleID]?.hasPendingChanges == true
     }
 
     func exportLibraryBackup(to url: URL) async {
@@ -803,26 +871,18 @@ final class AppModel {
     }
 
     var hasPendingSettings: Bool {
-        cardRulesSelectionTask != nil || aiSettingsAutosave.hasPendingChanges
+        aiSettingsAutosave.hasPendingChanges
             || cardRulesAutosave.hasPendingChanges || studyPreferencesAutosave.hasPendingChanges
+            || moduleStudyAutosaves.values.contains(where: \.hasPendingChanges)
     }
 
     func flushSettings() async throws {
         try await aiSettingsAutosave.flush()
         try await cardRulesAutosave.flush()
-        _ = try await cardRulesSelectionTask?.value
         try await studyPreferencesAutosave.flush()
-    }
-
-    func selectCardRulesPreset(_ preset: CardRulesPreset) -> Task<CardRulesSelection, Error> {
-        if let cardRulesSelectionTask { return cardRulesSelectionTask }
-        let task = Task {
-            defer { cardRulesSelectionTask = nil }
-            try await cardRulesAutosave.flush()
-            return try await store.selectCardRulesPreset(preset)
+        for autosave in Array(moduleStudyAutosaves.values) where autosave.hasPendingChanges {
+            try await autosave.flush()
         }
-        cardRulesSelectionTask = task
-        return task
     }
 
     func refreshAPIKeyState() {

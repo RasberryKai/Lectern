@@ -25,9 +25,9 @@ actor ChatSlideAssetWorker {
     var metrics: ChatSlideAssetMetrics { cache.metrics }
 
     func snapshot(_ lecture: Lecture, refs: [ContextRef], source: URL, version: PDFSourceVersion?, directory: URL,
-                  cardScope: ReviewCardScope, slideTexts: [Int: String]) throws -> (ChatSnapshot, ChatSlideAssetCache.SnapshotAssets?) {
+                  slideTexts: [Int: String]) throws -> (ChatSnapshot, ChatSlideAssetCache.SnapshotAssets?) {
         try JobRunner.chatSnapshot(lecture: lecture, refs: refs, source: source, directory: directory,
-                                   cardScope: cardScope, slideTexts: slideTexts, version: version, cache: &cache)
+                                   slideTexts: slideTexts, version: version, cache: &cache)
     }
 
     func retain(_ manifest: ChatSlideAssetCache.SnapshotAssets) {

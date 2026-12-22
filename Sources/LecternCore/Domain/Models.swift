@@ -72,21 +72,6 @@ public struct SlideState: Codable, Equatable, Identifiable, Sendable {
 public enum SlideFilter: String, Codable, CaseIterable, Sendable { case all, selected }
 public enum ThumbnailSize: String, Codable, CaseIterable, Sendable { case compact, regular, large }
 public enum ReviewFilter: String, Codable, CaseIterable, Sendable { case all, unreviewed, good, bad, needsAdjustment, aiFlagged, proposals }
-public enum ReviewCardScope: Codable, Hashable, Sendable {
-    case all, generation(UUID), other
-    /// Only used to decode selections saved before approved cards stayed in their sets.
-    case approved
-
-    public func contains(_ card: Card, generationID: UUID?) -> Bool {
-        guard !card.isSuperseded else { return false }
-        switch self {
-        case .all: return true
-        case .generation(let id): return generationID == id
-        case .other: return generationID == nil
-        case .approved: return false
-        }
-    }
-}
 public enum LectureMode: String, Codable, Sendable { case prepare, coverage, review }
 public struct ViewPreferences: Codable, Equatable, Sendable {
     public var focusedPageIndex: Int?
@@ -96,14 +81,13 @@ public struct ViewPreferences: Codable, Equatable, Sendable {
     public var filter: SlideFilter
     public var selectedCardID: UUID?
     public var reviewFilter: ReviewFilter
-    public var reviewCardScope: ReviewCardScope? = nil
     public var mode: LectureMode
     /// Coverage shows each card's back under its front.
     public var coverageShowsBacks: Bool
     public init(focusedPageIndex: Int? = nil, inspectorVisible: Bool = true, sidebarVisible: Bool = true, thumbnailSize: ThumbnailSize = .regular, filter: SlideFilter = .all, selectedCardID: UUID? = nil, reviewFilter: ReviewFilter = .all, mode: LectureMode = .prepare, coverageShowsBacks: Bool = false) {
         self.focusedPageIndex = focusedPageIndex; self.inspectorVisible = inspectorVisible; self.sidebarVisible = sidebarVisible; self.thumbnailSize = thumbnailSize; self.filter = filter; self.selectedCardID = selectedCardID; self.reviewFilter = reviewFilter; self.mode = mode; self.coverageShowsBacks = coverageShowsBacks
     }
-    private enum CodingKeys: String, CodingKey { case focusedPageIndex, inspectorVisible, sidebarVisible, thumbnailSize, filter, selectedCardID, reviewFilter, reviewCardScope, mode, coverageShowsBacks }
+    private enum CodingKeys: String, CodingKey { case focusedPageIndex, inspectorVisible, sidebarVisible, thumbnailSize, filter, selectedCardID, reviewFilter, mode, coverageShowsBacks }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         focusedPageIndex = try c.decodeIfPresent(Int.self, forKey: .focusedPageIndex)
@@ -114,7 +98,6 @@ public struct ViewPreferences: Codable, Equatable, Sendable {
         selectedCardID = try c.decodeIfPresent(UUID.self, forKey: .selectedCardID)
         let savedReviewFilter = try c.decode(ReviewFilter.self, forKey: .reviewFilter)
         reviewFilter = savedReviewFilter == .needsAdjustment ? .unreviewed : savedReviewFilter
-        reviewCardScope = try c.decodeIfPresent(ReviewCardScope.self, forKey: .reviewCardScope)
         // A mode this build doesn't know (written by a newer one) must not make the lecture unreadable.
         mode = (try? c.decode(LectureMode.self, forKey: .mode)) ?? .prepare
         // Lectures saved before Coverage existed have no key.
@@ -181,7 +164,6 @@ public struct Card: Codable, Equatable, Identifiable, Sendable {
     public var proposal: Proposal?
     public var origin: CardOrigin
     /// Explicit set membership when it differs from, or cannot be recovered from, card origin.
-    var inheritedGenerationJobID: UUID? = nil
     public var supersededBy: [UUID]?
     public var exported: ExportMark?
     /// Explicit job scope is retained so invalid model citations are never silently discarded.
@@ -200,15 +182,19 @@ public struct Card: Codable, Equatable, Identifiable, Sendable {
     public var isSuperseded: Bool { supersededBy != nil }
     public var changedSinceExport: Bool { exported.map { $0.revisionID != currentRevisionID } ?? false }
     public var proposalIsStale: Bool { proposal.map { $0.baseRevisionID != currentRevisionID } ?? false }
+    /// Provenance for chat receipts, independent of whether the card cites a slide.
+    public var creationRunID: UUID? = nil
     public var requiresSourcePages: Bool {
+        // Earlier builds stored self-contained solve exercises without source slides.
+        guard solve == nil else { return false }
         switch origin {
-        case .manual: false
-        case .generated: true
-        case .splitFrom: allowedSourcePages?.isEmpty != true
+        case .manual: return false
+        case .generated: return true
+        case .splitFrom: return allowedSourcePages?.isEmpty != true
         }
     }
     public var canBeApproved: Bool {
-        guard issue == nil, (!(requiresSourcePages || solve != nil) || !sourcePages.isEmpty),
+        guard issue == nil, (!requiresSourcePages || !sourcePages.isEmpty),
               sourcePages.allSatisfy({ $0 > 0 && (allowedSourcePages?.contains($0) ?? true) }),
               !front.solveTrimmed.isEmpty, !back.solveTrimmed.isEmpty else { return false }
         if let solve { return solve.hasValidDraftAndCaseIDs }
@@ -297,7 +283,7 @@ public struct ChatWebReceipt: Codable, Equatable, Sendable {
 }
 
 public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
-    private enum CodingKeys: String, CodingKey { case id, role, text, citedPages, at, editJobID, attachments, sourceLectures, sourceReceipt, webReceipt, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
+    private enum CodingKeys: String, CodingKey { case id, role, text, citedPages, at, editJobID, attachments, sourceLectures, sourceReceipt, studyFocusLabel, webReceipt, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); role = try c.decode(MessageRole.self, forKey: .role); text = try c.decode(String.self, forKey: .text)
@@ -305,6 +291,7 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
         attachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
         sourceLectures = try c.decodeIfPresent([ChatSourceLecture].self, forKey: .sourceLectures)
         sourceReceipt = try c.decodeIfPresent(ChatSourceReceipt.self, forKey: .sourceReceipt)
+        studyFocusLabel = try c.decodeIfPresent(String.self, forKey: .studyFocusLabel)
         webReceipt = try c.decodeIfPresent(ChatWebReceipt.self, forKey: .webReceipt)
         context = try c.decodeIfPresent([ContextRef].self, forKey: .context) ?? []; read = try c.decodeIfPresent([ContextRef].self, forKey: .read) ?? []; quiz = try c.decodeIfPresent([QuizItem].self, forKey: .quiz) ?? []; stopped = try c.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
         searchedLecture = try c.decodeIfPresent(Bool.self, forKey: .searchedLecture) ?? false
@@ -323,6 +310,7 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
     public var attachments: [ChatAttachment] = []
     public var sourceLectures: [ChatSourceLecture]? = nil
     public var sourceReceipt: ChatSourceReceipt? = nil
+    public var studyFocusLabel: String? = nil
     public var webReceipt: ChatWebReceipt? = nil
     public var context: [ContextRef] = []
     public var read: [ContextRef] = []
@@ -499,10 +487,20 @@ public struct Job: Codable, Equatable, Identifiable, Sendable {
     public var prompt: String
     public var model: String
     public var isLectureChat: Bool? = nil
-    /// True for Review chat. Nil on older jobs.
+    /// Creation is available in both lecture modes. Preserve the mode for learning-point extraction.
+    public var isPrepareChat: Bool? = nil
     public var allowsCardCreation: Bool? = nil
+    public var isCardRun: Bool? = nil
+    /// Drives progress presentation only. Authorization and validation remain in the provider contract.
+    public static func requestsCards(_ question: String) -> Bool {
+        let text = question.lowercased()
+        return text.range(of: #"\b(make|add|generate|write|create|build|turn|erstelle|mach|schreib)\b.{0,100}\b(flash\s*cards?|cards?|karteikarten?|karten?)\b"#, options: .regularExpression) != nil
+    }
+    public var runsCardCreation: Bool { kind == .generate || isCardRun == true }
+    public var creationSkips: [SkippedSlide]? = nil
     /// Study edits retain an approved card's review status when the job applies.
     var preservesCardApproval: Bool? = nil
+    public internal(set) var studyEditTarget: StudyEditTarget? = nil
     public var chatEdits: [ChatCardEdit]? = nil
     public var chatEditDisposition: ChatEditDisposition? = nil
     public var chatCardVersions: [ChatCardVersion]? = nil
@@ -523,7 +521,7 @@ public struct SkippedSlide: Codable, Equatable, Sendable {
     public init(slide: Int, reason: String) { self.slide = slide; self.reason = reason }
 }
 public struct Lecture: Codable, Equatable, Identifiable, Sendable {
-    private enum CodingKeys: String, CodingKey { case schemaVersion,id,moduleID,name,sourceFilename,pageCount,createdAt,updatedAt,slides,cards,threads,currentChat,archivedChats,learningPoints,jobs,skippedSlides,archivedAt,progressOverride,cardMakingCompletedAt,viewPreferences,pdfParts,pdfLayoutRevision,keepsApprovedCardsInSets }
+    private enum CodingKeys: String, CodingKey { case schemaVersion,id,moduleID,name,sourceFilename,pageCount,createdAt,updatedAt,slides,cards,threads,currentChat,archivedChats,learningPoints,jobs,skippedSlides,archivedAt,progressOverride,cardMakingCompletedAt,viewPreferences,pdfParts,pdfLayoutRevision }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try c.decode(Int.self, forKey: .schemaVersion); id = try c.decode(UUID.self, forKey: .id); moduleID = try c.decode(UUID.self, forKey: .moduleID); name = try c.decode(String.self, forKey: .name)
@@ -537,8 +535,8 @@ public struct Lecture: Codable, Equatable, Identifiable, Sendable {
         viewPreferences = try c.decode(ViewPreferences.self, forKey: .viewPreferences)
         pdfParts = try c.decodeIfPresent([LecturePDFPart].self, forKey: .pdfParts)
         pdfLayoutRevision = try c.decodeIfPresent(UUID.self, forKey: .pdfLayoutRevision)
-        if try c.decodeIfPresent(Bool.self, forKey: .keepsApprovedCardsInSets) != true {
-            migrateApprovedCardSet()
+        if decoder.userInfo[LegacyCardSelection.deferMigration] == nil {
+            try LegacyCardSelection(from: decoder).apply(to: &self)
         }
     }
 
@@ -568,7 +566,6 @@ public struct Lecture: Codable, Equatable, Identifiable, Sendable {
     /// The first time this lecture became complete for card making. Legacy records have no reliable event time.
     public var cardMakingCompletedAt: Date?
     public var viewPreferences: ViewPreferences
-    private var keepsApprovedCardsInSets = true
     public init(id: UUID = UUID(), moduleID: UUID, name: String, sourceFilename: String = "", pageCount: Int = 0, createdAt: Date = Date(), updatedAt: Date? = nil, slides: [SlideState]? = nil, cards: [Card] = [], threads: [SlideThread] = [], jobs: [Job] = [], skippedSlides: [SkippedSlide] = [], cardMakingCompletedAt: Date? = nil, viewPreferences: ViewPreferences = .default, schemaVersion: Int = 1) {
         self.schemaVersion = schemaVersion; self.id = id; self.moduleID = moduleID; self.name = name; self.sourceFilename = sourceFilename; self.pageCount = pageCount; self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt; self.slides = slides ?? (0..<max(0, pageCount)).map { SlideState(pageIndex: $0) }; self.cards = cards; self.threads = threads; self.currentChat = LectureChat.migrating(threads); self.archivedChats = []; self.learningPoints = threads.flatMap(\.learningPoints); self.jobs = jobs; self.skippedSlides = skippedSlides; self.cardMakingCompletedAt = cardMakingCompletedAt; self.viewPreferences = viewPreferences
     }

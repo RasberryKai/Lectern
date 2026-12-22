@@ -13,56 +13,39 @@ struct CardRulesPersistenceTests {
         try PropertyListSerialization.data(fromPropertyList: ["lectern.appearance": appearance], format: .xml, options: 0)
     }
 
-    @Test func presetsKeepIndependentCustomRulesAndReloadTheActiveSelection() async throws {
+    @Test func versionThreeReplacesOlderRulesWithoutDeletingThem() async throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
+        for preset in [CardRulesPreset.v2, .v2Solve] {
+            try Data("custom \(preset.title)".utf8).write(to: root.appendingPathComponent(preset.filename))
+        }
+        try JSONEncoder().encode(CardRulesPreset.v2Solve).write(to: root.appendingPathComponent("card-rules-preset.json"))
         let store = LibraryStore(rootURL: root)
 
         let initial = try await store.loadCardRules()
-        #expect(initial.preset == .v2)
-        #expect(initial.preset.title == "v2")
-        #expect(initial.preset.filename == "rules.md")
-        #expect(CardRulesPreset.v2Solve.title == "v2+solve")
-        #expect(CardRulesPreset.v2Solve.filename == "rules-v2-solve.md")
-        #expect(try await store.loadRules() == initial.rules)
-        #expect(try Data(contentsOf: root.appendingPathComponent("rules.md")) == Data(initial.rules.utf8))
+        #expect(initial.preset == .v3)
+        #expect(initial.rules.hasPrefix("# Lectern card rules v3\n"))
+        #expect(!initial.rules.localizedCaseInsensitiveContains("solve"))
+        #expect(try Data(contentsOf: root.appendingPathComponent("rules-v3.md")) == Data(initial.rules.utf8))
 
-        _ = try await store.saveRules("custom v2")
-        _ = try await store.saveRules("custom solve", for: .v2Solve)
-        let selected = try await store.selectCardRulesPreset(.v2Solve)
-        #expect(selected == CardRulesSelection(preset: .v2Solve, rules: "custom solve"))
-        #expect(try await store.loadRules() == "custom solve")
-
-        let reopened = LibraryStore(rootURL: root)
-        #expect(try await reopened.loadCardRules() == selected)
-        _ = try await reopened.saveRules("edited active solve")
-        #expect(try await reopened.selectCardRulesPreset(.v2).rules == "custom v2")
-        #expect(try await reopened.selectCardRulesPreset(.v2Solve).rules == "edited active solve")
-    }
-
-    @Test func invalidTargetDoesNotChangeThePersistedSelection() async throws {
-        let root = try temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = LibraryStore(rootURL: root)
-        _ = try await store.selectCardRulesPreset(.v2)
-        try Data([0xFF]).write(to: root.appendingPathComponent(CardRulesPreset.v2Solve.filename))
-
-        await #expect(throws: (any Error).self) {
-            try await store.selectCardRulesPreset(.v2Solve)
+        _ = try await store.saveRules("custom v3")
+        #expect(try await LibraryStore(rootURL: root).loadRules() == "custom v3")
+        for preset in [CardRulesPreset.v2, .v2Solve] {
+            #expect(try String(contentsOf: root.appendingPathComponent(preset.filename), encoding: .utf8) == "custom \(preset.title)")
         }
-        #expect(try await store.loadCardRules().preset == .v2)
     }
 
-    @Test func fullBackupKeepsBothRuleFilesAndSelectedPreset() async throws {
+    @Test func fullBackupKeepsActiveAndOlderRules() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent("lectern-card-rules-backup-\(UUID())", isDirectory: true)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: folder) }
 
-        let source = LibraryStore(rootURL: folder.appendingPathComponent("Source", isDirectory: true))
-        _ = try await source.saveRules("custom v2")
-        _ = try await source.saveRules("custom solve", for: .v2Solve)
-        _ = try await source.selectCardRulesPreset(.v2Solve)
+        let sourceRoot = folder.appendingPathComponent("Source", isDirectory: true)
+        let source = LibraryStore(rootURL: sourceRoot)
+        _ = try await source.saveRules("custom v3")
+        try Data("custom solve".utf8).write(to: sourceRoot.appendingPathComponent(CardRulesPreset.v2Solve.filename))
+        try JSONEncoder().encode(CardRulesPreset.v2Solve).write(to: sourceRoot.appendingPathComponent("card-rules-preset.json"))
         let archive = folder.appendingPathComponent("Lectern Backup.zip")
         let importedPreferences = try preferences("Dark")
         try await source.exportLibraryBackup(to: archive, preferences: importedPreferences)
@@ -74,8 +57,8 @@ struct CardRulesPersistenceTests {
         try await restored.stageLibraryBackupImport(from: archive)
         let result = try #require(try await restored.restorePendingLibraryBackup(previousPreferences: preferences("Light")))
         #expect(result.preferences == importedPreferences)
-        #expect(try await restored.loadCardRules() == CardRulesSelection(preset: .v2Solve, rules: "custom solve"))
-        #expect(try await restored.selectCardRulesPreset(.v2).rules == "custom v2")
+        #expect(try await restored.loadCardRules() == CardRulesSelection(preset: .v3, rules: "custom v3"))
+        #expect(try String(contentsOf: root.appendingPathComponent(CardRulesPreset.v2Solve.filename), encoding: .utf8) == "custom solve")
         try await restored.finishPendingLibraryBackupImport()
     }
 

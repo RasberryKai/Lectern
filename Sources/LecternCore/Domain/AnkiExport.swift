@@ -33,10 +33,11 @@ public enum AnkiExporter {
     Keep LecternID unchanged on later imports. The header selects an existing note type; it does not create one.
     """
     /// Only approved cards that are new or changed. LecternID is the first regular Anki field.
-    public static func export(lectures: [Lecture], moduleName: String, changedOnly: Bool = true) throws -> AnkiExportResult {
+    public static func export(lectures: [Lecture], moduleName: String, changedOnly: Bool = true,
+                              includingArchived: Bool = false) throws -> AnkiExportResult {
         var rows: [String] = [], ids: [UUID] = []
         var entries: [ExportEntry] = []
-        for lecture in lectures where !lecture.isArchived {
+        for lecture in lectures where includingArchived || !lecture.isArchived {
             _ = try lecture.validated()
             for card in lecture.cards where card.verdict == .good && !card.isSuperseded && (!changedOnly || card.exported == nil || card.changedSinceExport) {
                 guard lecture.issues(for: card).isEmpty else { throw LectureError.invalidApproval(card.id) }
@@ -69,11 +70,15 @@ public enum AnkiExporter {
     }
     private static func field(_ text: String) -> String {
         let quote = text.contains("\t") || text.contains("\"")
-        let escaped = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let escaped = html(text)
+        return quote ? "\"" + escaped.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : escaped
+    }
+
+    static func html(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "'", with: "&#39;")
             .replacingOccurrences(of: "\n", with: "<br>")
-        return quote ? "\"" + escaped.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : escaped
     }
 }
 public enum WordDiffKind: String, Codable, Sendable { case unchanged, inserted, removed }

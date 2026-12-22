@@ -22,6 +22,11 @@ public struct AIRequest: Codable, Equatable, Sendable {
     public var diagnosticContext: [String: String]? = nil
     // Missing in older frozen requests. Controls the stricter primary-slide gate during landing.
     var generationUsesSupportingMaterial: Bool? = nil
+    var sourceScopeHash: String? = nil
+    var hasSourceTools: Bool {
+        if kind == .generate { return sourceScopeHash != nil }
+        return kind == .chat && chatSnapshot.map(ChatSourceToolContract.isEnabled) == true
+    }
     var generationImages: [GenerationImageAsset]? = nil
     var outputSchema: String? {
         if let outputSchemaOverride { return outputSchemaOverride }
@@ -200,7 +205,7 @@ public struct ChatCardEdit: Codable, Equatable, Sendable {
             return Self(cardID: cardID, baseRevisionID: baseRevisionID, front: draft.sample.prompt,
                         back: draft.sample.explanation, solve: draft)
         case (nil, .some(let draft)):
-            guard allowsFlipReplacement, !card.sourcePages.isEmpty, let draft = draft.validated else { return nil }
+            guard allowsFlipReplacement, let draft = draft.validated else { return nil }
             var replacement = Self(cardID: cardID, baseRevisionID: baseRevisionID, front: draft.sample.prompt,
                                    back: draft.sample.explanation, solve: draft)
             replacement.flipReplacement = true
@@ -312,7 +317,36 @@ public struct ChatSlide: Codable, Equatable, Sendable {
     public var imagePath: String?
     public init(page: Int, text: String, note: String, imagePath: String?) { self.page = page; self.text = text; self.note = note; self.imagePath = imagePath }
 }
+/// The Study card and source page visible when a follow-screen question is sent.
+public struct StudyChatFocus: Equatable, Sendable {
+    public let entry: StudyCard
+    public let page: Int?
+    public let checkedExerciseContext: String?
+
+    public init(entry: StudyCard, page: Int?, checkedExerciseContext: String?) {
+        self.entry = entry
+        self.page = page
+        self.checkedExerciseContext = checkedExerciseContext
+    }
+
+    public var label: String {
+        [entry.lectureName, page.map { "Slide \($0)" }].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+/// Only Study can supply this target. Source search results never confer edit access.
+public struct StudyEditTarget: Codable, Equatable, Sendable {
+    public let moduleID: UUID
+    public let lectureID: UUID
+    public let label: String
+    public let number: Int
+    public let card: Card
+    let layout: UUID?
+}
+
 public struct ChatSnapshot: Codable, Equatable, Sendable {
+    var studyEditTarget: StudyEditTarget? = nil
+    var editableCards: [Card] { studyEditTarget.map { [$0.card] } ?? cards }
+
     /// Nil preserves the original model payload and asset paths for frozen retries.
     public var cardContextVersion: Int? = nil
     /// Enables frozen individual case lookup and edit contracts; nil preserves older retries.
@@ -321,16 +355,14 @@ public struct ChatSnapshot: Codable, Equatable, Sendable {
     public var assetHashes: [String: String]? = nil
     /// Upload metadata only; image bytes live in immutable, hash-verified job assets.
     public var images: [ChatSnapshotImage]? = nil
+    var studySlideImagePath: String? = nil
     public var pastedText: [String]? = nil
     public var priorPastedText: [String]? = nil
     public var sourceLectures: [ChatSourceLecture]? = nil
     public var slides: [ChatSlide]
     public var cards: [Card]
     public var initialRefs: [ContextRef]
-    var cardScope: ReviewCardScope? = nil
-    /// Lecture order preserves UI citation numbers across scoped and all-set views.
     var lectureCardIDs: [UUID]? = nil
-    var otherSetCards: [ChatCardContent]? = nil
     /// Nil for older frozen snapshots and for chat outside Review.
     public var allowsCardCreation: Bool? = nil
     /// Nil on older snapshots, which keep their original contract when retried.

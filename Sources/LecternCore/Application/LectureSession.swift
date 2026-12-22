@@ -296,15 +296,15 @@ public final class LectureSession {
         eventTask?.cancel(); eventTask = nil
     }
     public func generate(backend: AIBackend = .claudeCLI, model: String = "opus", regenerateAll: Bool = false,
-                         additionalInstructions: String = "", createNewSet: Bool = false,
+                         additionalInstructions: String = "", includeReplacementDrafts: Bool = false,
                          supportingSources: ChatSources = .init(),
                          supportingFiles: [GenerationSupportingFile] = [],
-                         expectedPrimaryPages: [Int]? = nil) async throws -> UUID {
+                         expectedPrimaryPages: [Int]? = nil, turn: GenerationTurn? = nil) async throws -> UUID {
         try await flushEdits()
         return try await runner.generate(moduleID: lecture.moduleID, lectureID: lecture.id, backend: backend, model: model,
                                          regenerateAll: regenerateAll, additionalInstructions: additionalInstructions,
-                                         createNewSet: createNewSet, supportingSources: supportingSources,
-                                         supportingFiles: supportingFiles, expectedPrimaryPages: expectedPrimaryPages)
+                                         includeReplacementDrafts: includeReplacementDrafts, supportingSources: supportingSources,
+                                         supportingFiles: supportingFiles, expectedPrimaryPages: expectedPrimaryPages, turn: turn)
     }
     public func revise(cardID: UUID, feedback: String, backend: AIBackend = .claudeCLI, model: String = "opus") async throws -> UUID {
         try await flushEdits()

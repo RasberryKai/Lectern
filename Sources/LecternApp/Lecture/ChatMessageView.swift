@@ -10,6 +10,7 @@ struct ChatMessageView: View {
     let message: ChatMessage
     let hasLaterUserMessage: Bool
     var streaming = false
+    let openAttachment: (ChatAttachment) -> Void
     @State private var hovering = false
     var body: some View {
         content.onChange(of: streaming, initial: true) { _, isStreaming in
@@ -29,26 +30,37 @@ struct ChatMessageView: View {
         HStack {
             Spacer(minLength: 28)
             VStack(alignment: .trailing, spacing: 5) {
-                if !message.context.isEmpty || message.sourceLectures?.isEmpty == false {
+                if message.studyFocusLabel != nil || !message.context.isEmpty || message.sourceLectures?.isEmpty == false {
                     HStack(spacing: 5) {
-                        if !message.context.isEmpty { Text("on " + model.chatContextLabel(message.context)) }
+                        if let label = message.studyFocusLabel { Text("on " + label) }
+                        if !message.context.isEmpty { Text("on " + (tickedSlidesLabel ?? model.chatContextLabel(message.context))) }
                         if message.sourceLectures?.isEmpty == false { Text("with " + ChatSourceLabel.messages(message.sourceLectures ?? [])) }
                     }.font(.system(size: 10.5)).foregroundStyle(Theme.faint)
                 }
-                if !message.attachments.isEmpty { ChatAttachmentStrip(model: model, attachments: message.attachments) }
+                if !message.attachments.isEmpty {
+                    ChatAttachmentStrip(model: model, attachments: message.attachments, open: openAttachment)
+                }
                 if !message.text.isEmpty { Text(message.text).font(.system(size: 13.5)).lineSpacing(4).textSelection(.enabled)
-                    .padding(.horizontal, 12).padding(.vertical, 9).background(Theme.inset, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 12).padding(.vertical, 9).background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.l))
                 }
             }
         }
     }
 
+    private var tickedSlidesLabel: String? {
+        guard let job = model.lecture.jobs.first(where: { $0.id == message.editJobID }),
+              job.kind == .generate, !job.pages.isEmpty else { return nil }
+        return Format.count(job.pages.count, "ticked slide")
+    }
+
     private var answer: some View {
         VStack(alignment: .leading, spacing: 10) {
             receipt
-            ChatCitedMarkdownView(model: model, text: message.text, jobID: message.editJobID,
-                                  sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []),
-                                  streaming: streaming, onRevealCompleted: onRevealCompleted)
+            if streaming || !message.text.isEmpty {
+                ChatCitedMarkdownView(model: model, text: message.text, jobID: message.editJobID,
+                                      sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []),
+                                      streaming: streaming, onRevealCompleted: onRevealCompleted)
+            }
             if !streaming { savedDetails }
         }.frame(maxWidth: .infinity, alignment: .leading).onHover { hovering = $0 }
     }
@@ -60,7 +72,7 @@ struct ChatMessageView: View {
             let labels = ([readReceipt] + webReceipt.activityLabels).filter { !$0.isEmpty }
             Label(labels.joined(separator: " · "), systemImage: "checkmark")
                 .font(.system(size: 11)).foregroundStyle(Theme.faint)
-        } else if !message.read.isEmpty || message.sourceReceipt != nil {
+        } else if !readReceipt.isEmpty {
             Label(readReceipt, systemImage: "sparkle").font(.system(size: 10.5)).foregroundStyle(Theme.faint)
         }
     }
@@ -75,14 +87,18 @@ struct ChatMessageView: View {
             ChatWebSourcesPanel(sources: sources)
                 .transition(.offset(y: 3).combined(with: .opacity))
         }
-        if message.stopped { Text("Stopped").font(Theme.caption).foregroundStyle(Theme.faint) }
+        if message.stopped {
+            if lectureChatJob?.runsCardCreation == true {
+                Banner(.neutral, title: "Stopped while writing", message: "No cards added. Send again to start over.")
+            } else { Text("Stopped").font(Theme.caption).foregroundStyle(Theme.faint) }
+        }
         else if lectureChatJob?.state == .failed {
             Text("Partial answer").font(Theme.caption).foregroundStyle(Theme.faint)
         }
         if message.searchedLecture && message.sourceReceipt == nil { Text("Searched the lecture").font(Theme.caption).foregroundStyle(Theme.faint) }
         if !message.quiz.isEmpty { quiz }
         if let ids = message.createdCardIDs, !ids.isEmpty {
-            ChatAddedCardsReceipt(model: model, cardIDs: ids)
+            ChatAddedCardsReceipt(model: model, messageID: message.id, cardIDs: ids, job: lectureChatJob)
         }
         if let requests = message.deletionRequests, !requests.isEmpty {
             ChatDeletionBlock(model: model, chatID: model.displayedChat.id, message: message, requests: requests)
@@ -159,21 +175,24 @@ struct ChatMessageView: View {
 
     private var lectureChatJob: Job? {
         guard let id = message.editJobID else { return nil }
-        return model.lecture.jobs.first { $0.id == id && $0.kind == .chat && $0.isLectureChat == true }
+        return model.lecture.jobs.first { $0.id == id && $0.isLectureChat == true }
     }
     private var readReceipt: String {
         var parts: [String] = []
-        if let receipt = message.sourceReceipt,
-           let lectures = message.sourceLectures, !lectures.isEmpty {
-            let label = ChatSourceLabel.messages(lectures)
-            let counts = [Format.count(receipt.slideCount, "slide"), Format.count(receipt.cardCount, "card")]
-            parts.append("Read \(label) · \(counts.joined(separator: ", "))")
+        if let receipt = message.sourceReceipt {
+            if receipt.searchCount > 0 { parts.append("Source searches · \(receipt.searchCount)") }
+            if receipt.incompleteLectureRead == true { parts.append("Partial source coverage") }
+            if receipt.readCount > 0 {
+                let counts = [Format.count(receipt.slideCount, "slide"), Format.count(receipt.cardCount, "card")]
+                parts.append("Read from sources · \(counts.joined(separator: ", "))")
+            }
         }
         if !message.read.isEmpty { parts.append("Read " + model.chatContextLabel(message.read)) }
         return parts.joined(separator: " · ")
     }
     private var canRetryAnswer: Bool {
-        guard let job = lectureChatJob else { return false }
+        guard let job = lectureChatJob, job.kind == .chat else { return false }
+        if job.studyEditTarget != nil, job.chatEditUndo?.isEmpty == false, job.chatEditsUndoneAt == nil { return false }
         guard model.chatEditHasFlipReplacement(job) else { return true }
         return (job.chatEditDisposition != .applied || job.chatEditsUndoneAt != nil) && !model.chatEditConflicted(job)
     }
@@ -187,7 +206,7 @@ struct ChatMessageView: View {
                     ChatCitedMarkdownView(model: model, text: item.answer, jobID: message.editJobID,
                                           sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? [])).padding(.top, 6)
                 } label: { Text("\(index + 1). \(item.question)").font(.system(size: 13, weight: .medium)) }
-                    .padding(10).background(Theme.inset, in: RoundedRectangle(cornerRadius: 8))
+                    .padding(10).background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
             }
         }
     }
@@ -243,8 +262,8 @@ private struct ChatWebSourcesPanel: View {
                             Text("\(index + 1)")
                                 .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.quiet)
                                 .frame(width: 18, height: 18)
-                                .background(Theme.inset, in: RoundedRectangle(cornerRadius: 4))
-                                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.border))
+                                .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.s))
+                                .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.border))
                                 .accessibilityHidden(true)
                             Text(title)
                                 .font(.system(size: 12.5)).foregroundStyle(Theme.ink)
@@ -263,9 +282,9 @@ private struct ChatWebSourcesPanel: View {
                 }
             }
         }
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border).allowsHitTesting(false))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border).allowsHitTesting(false))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.m))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Web sources")
     }

@@ -88,6 +88,92 @@ struct MultiPDFImportTests {
         #expect(try Data(contentsOf: source) == Data(contentsOf: plain))
     }
 
+    @Test func moduleZIPIncludesOnlyRequestedContentAndKeepsExportMarks() async throws {
+        let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+        let source = try writePDF("Lecture.pdf", pages: 2, width: 300, in: root)
+        let store = LibraryStore(rootURL: root.appendingPathComponent("library"))
+        let module = try await store.createModule(name: "Statistics")
+        let active = try await store.importPDF(from: source, moduleID: module.id, slot: 4)
+        let archived = try await store.importPDF(from: source, moduleID: module.id, slot: 6)
+        let legacy = try await store.createLecture(Lecture(moduleID: module.id, name: "Legacy cards"))
+        let otherModule = try await store.createModule(name: "Other module")
+        _ = try await store.importPDF(from: source, moduleID: otherModule.id)
+
+        let activeCard = Card(sourcePages: [1], front: "Active question", back: "Active answer", verdict: .good)
+        var archivedCard = Card(sourcePages: [1], front: "Archived question", back: "Archived answer", verdict: .good)
+        archivedCard.exported = ExportMark(revisionID: try #require(archivedCard.currentRevisionID))
+        let savedArchivedCard = archivedCard
+        let legacyCard = Card(front: "Legacy question", back: "Legacy answer", verdict: .good)
+        _ = try await store.updateLecture(moduleID: module.id, lectureID: active.id) {
+            $0.name = "Lecture/Test"
+            $0.slides[1].isSelected = false
+            $0.slides[1].note = "Searchable slide note."
+            $0.cards = [activeCard, Card(front: "Draft question", back: "Draft answer")]
+        }
+        _ = try await store.updateLecture(moduleID: module.id, lectureID: archived.id) { $0.cards = [savedArchivedCard] }
+        _ = try await store.updateLecture(moduleID: module.id, lectureID: legacy.id) { $0.cards = [legacyCard] }
+        try await store.setLectureArchived(moduleID: module.id, lectureID: archived.id, archived: true)
+        try await store.setModuleArchived(moduleID: module.id, archived: true)
+        let archivedBeforeExport = try await store.loadLecture(moduleID: module.id, lectureID: archived.id)
+        let originalExportMark = try #require(archivedBeforeExport.cards.first?.exported)
+
+        for contents in ModuleExportContents.allCases {
+            let archive = root.appendingPathComponent("Statistics.zip")
+            try await store.exportModule(moduleID: module.id, contents: contents, to: archive)
+            let extracted = root.appendingPathComponent(UUID().uuidString)
+            let unzip = Process()
+            unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            unzip.arguments = ["-x", "-k", archive.path, extracted.path]
+            try unzip.run()
+            unzip.waitUntilExit()
+            try #require(unzip.terminationStatus == 0)
+            let lectures = extracted.appendingPathComponent("Lectures")
+            #expect(try Set(FileManager.default.contentsOfDirectory(atPath: lectures.path)) == ["04 - Lecture-Test.pdf", "Archived"])
+            let exported = lectures.appendingPathComponent("04 - Lecture-Test.pdf")
+            let archivedPDF = lectures.appendingPathComponent("Archived/01 - Lecture.pdf")
+            #expect(try Data(contentsOf: archivedPDF) == Data(contentsOf: source))
+            if contents.includesNotes {
+                let pdf = try #require(PDFDocument(url: exported))
+                #expect(pdf.pageCount == 2)
+                #expect(pdf.page(at: 1)?.string?.contains("Searchable slide note.") == true)
+            } else {
+                #expect(try Data(contentsOf: exported) == Data(contentsOf: source))
+            }
+            let cards = extracted.appendingPathComponent("Flashcards - Anki.txt")
+            #expect(FileManager.default.fileExists(atPath: cards.path) == contents.includesFlashcards)
+            if contents.includesFlashcards {
+                let text = try String(contentsOf: cards, encoding: .utf8)
+                #expect(text.contains("Active question"))
+                #expect(text.contains("Archived question"))
+                #expect(text.contains("Legacy question"))
+                #expect(!text.contains("Draft question"))
+                #expect(FileManager.default.fileExists(atPath: extracted.appendingPathComponent("Anki Import Instructions.txt").path))
+            }
+        }
+
+        #expect(try await store.loadLecture(moduleID: module.id, lectureID: active.id).cards.first?.exported == nil)
+        #expect(try await store.loadLecture(moduleID: module.id, lectureID: archived.id).cards.first?.exported == originalExportMark)
+    }
+
+    @Test func failedModuleExportPreservesDestinationAndRejectsManagedPaths() async throws {
+        let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root.appendingPathComponent("library"))
+        let module = try await store.createModule(name: "Empty")
+        let existing = root.appendingPathComponent("Existing.zip")
+        let oldBytes = Data("previous contents".utf8)
+        try oldBytes.write(to: existing)
+        await #expect(throws: LibraryError.self) {
+            try await store.exportModule(moduleID: module.id, contents: .lectures, to: existing)
+        }
+        #expect(try Data(contentsOf: existing) == oldBytes)
+
+        let managed = store.rootURL.appendingPathComponent("Unsafe.zip")
+        await #expect(throws: LibraryError.self) {
+            try await store.exportModule(moduleID: module.id, contents: .lectures, to: managed)
+        }
+        #expect(!FileManager.default.fileExists(atPath: managed.path))
+    }
+
     @Test func unreadableFileIsNamedAndNothingIsImported() async throws {
         let root = try temporary(); defer { try? FileManager.default.removeItem(at: root) }
         let good = try writePDF("Good.pdf", pages: 2, width: 100, in: root)
