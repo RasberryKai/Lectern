@@ -296,7 +296,7 @@ private struct MathPreviewWebView: NSViewRepresentable {
             <head>
               <meta charset="utf-8">
               <meta name="viewport" content="width=device-width, initial-scale=1">
-              <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self' file:; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+              <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self' file:; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
               <style>
                 :root { color-scheme: \(colorScheme == .dark ? "dark" : "light"); \(variables) }
                 html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }

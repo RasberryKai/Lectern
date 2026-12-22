@@ -157,7 +157,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
     private func document(html: String) -> String {
         """
         <!doctype html><html><head><meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self' file:; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self' file:; style-src 'unsafe-inline'; img-src 'none'; font-src data:; connect-src 'none'; object-src 'none'">
         <style>
         :root{color-scheme:\(scheme == .dark ? "dark" : "light")}
         html,body{margin:0;padding:0;overflow:hidden}
