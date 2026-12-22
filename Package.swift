@@ -16,7 +16,7 @@ let package = Package(
         .executableTarget(
             name: "LecternApp",
             dependencies: ["LecternCore"],
-            resources: [.copy("Resources/MathJax"), .copy("Resources/ModuleArt")],
+            resources: [.copy("Resources/MathJax"), .copy("Resources/ModuleArt"), .copy("Resources/Interlude.html")],
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
         .testTarget(name: "LecternCoreTests", dependencies: ["LecternCore"], resources: [.copy("Fixtures")]),
