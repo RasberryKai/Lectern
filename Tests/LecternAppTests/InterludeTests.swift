@@ -13,6 +13,12 @@ struct InterludeTests {
         try #require(session.phase == phase)
     }
 
+    private func key(_ code: UInt16, _ text: String, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                      timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                                      charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+    }
+
     @Test func guideMatchesPhysicalLaneOrder() {
         #expect(InterludeGuide.lanes == ["a", "s", "d", "f", .space])
         var practice = InterludeGuide.Practice()
@@ -75,6 +81,9 @@ struct InterludeTests {
             #expect(result.judgments[3] >= session.tracks[0].counts[1])
         }
         #expect(session.best == (duel ? nil : 0))
+        let space = try key(Key.space, " ")
+        #expect(session.handleShortcut(space))
+        #expect(session.phase == .playing)
     }
 
     @Test func playPauseResumeRestartAndReturnToTracks() async throws {
@@ -89,15 +98,25 @@ struct InterludeTests {
             """, arguments: [:], in: nil, contentWorld: .defaultClient)
         session.settings.track = 2
         session.settings.duel = true
-        session.settings.difficulty = 2
+        for (index, code) in [UInt16(18), 19, 20].enumerated() {
+            let number = try key(code, String(index + 1))
+            #expect(session.handleShortcut(number))
+            #expect(session.settings.difficulty == index)
+        }
+        let modified = try key(18, "1", modifiers: .command)
+        #expect(!session.handleShortcut(modified))
+        #expect(session.settings.difficulty == 2)
         session.preview()
-        session.start()
+        let enter = try key(Key.returnKey, "\r")
+        #expect(session.handleShortcut(enter))
+        #expect(!session.handleShortcut(enter))
         try await Task.sleep(for: .milliseconds(450))
         _ = try await session.canvas.evaluateJavaScript("""
             document.dispatchEvent(new KeyboardEvent("keydown", {code:"Escape"}))
             """)
         try await wait(session, for: .paused)
-        session.resume()
+        let escape = try key(Key.escape, "\u{1B}")
+        #expect(session.handleShortcut(escape))
         #expect(session.phase == .countdown(3))
         for n in [3, 2, 1] { session.tick(n) }
         #expect(session.phase == .playing)

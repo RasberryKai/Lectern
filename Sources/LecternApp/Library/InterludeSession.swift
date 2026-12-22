@@ -95,6 +95,23 @@ final class InterludeSession: NSObject, WKNavigationDelegate {
         return try? JSONDecoder().decode(type, from: data)
     }
 
+    // Secondary shortcuts share the visible controls’ actions. Gameplay keys stay in WebKit.
+    func handleShortcut(_ event: NSEvent) -> Bool {
+        guard !event.isARepeat, Key.modifiers(event).isEmpty else { return false }
+        switch phase {
+        case .setup where Key.isReturn(event), .results where event.keyCode == Key.space:
+            start()
+        case .setup:
+            guard let number = Int(Key.letter(event)), (1...3).contains(number) else { return false }
+            settings.difficulty = number - 1
+        case .paused where event.keyCode == Key.escape:
+            resume()
+        default:
+            return false
+        }
+        return true
+    }
+
     func preview() {
         guard phase == .setup else { return }
         run("window.interlude.configure(settings)")

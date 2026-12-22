@@ -69,6 +69,13 @@ struct InterludeView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: guide)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: session.phase == .paused)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.phase == .results)
+        .background {
+            if !guide {
+                KeyMonitor { event, editing in
+                    !editing && session.handleShortcut(event)
+                }
+            }
+        }
         .onChange(of: session.settings) { session.preview() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
             session.pause()
@@ -149,18 +156,6 @@ struct InterludeView: View {
             }
         }
         .padding(28)
-        .background {
-            // Keep Return and the original number shortcuts available alongside Space.
-            if !guide {
-                Group {
-                    Button("Start", action: session.start).keyboardShortcut(.defaultAction)
-                    ForEach(0..<3) { index in
-                        Button("Difficulty \(index + 1)") { session.settings.difficulty = index }
-                            .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
-                    }
-                }.opacity(0).accessibilityHidden(true)
-            }
-        }
     }
 
     private func trackRow(_ index: Int) -> some View {
@@ -214,10 +209,6 @@ struct InterludeView: View {
             }.buttonStyle(SecondaryButtonStyle())
         }
         .frame(width: 360).panel(padding: 28)
-        .background {
-            Button("Resume", action: session.resume).keyboardShortcut(.cancelAction)
-                .opacity(0).accessibilityHidden(true)
-        }
     }
 
     private var resultTitle: String {
@@ -263,10 +254,6 @@ struct InterludeView: View {
                 Button("Play again", action: session.start).buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
             }
         }.panel(padding: 28)
-        .background {
-            Button("Play again", action: session.start).keyboardShortcut(.space, modifiers: [])
-                .opacity(0).accessibilityHidden(true)
-        }
     }
 }
 
