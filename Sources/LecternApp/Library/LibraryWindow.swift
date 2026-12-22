@@ -28,6 +28,8 @@ struct LibraryWindow: View {
                     .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
             } else if case .ready = model.phase, model.modules.isEmpty {
                 ModuleCreationForm()
+            } else if model.selection == .interlude, case .ready = model.phase {
+                InterludeView { model.selection = .overview }
             } else {
                 HStack(spacing: 0) {
                     Sidebar()
@@ -90,7 +92,7 @@ struct LibraryWindow: View {
             .frame(maxWidth: 560)
         case .ready:
             switch model.selection {
-            case .overview: OverviewView()
+            case .overview, .interlude: OverviewView()
             case .flashcards: FlashcardsView()
             case .module(let id): ModuleView(moduleID: id).id(id)
             case .export(let id, let lectureID): ExportView(moduleID: id, initialLectureID: lectureID).id(model.selection)
@@ -113,7 +115,13 @@ private struct Sidebar: View {
                 .anchorPreference(key: LaunchWordmarkDestination.self, value: .bounds) { $0 }
                 .opacity(launchWordmarkIsInOverlay ? 0 : 1)
                 .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 20)
-            SidebarRow(title: "Overview", detail: nil, isSelected: model.selection == .overview) { model.selection = .overview }
+            SidebarRow(title: "Overview", detail: nil, isSelected: model.selection == .overview) {
+                // Both handlers can fire on the final click, in either order.
+                if model.selection != .interlude { model.selection = .overview }
+            }
+            .simultaneousGesture(TapGesture(count: 3).onEnded {
+                if case .ready = model.phase { model.selection = .interlude }
+            })
             VStack(alignment: .leading, spacing: 0) {
                 Text("Study").eyebrow()
                     .padding(.horizontal, 22).padding(.bottom, 6)
