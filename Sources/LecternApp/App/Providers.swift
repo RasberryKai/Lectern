@@ -118,6 +118,11 @@ actor AskFixtureProvider: AIProvider {
             }
             if schema.contains(#""matches""#) { return AIResponse(content: #"{"matches":[{"question":1,"part":""}]}"#) }
             if schema.contains(#""explanation","question","answer""#) {
+                for text in [#"{"explanation":"Assign the bundle price "#, #"to its components.","question":"Split "#, #"€90 equally.","answer":"€45 "#] {
+                    try await Task.sleep(for: .seconds(2))
+                    onEvent(.text(text))
+                }
+                try await Task.sleep(for: .seconds(2))
                 return AIResponse(content: #"{"explanation":"Assign the bundle price to its components.","question":"Split €90 equally.","answer":"€45 each."}"#)
             }
             if schema.contains(#""message","edits""#) {

@@ -7,6 +7,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
     }
     public struct Explanation: Codable, Equatable, Sendable {
         public let explanation, question, answer: String
+        public var length: Int { explanation.count + question.count + answer.count }
     }
     public struct Part: Codable, Equatable, Identifiable, Sendable {
         public var id = UUID()

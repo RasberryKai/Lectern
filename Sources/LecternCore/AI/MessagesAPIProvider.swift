@@ -86,6 +86,7 @@ public struct MessagesAPIProvider: AIProvider {
                     endpoint: endpoint,
                     maxOutputTokens: maxOutputTokens,
                     outputSchema: request.outputSchema,
+                    live: request.isLive == true,
                     supportingImages: (request.generationImages ?? []).map { ($0, try $0.verifiedData(in: request.workingDirectory)) }
                 )
                 guard let bodySize = urlRequest.httpBody?.count, bodySize <= maximumRequestBytes else {
@@ -393,6 +394,7 @@ public struct MessagesAPIProvider: AIProvider {
                                maxOutputTokens: Int,
                                allowsCardCreation: Bool = false,
                                outputSchema: String? = nil,
+                               live: Bool = false,
                                supportingImages: [(GenerationImageAsset, Data)] = []) throws -> URLRequest {
         var content: [[String: Any]] = []
         let segments = cachedPromptSegments(prompt)
@@ -436,10 +438,10 @@ public struct MessagesAPIProvider: AIProvider {
             let rawSchema = try JSONSerialization.jsonObject(with: schemaData)
             body["output_config"] = [
                 "format": ["type": "json_schema", "schema": sanitizedSchema(rawSchema)],
-                "effort": effort(for: kind)
+                "effort": live ? "low" : effort(for: kind)
             ]
         } else {
-            body["output_config"] = ["effort": effort(for: kind)]
+            body["output_config"] = ["effort": live ? "low" : effort(for: kind)]
         }
 
         let bodyData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .fragmentsAllowed])

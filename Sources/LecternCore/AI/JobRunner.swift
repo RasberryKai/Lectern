@@ -130,6 +130,9 @@ public actor JobRunner {
     var stoppingLectureChats: Set<UUID> = []
     var solveVariantSlotBusy = false
     var solveVariantWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+    /// Parts of the topic map the student has opened. They never wait for background work.
+    var liveReadings = 0
+    var liveReadingWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
     var reservations = Set<String>()
     var progress: [UUID: JobProgress] = [:]
     private var subscribers: [UUID: AsyncStream<JobProgress>.Continuation] = [:]

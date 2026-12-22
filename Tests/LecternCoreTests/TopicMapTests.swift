@@ -148,4 +148,101 @@ struct TopicMapTests {
             _ = try JSONSerialization.jsonObject(with: Data(try #require(request.outputSchema).utf8))
         }
     }
+
+    /// Answers only when told to, so a test decides which reading finishes first.
+    private actor GatedProvider: AIProvider {
+        nonisolated let backend: AIBackend = .claudeCLI
+        private var waiting: [(AIRequest, CheckedContinuation<AIResponse, Never>)] = []
+        private(set) var requests: [AIRequest] = []
+
+        func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+            requests.append(request)
+            if request.isLive == true {
+                onEvent(.text(#"{"explanation":"First ha"#))
+                onEvent(.text(#"lf","question":"Q"#))
+            }
+            return await withCheckedContinuation { waiting.append((request, $0)) }
+        }
+
+        func started(_ count: Int) async throws {
+            for _ in 0..<1000 where requests.count < count { try await Task.sleep(for: .milliseconds(5)) }
+            try #require(requests.count >= count)
+        }
+
+        func answer(_ text: String, _ content: String) throws {
+            let index = try #require(waiting.firstIndex { $0.0.prompt.contains(text) })
+            waiting.remove(at: index).1.resume(returning: AIResponse(content: content))
+        }
+    }
+
+    private actor Drafts {
+        private(set) var last: TopicMap.Explanation?
+        func add(_ draft: TopicMap.Explanation) { if draft.length > (last?.length ?? 0) { last = draft } }
+    }
+
+    @Test func partsAreReadSideBySideAndDuringAMapUpdate() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Psychology")
+        func upload(_ name: String, width: CGFloat) async throws {
+            let pdf = PDFDocument(), page = PDFPage()
+            page.setBounds(CGRect(x: 0, y: 0, width: width, height: 480), for: .mediaBox)
+            pdf.insert(page, at: 0)
+            let url = root.appendingPathComponent(name)
+            try #require(pdf.write(to: url))
+            _ = try await store.importPDF(from: url, moduleID: module.id)
+        }
+        try await upload("Psych 1.pdf", width: 640)
+        let skills = #"{"skills":[{"topic":"Method","part":"Theory","pages":[1]},{"topic":"Method","part":"Hypothesis","pages":[1]}]}"#
+        let provider = GatedProvider()
+        let runner = JobRunner(store: store, providers: [provider])
+        let generate = { @Sendable in try await runner.generateMap(module.id, backend: .claudeCLI, model: "opus") { _, _, _ in } }
+        let first = Task { try await generate() }
+        try await provider.started(1)
+        try await provider.answer("Read this lecture only", skills)
+        let parts = try #require(try await first.value.map).topics[0].parts
+
+        // The update holds the background slot until the end of the test.
+        try await upload("Psych 2.pdf", width: 641)
+        let update = Task { try await generate() }
+        try await provider.started(2)
+
+        let drafts = Drafts()
+        let theory = Task { try await runner.explainPart(parts[0].id, in: module.id, backend: .claudeCLI, model: "opus") { draft in
+            Task { await drafts.add(draft) }
+        } }
+        try await provider.started(3)
+        let hypothesis = Task { try await runner.explainPart(parts[1].id, in: module.id, backend: .claudeCLI, model: "opus") }
+        try await provider.started(4)
+        for _ in 0..<1000 where await drafts.last?.question != "Q" { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await drafts.last == .init(explanation: "First half", question: "Q", answer: ""))
+
+        try await provider.answer("\nHypothesis", #"{"explanation":"H","question":"Q","answer":"A"}"#)
+        _ = try await hypothesis.value
+        try await provider.answer("\nTheory", #"{"explanation":"T","question":"Q","answer":"A"}"#)
+        _ = try await theory.value
+        try await provider.answer("Read this lecture only", skills)
+        let updated = try #require(try await update.value.map)
+        #expect(updated.topics[0].parts.map { $0.detail?.explanation } == ["T", "H"])
+        #expect(updated.topics[0].parts.allSatisfy { $0.sources.count == 2 })
+        #expect(try await LibraryStore(rootURL: root).workspace(module.id).map == updated)
+    }
+
+    @Test func onlyExplanationsThatStillFitAreKept() {
+        let text = TopicMap.Explanation(explanation: "E", question: "Q", answer: "A")
+        let page = TopicMap.Page(lectureID: UUID(), page: 1)
+        var base = TopicMap()
+        base.contents.topics = [.init(title: "Topic", parts: ["Same", "Renamed", "Asked", "Cleared"].map { .init(title: $0, sources: [page]) })]
+        base.contents.topics[0].parts[3].detail = text
+        var latest = base
+        for i in 0..<3 { latest.contents.topics[0].parts[i].detail = text }
+        var next = base
+        next.contents.topics[0].parts[1].title = "New name"
+        next.contents.evidence = [.init(fileID: UUID(), question: 1, partID: base.topics[0].parts[2].id)]
+        next.clearExplanation(base.topics[0].parts[3].id)
+        next.keepExplanations(from: latest, base: base.contents)
+        #expect(next.topics[0].parts.map { $0.detail != nil } == [true, false, false, false])
+    }
 }
