@@ -113,8 +113,131 @@ struct CustomStudySettingsTests {
         #expect(session.status == .limited)
         #expect(session.progress == (2, 2))
         session.keepGoing()
-        #expect(session.progress == session.queueProgress)
-        #expect(session.progress.total == 4)
+        // Both cards stay done. The retry after the miss is one more piece of work.
+        #expect(session.progress == (2, 5))
+        for completed in 3...5 {
+            await grade(session, .good)
+            #expect(session.progress == (completed, 5))
+        }
+        #expect(session.status == .done)
+    }
+
+    /// Kai: "The progress bar shouldn't go down, just the max up."
+    @Test(arguments: [1, 3]) func keepGoingKeepsTheDoneCount(misses: Int) async throws {
+        let f = try await Fixture(cards: 57)
+        defer { f.remove() }
+        var preferences = try await f.app.store.studyPreferences()
+        preferences.defaults.newCardLimit = 57
+        try await f.app.store.saveStudyPreferences(preferences)
+        await f.app.refreshStudy()
+        f.set { $0.stop = .cards(4) }
+        await f.app.startStudy(scope: .all)
+        let session = try #require(f.app.studySession)
+        for index in 0..<4 { await grade(session, index < misses ? .again : .good) }
+        #expect(session.status == .limited && session.progress == (4, 4))
+        session.keepGoing()
+        #expect(session.progress == (4, 57 + misses))
+        await session.skip()
+        #expect(session.progress == (4, 57 + misses))
+        await grade(session, .again)
+        #expect(session.progress == (4, 57 + misses))
+        await session.undoLast()
+        await grade(session, .good)
+        #expect(session.progress == (5, 57 + misses))
+        await session.disable()
+        #expect(session.progress == (6, 57 + misses))
+    }
+
+    @Test(arguments: [true, false]) func undoingTheLastLimitedCardAfterKeepGoingTakesBackOnlyThatCard(missedLast: Bool) async throws {
+        let f = try await Fixture(cards: 4)
+        defer { f.remove() }
+        f.set { $0.stop = .cards(2) }
+        await f.app.startStudy(scope: .all)
+        let session = try #require(f.app.studySession)
+        await grade(session, missedLast ? .good : .again)
+        await grade(session, missedLast ? .again : .good)
+        #expect(session.progress == (2, 2))
+        await session.undoLast()
+        #expect(session.progress == (1, 2))
+        await grade(session, missedLast ? .again : .good)
+        session.keepGoing()
+        #expect(session.progress == (2, 5))
+        await session.undoLast()
+        #expect(session.progress == (1, missedLast ? 4 : 5))
+        await grade(session, .good)
+        #expect(session.progress == (2, missedLast ? 4 : 5))
+    }
+
+    @Test func aCardDisabledBeforeTheLimitDoesNotChangeTheDoneCountOnKeepGoing() async throws {
+        let f = try await Fixture(cards: 5)
+        defer { f.remove() }
+        f.set { $0.stop = .cards(2) }
+        await f.app.startStudy(scope: .all)
+        let session = try #require(f.app.studySession)
+        await session.disable()
+        #expect(session.progress == (0, 2))
+        await grade(session, .good)
+        await grade(session, .good)
+        session.keepGoing()
+        #expect(session.progress == (2, 4))
+        await grade(session, .good)
+        await grade(session, .good)
+        #expect(session.status == .done && session.progress == (4, 4))
+    }
+
+    @Test func aLimitThatCanNoLongerBeReachedKeepsTheDoneCount() async throws {
+        let f = try await Fixture(cards: 4)
+        defer { f.remove() }
+        f.set { $0.stop = .cards(4) }
+        await f.app.startStudy(scope: .all)
+        let session = try #require(f.app.studySession)
+        for _ in 1...3 { await grade(session, .again) }
+        #expect(session.progress == (3, 4))
+        await session.disable()
+        #expect(session.progress == (3, 6))
+        await session.undoLast()
+        #expect(session.progress == (3, 4))
+        await session.disable()
+        for completed in 4...6 {
+            await grade(session, .good)
+            #expect(session.progress == (completed, 6))
+        }
+        #expect(session.status == .done)
+    }
+
+    @Test func aLimitThatComesIntoReachKeepsTheDoneCount() async throws {
+        let f = try await Fixture(cards: 4)
+        defer { f.remove() }
+        // Two cards have reviews that come due during the session.
+        var due = Date()
+        for entry in try #require(f.app.studyCatalog.decks.first).approvedCards.suffix(2) {
+            let state = try await f.app.store.gradeStudyCard(entry, rating: .good, eventID: UUID(), now: Date(),
+                                                             answeringTime: 1, permitEarly: false, extraNewPerModule: 0)
+            due = max(due, state.due)
+        }
+        await f.app.refreshStudy()
+        f.set { $0.stop = .cards(3) }
+        await f.app.startStudy(scope: .all)
+        let session = try #require(f.app.studySession)
+        #expect(session.progress == (0, 2))
+        await session.disable()
+        #expect(session.progress == (1, 2))
+        let later = due.addingTimeInterval(1)
+        session.admitDueCards(from: try await f.app.store.studyCatalog(now: later), at: later)
+        #expect(session.progress == (1, 4))
+    }
+
+    @Test func aMinuteLimitKeepsTheDoneCountOnKeepGoing() async throws {
+        let f = try await Fixture(cards: 3)
+        defer { f.remove() }
+        f.set { $0.stop = .minutes(1) }
+        await f.app.startStudy(scope: .all)
+        let session = try #require(f.app.studySession)
+        await grade(session, .again)
+        await grade(session, .good)
+        let before = session.progress
+        session.keepGoing()
+        #expect(session.progress == before)
     }
 
     @Test func aLimitAboveTheQueueShowsTheQueue() async throws {

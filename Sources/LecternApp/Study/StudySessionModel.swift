@@ -65,6 +65,14 @@ final class StudySessionModel {
         let retryAfterMiss: Bool
     }
 
+    /// What `progress` counts: the card limit or the whole queue.
+    private struct ProgressBasis {
+        var isLimit = false
+        /// Added to both numbers, so the done count stays when the basis changes.
+        var offset = 0
+        var shownCompleted = 0
+    }
+
     private struct Undo {
         enum Action {
             case grade(id: UUID, rating: StudyRating, state: StudyMemoryState)
@@ -72,6 +80,7 @@ final class StudySessionModel {
             case skip(queuedID: UUID, wasRevealed: Bool)
         }
         let position: Int
+        let progressBasis: ProgressBasis
         let action: Action
         var solveCase: SolveCase? = nil
         var solveResponse: StudySolveResponse? = nil
@@ -98,6 +107,7 @@ final class StudySessionModel {
     private let maxCardsBeforeRetry = 15
     private var undo: Undo?
     private var limitLifted = false
+    private var progressBasis = ProgressBasis()
     private var gradedIDs: [CardKey: Int] = [:]
     private var attemptID = UUID()
     private var solvePresentationID = UUID()
@@ -137,6 +147,7 @@ final class StudySessionModel {
         queue = plan.cards.map { Attempt(entry: $0) }
         status = plan.cards.isEmpty ? .empty : .studying
         if status == .empty { finishedAt = now }
+        progressBasis.isLimit = reachableLimit != nil
     }
 
     var current: StudyCard? { status == .studying && queue.indices.contains(position) ? queue[position].entry : nil }
@@ -169,11 +180,36 @@ final class StudySessionModel {
         return (completed.count, completed.count + pending.count)
     }
 
-    /// A card limit ends the session after that many different cards, so count towards it while it can be reached.
+    /// Progress towards the card limit, or through the whole queue. Only Undo lowers the done count.
     var progress: (completed: Int, total: Int) {
-        guard case .cards(let limit) = options.stop, !limitLifted else { return queueProgress }
+        let counts = progressBasis.isLimit ? limitProgress : queueProgress
+        return (counts.completed + progressBasis.offset, counts.total + progressBasis.offset)
+    }
+
+    private var limitProgress: (completed: Int, total: Int) {
+        guard case .cards(let limit) = options.stop else { return queueProgress }
+        return (min(distinctGradeCount, limit), limit)
+    }
+
+    /// The card limit while it applies and enough different cards are left to reach it.
+    private var reachableLimit: Int? {
+        guard case .cards(let limit) = options.stop, !limitLifted else { return nil }
         let reachable = Set(gradedIDs.keys).union(queue[position...].lazy.map { CardKey($0.entry) }).count
-        return limit <= reachable ? (min(distinctGradeCount, limit), limit) : queueProgress
+        return limit <= reachable ? limit : nil
+    }
+
+    /// Call after every change to the queue. The limit counts a missed card as done and the queue doesn't, so
+    /// switching between them would take progress back. The done count stays and the retry adds to the total.
+    private func updateProgressBasis() {
+        let isLimit = reachableLimit != nil
+        if isLimit != progressBasis.isLimit {
+            progressBasis.isLimit = isLimit
+            progressBasis.offset = 0
+            let difference = progressBasis.shownCompleted - progress.completed
+            // Keep going shows exactly the same count. Otherwise the change itself may have finished a card.
+            progressBasis.offset = limitLifted ? difference : max(0, difference)
+        }
+        progressBasis.shownCompleted = progress.completed
     }
 
     private static func scopeLabel(for scope: StudyScope, in app: AppModel) -> String {
@@ -264,6 +300,7 @@ final class StudySessionModel {
             let upcoming = queue.dropFirst(position + 1)
             let insertion = upcoming.firstIndex { !$0.isLiveDue } ?? queue.endIndex
             queue.insert(contentsOf: due, at: insertion)
+            updateProgressBasis()
         }
         return duePlan.nextDue
     }
@@ -546,7 +583,7 @@ final class StudySessionModel {
                 let retry = Attempt(entry: next, isRetry: true)
                 queue.insert(retry, at: retryIndex)
             }
-            undo = Undo(position: position, action: .grade(id: eventID, rating: rating, state: state),
+            undo = Undo(position: position, progressBasis: progressBasis, action: .grade(id: eventID, rating: rating, state: state),
                         solveCase: solveCase, solveResponse: response)
             gradeCount += 1
             gradedIDs[CardKey(entry), default: 0] += 1
@@ -572,7 +609,7 @@ final class StudySessionModel {
             let updated = try await app.store.setStudyCardDisabled(entry, disabled: true)
             var disabledEntry = entry
             disabledEntry.card = updated
-            undo = Undo(position: position, action: .disable(updated: disabledEntry))
+            undo = Undo(position: position, progressBasis: progressBasis, action: .disable(updated: disabledEntry))
             toast = nil
             advance()
             app.scheduleReload()
@@ -609,6 +646,8 @@ final class StudySessionModel {
                 revealFlip = wasRevealed
             }
             position = undo.position
+            progressBasis = undo.progressBasis
+            updateProgressBasis()
             self.undo = nil
             status = .studying
             resetCard()
@@ -702,6 +741,7 @@ final class StudySessionModel {
         resumeClock()
         resetCard()
         if let due = admitDueCards(from: app.studyCatalog, at: app.studyNow) { app.watchStudyDue(due) }
+        updateProgressBasis()
     }
 
     func back() async {
@@ -746,7 +786,7 @@ final class StudySessionModel {
             var attempt = queue.remove(at: position)
             if currentSolveCase != nil { attempt.solvePresentationID = solvePresentationID }
             queue.insert(attempt, at: destination)
-            undo = Undo(position: position, action: .skip(queuedID: attempt.queueID, wasRevealed: revealed),
+            undo = Undo(position: position, progressBasis: progressBasis, action: .skip(queuedID: attempt.queueID, wasRevealed: revealed),
                         solveCase: currentSolveCase, solveResponse: solveResponse)
             toast = nil
             transition()
@@ -761,6 +801,7 @@ final class StudySessionModel {
     }
 
     private func transition() {
+        updateProgressBasis()
         resetCard()
         if !queue.indices.contains(position) {
             finish(.done)
