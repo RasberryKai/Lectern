@@ -8,8 +8,6 @@ enum SolveLabelEmphasis {
         let text: String
         let bold: Bool
         let italic: Bool
-        /// Drawn in the renderer's highlight colour and weight.
-        var highlighted = false
     }
 
     private static let escapedDollar = try? NSRegularExpression(pattern: #"\\\$"#)

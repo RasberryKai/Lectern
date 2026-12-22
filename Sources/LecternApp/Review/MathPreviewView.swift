@@ -73,8 +73,8 @@ struct RenderedCardText: View {
                     MathPreviewWebView(
                         previewText: analysis.previewText,
                         emphasisRuns: inlineEmphasis ? SolveLabelEmphasis.runs(analysis.previewText) : [],
-                        appearance: .init(size: size, emphasized: emphasized, lineHeight: size + (isLabel ? 4 : 9)),
-                        presentation: .init(ink: ink.resolve(in: environment)),
+                        appearance: .init(size: size, emphasized: emphasized, ink: ink.resolve(in: environment),
+                                          lineHeight: size + (isLabel ? 4 : 9)),
                         contentHeight: $contentHeight
                     )
                     .frame(height: max(contentHeight, ceil(size * 1.2)))
@@ -103,54 +103,15 @@ struct RenderedCardText: View {
     }
 }
 
-/// Text and math runs cut off after a number of lines. Colours and the line limit change without a reload,
-/// so a row can open and close without flashing.
-struct ClampedMathText: View {
-    let runs: [SolveLabelEmphasis.Run]
-    let size: CGFloat
-    let lineHeight: CGFloat
-    let ink: Color
-    let highlight: Color
-    let highlightWeight: Int
-    let lineLimit: Int
-    @Environment(\.self) private var environment
-    @State private var contentHeight: CGFloat = 0
-
-    var body: some View {
-        MathPreviewWebView(
-            previewText: runs.map(\.text).joined(),
-            emphasisRuns: runs,
-            appearance: .init(size: size, emphasized: false, lineHeight: lineHeight),
-            presentation: .init(ink: ink.resolve(in: environment), highlight: highlight.resolve(in: environment),
-                                highlightWeight: highlightWeight, lineLimit: lineLimit),
-            contentHeight: $contentHeight
-        )
-        .frame(height: max(contentHeight, lineHeight))
-        .allowsHitTesting(false)
-    }
-}
-
 private struct MathPreviewWebView: NSViewRepresentable {
     struct Appearance: Equatable {
         let size: CGFloat
         let emphasized: Bool
-        let lineHeight: CGFloat
-    }
-
-    /// What can change in a loaded page.
-    struct Presentation: Equatable {
         let ink: Color.Resolved
-        var highlight: Color.Resolved?
-        var highlightWeight = 600
-        var lineLimit: Int?
+        let lineHeight: CGFloat
 
-        var cssVariables: [String: String] {
-            ["--ink": Self.css(ink), "--highlight": Self.css(highlight ?? ink),
-             "--highlight-weight": String(highlightWeight), "--lines": lineLimit.map(String.init) ?? "none"]
-        }
-
-        private static func css(_ color: Color.Resolved) -> String {
-            "color(srgb \(color.red) \(color.green) \(color.blue) / \(color.opacity))"
+        var cssInk: String {
+            "color(srgb \(ink.red) \(ink.green) \(ink.blue) / \(ink.opacity))"
         }
     }
 
@@ -158,7 +119,6 @@ private struct MathPreviewWebView: NSViewRepresentable {
     let previewText: String
     let emphasisRuns: [SolveLabelEmphasis.Run]
     let appearance: Appearance
-    let presentation: Presentation
     @Binding var contentHeight: CGFloat
 
     func makeCoordinator() -> Coordinator {
@@ -180,8 +140,7 @@ private struct MathPreviewWebView: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.contentHeight = $contentHeight
-        context.coordinator.load(previewText, emphasisRuns: emphasisRuns, appearance: appearance, presentation: presentation,
-                                 colorScheme: colorScheme, in: webView)
+        context.coordinator.load(previewText, emphasisRuns: emphasisRuns, appearance: appearance, colorScheme: colorScheme, in: webView)
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -194,24 +153,13 @@ private struct MathPreviewWebView: NSViewRepresentable {
         private var loadedRuns: [SolveLabelEmphasis.Run] = []
         private var loadedColorScheme: ColorScheme?
         private var loadedAppearance: Appearance?
-        private var presentation: Presentation?
-        private var shownPresentation: Presentation?
-        private var navigation: WKNavigation?
-        private var loaded = false
 
         init(contentHeight: Binding<CGFloat>) {
             self.contentHeight = contentHeight
         }
 
-        func load(_ text: String, emphasisRuns: [SolveLabelEmphasis.Run], appearance: Appearance, presentation: Presentation,
-                  colorScheme: ColorScheme, in webView: WKWebView) {
-            self.presentation = presentation
-            guard loadedText != text || loadedRuns != emphasisRuns || loadedColorScheme != colorScheme || loadedAppearance != appearance else {
-                present(in: webView)
-                return
-            }
-            loaded = false
-            shownPresentation = presentation
+        func load(_ text: String, emphasisRuns: [SolveLabelEmphasis.Run], appearance: Appearance, colorScheme: ColorScheme, in webView: WKWebView) {
+            guard loadedText != text || loadedRuns != emphasisRuns || loadedColorScheme != colorScheme || loadedAppearance != appearance else { return }
             loadedText = text
             loadedRuns = emphasisRuns
             loadedColorScheme = colorScheme
@@ -219,8 +167,7 @@ private struct MathPreviewWebView: NSViewRepresentable {
 
             let encodedSource = Data(text.utf8).base64EncodedString()
             let encodedRuns = (try? JSONEncoder().encode(emphasisRuns))?.base64EncodedString() ?? ""
-            let html = Self.html(encodedSource: encodedSource, encodedRuns: encodedRuns, appearance: appearance,
-                                 presentation: presentation, colorScheme: colorScheme)
+            let html = Self.html(encodedSource: encodedSource, encodedRuns: encodedRuns, appearance: appearance, colorScheme: colorScheme)
 #if SWIFT_PACKAGE
             let resourceBundle = Bundle.appResources
 #else
@@ -228,22 +175,7 @@ private struct MathPreviewWebView: NSViewRepresentable {
 #endif
             let mathJaxDirectory = resourceBundle.resourceURL?
                 .appendingPathComponent("MathJax", isDirectory: true)
-            navigation = webView.loadHTMLString(html, baseURL: mathJaxDirectory)
-        }
-
-        private func present(in webView: WKWebView) {
-            guard loaded, let presentation, presentation != shownPresentation else { return }
-            shownPresentation = presentation
-            webView.callAsyncJavaScript(
-                "for (const [name, value] of Object.entries(variables)) document.documentElement.style.setProperty(name, value);",
-                arguments: ["variables": presentation.cssVariables], in: nil, in: .page, completionHandler: nil
-            )
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            guard self.navigation === navigation else { return }
-            loaded = true
-            present(in: webView)
+            webView.loadHTMLString(html, baseURL: mathJaxDirectory)
         }
 
         func userContentController(
@@ -287,10 +219,8 @@ private struct MathPreviewWebView: NSViewRepresentable {
             )
         }
 
-        private static func html(encodedSource: String, encodedRuns: String, appearance: Appearance,
-                                 presentation: Presentation, colorScheme: ColorScheme) -> String {
-            let variables = presentation.cssVariables.map { "\($0.key): \($0.value);" }.joined(separator: " ")
-            return """
+        private static func html(encodedSource: String, encodedRuns: String, appearance: Appearance, colorScheme: ColorScheme) -> String {
+            """
             <!doctype html>
             <html lang="en">
             <head>
@@ -298,13 +228,11 @@ private struct MathPreviewWebView: NSViewRepresentable {
               <meta name="viewport" content="width=device-width, initial-scale=1">
               <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self' file:; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
               <style>
-                :root { color-scheme: \(colorScheme == .dark ? "dark" : "light"); \(variables) }
+                :root { color-scheme: \(colorScheme == .dark ? "dark" : "light"); }
                 html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
-                body { color: var(--ink); font: \(appearance.emphasized ? 600 : 400) \(appearance.size)px/\(appearance.lineHeight)px -apple-system, BlinkMacSystemFont, sans-serif; }
+                body { color: \(appearance.cssInk); font: \(appearance.emphasized ? 600 : 400) \(appearance.size)px/\(appearance.lineHeight)px -apple-system, BlinkMacSystemFont, sans-serif; }
                 #card { display: flow-root; }
                 #content { display: flow-root; white-space: pre-wrap; overflow-wrap: anywhere; }
-                \(presentation.lineLimit == nil ? "" : "#content { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); overflow: hidden; }")
-                .highlight { color: var(--highlight); font-weight: var(--highlight-weight); }
                 mjx-container { max-width: 100%; }
                 mjx-container svg { max-width: 100%; height: auto; }
                 #status { display: none; margin-top: 5px; padding: 4px 7px; border-radius: 4px; background: #fff1d6; color: #714500; font: 12px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; }
@@ -365,10 +293,9 @@ private struct MathPreviewWebView: NSViewRepresentable {
                 const runs = JSON.parse(decode('\(encodedRuns)') || '[]');
                 if (!runs.length) content.textContent = decode('\(encodedSource)');
                 else for (const run of runs) {
-                  if (!run.bold && !run.italic && !run.highlighted) content.append(document.createTextNode(run.text));
+                  if (!run.bold && !run.italic) content.append(document.createTextNode(run.text));
                   else {
                     const span = document.createElement('span');
-                    if (run.highlighted) span.className = 'highlight';
                     if (run.bold) span.style.fontWeight = '700';
                     if (run.italic) span.style.fontStyle = 'italic';
                     span.textContent = run.text;
@@ -399,10 +326,8 @@ private struct MathPreviewWebView: NSViewRepresentable {
     }
 }
 
-struct MathPreviewAnalysis {
+private struct MathPreviewAnalysis {
     let previewText: String
-    /// Character offsets of the math that gets typeset, delimiters included.
-    let mathRanges: [Range<Int>]
     let shouldShow: Bool
     let warning: String?
 
@@ -410,7 +335,7 @@ struct MathPreviewAnalysis {
         let characters = Array(text)
         var recognizedDollarDelimiters = Set<Int>()
         var messages = Set<String>()
-        var mathRanges: [Range<Int>] = []
+        var foundMath = false
         var foundAmbiguousDollarPair = false
         var index = 0
 
@@ -420,7 +345,7 @@ struct MathPreviewAnalysis {
                 if next == "(" || next == "[" {
                     let closing: Character = next == "(" ? ")" : "]"
                     if let closeIndex = Self.findClosingBackslash(closing, from: index + 2, in: characters) {
-                        mathRanges.append(index..<closeIndex + 2)
+                        foundMath = true
                         index = closeIndex + 2
                     } else {
                         messages.insert("A TeX math delimiter is missing its closing partner; the source is still shown as text.")
@@ -442,7 +367,7 @@ struct MathPreviewAnalysis {
                         if closeIndex == index + 2 {
                             messages.insert("An empty display-math pair was kept as text.")
                         } else {
-                            mathRanges.append(index..<closeIndex + 2)
+                            foundMath = true
                             recognizedDollarDelimiters.formUnion([index, index + 1, closeIndex, closeIndex + 1])
                         }
                         index = closeIndex + 2
@@ -460,7 +385,7 @@ struct MathPreviewAnalysis {
                     let candidate = String(characters[(index + 1)..<closeIndex])
                     if !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                        Self.looksLikeInlineMath(candidate) {
-                        mathRanges.append(index..<closeIndex + 1)
+                        foundMath = true
                         recognizedDollarDelimiters.formUnion([index, closeIndex])
                     } else {
                         foundAmbiguousDollarPair = true
@@ -484,8 +409,7 @@ struct MathPreviewAnalysis {
         }
 
         previewText = String(previewCharacters)
-        self.mathRanges = mathRanges
-        shouldShow = !mathRanges.isEmpty || !messages.isEmpty
+        shouldShow = foundMath || !messages.isEmpty
         warning = messages.sorted().joined(separator: " ").nilIfEmpty
     }
 
