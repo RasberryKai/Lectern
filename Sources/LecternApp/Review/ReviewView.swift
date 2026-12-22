@@ -70,9 +70,10 @@ struct ReviewView: View {
                     CardDetail(model: model, card: card, focus: focus)
                         .id(card.id)
                 }
-            } else if model.activeCards.isEmpty, let job = model.cardRuns.first {
-                CardRunBlock(model: model, job: job, large: true)
-            } else { emptyState }
+            } else if !model.activeCards.isEmpty || model.cardRuns.isEmpty {
+                // While the first cards are written, a sidebar shows the progress and the stage stays empty.
+                emptyState
+            }
         }
     }
 
@@ -168,7 +169,6 @@ private struct CardList: View {
     @Bindable var model: LectureWindowModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var expanded = Set<UUID>()
 
     private func row(_ card: Card, numbers: [UUID: Int]) -> some View {
         Button { model.selectCard(card.id) } label: {
@@ -181,7 +181,27 @@ private struct CardList: View {
         .accessibilityAddTraits(card.id == model.selectedCardID ? .isSelected : [])
         .accessibilityLabel("Card \(numbers[card.id] ?? 0), \(card.front), \(card.verdict.v2Title)")
         .accessibilityHint(card.solve == nil ? "" : "Solve card")
-        .id(card.id)
+    }
+
+    private enum ListItem: Identifiable {
+        case run(Job, count: Int), card(Card), divider
+        private static let dividerID = UUID()
+        var id: UUID {
+            switch self {
+            case .run(let job, _): job.id
+            case .card(let card): card.id
+            case .divider: Self.dividerID
+            }
+        }
+    }
+
+    private func listItems(_ list: (justAdded: [(job: Job, cards: [Card])], rest: [Card])) -> [ListItem] {
+        let headings = list.justAdded.count + model.hiddenRuns.count > 1
+        var items = list.justAdded.flatMap { group in
+            (headings ? [ListItem.run(group.job, count: group.cards.count)] : []) + group.cards.map(ListItem.card)
+        }
+        if !items.isEmpty && !list.rest.isEmpty { items.append(.divider) }
+        return items + list.rest.map(ListItem.card)
     }
 
     var body: some View {
@@ -209,54 +229,41 @@ private struct CardList: View {
             .padding(.bottom, 12)
             Rectangle().fill(Theme.border).frame(height: 1)
             let numbers = model.cardNumbers
-            let visible = model.visibleCards
-            let groups = Dictionary(grouping: visible.filter { $0.verdict.isAwaitingReview }) { card -> UUID? in
-                card.creationRunID
-            }
-            let landed = model.lecture.jobs.filter { $0.isCardRun == true && groups[$0.id] != nil }
-                .sorted { ($0.finishedAt ?? $0.startedAt) > ($1.finishedAt ?? $1.startedAt) }
-            let recentIDs = Set(landed.flatMap { groups[$0.id] ?? [] }.map(\.id))
-            let older = visible.filter { !recentIDs.contains($0.id) }
+            let list = model.reviewList
+            let items = listItems(list)
             let running = model.hiddenRuns
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 2) {
-                        if !running.isEmpty || !landed.isEmpty {
+                    // Progress rows stay out of the lazy stack: it doesn't bring back a row that folded to zero height.
+                    VStack(spacing: 2) {
+                        // The first cards of a lecture go straight into the main list.
+                        if !list.justAdded.isEmpty || (!running.isEmpty && !model.activeCards.isEmpty) {
                             Text("Just added").eyebrow().frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                            ForEach(running) { job in
-                                CardRunRow(model: model, job: job)
-                                    .transition(reduceMotion ? .opacity : .modifier(active: FoldRunRow(fraction: 0), identity: FoldRunRow(fraction: 1)))
-                            }
-                            ForEach(landed) { job in
-                                let cards = groups[job.id] ?? []
-                                let showAll = expanded.contains(job.id) || cards.dropFirst(3).contains { $0.id == model.selectedCardID }
-                                if landed.count + running.count > 1 {
+                        }
+                        ForEach(running) { job in
+                            CardRunRow(model: model, job: job)
+                                .transition(reduceMotion ? .opacity : .modifier(active: FoldRunRow(fraction: 0), identity: FoldRunRow(fraction: 1)))
+                        }
+                        if list.justAdded.isEmpty && !running.isEmpty && !list.rest.isEmpty { Divider().padding(8) }
+                        // One ForEach for every row: a card that moves between two keeps a stale copy in the lazy stack.
+                        LazyVStack(spacing: 2) {
+                            ForEach(items) { item in
+                                switch item {
+                                case .run(let job, let count):
                                     let time = (job.finishedAt ?? job.startedAt).formatted(date: .omitted, time: .shortened)
-                                    Text("\(model.runChatName(job)) · \(Format.count(cards.count, "card")) from \(model.runOrigin(job)) · \(time)")
+                                    Text("\(model.runChatName(job)) · \(Format.count(count, "card")) from \(model.runOrigin(job)) · \(time)")
                                         .lineLimit(1)
                                         .font(Theme.caption).foregroundStyle(Theme.quiet)
                                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.top, 8)
-                                }
-                                ForEach(showAll ? cards : Array(cards.prefix(3))) { card in
-                                    row(card, numbers: numbers)
-                                        .background(Theme.aiWash, in: RoundedRectangle(cornerRadius: Radius.m))
-                                        .transition(.opacity)
-                                }
-                                if !showAll && cards.count > 3 {
-                                    Button("+ \(cards.count - 3) more") { expanded.insert(job.id) }
-                                        .buttonStyle(QuietButtonStyle(size: .sm))
-                                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
+                                case .card(let card): row(card, numbers: numbers).transition(.opacity)
+                                case .divider: Divider().padding(8)
                                 }
                             }
-                            if !older.isEmpty { Divider().padding(8) }
-                        }
-                        ForEach(older) { card in
-                            row(card, numbers: numbers)
                         }
                     }
                     .padding(6)
                     .animation(.easeOut(duration: 0.15), value: running.map(\.id))
-                    .animation(.easeOut(duration: 0.15), value: recentIDs)
+                    .animation(.easeOut(duration: 0.15), value: items.map(\.id))
                 }
                 .onChange(of: model.selectedCardID) { _, id in
                     guard let id else { return }
