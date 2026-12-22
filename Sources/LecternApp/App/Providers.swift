@@ -118,15 +118,25 @@ actor AskFixtureProvider: AIProvider {
             }
             if schema.contains(#""matches""#) { return AIResponse(content: #"{"matches":[{"question":1,"part":""}]}"#) }
             if schema.contains(#""explanation","question","answer""#) {
+                for text in [#"{"explanation":"Assign the bundle price "#, #"to its components.","question":"Split "#, #"€90 equally.","answer":"€45 "#] {
+                    try await Task.sleep(for: .seconds(2))
+                    onEvent(.text(text))
+                }
+                try await Task.sleep(for: .seconds(2))
                 return AIResponse(content: #"{"explanation":"Assign the bundle price to its components.","question":"Split €90 equally.","answer":"€45 each."}"#)
             }
             if schema.contains(#""message","edits""#) {
+                try await Task.sleep(for: .seconds(2))
+                if request.prompt.contains("Student: qa-fail") {
+                    throw AIError.configuration("Sign in to your AI provider to continue.")
+                }
                 if request.prompt.contains("qa-hide") {
                     return AIResponse(content: #"{"message":"I hid Compare depreciation methods.","edits":[{"action":"hide","topic":"Write an asset down","part":"Compare depreciation methods","value":"","sources":[]}]}"#)
                 }
                 return AIResponse(content: #"{"message":"This is a synthetic map.","edits":[]}"#)
             }
             if schema.hasPrefix(#"{"type":"object","additionalProperties":false,"required":["pages"]"#) {
+                try await Task.sleep(for: .seconds(2))
                 return AIResponse(content: #"{"pages":[]}"#)
             }
         }

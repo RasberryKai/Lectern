@@ -19,6 +19,12 @@ extension ChatSourceToolContract {
     }
 }
 
+/// What Ask AI on the topic map is doing.
+public enum TopicMapAskStep: Equatable, Sendable {
+    case searching
+    case answering(pages: Int)
+}
+
 extension JobRunner {
     private struct List: Decodable { let skills: [TopicMap.Skill] }
     private struct Match: Decodable { let question: Int; let part: String }
@@ -125,7 +131,7 @@ extension JobRunner {
             else if oldMaterial != map.material { map.notice = "Practice material updated" }
             else { map.notice = "Lectures updated" }
         }
-        return try await store.publish(map, moduleID: id, revision: workspace.revision)
+        return try await store.publish(map, moduleID: id, revision: workspace.revision, base: before)
     }
 
     private func readPages(_ pages: [TopicMap.Page], from workspace: ModuleWorkspace, id: UUID) async throws -> Data? {
@@ -153,9 +159,12 @@ extension JobRunner {
         return pdf
     }
 
-    public func explainPart(_ partID: UUID, in id: UUID, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
+    /// `progress` gets everything written so far, each time more arrives.
+    public func explainPart(_ partID: UUID, in id: UUID, backend: AIBackend, model: String,
+                            progress: @escaping @Sendable (TopicMap.Explanation) -> Void = { _ in }) async throws -> ModuleWorkspace {
+        try await store.assertModuleEditable(moduleID: id)
         let workspace = try await store.workspace(id)
-        guard var map = workspace.map, let i = map.topics.firstIndex(where: { $0.parts.contains(where: { $0.id == partID }) }),
+        guard let map = workspace.map, let i = map.topics.firstIndex(where: { $0.parts.contains(where: { $0.id == partID }) }),
               let j = map.topics[i].parts.firstIndex(where: { $0.id == partID }) else { throw LectureError.staleSnapshot }
         let part = map.topics[i].parts[j]
         if part.detail != nil { return workspace }
@@ -168,21 +177,26 @@ extension JobRunner {
             }
         }
         let pdf = try await readPages(pages, from: workspace, id: id)
+        let draft = ExplanationDraft(progress)
         let detail = try await moduleRequest(TopicMap.Explanation.self, backend: backend, model: model,
-            prompt: TopicMapPrompt.explain + "\n" + part.title, schema: TopicMapPrompt.explanation, pdf: pdf)
-        map.contents.topics[i].parts[j].detail = detail
-        return try await store.publish(map, moduleID: id, revision: workspace.revision)
+            prompt: TopicMapPrompt.explain + "\n" + part.title, schema: TopicMapPrompt.explanation, pdf: pdf,
+            onLiveText: draft.append)
+        return try await store.saveExplanation(detail, partID: partID, readFrom: map, moduleID: id)
     }
 
-    public func askMap(_ question: String, in id: UUID, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
+    public func askMap(_ question: String, in id: UUID, backend: AIBackend, model: String,
+                       progress: @Sendable (TopicMapAskStep) async -> Void = { _ in }) async throws -> ModuleWorkspace {
         let workspace = try await store.workspace(id)
         guard var map = workspace.map else { throw LectureError.staleSnapshot }
         let context = try "\nRead map: " + ChatSourceToolContract.readMap(map) + "\nMaterial: " +
             ChatSourceToolContract.searchMaterial(map, files: workspace.files) +
             "\nHistory: " + PromptBuilder.json(map.messages.suffix(8)) + "\nStudent: " + question
+        let before = map.contents
+        await progress(.searching)
         let search = try await moduleRequest(Pages.self, backend: backend, model: model,
             prompt: TopicMapPrompt.search + context, schema: TopicMapPrompt.pages)
         let pdf = try await readPages(search.pages, from: workspace, id: id)
+        await progress(.answering(pages: search.pages.count))
         let reply = try await moduleRequest(Reply.self, backend: backend, model: model,
             prompt: TopicMapPrompt.ask + context + "\nPDF pages in order: " + PromptBuilder.json(search.pages),
             schema: TopicMapPrompt.changes, pdf: pdf)
@@ -194,11 +208,51 @@ extension JobRunner {
             map.changedMessage = map.messages.count + 1
         }
         map.messages += [question, reply.message]
-        return try await store.publish(map, moduleID: id, revision: workspace.revision)
+        map.chatUpdatedAt = Date()
+        return try await store.publish(map, moduleID: id, revision: workspace.revision, base: before)
+    }
+}
+
+/// Turns the arriving JSON into readable text.
+private final class ExplanationDraft: @unchecked Sendable {
+    private let lock = NSLock()
+    private var streams = ["explanation", "question", "answer"].map { ChatMessageStream(key: $0) }
+    private var texts = ["", "", ""]
+    private let progress: @Sendable (TopicMap.Explanation) -> Void
+
+    init(_ progress: @escaping @Sendable (TopicMap.Explanation) -> Void) { self.progress = progress }
+
+    @Sendable func append(_ text: String) {
+        let draft = lock.withLock { () -> TopicMap.Explanation? in
+            let old = texts
+            for i in streams.indices { texts[i] += streams[i].append(text) }
+            return texts == old ? nil : .init(explanation: texts[0], question: texts[1], answer: texts[2])
+        }
+        if let draft { progress(draft) }
     }
 }
 
 extension TopicMap {
+    /// The practice questions behind a part. An explanation is out of date once they change.
+    func practice(_ id: UUID) -> Set<String> {
+        Set(evidence.filter { $0.partID == id }.map { "\($0.fileID) \($0.question) \(material[$0.fileID]?.rawValue ?? "")" })
+    }
+
+    /// Keeps what was written while a longer change was being prepared from `base`.
+    mutating func keepExplanations(from latest: TopicMap, base: Contents) {
+        let old = Set(base.topics.flatMap(\.parts).filter { $0.detail != nil }.map(\.id))
+        let written = latest.topics.flatMap(\.parts).filter { $0.detail != nil && !old.contains($0.id) }
+        for part in written {
+            for i in topics.indices {
+                guard let j = topics[i].parts.firstIndex(where: { $0.id == part.id }) else { continue }
+                let current = topics[i].parts[j]
+                if current.detail == nil, current.title == part.title, practice(part.id) == latest.practice(part.id) {
+                    contents.topics[i].parts[j].detail = part.detail
+                }
+            }
+        }
+    }
+
     mutating func clearExplanation(_ id: UUID) {
         for i in topics.indices {
             if let j = topics[i].parts.firstIndex(where: { $0.id == id }) {

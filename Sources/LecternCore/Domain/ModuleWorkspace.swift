@@ -47,4 +47,10 @@ public struct ModuleWorkspace: Codable, Equatable, Sendable {
     public internal(set) var map: TopicMap?
     var cache: [String: [TopicMap.Skill]] = [:]
     public init() {}
+
+    public mutating func setExplanation(_ detail: TopicMap.Explanation, partID: UUID) {
+        guard let i = map?.topics.firstIndex(where: { $0.parts.contains { $0.id == partID } }),
+              let j = map?.topics[i].parts.firstIndex(where: { $0.id == partID }) else { return }
+        map?.contents.topics[i].parts[j].detail = detail
+    }
 }

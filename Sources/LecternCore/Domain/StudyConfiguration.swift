@@ -74,6 +74,63 @@ public struct StudySessionOptions: Codable, Equatable, Sendable {
     }
 }
 
+/// The custom study settings: options that win over module and app settings until they are reset.
+/// Sparse, so an option that isn't custom keeps following the app default.
+public struct StudyCustomOptions: Codable, Equatable, Sendable {
+    public var queueOrder: StudyQueueOrder?
+    public var newCardOrder: StudyNewCardOrder?
+    public var spaceRelatedCards: Bool?
+    public var stop: StudyStop?
+
+    public init() {}
+
+    public init(_ options: StudySessionOptions) {
+        queueOrder = options.queueOrder
+        newCardOrder = options.newCardOrder
+        spaceRelatedCards = options.spaceRelatedCards
+        stop = options.stop
+    }
+
+    public var isEmpty: Bool { self == Self() }
+
+    public func applying(to options: StudySessionOptions) -> StudySessionOptions {
+        var result = options
+        result.queueOrder = queueOrder ?? options.queueOrder
+        result.newCardOrder = newCardOrder ?? options.newCardOrder
+        result.spaceRelatedCards = spaceRelatedCards ?? options.spaceRelatedCards
+        result.stop = stop ?? options.stop
+        return result
+    }
+
+    /// An option equal to the app default isn't custom.
+    public func differing(from defaults: StudySessionOptions) -> Self {
+        var result = self
+        if queueOrder == defaults.queueOrder { result.queueOrder = nil }
+        if newCardOrder == defaults.newCardOrder { result.newCardOrder = nil }
+        if spaceRelatedCards == defaults.spaceRelatedCards { result.spaceRelatedCards = nil }
+        if stop == defaults.stop { result.stop = nil }
+        return result
+    }
+
+    /// The custom options a session really runs with, for example without a limit that was lifted for it.
+    public func used(in options: StudySessionOptions) -> Self {
+        var result = self
+        if queueOrder != options.queueOrder { result.queueOrder = nil }
+        if newCardOrder != options.newCardOrder { result.newCardOrder = nil }
+        if spaceRelatedCards != options.spaceRelatedCards { result.spaceRelatedCards = nil }
+        if stop != options.stop { result.stop = nil }
+        return result
+    }
+
+    /// Takes over only what an edit changed, so options changed elsewhere meanwhile survive.
+    mutating func apply(changesFrom old: StudySessionOptions, to new: StudySessionOptions) {
+        if old.queueOrder != new.queueOrder { queueOrder = new.queueOrder }
+        if old.newCardOrder != new.newCardOrder { newCardOrder = new.newCardOrder }
+        if old.spaceRelatedCards != new.spaceRelatedCards { spaceRelatedCards = new.spaceRelatedCards }
+        if old.stop != new.stop { stop = new.stop }
+    }
+}
+
 public struct StudyConfiguration: Codable, Equatable, Sendable {
     public var newCardLimit = 20
     public var desiredRetention = 90
@@ -109,14 +166,30 @@ public struct StudyConfiguration: Codable, Equatable, Sendable {
 public struct StudyPreferences: Codable, Equatable, Sendable {
     public var defaults = StudyConfiguration()
     public var overallNewLimit: Int?
+    /// Missing in libraries that never had custom study settings. Read `activeCustom` instead.
+    var custom: StudyCustomOptions?
 
     public init() {}
+
+    /// Checked against the current defaults, which can change after an option was saved.
+    public var activeCustom: StudyCustomOptions {
+        custom?.differing(from: defaults.session) ?? StudyCustomOptions()
+    }
+
+    func replacingCustom(_ options: StudyCustomOptions?) -> Self {
+        var result = self
+        result.custom = options
+        let active = result.activeCustom
+        result.custom = active.isEmpty ? nil : active
+        return result
+    }
 
     public func validated() throws {
         if let overallNewLimit, overallNewLimit < 0 {
             throw LibraryError.invalid("The overall limit must be zero or more.")
         }
         try defaults.validated()
+        try activeCustom.applying(to: defaults.session).validated()
     }
 }
 

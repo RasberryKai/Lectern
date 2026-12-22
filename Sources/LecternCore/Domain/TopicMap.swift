@@ -7,6 +7,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
     }
     public struct Explanation: Codable, Equatable, Sendable {
         public let explanation, question, answer: String
+        public var length: Int { explanation.count + question.count + answer.count }
     }
     public struct Part: Codable, Equatable, Identifiable, Sendable {
         public var id = UUID()
@@ -63,6 +64,33 @@ public struct TopicMap: Codable, Equatable, Sendable {
     public var canUndo: Bool { previous != nil }
     public var lectureCount: Int { readings.count }
     public var messages: [String] = []
+    /// When the current chat last got an answer.
+    var chatUpdatedAt: Date?
+    /// An Ask AI chat that New chat put aside. Questions and answers alternate in `messages`.
+    public struct Chat: Codable, Equatable, Identifiable, Sendable {
+        public var id = UUID()
+        public var messages: [String]
+        public var updatedAt: Date
+        public var title: String { messages.first ?? "" }
+    }
+    /// Optional, because maps saved before chats were kept have no value.
+    var savedChats: [Chat]?
+    public var earlierChats: [Chat] { savedChats ?? [] }
+
+    /// Puts the current chat aside and opens another one, or an empty one. The map itself keeps its last change.
+    mutating func openChat(_ chat: Chat?) {
+        var chats = earlierChats
+        chats.removeAll { $0.id == chat?.id }
+        if !messages.isEmpty { chats.insert(Chat(messages: messages, updatedAt: chatUpdatedAt ?? Date()), at: 0) }
+        savedChats = chats
+        messages = chat?.messages ?? []
+        chatUpdatedAt = chat?.updatedAt
+        if !changes.isEmpty {
+            changes = []
+            changedMessage = nil
+            previous = nil
+        }
+    }
 
     public func focus(files: [PracticeFile]) -> [Topic] {
         let exams = Set(files.filter { $0.kind == .exam }.map(\.id))

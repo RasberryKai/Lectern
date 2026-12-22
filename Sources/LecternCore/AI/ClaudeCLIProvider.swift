@@ -285,7 +285,7 @@ public struct ClaudeCLIProvider: AIProvider {
             "--permission-mode", "dontAsk",
             "--system-prompt", request.cliSystemPrompt,
             "--model", model,
-            "--effort", effort(for: request.kind),
+            "--effort", request.isLive == true ? "low" : effort(for: request.kind),
             "--tools", tools.joined(separator: ",")
         ]
         if !webTools.isEmpty {

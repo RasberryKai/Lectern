@@ -115,15 +115,22 @@ extension LibraryMCPReader {
     }
 }
 
-private extension LibraryMCPReader.SnapshotStorage {
-    func catalog(root: URL, modules: [Module], lectures: [Lecture], day: String) throws -> StudyCatalog {
-        guard !modules.isEmpty else { return StudyCatalog() }
+extension LibraryMCPReader.SnapshotStorage {
+    func preferences(root: URL) throws -> StudyPreferences {
         let preferences: StudyPreferences
         switch self {
         case .sqlite(let database): preferences = try database.preferences()
         case .files: preferences = try read(root, "study-preferences.json") ?? StudyPreferences()
         }
         try preferences.validated()
+        return preferences
+    }
+}
+
+private extension LibraryMCPReader.SnapshotStorage {
+    func catalog(root: URL, modules: [Module], lectures: [Lecture], day: String) throws -> StudyCatalog {
+        guard !modules.isEmpty else { return StudyCatalog() }
+        let preferences = try preferences(root: root)
         let grouped = Dictionary(grouping: lectures.filter { !$0.isArchived }, by: \.moduleID)
         let decks = try modules.map { module in
             let overrides: StudyOverrides

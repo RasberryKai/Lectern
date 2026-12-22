@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Custom study settings</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="lectern.css">
+<link rel="stylesheet" href="ds/lectern/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div class="w {{theme}}" data-theme="{{themeName}}" style="width:1320px;height:760px">
+  <div class="tb" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="app">
+    <sc-if value="{{is.cards}}" hint-placeholder-val="{{ true }}">
+    <nav class="side" aria-label="Library">
+      <div class="wm"><svg width="24" height="24" viewBox="0 0 256 256" aria-hidden="true"><path d="M50 32h44v114.4l90.5-52.2 22 38.1L50 222.6z" fill="var(--accent)"></path></svg>Lectern</div>
+      <span class="lec-srow"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"></path></svg>Overview</span>
+      <p class="lec-eyebrow">Study</p>
+      <span class="lec-srow is-selected"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 7h13v12H7zM4 4h13v3M4 4v12h3"></path></svg><span class="lec-srow__title">Flashcards</span><span class="lec-srow__detail">147</span></span>
+      <span class="lec-srow is-muted"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"></path></svg><span class="lec-srow__title">Practice</span><span class="lec-tag lec-tag--good">Soon</span></span>
+      <p class="lec-eyebrow">Modules</p>
+      <sc-for list="{{decks}}" as="d" hint-placeholder-count="4">
+        <span class="lec-srow"><span class="tile" style="background:var(--module-{{d.color}}-ground);color:var(--module-{{d.color}}-ink)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{d.glyph}}"></path></svg></span><span class="lec-srow__title">{{d.name}}</span><span class="lec-srow__detail">{{d.lec}}</span></span>
+      </sc-for>
+      <span style="flex:1"></span>
+      <span class="lec-srow is-muted"><span class="lec-dot lec-dot--good"></span>Claude Code ready</span>
+      <span class="lec-srow"><span class="lec-srow__title">Settings</span><span class="lec-srow__detail">⌘ ,</span></span>
+    </nav>
+    <main class="lec-canvas" style="flex:1;min-width:0;padding:36px 40px;display:flex;flex-direction:column;gap:16px;position:relative">
+      <header style="display:flex;align-items:flex-end;gap:16px;min-height:104px;padding-bottom:6px">
+        <div style="flex:1;display:flex;flex-direction:column;gap:6px"><p class="lec-eyebrow">1,284 cards · 4 modules</p><h1 class="display">Flashcards</h1></div>
+        <div style="display:flex;align-items:center;gap:8px;padding-bottom:5px">
+          <span class="q small num" style="padding-right:5px">147 today · about 39 min</span>
+          <button type="button" class="lec-btn lec-btn--secondary lec-btn--icon" aria-label="Export to Anki"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 10H5v11h14V10h-2"></path></svg></button>
+          <button type="button" class="{{chipCls}}" aria-label="{{chipLabel}}" aria-expanded="{{openS}}" onClick="{{toggle}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 6h9M18 6h3M3 12h3M12 12h9M3 18h9M18 18h3"></path><circle cx="15" cy="6" r="2.5"></circle><circle cx="9" cy="12" r="2.5"></circle><circle cx="15" cy="18" r="2.5"></circle></svg><sc-if value="{{custom}}" hint-placeholder-val="{{ true }}"><span>{{summary}}</span></sc-if></button>
+          <sc-if value="{{custom}}" hint-placeholder-val="{{ true }}"><button type="button" class="lec-btn lec-btn--link lec-btn--tone-quiet" style="margin:0 6px 0 2px" onClick="{{reset}}">Reset</button></sc-if>
+          <button type="button" class="lec-btn lec-btn--primary" onClick="{{study}}" style="gap:8px">Study all<span class="lec-tag lec-tag--on-accent num">{{startCount}}</span></button>
+        </div>
+      </header>
+      <sc-if value="{{open}}" hint-placeholder-val="{{ true }}">
+        <div class="pop" role="dialog" aria-label="Study settings" style="right:40px;top:146px">
+          <div style="display:flex;align-items:center"><h2 style="flex:1;font-size:21px;line-height:25px">Study settings</h2><button type="button" class="lec-btn lec-btn--link lec-btn--tone-quiet">Defaults in Settings</button></div>
+          <p class="q small" style="margin-top:-9px">Used by every Study button until you reset them.</p>
+          <hr>
+          <div style="display:flex;flex-direction:column;gap:9px">
+            <div class="row"><div><b style="font-weight:600">Queue order</b><sc-if value="{{ch.q}}" hint-placeholder-val="{{ true }}"><span class="q small">Default: Due first</span></sc-if></div>
+              <div class="lec-seg lec-seg--sm" role="group" aria-label="Queue order"><button type="button" class="{{qA}}" onClick="{{setDue}}">Due first</button><span class="lec-seg__div"></span><button type="button" class="{{qB}}" onClick="{{setMix}}">Mix new with due</button></div></div>
+            <hr>
+            <div class="row"><div><b style="font-weight:600">New card order</b><sc-if value="{{ch.n}}" hint-placeholder-val="{{ false }}"><span class="q small">Default: Sequential</span></sc-if></div>
+              <span class="selw"><select class="sel" aria-label="New card order" value="{{s.n}}" onChange="{{setNew}}"><option value="seq">Sequential</option><option value="lec">Shuffle within each lecture</option><option value="all">Shuffle across selected lectures</option></select><svg width="11" height="12" viewBox="0 0 11 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5l2.5-2.5L8 4.500M3 7.500l2.500 2.500L8 7.500"></path></svg></span></div>
+            <hr>
+            <div class="row"><div><b style="font-weight:600">Space related cards apart</b><sc-if value="{{ch.r}}" hint-placeholder-val="{{ false }}"><span class="q small">Default: On</span></sc-if></div>
+              <button type="button" class="sw" role="switch" aria-checked="{{relS}}" aria-label="Space related cards apart" onClick="{{setRel}}"><i></i></button></div>
+            <hr>
+            <div class="row"><div><b style="font-weight:600">Stop after</b><sc-if value="{{ch.k}}" hint-placeholder-val="{{ true }}"><span class="q small" style="white-space:nowrap">Default: Queue is complete</span></sc-if></div>
+              <span style="display:flex;align-items:center;gap:8px"><span class="selw"><select class="sel" aria-label="Stop after" style="width:{{stopW}}" value="{{s.k}}" onChange="{{setStop}}"><option value="all">Queue is complete</option><option value="cards">Cards</option><option value="min">Minutes</option></select><svg width="11" height="12" viewBox="0 0 11 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.500l2.500-2.500L8 4.500M3 7.500l2.500 2.500L8 7.500"></path></svg></span>
+              <sc-if value="{{limited}}" hint-placeholder-val="{{ true }}"><input class="numf num" inputmode="numeric" aria-label="Session limit" value="{{s.v}}" onChange="{{setV}}"><span class="q small">{{unit}}</span><span class="stp"><button type="button" aria-label="More" onClick="{{inc}}"><svg width="8" height="5" viewBox="0 0 8 5" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1 4l3-3 3 3"></path></svg></button><button type="button" aria-label="Fewer" onClick="{{dec}}"><svg width="8" height="5" viewBox="0 0 8 5" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1 1l3 3 3-3"></path></svg></button></span></sc-if></span></div>
+          </div>
+          <hr>
+          <div style="display:flex;align-items:center;gap:8px;min-height:30px"><span class="small num" style="flex:1;color:var(--amber)">{{dueLine}}</span><button type="button" class="lec-btn lec-btn--secondary" disabled="{{plain}}" onClick="{{reset}}">Reset to defaults</button></div>
+        </div>
+      </sc-if>
+      <sc-for list="{{decks}}" as="d" hint-placeholder-count="4">
+        <section class="lec-panel deck" aria-label="{{d.name}}">
+          <span class="chev"><svg width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l4 4-4 4"></path></svg></span>
+          <h2 style="font-size:23px;line-height:28px;margin-left:-2px;white-space:nowrap">{{d.name}}</h2><span class="q small" style="flex:1;white-space:nowrap">{{d.exam}}</span>
+          <span class="q num" style="white-space:nowrap">{{d.work}}</span>
+          <button type="button" class="lec-btn lec-btn--secondary num" onClick="{{d.study}}">Study {{d.n}}</button>
+        </section>
+      </sc-for>
+    </main>
+    </sc-if>
+    <sc-if value="{{is.session}}" hint-placeholder-val="{{ false }}">
+    <main style="flex:1;min-width:0;display:flex;flex-direction:column">
+      <header class="hdr">
+        <div style="display:flex;align-items:center;gap:10px"><button type="button" class="lec-btn lec-btn--secondary lec-btn--icon" aria-label="Back to Flashcards" onClick="{{back}}"><svg width="14" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4M11 5l-7 7 7 7"></path></svg></button><h1 style="font-size:17px">Study</h1><span class="q">{{scope}}</span></div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:10px"><span class="lec-progress" style="width:220px"><span class="lec-progress__fill" style="width:{{pct}}"></span></span><span class="num">{{at}} of {{total}}</span></div>
+        <div style="display:flex;align-items:center;justify-content:flex-end;gap:12px"><sc-if value="{{used}}" hint-placeholder-val="{{ true }}"><span class="lec-tag lec-tag--good">{{used}}</span></sc-if><sc-if value="{{is.study}}" hint-placeholder-val="{{ true }}"><button type="button" class="lec-btn lec-btn--secondary lec-btn--icon" aria-label="Show right pane"><svg width="14" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" aria-hidden="true"><path d="M3 5h18v14H3zM15 5v14"></path></svg></button></sc-if></div>
+      </header>
+      <sc-if value="{{is.study}}" hint-placeholder-val="{{ true }}">
+      <div class="lec-canvas" style="flex:1;padding:28px;display:flex;flex-direction:column;align-items:center;gap:14px">
+        <section class="lec-panel card" aria-label="New card">
+          <p style="font-size:26px;line-height:33px;font-weight:600">When does a company recognise revenue under IFRS 15?</p>
+          <span style="height:1px;background:var(--border)"></span>
+          <sc-if value="{{hidden}}" hint-placeholder-val="{{ false }}"><div style="min-height:96px;border:1px dashed var(--border-strong);border-radius:var(--radius-8);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px"><span class="q">Answer it in your head first.</span><button type="button" class="lec-btn lec-btn--secondary" onClick="{{show}}">Show answer<span class="lec-key">Space</span></button></div></sc-if>
+          <sc-if value="{{shown}}" hint-placeholder-val="{{ true }}"><p style="font-size:17px;line-height:25px">When control of the good or service passes to the customer, not when the invoice is sent or the cash arrives.</p><span style="height:1px;background:var(--border)"></span>
+          <div style="display:flex;align-items:center;gap:8px"><button type="button" class="lec-btn lec-btn--secondary" style="font-weight:600" onClick="{{grade}}"><span class="gdot" style="background:var(--accent)"></span>Got it<span class="lec-key">1</span></button><button type="button" class="lec-btn lec-btn--secondary" style="font-weight:600" onClick="{{grade}}"><span class="gdot" style="background:var(--bad)"></span>Missed<span class="lec-key">2</span></button><span style="flex:1"></span><button type="button" class="lec-btn lec-btn--quiet lec-btn--sm">Edit<span class="lec-key">E</span></button><button type="button" class="lec-btn lec-btn--quiet lec-btn--sm">Disable<span class="lec-key">D</span></button></div></sc-if>
+        </section>
+        <p style="font-size:11px;color:var(--quiet)">Space show · 1 Got it · 2 Missed · G Prepare &nbsp; E edit · D disable</p>
+      </div>
+      </sc-if>
+      <sc-if value="{{is.done}}" hint-placeholder-val="{{ false }}">
+      <div class="lec-canvas" style="flex:1;padding:32px;display:flex;align-items:center;justify-content:center">
+        <section class="lec-panel done">
+          <h2 style="font-size:42px;line-height:50px;letter-spacing:-1.5px">{{doneTitle}}</h2>
+          <p class="q" style="font-size:15px;line-height:20px">{{total}} grades in 6 minutes. 4 missed. {{left}} due cards left for today.</p>
+          <div style="display:flex;gap:8px"><button type="button" class="lec-btn lec-btn--primary" onClick="{{more}}">Keep going</button><button type="button" class="lec-btn lec-btn--secondary" onClick="{{back}}">Back to Flashcards</button></div>
+          <hr>
+          <div style="display:flex;align-items:center;gap:10px;min-height:30px" aria-live="polite">
+            <sc-if value="{{custom}}" hint-placeholder-val="{{ true }}"><span class="q small">Your next session also uses {{plainSummary}}.</span><button type="button" class="lec-btn lec-btn--link" onClick="{{reset}}">Reset to defaults</button></sc-if>
+            <sc-if value="{{plain}}" hint-placeholder-val="{{ false }}"><span class="q small">Your next session uses your defaults.</span></sc-if>
+          </div>
+        </section>
+      </div>
+      </sc-if>
+    </main>
+    </sc-if>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":true},"screen":{"editor":"enum","options":["cards","study","done"],"default":"cards"},"open":{"editor":"boolean","default":true},"custom":{"editor":"boolean","default":true},"$preview":{"width":1320,"height":760}}'>
+const DEF = { q: 'due', n: 'seq', r: true, k: 'all', v: 25 };
+const DECKS = [
+  ['Financial Accounting', 'teal', 'M4 5h16v14H4zM4 9.5h16M11 9.5V19', '10 / 12', 'Exam 29 Jan · 5 weeks', 41, 20],
+  ['Mathematics', 'indigo', 'M18 5H6l6 7-6 7h12', '9 / 11', 'Exam 2 Feb · 6 weeks', 18, 20],
+  ['Business & Trade Law', 'clay', 'M12 4v16M7 20h10M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z', '8 / 10', 'Exam 5 Feb · 6 weeks', 27, 12],
+  ['English 1', 'plum', 'M4 5h16v11H10l-4 4v-4H4z', '6 / 6', 'Exam 9 Feb · 7 weeks', 9, 0]
+];
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const s = props.custom === false ? { ...DEF } : { ...DEF, q: 'mix', k: 'cards' };
+    const screen = props.screen ?? 'cards';
+    this.state = { s, screen, open: props.open ?? true, at: 24, shown: screen === 'study', scope: 'All modules', run: { ...s }, pool: 147, due: 95 };
+  }
+  set(d) { this.setState({ s: { ...this.state.s, ...d } }); }
+  changes(s) {
+    const out = [];
+    if (s.k !== 'all') out.push(s.v + (s.k === 'cards' ? ' cards' : ' min'));
+    if (s.q !== DEF.q) out.push('Mixed');
+    if (s.n !== DEF.n) out.push('Shuffled');
+    if (s.r !== DEF.r) out.push('Not spaced');
+    return out;
+  }
+  label(s) { const c = this.changes(s); return !c.length ? '' : c.length > 2 ? c.length + ' custom settings' : 'Custom: ' + c.join(' · '); }
+  count(s, n) { return s.k === 'cards' ? Math.min(n, s.v) : s.k === 'min' ? Math.min(n, Math.ceil(s.v * 60 / 16)) : n; }
+  dueLeft(s, n, due) { const c = this.count(s, n), fresh = n - due; const seen = s.q === 'due' ? Math.min(c, due) : Math.max(Math.min(due, Math.ceil(c / 2)), c - fresh); return due - seen; }
+  start(scope, pool, due) { this.setState({ screen: 'study', open: false, at: 0, shown: false, scope, pool, due, run: { ...this.state.s } }); }
+  renderVals() {
+    const st = this.state, s = st.s, dark = this.props.dark ?? true, c = this.changes(s), custom = c.length > 0;
+    const left = this.dueLeft(s, 147, 95), total = this.count(st.run, st.pool);
+    const seg = (on) => 'lec-seg__item' + (on ? ' is-active' : '');
+    const v = Math.max(1, Number(s.v) || 1);
+    const plain = [s.k !== 'all' && 'a limit of ' + s.v + (s.k === 'cards' ? ' cards' : ' minutes'), s.q !== DEF.q && 'mixed order', s.n !== DEF.n && 'shuffled new cards', s.r !== DEF.r && 'no spacing'].filter(Boolean);
+    return {
+      theme: dark ? 'dark' : '', themeName: dark ? 'dark' : 'light', s, custom, plain: !custom, open: st.open, openS: st.open ? 'true' : 'false',
+      is: { cards: st.screen === 'cards', session: st.screen !== 'cards', study: st.screen === 'study', done: st.screen === 'done' },
+      summary: this.label(s), chipLabel: custom ? 'Study settings, ' + this.label(s) : 'Study settings',
+      chipCls: 'lec-btn lec-btn--secondary ' + (custom ? 'is-custom' : 'lec-btn--icon'),
+      ch: { q: s.q !== DEF.q, n: s.n !== DEF.n, r: s.r !== DEF.r, k: s.k !== 'all' },
+      qA: seg(s.q === 'due'), qB: seg(s.q === 'mix'), relS: s.r ? 'true' : 'false', limited: s.k !== 'all', stopW: s.k === 'all' ? '142px' : '86px', unit: s.k === 'min' ? 'min' : 'cards',
+      setDue: () => this.set({ q: 'due' }), setMix: () => this.set({ q: 'mix' }), setRel: () => this.set({ r: !s.r }),
+      setNew: (e) => this.set({ n: e.target.value }), setStop: (e) => this.set({ k: e.target.value, v: e.target.value === 'min' ? 15 : 25 }),
+      setV: (e) => this.set({ v: Math.max(1, parseInt(e.target.value, 10) || 1) }), inc: () => this.set({ v: v + 1 }), dec: () => this.set({ v: Math.max(1, v - 1) }),
+      reset: () => this.setState({ s: { ...DEF } }), toggle: () => this.setState({ open: !st.open }),
+      startCount: this.count(s, 147), dueLine: left > 0 ? 'About ' + left + ' due cards stay for later' : '',
+      decks: DECKS.map((d) => ({ name: d[0], color: d[1], glyph: d[2], lec: d[3], exam: d[4], work: d[5] + ' due' + (d[6] ? ' · ' + d[6] + ' new' : ''), n: this.count(s, d[5] + d[6]), study: () => this.start(d[0], d[5] + d[6], d[5]) })),
+      study: () => this.start('All modules', 147, 95), back: () => this.setState({ screen: 'cards', open: false }),
+      scope: st.scope, used: this.label(st.run), total, at: st.screen === 'done' ? total : st.at, pct: Math.round((st.screen === 'done' ? total : st.at) / total * 100) + '%',
+      hidden: !st.shown, shown: st.shown, show: () => this.setState({ shown: true }),
+      grade: () => st.at + 1 >= total ? this.setState({ screen: 'done' }) : this.setState({ at: st.at + 1, shown: false }),
+      doneTitle: st.run.k === 'min' ? st.run.v + ' minutes, done' : total + ' cards, done', left: this.dueLeft(st.run, st.pool, st.due),
+      more: () => this.setState({ screen: 'study', at: 0, shown: false }),
+      plainSummary: plain.length > 2 ? plain.length + ' custom settings' : plain.join(' and ')
+    };
+  }
+}
+</script>
+</body>
+</html>

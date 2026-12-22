@@ -161,6 +161,8 @@ public enum DashboardBuilder {
         let uncovered = selected.filter { !covered.contains($0) }
         let generated = lecture.successfullyGeneratedPages
         let needingGeneration = uncovered.filter { !generated.contains($0) }
+        // The minimum only holds back lectures with a few cards added by hand or from chat before generation.
+        let readyForReview = review > 0 && (meetsReviewMinimum || !generated.isEmpty)
         var reasons: [PreparationReason] = []
         if lecture.pageCount > 0 {
             if selected.isEmpty { reasons.append(.selectSlides) }
@@ -172,11 +174,11 @@ public enum DashboardBuilder {
         } else if cards.isEmpty {
             reasons.append(.addCards)
         }
-        if review > 0 && !meetsReviewMinimum && reasons.isEmpty {
+        if review > 0 && !readyForReview && reasons.isEmpty {
             reasons.append(.generateMoreCards)
         }
         let status: LectureProgressStatus
-        if review > 0 && meetsReviewMinimum {
+        if readyForReview {
             status = .toReview
         } else if !reasons.isEmpty {
             status = .preparing

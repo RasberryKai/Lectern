@@ -80,6 +80,20 @@ struct TopicMapFixtureTests {
         }
         map.messages = ["What does the exam ask?", "Compare depreciation methods for 8 marks."]
         _ = try await store.publish(map, moduleID: ready.id, revision: final.revision)
+        try await seedLargeMap(store, pdf: folder.appendingPathComponent("FS 1.pdf"))
+    }
+
+    /// As big as a real two-course map, with nothing explained yet.
+    private func seedLargeMap(_ store: LibraryStore, pdf: URL) async throws {
+        let module = try await store.createModule(name: "Large topic map")
+        _ = try await store.importPDF(from: pdf, moduleID: module.id)
+        let skills = (1...110).flatMap { topic in
+            (1...5).map { TopicMap.Skill(topic: "Topic \(topic)", part: "Part \($0) of topic \(topic)", pages: [1]) }
+        }
+        let provider = FakeAIProvider(responses: [.init(content: try PromptBuilder.json(["skills": skills]))])
+        let result = try await JobRunner(store: store, providers: [provider])
+            .generateMap(module.id, backend: .claudeCLI, model: "opus") { _, _, _ in }
+        #expect(result.map?.topics.count == 110)
     }
 
     @Test func incrementalAndBatchAgreeOnSixLectures() async throws {
