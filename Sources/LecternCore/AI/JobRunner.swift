@@ -311,8 +311,7 @@ public actor JobRunner {
         pages = Array(Set(pages)).sorted()
         guard pages.count <= 100 else { throw AIError.limit("v1 supports up to 100 slides per call. Reduce the selected context.") }
         guard pages.allSatisfy({ $0 > 0 && $0 <= initial.pageCount }) else { throw AIError.configuration("Repair invalid source slide links before sending this request.") }
-        let cardRules = kind == .generate || kind == .revise ? try await store.loadCardRules() : nil
-        let rules = cardRules?.rules ?? ""
+        let rules = kind == .generate || kind == .revise ? try await store.loadRules() : ""
         let references = kind == .generate
             ? try await store.selectedReferences(supportingSources, excludingLectureID: lectureID) : []
         var supportingFiles = supportingFiles
@@ -346,7 +345,7 @@ public actor JobRunner {
                                              card: (kind == .ask || kind == .chat) && thread?.flashcardContext != .current ? nil : card, feedback: feedback,
                                              thread: thread, question: question, generationInstructions: additionalInstructions,
                                              contextCards: contextCards, includeReplacementDrafts: includeReplacementDrafts,
-                                             cardRulesPreset: cardRules?.preset ?? .v2, supportingMaterial: material)
+                                             supportingMaterial: material)
         let generationDrafts = kind == .generate
             ? PromptBuilder.chatCardDrafts(lecture: initial, pages: pages, includeReplacementDrafts: includeReplacementDrafts).map(GenerationDraftSnapshot.init)
             : []
