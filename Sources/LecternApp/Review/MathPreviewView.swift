@@ -169,7 +169,7 @@ private struct MathPreviewWebView: NSViewRepresentable {
             let encodedRuns = (try? JSONEncoder().encode(emphasisRuns))?.base64EncodedString() ?? ""
             let html = Self.html(encodedSource: encodedSource, encodedRuns: encodedRuns, appearance: appearance, colorScheme: colorScheme)
 #if SWIFT_PACKAGE
-            let resourceBundle = Bundle.module
+            let resourceBundle = Bundle.appResources
 #else
             let resourceBundle = Bundle.main
 #endif

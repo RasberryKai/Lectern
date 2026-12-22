@@ -83,7 +83,7 @@ extension LibraryStore {
         if FileManager.default.fileExists(atPath: destination.path) {
             return try String(contentsOf: destination, encoding: .utf8)
         }
-        guard let bundled = Bundle.module.url(forResource: filename, withExtension: nil) else {
+        guard let bundled = Bundle.coreResources.url(forResource: filename, withExtension: nil) else {
             throw LibraryError.unavailable("Bundled card rules are missing.")
         }
         let rules = try String(contentsOf: bundled, encoding: .utf8)
