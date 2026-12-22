@@ -57,8 +57,26 @@ struct TopicAskTests {
 
     private func settle(_ controller: TopicController) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        while controller.working, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(!controller.working)
+        while controller.working || controller.generating, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(!controller.working && !controller.generating)
+    }
+
+    @Test func deleteStopAndUndoFromModule() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let original = controller.workspace.map
+        app.topicModuleID = controller.moduleID
+        controller.delete(app)
+        try await settle(controller)
+        #expect(app.topicModuleID == nil && controller.workspace.canRestoreMap)
+        controller.choose(app, excluding: [])
+        controller.stop()
+        try await settle(controller)
+        #expect(controller.workspace.canRestoreMap && controller.error == nil)
+        controller.restore(app)
+        try await settle(controller)
+        #expect(controller.workspace.map == original && !controller.workspace.canRestoreMap)
     }
 
     @Test func answersChangesAndKeepsEarlierChats() async throws {

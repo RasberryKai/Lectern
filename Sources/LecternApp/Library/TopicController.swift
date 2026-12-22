@@ -48,12 +48,46 @@ import SwiftUI
         if workspace.map != nil || generating { generate(app) }
     }
 
-    func generate(_ app: AppModel) {
+    func delete(_ app: AppModel) {
+        let revision = workspace.revision
+        update(app) {
+            let result = try await app.store.deleteMap(self.moduleID, revision: revision)
+            self.askDraft = ""
+            self.askFailure = nil
+            self.explainErrors = [:]
+            self.refreshPending = false
+            app.topicModuleID = nil
+            return result
+        }
+    }
+
+    func restore(_ app: AppModel) {
+        let revision = workspace.revision
+        update(app) {
+            let result = try await app.store.restoreMap(self.moduleID, revision: revision)
+            self.refreshPending = true
+            return result
+        }
+    }
+
+    func choose(_ app: AppModel, excluding ids: Set<UUID>) {
+        if workspace.map != nil && ids.isSuperset(of: workspace.excluded) {
+            let revision = workspace.revision
+            update(app) { try await app.store.selectMapLectures(self.moduleID, revision: revision, excluding: ids) }
+        } else {
+            generate(app, selection: ids)
+        }
+    }
+
+    func generate(_ app: AppModel, selection: Set<UUID>? = nil) {
+        guard workspace.map != nil || selection != nil else { return }
         if generating || working { refreshPending = true; return }
         generating = true
         error = nil
         done = 0
-        total = app.lectureRows(in: moduleID).filter { !$0.isArchived && $0.pageCount > 0 }.count
+        reading = ""
+        let excluded = selection ?? workspace.excluded
+        total = app.lectureRows(in: moduleID).filter { !$0.isArchived && $0.pageCount > 0 && !excluded.contains($0.id) }.count
         task = Task {
             defer {
                 generating = false
@@ -61,7 +95,13 @@ import SwiftUI
                 resume(app)
             }
             do {
-                let result = try await app.runner.generateMap(moduleID, backend: app.settings.backend, model: app.settings.selectedModel) { name, done, total in
+                let creating = workspace.map == nil
+                if creating, let selection {
+                    workspace = try await app.store.selectMapLectures(moduleID, revision: workspace.revision, excluding: selection)
+                }
+                try Task.checkCancellation()
+                let result = try await app.runner.generateMap(moduleID, backend: app.settings.backend,
+                    model: app.settings.selectedModel, automatic: !creating, excluding: creating ? nil : selection) { name, done, total in
                     await MainActor.run {
                         self.reading = name
                         self.done = done
@@ -70,6 +110,10 @@ import SwiftUI
                 }
                 if result.revision >= workspace.revision { workspace = result }
             } catch {
+                // Each completed PDF can have advanced the revision even if generation stopped.
+                if let saved = try? await app.store.workspace(moduleID), saved.revision >= workspace.revision {
+                    workspace = saved
+                }
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
@@ -190,7 +234,8 @@ struct TopicMapLine: View {
             return controller.reading.isEmpty ? "Updating the topic map. You can keep working." : "Reading \(controller.reading). You can keep working."
         }
         if let map = controller.workspace.map {
-            return "\(Format.count(map.topics.filter { !$0.hidden }.count, "topic")) from \(Format.count(map.lectureCount, "lecture"))."
+            let source = map.lectureCount < count ? "\(map.lectureCount) of \(Format.count(count, "lecture"))" : Format.count(map.lectureCount, "lecture")
+            return "\(Format.count(map.topics.filter { !$0.hidden }.count, "topic")) from \(source)."
         }
         if count == 0 { return "Add your lecture PDFs below first. Then Lectern can generate the topic map from them." }
         return "Lectern reads your \(Format.count(count, "lecture")) and lists everything you need to be able to do, topic by topic."
@@ -200,7 +245,14 @@ struct TopicMapLine: View {
         HStack(spacing: 32) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Topic map").font(Theme.heading(20))
-                Text(subtitle).font(Theme.body).foregroundStyle(Theme.quiet)
+                if controller.workspace.canRestoreMap && !controller.generating {
+                    HStack(spacing: 8) {
+                        Text("You deleted the topic map.").font(Theme.body).foregroundStyle(Theme.quiet)
+                        Button("Undo") { controller.restore(app) }.buttonStyle(LinkButtonStyle()).disabled(controller.working)
+                    }
+                } else {
+                    Text(subtitle).font(Theme.body).foregroundStyle(Theme.quiet)
+                }
                 if let error = controller.error {
                     Text(error).font(Theme.small).foregroundStyle(Theme.bad)
                     if controller.workspace.map != nil {
@@ -218,7 +270,8 @@ struct TopicMapLine: View {
             } else if controller.workspace.map != nil {
                 Button("Open topic map") { app.topicModuleID = controller.moduleID }.buttonStyle(PrimaryButtonStyle(size: .lg))
             } else if count > 0 {
-                Button("Generate topic map") { controller.generate(app) }.buttonStyle(PrimaryButtonStyle(size: .lg))
+                Button("Generate topic map") { app.choosingTopicLectures = controller.moduleID }
+                    .buttonStyle(PrimaryButtonStyle(size: .lg)).disabled(controller.working)
             }
         }.padding(.horizontal, 28).padding(.top, 20).padding(.bottom, 24)
             .disabled(app.isArchived(controller.moduleID))

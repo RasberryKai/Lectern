@@ -46,6 +46,32 @@ public struct TopicMap: Codable, Equatable, Sendable {
     }
     var contents = Contents()
     var previous: Contents?
+    struct Selection: Codable, Equatable, Sendable {
+        let excluded: Set<UUID>
+        let readings: [UUID: Reading]
+    }
+    var previousSelection: Selection?
+    public var removedTopicCount: Int? {
+        guard let previousSelection, readings.count < previousSelection.readings.count, let previous else { return nil }
+        return max(0, previous.topics.filter { !$0.hidden }.count - topics.filter { !$0.hidden }.count)
+    }
+
+    public func leavingOut(_ ids: Set<UUID>) -> TopicMap {
+        var next = self
+        for id in ids { next.removeLecture(id) }
+        next.prune()
+        return next
+    }
+
+    mutating func recordSelection(from original: TopicMap, excluded: Set<UUID>, notice: String) {
+        previous = original.contents
+        previousSelection = Selection(excluded: excluded, readings: original.readings)
+        changes = []
+        changedMessage = nil
+        changedFileID = nil
+        self.notice = notice
+    }
+
     var readings: [UUID: Reading] = [:]
     var material: [UUID: PracticeFile.Kind] = [:]
     public var notice: String?
@@ -144,7 +170,29 @@ extension TopicMap {
         self = next
     }
 
-    private mutating func perform(_ edit: Edit, read: Set<Page>, automatic: Bool) throws {
+    struct Split: Decodable, Sendable {
+        let title: String
+        let indices: [Int]
+    }
+
+    /// The provider chooses membership only. Keep the actual parts and their IDs, sources and evidence.
+    mutating func addReading(_ edits: [Edit], read: Set<Page>,
+                             choose: @Sendable (String, [String]) async throws -> Split) async throws {
+        var next = self
+        for edit in edits {
+            guard edit.action == .add else { throw LectureError.staleSnapshot }
+            var split: Split?
+            if let topic = next.topics.first(where: { $0.title == edit.topic }),
+               topic.parts.count == 8, !topic.edited, !topic.parts.contains(where: { $0.title == edit.part }) {
+                split = try? await choose(topic.title, topic.parts.map { $0.edited ? $0.title + " (edited)" : $0.title } + [edit.part])
+                try Task.checkCancellation()
+            }
+            try next.perform(edit, read: read, automatic: true, split: split)
+        }
+        self = next
+    }
+
+    private mutating func perform(_ edit: Edit, read: Set<Page>, automatic: Bool, split: Split? = nil) throws {
         let invalid = LibraryError.invalid("The topic map change refers to an unknown topic, part or unread page.")
         let pageSet = Set(edit.sources)
         if edit.action == .add || edit.action == .split {
@@ -170,11 +218,27 @@ extension TopicMap {
                         let next = Edit(action: .add, topic: topics[i].title + " 2", part: edit.part, value: "", sources: edit.sources)
                         return try perform(next, read: read, automatic: true)
                     }
-                    let moved = Array(movable.suffix(min(3, movable.count)))
-                    let ids = Set(moved.map(\.id))
-                    contents.topics[i].parts.removeAll { ids.contains($0.id) }
-                    contents.topics.insert(Topic(title: edit.part, parts: moved), at: i + 1)
-                    contents.topics[i + 1].parts.append(Part(title: edit.part, sources: edit.sources))
+                    let parts = topics[i].parts + [Part(title: edit.part, sources: edit.sources)]
+                    var title = topics[i].title + " 2"
+                    var suffix = 2
+                    while topics.contains(where: { $0.title == title }) {
+                        suffix += 1
+                        title = topics[i].title + " \(suffix)"
+                    }
+                    var ids = Set(movable.suffix(3).map(\.id))
+                    ids.insert(parts[8].id)
+                    if let split {
+                        let name = split.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let picks = Set(split.indices)
+                        if !name.isEmpty, !topics.contains(where: { $0.title == name }),
+                           (3...6).contains(picks.count), picks.count == split.indices.count,
+                           picks.allSatisfy({ (1...9).contains($0) && !parts[$0 - 1].edited }) {
+                            title = name
+                            ids = Set(picks.map { parts[$0 - 1].id })
+                        }
+                    }
+                    contents.topics[i].parts = parts.filter { !ids.contains($0.id) }
+                    contents.topics.insert(Topic(title: title, parts: parts.filter { ids.contains($0.id) }), at: i + 1)
                 } else {
                     contents.topics[i].parts.append(Part(title: edit.part, sources: edit.sources, edited: !automatic))
                 }

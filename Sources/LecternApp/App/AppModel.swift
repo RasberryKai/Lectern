@@ -105,6 +105,7 @@ final class AppModel {
     var showNewModule = false
     var settingsModuleID: UUID? = nil
     var topicModuleID: UUID?
+    var choosingTopicLectures: UUID?
     @ObservationIgnored private var topicControllers: [UUID: TopicController] = [:]
     private(set) var topicRecoveryComplete = false
     func topics(_ id: UUID) -> TopicController {
