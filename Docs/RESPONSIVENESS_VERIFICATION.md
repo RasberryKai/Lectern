@@ -21,8 +21,9 @@ To compare against the original `dev` checkout, add these same three harness sou
 ```sh
 mkdir "$performance_dir/baseline"
 git archive eb02f3c | tar -xf - -C "$performance_dir/baseline"
-cp Sources/LecternTool/main.swift Sources/LecternTool/PerformanceBenchmark.swift \
-   Sources/LecternTool/PerformanceFixture.swift "$performance_dir/baseline/Sources/LecternTool/"
+cp Sources/LecternTool/LecternTool.swift "$performance_dir/baseline/Sources/LecternTool/main.swift"
+cp Sources/LecternTool/PerformanceBenchmark.swift Sources/LecternTool/PerformanceFixture.swift \
+   "$performance_dir/baseline/Sources/LecternTool/"
 (
   cd "$performance_dir/baseline"
   swift build --disable-sandbox -c release --product lectern -Xswiftc -DLECTERN_PERFORMANCE_BASELINE

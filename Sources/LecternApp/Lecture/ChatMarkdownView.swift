@@ -75,7 +75,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
         coordinator.loaded = false
         coordinator.render = render
         #if SWIFT_PACKAGE
-        let bundle = Bundle.module
+        let bundle = Bundle.appResources
         #else
         let bundle = Bundle.main
         #endif
