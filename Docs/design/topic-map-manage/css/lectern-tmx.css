@@ -1,0 +1,44 @@
+/* Topic map: delete and leave lectures out. Layout only; colours, type and radii come from the Lectern design system. */
+.lrow{display:grid;grid-template-columns:minmax(0,1fr) 52px 128px 176px 80px;gap:12px;align-items:center;padding:0 20px;height:46px;border-top:1px solid var(--line);font-size:13px}
+.lrow.lec-eyebrow{font-size:10.5px;height:36px;border-top:0}
+.lec-srow__detail{margin-left:auto}
+.step{display:inline-flex;align-items:center;gap:6px;margin-right:12px;vertical-align:middle}
+.dot{width:15px;height:15px;border-radius:50%;flex:none}
+.slot{flex:1;height:44px;border-radius:var(--radius-4);display:flex;align-items:flex-end;padding:0 0 6px 8px;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
+.menu{position:absolute;right:0;top:36px;z-index:5;width:288px;padding:6px;border:1px solid var(--line2);border-radius:var(--radius-12);background:var(--surface);box-shadow:0 8px 24px rgb(0 0 0/.12);display:flex;flex-direction:column}
+.mi{display:flex;flex-direction:column;gap:2px;text-align:left;border:0;background:transparent;padding:9px 10px;border-radius:var(--radius-8);cursor:pointer;font-size:13px}
+.mi:hover,.mi:focus-visible{background:var(--inset)}
+.mi b{font-weight:600}
+.mi small{font-size:12.5px;line-height:1.4;color:var(--quiet)}
+.w .mi.bad b{color:var(--bad)}
+.msep{height:1px;background:var(--line);margin:6px 10px}
+.tmain{flex:1;min-width:0;min-height:0;padding:30px 44px;display:flex;flex-direction:column;gap:16px}
+.toc{width:270px;flex:none;overflow:auto;display:flex;flex-direction:column;gap:2px;padding:1px}
+.tocb{display:flex;align-items:center;gap:10px;flex:none;border:0;background:transparent;color:var(--quiet);text-align:left;padding:10px 12px;border-radius:var(--radius-8);cursor:pointer;width:100%}
+.w .tocb{color:var(--quiet)}
+.tocb b{flex:1;font-weight:600;line-height:1.3}
+.tocb span{font-size:12px;font-variant-numeric:tabular-nums}
+.w .tocb.on{background:var(--surface);box-shadow:0 0 0 1px var(--line2)}
+.w .tocb.on b{color:var(--ink)}
+.sheet{flex:1;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-12);padding:34px 40px;overflow:auto}
+.gpart{display:flex;align-items:center;gap:16px;padding:14px 0;border:0;border-top:1px solid var(--line);background:transparent;width:100%;text-align:left;font-size:14px;cursor:pointer}
+.gpart span{flex:1}
+.gpart svg{color:var(--quiet);flex:none}
+.info{display:flex;align-items:center;gap:10px;background:var(--good-wash);color:var(--accent-text);border-radius:var(--radius-12);padding:12px 14px;margin-bottom:24px}
+.info b{font-weight:700}
+.w .info button{color:inherit}
+.scrim{position:absolute;inset:0;z-index:10;background:rgb(0 0 0/.42);display:flex;align-items:center;justify-content:center}
+.dlg{width:560px;max-height:836px;background:var(--surface);border:1px solid var(--line2);border-radius:var(--radius-12);box-shadow:0 24px 70px rgb(0 0 0/.3);display:flex;flex-direction:column}
+.pick{display:grid;grid-template-columns:16px 24px minmax(0,1fr) auto;gap:10px;align-items:center;height:38px;padding:0 10px;border-radius:var(--radius-8);cursor:pointer;font-size:13.5px}
+.pick:hover{background:var(--inset)}
+.pick:focus-within{outline:2px solid var(--ai);outline-offset:-2px}
+.pick input{position:absolute;opacity:0;width:16px;height:16px;margin:0;cursor:pointer}
+.ck{width:16px;height:16px;border-radius:var(--radius-4);box-shadow:inset 0 0 0 1.5px var(--faint);display:inline-flex;align-items:center;justify-content:center;color:var(--on-accent)}
+.ck svg{opacity:0}
+.pick.on .ck{background:var(--accent);box-shadow:none}
+.pick.on .ck svg{opacity:1}
+.pick .nm{font-weight:500}
+.pick:not(.on) .nm,.pick .nr,.pick .sl{color:var(--quiet)}
+.pick .nr,.pick .sl{font-size:12.5px;font-variant-numeric:tabular-nums}
+.w .lec-btn--link{text-decoration:underline}
+.toc,.sheet,.dlg div{scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
