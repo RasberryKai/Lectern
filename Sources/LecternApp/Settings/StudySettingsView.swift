@@ -469,11 +469,6 @@ private func retryMinutes(_ title: String, _ value: Binding<Int>) -> some View {
     studyRow(title) { StudyNumber(value: value, range: 1...60, unit: "min", label: title) }
 }
 
-private func cardTypes(_ value: Binding<StudyCardTypes>) -> some View {
-    SegmentedControl(options: StudyCardTypes.allCases.map { ($0, $0.title) },
-                     selection: value, size: .sm, label: "Card types").fixedSize()
-}
-
 private func queueOrder(_ value: Binding<StudyQueueOrder>) -> some View {
     SegmentedControl(options: StudyQueueOrder.allCases.map { ($0, $0.title) },
                      selection: value, size: .sm, label: "Queue order").fixedSize()
@@ -569,16 +564,6 @@ private func sameSchedule(_ lhs: StudyConfiguration, _ rhs: StudyConfiguration) 
     left.newCardLimit = rhs.newCardLimit
     left.session = rhs.session
     return left == rhs
-}
-
-private extension StudyCardTypes {
-    var title: String {
-        switch self {
-        case .all: "Flip and solve"
-        case .flip: "Flip only"
-        case .solve: "Solve only"
-        }
-    }
 }
 
 private extension StudyQueueOrder {

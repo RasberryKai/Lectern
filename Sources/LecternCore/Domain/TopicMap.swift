@@ -49,10 +49,15 @@ public struct TopicMap: Codable, Equatable, Sendable {
     var material: [UUID: PracticeFile.Kind] = [:]
     public var notice: String?
     public var changedFileID: UUID?
+    /// One line of the change card in Ask AI.
     public struct Change: Codable, Equatable, Sendable {
-        public let action, before, after: String
+        public var title: String
+        public var before: String?
+        public var after: [String]
     }
     public var changes: [Change] = []
+    /// The Ask AI reply that made `changes`.
+    public var changedMessage: Int?
     public var topics: [Topic] { contents.topics }
     public var evidence: [Evidence] { contents.evidence }
     public var canUndo: Bool { previous != nil }
@@ -133,7 +138,9 @@ extension TopicMap {
                 if automatic && topics[i].parts.count == 8 {
                     let movable = topics[i].parts.filter { !$0.edited }
                     guard !topics[i].edited, movable.count >= 2 else {
-                        throw LibraryError.invalid("This edited topic is full. Split it in Ask AI before adding more parts.")
+                        // What the student changed stays put, so new parts collect in a follow-on topic.
+                        let next = Edit(action: .add, topic: topics[i].title + " 2", part: edit.part, value: "", sources: edit.sources)
+                        return try perform(next, read: read, automatic: true)
                     }
                     let moved = Array(movable.suffix(min(3, movable.count)))
                     let ids = Set(moved.map(\.id))
@@ -195,5 +202,35 @@ extension TopicMap {
         case .questionType: contents.topics[i].parts[j].questionType = edit.value
         default: throw invalid
         }
+    }
+}
+
+extension TopicMap.Change {
+    /// The edits of one chat turn in the student's words. A rename next to a split of the same part reads as one split.
+    static func list(_ edits: [TopicMap.Edit]) -> [Self] {
+        var result: [Self] = []
+        for edit in edits {
+            let name = edit.part.isEmpty ? edit.topic : edit.part
+            switch edit.action {
+            case .rename:
+                if let i = result.lastIndex(where: { $0.after.contains(name) }), let j = result[i].after.firstIndex(of: name) {
+                    result[i].after[j] = edit.value
+                } else { result.append(.init(title: "Renamed", before: name, after: [edit.value])) }
+            case .split:
+                if let i = result.lastIndex(where: { $0.title == "Renamed" && $0.after == [name] }) {
+                    result[i].title = "Split into two parts"
+                    result[i].after.append(edit.value)
+                } else { result.append(.init(title: "Split into two parts", before: name, after: [name, edit.value])) }
+            case .add: result.append(.init(title: "Added", after: [name]))
+            case .move: result.append(.init(title: "Moved to \(edit.value)", after: [name]))
+            case .merge: result.append(.init(title: "Merged", before: name, after: [edit.value]))
+            case .hide: result.append(.init(title: "Hidden", before: name, after: []))
+            case .show: result.append(.init(title: "Shown again", after: [name]))
+            case .pin: result.append(.init(title: "Pinned", after: [name]))
+            case .unpin: result.append(.init(title: "Unpinned", after: [name]))
+            case .questionType: result.append(.init(title: "Question type", after: ["\(name): \(edit.value)"]))
+            }
+        }
+        return result
     }
 }

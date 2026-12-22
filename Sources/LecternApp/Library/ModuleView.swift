@@ -51,9 +51,9 @@ struct ModuleView: View {
                         VStack(alignment: .leading, spacing: 14) {
                             HStack(spacing: 14) {
                                 Text("Lectures").font(Theme.heading(20))
-                                Text(summaryLine).font(Theme.body).foregroundStyle(Theme.quiet)
+                                if !lectures.isEmpty { Text(summaryLine).font(Theme.body).foregroundStyle(Theme.quiet) }
                                 Spacer()
-                                if !archived && !model.studyLoading { flashcardsLink }
+                                if !lectures.isEmpty && !archived && !model.studyLoading { flashcardsLink }
                             }.frame(height: 30)
                             if !slots.isEmpty { numberedSlots }
                             table
@@ -179,7 +179,9 @@ struct ModuleView: View {
     private var table: some View {
         let allSlots = slots
         let lastOccupied = allSlots.last { $0.lectureID != nil || $0.statusOverride != nil }?.id.index ?? 0
-        let visibleCount = showAll ? allSlots.count : min(allSlots.count, lastOccupied + 2)
+        // A new module shows only the drop row. The numbered slots above still open any planned lecture.
+        let empty = lastOccupied == 0
+        let visibleCount = empty ? 0 : showAll ? allSlots.count : min(allSlots.count, lastOccupied + 2)
         return LazyVStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text("Lecture").frame(maxWidth: .infinity, alignment: .leading)
@@ -212,7 +214,7 @@ struct ModuleView: View {
             }
             if dropCount > 0 && dropLectureID == nil && dropSlot == nil {
                 dropTarget
-            } else if visibleCount < allSlots.count || showAll && lastOccupied + 2 < allSlots.count {
+            } else if !empty && visibleCount < allSlots.count || showAll && lastOccupied + 2 < allSlots.count {
                 HStack {
                     Text(showAll ? "All planned lectures" : "\(String(format: "%02d", visibleCount + 1)) to \(allSlots.count) planned · drop PDFs anywhere on the list")
                         .font(Theme.small).foregroundStyle(Theme.quiet)
@@ -334,7 +336,7 @@ struct ModuleView: View {
 
 /// File drops on the lecture list. Reports how many files hover so the next slot can say
 /// "Drop to import 3 PDFs as lecture 05"; one PDF imports directly, several open the import sheet.
-private struct PDFDropDelegate: DropDelegate {
+struct PDFDropDelegate: DropDelegate {
     @Binding var count: Int
     /// Set while the cursor is over a lecture that can take more pages.
     @Binding var lectureID: UUID?
@@ -370,16 +372,21 @@ private struct PDFDropDelegate: DropDelegate {
         guard enabled else { return false }
         let providers = info.itemProviders(for: [.fileURL])
         Task {
-            var urls: [URL] = []
-            for provider in providers {
-                let url: URL? = await withCheckedContinuation { continuation in
-                    _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
-                }
-                if let url { urls.append(url) }
-            }
+            let urls = await Self.urls(from: providers)
             if !urls.isEmpty { perform(urls, target, targetSlot) }
         }
         return true
+    }
+
+    static func urls(from providers: [NSItemProvider]) async -> [URL] {
+        var urls: [URL] = []
+        for provider in providers {
+            let url: URL? = await withCheckedContinuation { continuation in
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
+            }
+            if let url { urls.append(url) }
+        }
+        return urls
     }
 }
 

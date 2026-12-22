@@ -76,6 +76,11 @@ import SwiftUI
         }
     }
 
+    func newChat(_ app: AppModel) {
+        let revision = workspace.revision
+        update(app) { try await app.store.newMapChat(self.moduleID, revision: revision) }
+    }
+
     func acknowledge(_ app: AppModel, undo: Bool) {
         let revision = workspace.revision
         update(app) { try await app.store.acknowledgeMap(self.moduleID, revision: revision, undo: undo) }

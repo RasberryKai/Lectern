@@ -9,7 +9,8 @@ struct PracticeMaterialBox: View {
     private var workspace: ModuleWorkspace { controller.workspace }
     let archived: Bool
     @State private var choosing = false
-    @State private var targeted = false
+    /// What hovers over the box, nil when nothing does.
+    @State private var dropping: String?
     @State private var pending: [URL] = []
     @State private var error: String?
 
@@ -19,17 +20,24 @@ struct PracticeMaterialBox: View {
                 Text("Practice material").font(Theme.heading(20))
                 Spacer()
                 if !empty && !archived {
-                    Button("Add") { choosing = true }.buttonStyle(LinkButtonStyle())
+                    Button { choosing = true } label: { Label("Add", systemImage: "plus") }
+                        .buttonStyle(SecondaryButtonStyle()).disabled(!pending.isEmpty)
                 }
             }.frame(height: 30)
             VStack(alignment: .leading, spacing: 0) {
-                if targeted {
-                    Text("Drop to add").font(Theme.body).foregroundStyle(Theme.accentText).padding(.vertical, 16)
+                if let dropping {
+                    Text("Drop to add \(dropping)").font(Theme.body.weight(.semibold)).foregroundStyle(Theme.accentText)
+                        .lineLimit(2).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(16)
+                        .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.m))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.m)
+                            .strokeBorder(Theme.accentText, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+                        .padding(.vertical, empty ? 0 : 10)
                 } else if empty {
                     Text("Drop old exams, mock exams or tutorials here. They show which topics get asked.")
                         .font(Theme.body).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
                     if !archived {
-                        Button("Add material") { choosing = true }.buttonStyle(SecondaryButtonStyle()).padding(.top, 14)
+                        Button { choosing = true } label: { Label("Add material", systemImage: "plus") }
+                            .buttonStyle(SecondaryButtonStyle()).padding(.top, 14)
                     }
                 }
                 ForEach(pending, id: \.self) { url in
@@ -41,13 +49,12 @@ struct PracticeMaterialBox: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .panel(padding: 16, fill: targeted ? Theme.goodWash : Theme.surface, stroke: targeted ? Theme.accent : Theme.border)
+            .padding(.horizontal, empty ? 20 : 16).padding(.vertical, empty ? 20 : 5)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l)
+                .strokeBorder(empty ? Theme.borderStrong : Theme.border, style: StrokeStyle(lineWidth: 1, dash: empty ? [4, 3] : [])))
             .disabled(!pending.isEmpty || archived)
-            .dropDestination(for: URL.self) { urls, _ in
-                guard !archived, pending.isEmpty, !urls.isEmpty else { return false }
-                add(urls)
-                return true
-            } isTargeted: { targeted = $0 && !archived }
+            .onDrop(of: [.fileURL], delegate: PracticeDropDelegate(dropping: $dropping, enabled: !archived && pending.isEmpty, perform: add))
             if let error { Text(error).font(Theme.body).foregroundStyle(Theme.bad) }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
@@ -60,16 +67,20 @@ struct PracticeMaterialBox: View {
 
     private var empty: Bool { pending.isEmpty && workspace.files.isEmpty }
 
+    private var firstPending: String? { pending.first?.deletingPathExtension().lastPathComponent }
+
     private func row(_ name: String, detail: String, file: PracticeFile?) -> some View {
         VStack(spacing: 0) {
-            if file?.id != workspace.files.first?.id || !pending.isEmpty { Divider() }
+            if file.map({ $0.id != workspace.files.first?.id || !pending.isEmpty || dropping != nil }) ?? (name != firstPending || dropping != nil) {
+                Divider()
+            }
             HStack(spacing: 11) {
-                Text("PDF").font(Theme.small.bold()).foregroundStyle(Theme.quiet).padding(.bottom, 4)
-                    .frame(width: 30, height: 36, alignment: .bottom)
-                    .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.borderStrong))
+                PDFTile(alignment: .bottom)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name).font(Theme.body.weight(.semibold)).lineLimit(1)
                     Text(detail).font(Theme.small).foregroundStyle(Theme.quiet)
+                    // One request reads the whole file, so there is no finer progress to report.
+                    if file == nil { ProgressBar(value: 0.45, total: 1, tone: .ai).padding(.top, 4) }
                 }
                 Spacer()
                 if let file, !archived {
@@ -112,5 +123,43 @@ struct PracticeMaterialBox: View {
             }
             catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+/// The small page that stands for a PDF in lists of files and sources.
+struct PDFTile: View {
+    var alignment: Alignment = .center
+
+    var body: some View {
+        Text("PDF").font(Theme.eyebrow.bold()).foregroundStyle(Theme.quiet).padding(.bottom, alignment == .bottom ? 4 : 0)
+            .frame(width: 30, height: 36, alignment: alignment)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.s))
+            .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.borderStrong))
+            .accessibilityHidden(true)
+    }
+}
+
+private struct PracticeDropDelegate: DropDelegate {
+    @Binding var dropping: String?
+    let enabled: Bool
+    let perform: ([URL]) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.fileURL]) }
+    func dropEntered(info: DropInfo) {
+        guard enabled else { return }
+        let files = info.itemProviders(for: [.fileURL])
+        dropping = files.count == 1 ? files[0].suggestedName ?? "this PDF" : Format.count(files.count, "PDF")
+    }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: enabled ? .copy : .forbidden) }
+    func dropExited(info: DropInfo) { dropping = nil }
+    func performDrop(info: DropInfo) -> Bool {
+        dropping = nil
+        guard enabled else { return false }
+        let providers = info.itemProviders(for: [.fileURL])
+        Task {
+            let urls = await PDFDropDelegate.urls(from: providers)
+            if !urls.isEmpty { perform(urls) }
+        }
+        return true
     }
 }

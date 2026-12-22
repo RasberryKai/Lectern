@@ -10,6 +10,7 @@ struct TopicMapScreen: View {
     @State private var selected: UUID?
     @State private var unmatched = false
     @State private var expanded: UUID?
+    @State private var openQuestion: Int?
     @State private var hidden = false
     @State private var asking = false
     @State private var preview: PagePreview?
@@ -28,19 +29,26 @@ struct TopicMapScreen: View {
                 HStack(alignment: .bottom, spacing: 20) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 10) {
-                            Button { app.topicModuleID = nil } label: { Image(systemName: "arrow.left") }
+                            Button { app.topicModuleID = nil } label: { Image(systemName: "chevron.left").frame(width: 8) }
                                 .buttonStyle(SecondaryButtonStyle(size: .sm)).accessibilityLabel("Back to the module")
                             if let module = app.module(controller.moduleID) {
                                 ModuleTile(look: module.look)
-                                Text(module.name).font(Theme.body.weight(.semibold))
+                                Text(module.name).eyebrow()
                             }
                         }
                         Text("Topic map").modifier(Theme.display)
                     }
                     Spacer()
                     Button { asking.toggle() } label: {
-                        HStack { Text("Ask AI"); ShortcutKey(text: "⌘⇧A") }
-                    }.buttonStyle(SecondaryButtonStyle(foreground: asking ? Theme.ai : Theme.ink, fill: asking ? Theme.aiWash : Theme.surface))
+                        HStack(spacing: 6) {
+                            LogoMark().stroke(lineWidth: 1.1).frame(width: 14, height: 14).accessibilityHidden(true)
+                            Text("Ask AI").fontWeight(asking ? .semibold : .medium)
+                            ShortcutKey(text: "⌘⇧A")
+                        }
+                    }.buttonStyle(SecondaryButtonStyle(foreground: asking ? Theme.accentText : Theme.ink,
+                                                       stroke: asking ? Theme.accentText.opacity(0.25) : Theme.borderStrong,
+                                                       fill: asking ? Theme.goodWash : Theme.surface))
+                        .accessibilityAddTraits(asking ? .isSelected : [])
                         .keyboardShortcut("a", modifiers: [.command, .shift])
                 }
                 if let error = controller.error { ErrorBanner(message: error) }
@@ -51,8 +59,11 @@ struct TopicMapScreen: View {
                             section("All topics", items: topics.filter { !focus.contains($0) })
                             if !extra.isEmpty {
                                 section("Asked, but not in your lectures", items: [])
-                                Button(Format.count(extra.count, "question")) { unmatched = true; expanded = nil }
-                                    .buttonStyle(QuietButtonStyle())
+                                tocRow(Format.count(extra.count, "question"), current: unmatched) {
+                                    unmatched = true
+                                    expanded = nil
+                                    openQuestion = nil
+                                }
                             }
                         }.padding(1)
                     }.frame(width: 270)
@@ -65,10 +76,11 @@ struct TopicMapScreen: View {
                                     let item = extra[index]
                                     if let source = file(item), source.questions.indices.contains(item.question - 1) {
                                         let question = source.questions[item.question - 1]
-                                        Divider()
-                                        Button { show(source, page: question.page) } label: {
-                                            HStack { Text(question.text); Spacer(); Tag(question.type, tone: .neutral, shape: .pill) }
-                                        }.buttonStyle(.plain).padding(.vertical, 14)
+                                        let open = openQuestion == index
+                                        line(question.text, type: question.type, open: open) { openQuestion = open ? nil : index }
+                                        if open {
+                                            sources("Practice material") { practiceSource(source, question: item.question) }.padding(.bottom, 18)
+                                        }
                                     }
                                 }
                             } else if let topic {
@@ -78,6 +90,7 @@ struct TopicMapScreen: View {
                                 }
                                 let count = topic.parts.filter(\.hidden).count
                                 if count > 0 {
+                                    Divider()
                                     Button(hidden ? "Hide again" : Format.count(count, "hidden part")) { hidden.toggle() }
                                         .buttonStyle(LinkButtonStyle(color: Theme.quiet)).padding(.vertical, 14)
                                 }
@@ -88,7 +101,7 @@ struct TopicMapScreen: View {
             }.padding(.horizontal, 44).padding(.vertical, 30)
             if asking {
                 Divider()
-                TopicAskPanel(controller: controller, map: map).frame(width: 400).background(Theme.surface)
+                TopicAskPanel(controller: controller, map: map) { asking = false }.frame(width: 400).background(Theme.surface)
             }
         }
         .sheet(item: $preview) { item in
@@ -111,12 +124,13 @@ struct TopicMapScreen: View {
                 }
                 Spacer()
                 if map.canUndo {
-                    Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(LinkButtonStyle())
+                    Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(LinkButtonStyle(size: .sm))
                 }
-                Button("Got it") { controller.acknowledge(app, undo: false) }.buttonStyle(SecondaryButtonStyle(size: .sm))
+                Button("Got it") { controller.acknowledge(app, undo: false) }
+                    .buttonStyle(SecondaryButtonStyle(foreground: Theme.accentText, stroke: .clear, size: .sm))
             }
             ForEach(affected) { part in
-                Divider()
+                Rectangle().fill(Theme.accentText.opacity(0.14)).frame(height: 1)
                 Button {
                     expanded = part.id
                     if part.detail == nil { explain(part) }
@@ -128,8 +142,8 @@ struct TopicMapScreen: View {
                            let marks = source.questions[evidence.question - 1].marks {
                             Text("Asked for \(Format.count(marks, "mark"))").font(Theme.small)
                         }
-                    }.padding(.vertical, 6).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).padding(.bottom, 2)
             }
         }.foregroundStyle(Theme.accentText).disabled(busy)
             .panel(padding: 14, fill: Theme.goodWash, stroke: Theme.goodWash).padding(.bottom, 24)
@@ -145,48 +159,83 @@ struct TopicMapScreen: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(Theme.small.weight(.semibold)).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.bottom, 4)
             ForEach(items) { item in
-                let current = !unmatched && item.id == topic?.id
-                Button {
+                tocRow(item.title, count: item.parts.filter { !$0.hidden }.count, current: !unmatched && item.id == topic?.id) {
                     selected = item.id
                     unmatched = false
                     hidden = false
                     expanded = nil
-                } label: {
-                    HStack(spacing: 10) {
-                        Text(item.title).font(Theme.body.weight(.semibold)).multilineTextAlignment(.leading)
-                        Spacer()
-                        Text("\(item.parts.filter { !$0.hidden }.count)").font(Theme.small).monospacedDigit()
-                    }.foregroundStyle(current ? Theme.ink : Theme.quiet).padding(.horizontal, 12).padding(.vertical, 10)
-                        .background(current ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
-                        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(current ? Theme.borderStrong : .clear))
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }
             }
-        }.padding(.bottom, 14)
+        }.padding(.bottom, items.isEmpty ? 0 : 14)
+    }
+
+    private func tocRow(_ title: String, count: Int? = nil, current: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(title).font(Theme.body.weight(.semibold)).multilineTextAlignment(.leading)
+                    .foregroundStyle(current ? Theme.ink : Theme.quiet)
+                Spacer()
+                if let count { Text("\(count)").font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet) }
+            }.padding(.horizontal, 12).padding(.vertical, 10)
+                .background(current ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(current ? Theme.borderStrong : .clear))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(current ? .isSelected : [])
+    }
+
+    private func line(_ title: String, type: String?, open: Bool, hidden: Bool = false, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button(action: action) {
+                HStack(spacing: 16) {
+                    Text(title).font(.system(size: 14, weight: open ? .semibold : .regular)).strikethrough(hidden)
+                        .foregroundStyle(hidden ? Theme.faint : Theme.ink).multilineTextAlignment(.leading)
+                    Spacer()
+                    if let type { Text(type).font(Theme.small).foregroundStyle(Theme.quiet) }
+                    Image(systemName: "chevron.right").font(Theme.caption.weight(.semibold)).foregroundStyle(Theme.quiet).frame(width: 14)
+                        .rotationEffect(.degrees(open ? 90 : 0)).animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: open)
+                }.padding(.vertical, 14).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(open ? "Open" : "Closed")
+        }
+    }
+
+    private func sources<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(Theme.small.weight(.semibold)).foregroundStyle(Theme.quiet)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), alignment: .leading, spacing: 8, content: content)
+        }
+    }
+
+    private func source(_ name: String, detail: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                PDFTile()
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(Theme.body.bold()).lineLimit(1)
+                    Text(detail).font(Theme.small).foregroundStyle(Theme.quiet)
+                }
+                Spacer(minLength: 0)
+            }.padding(.horizontal, 10).padding(.vertical, 8)
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private func practiceSource(_ file: PracticeFile, question number: Int) -> some View {
+        let question = file.questions[number - 1]
+        let marks = question.marks.map { ", " + Format.count($0, "mark") } ?? ""
+        return source(file.name, detail: "Question \(number)\(marks)") { show(file, page: question.page) }
     }
 
     @ViewBuilder private func partRow(_ part: TopicMap.Part) -> some View {
         let open = part.id == expanded
         let evidence = map.evidence.filter { $0.partID == part.id }
         let exam = evidence.first { file($0)?.kind == .exam }
-        Divider()
-        Button {
+        line(part.title, type: part.questionType ?? exam.flatMap { item in file(item)?.questions[item.question - 1].type },
+             open: open, hidden: part.hidden) {
             expanded = open ? nil : part.id
-            if !open && part.detail == nil {
-                explain(part)
-            }
-        } label: {
-            HStack(spacing: 16) {
-                Text(part.title).font(Theme.heading(14, weight: open ? .semibold : .regular)).strikethrough(part.hidden)
-                    .foregroundStyle(part.hidden ? Theme.faint : Theme.ink)
-                Spacer()
-                if let type = part.questionType ?? exam.flatMap({ item in file(item)?.questions[item.question - 1].type }) {
-                    Tag(type, tone: .neutral, shape: .pill)
-                }
-                Image(systemName: "chevron.right").foregroundStyle(Theme.quiet).frame(width: 14)
-                    .rotationEffect(.degrees(open ? 90 : 0)).animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: open)
-            }.padding(.vertical, 14).contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(busy && !open && part.detail == nil)
+            if !open && part.detail == nil { explain(part) }
+        }.disabled(busy && !open && part.detail == nil)
         if open {
             VStack(alignment: .leading, spacing: 14) {
                 if let detail = part.detail {
@@ -199,24 +248,21 @@ struct TopicMapScreen: View {
                         .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
                 } else if busy { Text("Reading…").foregroundStyle(Theme.quiet) }
                 if !part.sources.isEmpty {
-                    Text("Lectures").font(Theme.small.bold()).foregroundStyle(Theme.quiet)
-                    ForEach(part.sources, id: \.self) { source in
-                        if let row = app.lectureRows(in: controller.moduleID).first(where: { $0.id == source.lectureID }) {
-                            Button("PDF   \(row.name), page \(source.page)") {
-                                let url = app.store.sourceURL(moduleID: controller.moduleID, lectureID: row.id)
-                                preview = PagePreview(title: row.name, page: source.page, url: url)
-                            }.buttonStyle(LinkButtonStyle(color: Theme.ink))
+                    sources("Lectures") {
+                        ForEach(part.sources, id: \.self) { item in
+                            if let row = app.lectureRows(in: controller.moduleID).first(where: { $0.id == item.lectureID }) {
+                                source(row.name, detail: "Page \(item.page)") {
+                                    let url = app.store.sourceURL(moduleID: controller.moduleID, lectureID: row.id)
+                                    preview = PagePreview(title: row.name, page: item.page, url: url)
+                                }
+                            }
                         }
                     }
                 }
                 if !evidence.isEmpty {
-                    Text("Practice material").font(Theme.small.bold()).foregroundStyle(Theme.quiet)
-                    ForEach(evidence.indices, id: \.self) { index in
-                        let item = evidence[index]
-                        if let source = file(item) {
-                            Button("PDF   \(source.name) · Question \(item.question)") {
-                                show(source, page: source.questions[item.question - 1].page)
-                            }.buttonStyle(LinkButtonStyle(color: Theme.ink))
+                    sources("Practice material") {
+                        ForEach(evidence.indices, id: \.self) { index in
+                            if let source = file(evidence[index]) { practiceSource(source, question: evidence[index].question) }
                         }
                     }
                 }

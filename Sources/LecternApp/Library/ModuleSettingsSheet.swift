@@ -36,12 +36,18 @@ struct ModuleSettingsSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text("Module settings").font(Theme.heading(32)).tracking(-1)
+                HStack(spacing: 20) {
+                    Text("Module settings").font(Theme.heading(32)).tracking(-1)
+                    Spacer()
+                    if loaded {
+                        SegmentedControl(options: [(Section.general, "General"), (Section.study, "Study"), (Section.export, "Export")],
+                                         selection: $section, size: .md, fillsWidth: true, label: "Module settings section")
+                            .frame(width: 330)
+                    }
+                }
                 if !loaded {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 } else {
-                    SegmentedControl(options: [(Section.general, "General"), (Section.study, "Study"), (Section.export, "Export")],
-                                     selection: $section, size: .md, fillsWidth: true, label: "Module settings section")
                     switch section {
                     case .general: form
                     case .study:
@@ -201,7 +207,7 @@ struct ModuleSettingsSheet: View {
                         Text("Lectures only").tag(ModuleExportContents.lectures)
                         Text("Lectures and notes").tag(ModuleExportContents.lecturesAndNotes)
                         Text("Lectures, notes and flashcards").tag(ModuleExportContents.lecturesNotesAndFlashcards)
-                    }.pickerStyle(.radioGroup).labelsHidden()
+                    }.pickerStyle(.radioGroup).labelsHidden().tint(Theme.accent)
                     Text("Notes go in the PDFs. If there are approved flashcards, the last option adds an Anki text file.")
                         .font(Theme.small).foregroundStyle(Theme.quiet)
                     Button("Export ZIP…") { Task { await exportModule(anki: false) } }.buttonStyle(SecondaryButtonStyle())

@@ -108,7 +108,23 @@ extension LibraryStore {
             map.notice = nil
             map.changedFileID = nil
             map.changes = []
+            map.changedMessage = nil
             map.previous = nil
+            workspace.map = map
+        }
+    }
+
+    /// Starts an empty Ask AI chat. Its last change stays on the map and can no longer be undone.
+    public func newMapChat(_ id: UUID, revision: Int) throws -> ModuleWorkspace {
+        try changeWorkspace(id, expected: revision) { workspace, _ in
+            guard var map = workspace.map else { throw LectureError.staleSnapshot }
+            map.messages = []
+            if !map.changes.isEmpty {
+                map.notice = nil
+                map.changes = []
+                map.changedMessage = nil
+                map.previous = nil
+            }
             workspace.map = map
         }
     }
