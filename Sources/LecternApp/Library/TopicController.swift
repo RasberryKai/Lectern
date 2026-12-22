@@ -10,6 +10,9 @@ import SwiftUI
     var total = 0
     var generating = false
     var working = false
+    /// Parts being explained, with the text written so far. Independent of `working` and `generating`.
+    private(set) var explaining: [UUID: TopicMap.Explanation?] = [:]
+    private(set) var explainErrors: [UUID: String] = [:]
     private var task: Task<Void, Never>?
     private var refreshPending = false
     private var signature: [String]?
@@ -74,6 +77,31 @@ import SwiftUI
             do { workspace = try await operation() }
             catch { self.error = error.localizedDescription }
         }
+    }
+
+    func explain(_ part: TopicMap.Part, app: AppModel) {
+        let id = part.id
+        guard part.detail == nil, explaining[id] == nil else { return }
+        explaining[id] = .some(nil)
+        explainErrors[id] = nil
+        Task {
+            defer { explaining[id] = nil }
+            do {
+                let result = try await app.runner.explainPart(id, in: moduleID, backend: app.settings.backend,
+                                                              model: app.settings.selectedModel) { draft in
+                    Task { @MainActor in self.show(draft, for: id) }
+                }
+                // Another part may have been saved in the meantime, so take over only this one.
+                if let detail = result.map?.topics.flatMap(\.parts).first(where: { $0.id == id })?.detail {
+                    workspace.setExplanation(detail, partID: id)
+                }
+            } catch { explainErrors[id] = error.localizedDescription }
+        }
+    }
+
+    private func show(_ draft: TopicMap.Explanation, for id: UUID) {
+        guard let shown = explaining[id], draft.length > (shown?.length ?? 0) else { return }
+        explaining[id] = draft
     }
 
     func newChat(_ app: AppModel) {

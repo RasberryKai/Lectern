@@ -18,12 +18,14 @@ struct TopicMapScreen: View {
     private var files: [PracticeFile] { controller.workspace.files }
     private var focus: [TopicMap.Topic] { map.focus(files: files) }
     private var topics: [TopicMap.Topic] { map.topics.filter { !$0.hidden }.sorted { $0.pinned && !$1.pinned } }
-    private var topic: TopicMap.Topic? { topics.first { $0.id == selected } ?? focus.first ?? topics.first }
     private var extra: [TopicMap.Evidence] { map.evidence.filter { $0.partID == nil && file($0)?.kind == .exam } }
     private var busy: Bool { controller.working || controller.generating }
     private func file(_ item: TopicMap.Evidence) -> PracticeFile? { files.first { $0.id == item.fileID } }
 
     var body: some View {
+        // Worked out once per update. Large maps have hundreds of parts.
+        let focus = focus, topics = topics, extra = extra
+        let topic = topics.first { $0.id == selected } ?? focus.first ?? topics.first
         HStack(spacing: 0) {
             VStack(spacing: 16) {
                 HStack(alignment: .bottom, spacing: 20) {
@@ -55,10 +57,10 @@ struct TopicMapScreen: View {
                 HStack(alignment: .top, spacing: 20) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 2) {
-                            if !focus.isEmpty { section("Focus next", items: focus) }
-                            section("All topics", items: topics.filter { !focus.contains($0) })
+                            if !focus.isEmpty { section("Focus next", items: focus, current: topic?.id) }
+                            section("All topics", items: topics.filter { !focus.contains($0) }, current: topic?.id)
                             if !extra.isEmpty {
-                                section("Asked, but not in your lectures", items: [])
+                                section("Asked, but not in your lectures", items: [], current: nil)
                                 tocRow(Format.count(extra.count, "question"), current: unmatched) {
                                     unmatched = true
                                     expanded = nil
@@ -83,7 +85,7 @@ struct TopicMapScreen: View {
                                     }
                                 }
                             } else if let topic {
-                                if let notice = map.notice { updateNotice(notice) }
+                                if let notice = map.notice { updateNotice(notice, topic: topic) }
                                 Text(topic.title).font(Theme.heading(26)).padding(.bottom, 20)
                                 ForEach(topic.parts.filter { hidden || !$0.hidden }.sorted { $0.pinned && !$1.pinned }) { part in
                                     partRow(part)
@@ -112,10 +114,10 @@ struct TopicMapScreen: View {
         }
     }
 
-    private func updateNotice(_ title: String) -> some View {
+    private func updateNotice(_ title: String, topic: TopicMap.Topic) -> some View {
         let added = files.first { $0.id == map.changedFileID && $0.kind == .exam }
         let matches = map.evidence.filter { $0.fileID == added?.id }
-        let affected = topic?.parts.filter { part in matches.contains { $0.partID == part.id } } ?? []
+        let affected = topic.parts.filter { part in matches.contains { $0.partID == part.id } }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Text(title).font(Theme.body.bold())
@@ -124,16 +126,15 @@ struct TopicMapScreen: View {
                 }
                 Spacer()
                 if map.canUndo && map.changes.isEmpty {
-                    Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(LinkButtonStyle(size: .sm))
+                    Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(LinkButtonStyle(size: .sm)).disabled(busy)
                 }
                 Button("Got it") { controller.acknowledge(app, undo: false) }
-                    .buttonStyle(SecondaryButtonStyle(foreground: Theme.accentText, stroke: .clear, size: .sm))
+                    .buttonStyle(SecondaryButtonStyle(foreground: Theme.accentText, stroke: .clear, size: .sm)).disabled(busy)
             }
             ForEach(affected) { part in
                 Rectangle().fill(Theme.accentText.opacity(0.14)).frame(height: 1)
                 Button {
                     expanded = part.id
-                    if part.detail == nil { explain(part) }
                 } label: {
                     HStack {
                         Text(part.title)
@@ -145,21 +146,15 @@ struct TopicMapScreen: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(.bottom, 2)
             }
-        }.foregroundStyle(Theme.accentText).disabled(busy)
+        }.foregroundStyle(Theme.accentText)
             .panel(padding: 14, fill: Theme.goodWash, stroke: Theme.goodWash).padding(.bottom, 24)
     }
 
-    private func explain(_ part: TopicMap.Part) {
-        controller.update(app) {
-            try await app.runner.explainPart(part.id, in: controller.moduleID, backend: app.settings.backend, model: app.settings.selectedModel)
-        }
-    }
-
-    private func section(_ title: String, items: [TopicMap.Topic]) -> some View {
+    private func section(_ title: String, items: [TopicMap.Topic], current: UUID?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(Theme.small.weight(.semibold)).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.bottom, 4)
             ForEach(items) { item in
-                tocRow(item.title, count: item.parts.filter { !$0.hidden }.count, current: !unmatched && item.id == topic?.id) {
+                tocRow(item.title, count: item.parts.filter { !$0.hidden }.count, current: !unmatched && item.id == current) {
                     selected = item.id
                     unmatched = false
                     hidden = false
@@ -234,19 +229,10 @@ struct TopicMapScreen: View {
         line(part.title, type: part.questionType ?? exam.flatMap { item in file(item)?.questions[item.question - 1].type },
              open: open, hidden: part.hidden) {
             expanded = open ? nil : part.id
-            if !open && part.detail == nil { explain(part) }
-        }.disabled(busy && !open && part.detail == nil)
+        }
         if open {
             VStack(alignment: .leading, spacing: 14) {
-                if let detail = part.detail {
-                    Text(detail.explanation).font(Theme.body).lineSpacing(5)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Example").font(Theme.small).foregroundStyle(Theme.quiet)
-                        Text(detail.question).font(Theme.body.bold())
-                        Text(detail.answer).font(Theme.body)
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14).padding(.horizontal, 16)
-                        .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
-                } else if busy { Text("Reading…").foregroundStyle(Theme.quiet) }
+                PartExplanation(controller: controller, part: part)
                 if !part.sources.isEmpty {
                     sources("Lectures") {
                         ForEach(part.sources, id: \.self) { item in
@@ -277,6 +263,36 @@ struct TopicMapScreen: View {
                 preview = PagePreview(title: file.name, page: page, data: bytes)
             } catch { controller.error = error.localizedDescription }
         }
+    }
+}
+
+/// Shows the text while it is being written. Its own view, so arriving text redraws only this part.
+private struct PartExplanation: View {
+    @Environment(AppModel.self) private var app
+    let controller: TopicController
+    let part: TopicMap.Part
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let detail = part.detail ?? controller.explaining[part.id].flatMap({ $0 }) {
+                Text(detail.explanation).font(Theme.body).lineSpacing(5)
+                if !detail.question.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Example").font(Theme.small).foregroundStyle(Theme.quiet)
+                        Text(detail.question).font(Theme.body.bold())
+                        if !detail.answer.isEmpty { Text(detail.answer).font(Theme.body) }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14).padding(.horizontal, 16)
+                        .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
+                }
+            } else if let error = controller.explainErrors[part.id] {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(error).font(Theme.small).foregroundStyle(Theme.bad)
+                    Button("Try again") { controller.explain(part, app: app) }.buttonStyle(LinkButtonStyle())
+                }
+            } else {
+                Text("Reading…").foregroundStyle(Theme.quiet)
+            }
+        }.task(id: part.detail == nil) { controller.explain(part, app: app) }
     }
 }
 

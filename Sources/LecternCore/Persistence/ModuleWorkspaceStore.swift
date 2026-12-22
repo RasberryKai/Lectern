@@ -37,14 +37,14 @@ extension LibraryStore {
     }
 
     @discardableResult
-    func changeWorkspace(_ id: UUID, expected: Int? = nil,
+    func changeWorkspace(_ id: UUID, expected: Int? = nil, newRevision: Bool = true,
                          _ change: (inout ModuleWorkspace, LibrarySQLite) throws -> Void) throws -> ModuleWorkspace {
         try locked {
             try requireEditable(moduleUnlocked(id))
             var value = try workspaceUnlocked(id)
             guard let sqlite, expected == nil || value.revision == expected else { throw LectureError.staleSnapshot }
             try change(&value, sqlite)
-            value.revision += 1
+            if newRevision { value.revision += 1 }
             try sqlite.execute("UPDATE module_workspace SET workspace=? WHERE module_id=?",
                                [.blob(try JSONEncoder().encode(value)), .text(id.uuidString)])
             guard try workspaceUnlocked(id) == value else { throw LectureError.staleSnapshot }
@@ -97,7 +97,9 @@ extension LibraryStore {
         try changeWorkspace(id, expected: revision) { workspace, _ in
             guard var map = workspace.map else { throw LectureError.staleSnapshot }
             if undo, let prior = map.previous {
+                let latest = map
                 map.contents = prior
+                map.keepExplanations(from: latest, base: prior)
                 let available = Set(workspace.files.map(\.id))
                 map.contents.evidence.removeAll { !available.contains($0.fileID) }
                 for i in map.contents.topics.indices {
@@ -135,7 +137,24 @@ extension LibraryStore {
         }
     }
 
-    func publish(_ map: TopicMap, moduleID: UUID, revision: Int) throws -> ModuleWorkspace {
+    /// Adds an explanation without a new revision, so it never invalidates a map change that is being prepared.
+    func saveExplanation(_ detail: TopicMap.Explanation, partID: UUID, readFrom source: TopicMap, moduleID: UUID) throws -> ModuleWorkspace {
+        try Task.checkCancellation()
+        return try changeWorkspace(moduleID, newRevision: false) { value, _ in
+            guard var map = value.map, let old = source.topics.flatMap(\.parts).first(where: { $0.id == partID }),
+                  let i = map.topics.firstIndex(where: { $0.parts.contains { $0.id == partID } }),
+                  let j = map.topics[i].parts.firstIndex(where: { $0.id == partID }),
+                  map.topics[i].parts[j].title == old.title, map.practice(partID) == source.practice(partID),
+                  old.sources.allSatisfy({ map.topics[i].parts[j].sources.contains($0) &&
+                      map.readings[$0.lectureID]?.digest == source.readings[$0.lectureID]?.digest })
+            else { throw LectureError.staleSnapshot }
+            if map.topics[i].parts[j].detail == nil { map.contents.topics[i].parts[j].detail = detail }
+            value.map = map
+        }
+    }
+
+    /// `base` is the map the change started from.
+    func publish(_ map: TopicMap, moduleID: UUID, revision: Int, base: TopicMap.Contents? = nil) throws -> ModuleWorkspace {
         try Task.checkCancellation()
         return try changeWorkspace(moduleID, expected: revision) { value, _ in
             let module = try moduleUnlocked(moduleID)
@@ -149,6 +168,8 @@ extension LibraryStore {
                 guard try LibraryLayout.assetHash(url) == map.readings[lecture.id]?.digest else { throw LectureError.staleSnapshot }
             }
             try Task.checkCancellation()
+            var map = map
+            if let base, let latest = value.map { map.keepExplanations(from: latest, base: base) }
             value.map = map
         }
     }

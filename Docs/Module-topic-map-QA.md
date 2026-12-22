@@ -23,5 +23,6 @@ Use the HTML and stills in Docs/design/module-topic-map as references at 1600 ×
 4. In Financial Accounting, switch Old exam 2024 to Exercises. Focus next and the uncovered exam question should disappear. Switch back, then remove the PDF. Drop a new disposable PDF into practice material. The scripted classifier waits two seconds and returns one uncovered exam question. Verify Reading, row menu and correction.
 5. Check General live preview with a long title, exam date, every colour, icon and picture. Cancel once, then Save and reopen. Check both Study columns and autosave, both Export panels, and small-window scrolling. Check that the progress fill and chevron use 150 ms ease-out and no motion with Reduce Motion.
 6. Verify that no solve creation or card-type controls appear. Confirm that a flashcard can still be created, studied and exported. Report any unreachable scenario or missing fixture.
+7. Open Large topic map (110 topics, 550 parts, nothing explained yet). Open a part: the text appears in steps over eight seconds instead of all at once. While it is being written, open other parts and topics. Every row must respond, and the first part must be complete when you return to it.
 
 The fixture proves deterministic interaction paths. Real Financial Accounting topic quality, provider reliability and scanned-PDF interpretation need separate validation.
