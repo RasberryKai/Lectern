@@ -1,14 +1,16 @@
-import CryptoKit
 import Foundation
 
+/// `v3` is the only active rule set. The older cases keep saved selections and backups readable.
 public enum CardRulesPreset: String, Codable, Sendable, CaseIterable, Hashable {
     case v2
     case v2Solve
+    case v3
 
     public var title: String {
         switch self {
         case .v2: "v2"
         case .v2Solve: "v2+solve"
+        case .v3: "v3"
         }
     }
 
@@ -16,6 +18,7 @@ public enum CardRulesPreset: String, Codable, Sendable, CaseIterable, Hashable {
         switch self {
         case .v2: "rules.md"
         case .v2Solve: "rules-v2-solve.md"
+        case .v3: "rules-v3.md"
         }
     }
 }
@@ -31,48 +34,22 @@ public struct CardRulesSelection: Equatable, Sendable {
 }
 
 extension LibraryStore {
-    private var cardRulesPresetURL: URL {
-        rootURL.appendingPathComponent("card-rules-preset.json")
-    }
-
+    /// Version 3 has its own file, so custom v2 rules stay on disk but are no longer sent.
     public func loadCardRules() throws -> CardRulesSelection {
-        try locked {
-            let preset = CardRulesPreset.v2
-            return CardRulesSelection(preset: preset, rules: try loadCardRulesUnlocked(for: preset))
-        }
+        try locked { CardRulesSelection(preset: .v3, rules: try loadActiveRulesUnlocked()) }
     }
 
-    @discardableResult
-    public func selectCardRulesPreset(_ preset: CardRulesPreset) throws -> CardRulesSelection {
-        try locked {
-            // Resolve the target before publishing the selection. A missing or malformed target
-            // must leave the currently selected preset untouched.
-            let rules = try loadCardRulesUnlocked(for: preset)
-            if let sqlite { try sqlite.savePreset(preset) }
-            else { try LibraryStore.encoder().encode(preset).write(to: cardRulesPresetURL, options: .atomic) }
-            return CardRulesSelection(preset: preset, rules: rules)
-        }
-    }
-
-    /// Compatibility API used by existing generation paths; always returns the active preset.
     public func loadRules() throws -> String {
         try loadCardRules().rules
     }
 
-    /// Saves to the active preset unless an explicit preset is supplied.
     @discardableResult
-    public func saveRules(_ rules: String, for preset: CardRulesPreset? = nil) throws -> String {
+    public func saveRules(_ rules: String) throws -> String {
         try locked {
-            let target = preset ?? .v2
             let data = Data(rules.utf8)
-            try data.write(to: rootURL.appendingPathComponent(target.filename), options: .atomic)
-            return Self.rulesHash(data)
+            try data.write(to: rootURL.appendingPathComponent(CardRulesPreset.v3.filename), options: .atomic)
+            return PromptBuilder.hash(data)
         }
-    }
-
-    private func selectedCardRulesPresetUnlocked() throws -> CardRulesPreset {
-        if let sqlite { return try sqlite.preset() }
-        return try Self.selectedCardRulesPreset(at: rootURL)
     }
 
     static func validateCardRulesStorage(at rootURL: URL) throws {
@@ -100,28 +77,17 @@ extension LibraryStore {
         }
     }
 
-    private func loadCardRulesUnlocked(for preset: CardRulesPreset) throws -> String {
-        let destination = rootURL.appendingPathComponent(preset.filename)
+    private func loadActiveRulesUnlocked() throws -> String {
+        let filename = CardRulesPreset.v3.filename
+        let destination = rootURL.appendingPathComponent(filename)
         if FileManager.default.fileExists(atPath: destination.path) {
-            let saved = try String(contentsOf: destination, encoding: .utf8)
-            if preset != .v2 || Self.rulesHash(Data(saved.utf8)) != Self.legacyV1RulesHash {
-                return saved
-            }
+            return try String(contentsOf: destination, encoding: .utf8)
         }
-
-        let resource = URL(fileURLWithPath: CardRulesPreset.v2.filename)
-        guard let bundled = Bundle.module.url(forResource: resource.deletingPathExtension().lastPathComponent,
-                                              withExtension: resource.pathExtension) else {
-            throw LibraryError.unavailable("Bundled rules are missing for \(preset.title).")
+        guard let bundled = Bundle.module.url(forResource: filename, withExtension: nil) else {
+            throw LibraryError.unavailable("Bundled card rules are missing.")
         }
         let rules = try String(contentsOf: bundled, encoding: .utf8)
         try Data(rules.utf8).write(to: destination, options: .atomic)
         return rules
-    }
-
-    private static let legacyV1RulesHash = "5ec4304f730f073861f07f663660a6a551b02a093069d5dde66245f443180fa1"
-
-    private static func rulesHash(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

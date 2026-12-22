@@ -415,18 +415,6 @@ private struct RulesTab: View {
         )
     }
 
-    private var presetBinding: Binding<CardRulesPreset> {
-        Binding(
-            get: { selection?.preset ?? .v2 },
-            set: { selected in
-                guard let selection, selected != selection.preset, !busy else { return }
-                busy = true
-                let task = model.selectCardRulesPreset(selected)
-                Task { await select(task) }
-            }
-        )
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
@@ -435,7 +423,7 @@ private struct RulesTab: View {
                     .font(Theme.caption.monospaced()).foregroundStyle(Theme.faint)
                 Spacer()
             }
-            Text("Sent with every Generate and revision. Module instructions come after these, and slide notes win over both.")
+            Text("Sent with every Generate, revision and lecture chat that can add cards. Module instructions come after these, and slide notes win over both.")
                 .font(Theme.small).foregroundStyle(Theme.quiet)
             TextEditor(text: rulesBinding)
                 .font(.system(size: 13, design: .monospaced))
@@ -482,18 +470,6 @@ private struct RulesTab: View {
             error = nil
         } catch {
             self.error = error.localizedDescription
-        }
-    }
-
-    private func select(_ task: Task<CardRulesSelection, Error>) async {
-        defer { busy = false }
-        error = nil
-        do {
-            let selection = try await task.value
-            self.selection = selection
-            draft = selection.rules
-        } catch {
-            if model.cardRulesAutosave.error == nil { self.error = error.localizedDescription }
         }
     }
 }

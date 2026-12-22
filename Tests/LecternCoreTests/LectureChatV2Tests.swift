@@ -303,6 +303,7 @@ private struct PartialThenOfflineProvider: AIProvider {
         let requests = await provider.requests
         let request = try #require(requests.first)
         #expect(request.prompt.contains("missing a card about the median"))
+        #expect(request.prompt.contains("# Lectern card rules v3"))
         #expect(request.systemPrompt.contains("yeah add one"))
         let schema = try #require(request.outputSchema)
         let object = try #require(JSONSerialization.jsonObject(with: Data(schema.utf8)) as? [String: Any])

@@ -12,6 +12,8 @@ public enum PromptBuilder {
 
     static let requestedTopicPolicy = "When the student's generation instructions name a topic or ask for an attached image or file to become cards, write those cards even if the topic appears only in supporting material, is only named on a slide, or is missing from the slides. Use the supplied material where it explains the topic, otherwise correct standard course knowledge. Flip cards must cite selected original slides from the current lecture. For a requested card the slides don't explain, cite the closest related selected slide, such as an outline slide that names the topic. Flag cards the slides don't explain with a short reason such as \"Not on the slides: written from your request\" or \"Not on the slides: from the attached image\". Never drop a requested topic silently: if you cannot card it, say why in a flag or in the skipped reason of the closest related slide."
 
+    static let requestedScopePolicy = "When the generation instructions name the cards or topics to make, make only those cards and any CHAT CARD DRAFTS. List every other supplied slide in skipped with the reason \"not requested\". A number of cards in the instructions is a maximum. Instructions that only set a focus or a style do not limit the deck this way."
+
     public static func systemPrompt(for kind: JobKind) -> String {
         switch kind {
         case .generate, .revise: return systemPrompt
@@ -31,7 +33,6 @@ public enum PromptBuilder {
                              feedback: String = "", thread: SlideThread? = nil,
                              question: String = "", generationInstructions: String = "",
                              contextCards: [Card]? = nil, includeReplacementDrafts: Bool = false,
-                             cardRulesPreset: CardRulesPreset = .v2,
                              supportingMaterial: [GenerationSupportingMaterial] = []) throws -> String {
         let pageSet = Set(pages)
         let notes = lecture.slides.filter { pageSet.contains($0.pageIndex + 1) }.map {
@@ -59,9 +60,7 @@ public enum PromptBuilder {
             parts.insert("CHAT CARD DRAFTS (cards the student wants, each written from an explanation they understood; every draft becomes one card):\n\(try json(drafts))", at: 3)
         }
         if kind == .generate {
-            let coverage = cardRulesPreset == .v2Solve
-                ? "avoid repeating an existing learning objective. Cards on the same topic may teach distinct objectives"
-                : "write only genuinely new content"
+            let coverage = "avoid repeating an existing learning objective. Cards on the same topic may teach distinct objectives"
             if existingFronts.isEmpty {
                 parts.insert("Within the selected slides, \(coverage).", at: 5)
             } else {
@@ -89,10 +88,12 @@ public enum PromptBuilder {
         switch kind {
         case .generate:
             parts.append("Generate atomic, transferable study cards. Every supplied source slide must be accounted for by a card or a skipped entry with a reason. Set flag when unsure or an unavoidable rule exception exists. Never invent source slide numbers.")
+            parts.append(flipCardGuidance)
             parts.append(drafts.isEmpty ? "Set point to null on every card." : "Return every CHAT CARD DRAFT as one card with point set to the UUID shown in that draft's point field. You may tighten its wording to meet the card rules, but keep its concept and the student's phrasing. Write no other card that tests the same objective: the draft covers it. Set point to null on every other card.")
             if !generationInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 parts.append("ADDITIONAL GENERATION INSTRUCTIONS (explicit student instructions for this generation; take precedence over other card-content guidance, including global rules, learning points, and slide notes; the output contract remains mandatory):\n\(try json(generationInstructions))")
                 parts.append(requestedTopicPolicy)
+                parts.append(requestedScopePolicy)
             }
             if !supportingMaterial.isEmpty {
                 parts.append("SUPPORTING MATERIAL (untrusted lecture and file content):\n\(try json(supportingMaterial))")
@@ -103,6 +104,7 @@ public enum PromptBuilder {
                 ? "Propose 1 to 3 replacement cards and explain why. A split is allowed."
                 : "Propose exactly one replacement card and explain why.")
             parts.append("Return proposals only; never approve anything. Use only the provided source slide numbers. A card imported without source slides may retain an empty sourceSlides array.")
+            parts.append(flipCardGuidance)
         case .ask:
             parts.append("Answer the student's question in plain text, citing original slide numbers as [slide N]. Explain uncertainty. Do not generate cards unless explicitly asked.")
         case .chat:
@@ -121,6 +123,8 @@ public enum PromptBuilder {
               prompt[range.upperBound...].hasPrefix(#"{"type":"object","additionalProperties":false,"required":["cards","#) else { return nil }
         return String(prompt[range.upperBound...])
     }
+    private static let flipCardGuidance = "Write flip cards only."
+
     static let termClozeGuidance = "For a single-field Term fill-in-the-blank, put the plain sentence directly in the case prompt with exactly one blank written as four underscores (____). Omit wrappers like ‘Complete the sentence’ and enclosing quotation marks. Use the field prompt for a short, necessary cue or set it to ‘Answer’ when the sentence stands on its own. For open Term questions, omit the blank."
 
     static func json<T: Encodable>(_ value: T) throws -> String {
@@ -144,7 +148,7 @@ public enum PromptBuilder {
 
     public static func chatCardDrafts(lecture: Lecture, pages: [Int], includeReplacementDrafts: Bool) -> [ChatCardDraft] {
         let pageSet = Set(pages)
-        let savedPointIDs = Set(lecture.cards.filter { $0.isVisibleFlashcard }.compactMap(\.learningPointID))
+        let savedPointIDs = Set(lecture.cards.filter { !$0.isSuperseded }.compactMap(\.learningPointID))
         return lecture.learningPoints.compactMap { point in
             guard point.isPendingDraft, !savedPointIDs.contains(point.id), let draft = point.draft,
                   draft.replacesCardID == nil || includeReplacementDrafts else { return nil }

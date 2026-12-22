@@ -51,11 +51,10 @@ private actor RetriedAskProvider: AIProvider {
 }
 
 @Suite struct JobRunnerTests {
-    @Test(arguments: CardRulesPreset.allCases)
-    func generateAndReviseExcludeSolveDrafts(preset: CardRulesPreset) async throws {
+    @Test func generateAndReviseExcludeSolveDrafts() async throws {
         let (store, module, lecture, root) = try await setup()
         defer { try? FileManager.default.removeItem(at: root) }
-        _ = try await store.selectCardRulesPreset(preset)
+        let rules = try await store.loadRules()
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
             $0.slides[0].note = "Practice with discrete probability tables."
         }
@@ -106,6 +105,8 @@ private actor RetriedAskProvider: AIProvider {
         let requests = await provider.requests
         #expect(requests.count == 3)
         #expect(requests.allSatisfy { !$0.prompt.contains("solveDraft") })
+        #expect(requests.allSatisfy { $0.prompt.contains("# Lectern card rules v3") })
+        #expect(updated.jobs.allSatisfy { $0.rulesVersion == PromptBuilder.hash(rules) })
         #expect(requests[0].pdf != nil)
         #expect(requests[2].prompt.contains("Change the probability weights."))
     }

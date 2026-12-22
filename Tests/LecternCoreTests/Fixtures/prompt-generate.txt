@@ -12,12 +12,14 @@ INCLUDED LEARNING POINTS (explanations from the student's chat that worked where
 SLIDE NOTES (highest content precedence):
 [{"slide":1,"text":"Test confidence, not arithmetic."}]
 
-ALREADY COVERED (non-Bad, non-superseded card fronts from other lectures in this module; write only genuinely new content):
+ALREADY COVERED (non-Bad, non-superseded card fronts from other lectures in this module; avoid repeating an existing learning objective. Cards on the same topic may teach distinct objectives):
 ["A question","Z question"]
 
 SOURCE CONTEXT: lecture "Inference"; original source slides [1]. Read input.pdf, if supplied. It contains source labels and the same slide notes, and may include notes continuation pages.
 
 Generate atomic, transferable study cards. Every supplied source slide must be accounted for by a card or a skipped entry with a reason. Set flag when unsure or an unavoidable rule exception exists. Never invent source slide numbers.
+
+Write flip cards only.
 
 Set point to null on every card.
 
