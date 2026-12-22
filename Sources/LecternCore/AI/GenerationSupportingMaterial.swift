@@ -43,23 +43,49 @@ public struct GenerationSupportingFile: Identifiable, Equatable, Sendable {
             try validateImageSize(size, name: name)
             return try loadImage(Data(contentsOf: url, options: .mappedIfSafe), named: name)
         }
-        guard size <= 20 * 1024 * 1024 else { throw AIError.limit("“\(name)” exceeds the 20 MB attachment limit.") }
-        let rawText: String?
-        if fileExtension == "pdf" {
-            guard let document = PDFDocument(url: url), !document.isLocked, document.pageCount > 0 else {
+        let text = try documentText(from: url, size: size)
+        return Self(name: name, content: .excerpt(GenerationSupportingMaterial.excerpt(text)))
+    }
+
+    /// The caller holds security-scoped access. Only the extracted text enters the draft.
+    public static func documentText(from url: URL, size: Int) throws -> String {
+        let name = url.lastPathComponent
+        let limit = 20 * 1024 * 1024
+        guard size > 0, size <= limit else {
+            throw AIError.limit("Choose a nonempty document of at most 20 MiB.")
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let data = try handle.read(upToCount: limit + 1), data.count <= limit else {
+            throw AIError.limit("Choose a nonempty document of at most 20 MiB.")
+        }
+        let text: String
+        if url.pathExtension.lowercased() == "pdf" {
+            guard let document = PDFDocument(data: data), !document.isLocked, document.pageCount > 0 else {
                 throw AIError.configuration("“\(name)” is locked or isn't a readable PDF.")
             }
-            rawText = document.string
+            var pages = ""
+            for index in 0..<document.pageCount {
+                guard let page = document.page(at: index)?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !page.isEmpty else { continue }
+                if !pages.isEmpty { pages += "\n" }
+                pages += page
+                if pages.count > GenerationSupportingMaterial.characterLimit { break }
+            }
+            text = GenerationSupportingMaterial.excerpt(pages)
         } else {
-            let data = try Data(contentsOf: url)
             let hasUTF16BOM = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
-            rawText = String(data: data, encoding: hasUTF16BOM ? .utf16 : .utf8)
+            text = String(data: data, encoding: hasUTF16BOM ? .utf16 : .utf8) ?? ""
         }
-        let text = rawText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !text.isEmpty, !text.contains("\0") else {
+        guard !text.contains("\0"), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AIError.configuration("“\(name)” has no readable text. Choose a searchable PDF or a plain-text file.")
         }
-        return Self(name: name, content: .excerpt(GenerationSupportingMaterial.excerpt(text)))
+        // Preserve ordinary text files verbatim. Bound larger inputs for both chat and card jobs.
+        let budget = min(ChatAttachment.maximumTextBytes, GenerationSupportingMaterial.combinedByteLimit - name.utf8.count)
+        guard text.utf8.count > budget else { return text }
+        let excerpt = GenerationSupportingMaterial.excerpt(text)
+        guard excerpt.utf8.count <= budget else { throw AIError.limit("“\(name)” has an oversized text excerpt.") }
+        return excerpt
     }
 
     static func supporting(_ attachment: ChatAttachment, data: Data) throws -> Self {

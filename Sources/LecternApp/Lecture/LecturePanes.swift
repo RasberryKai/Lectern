@@ -249,7 +249,7 @@ struct WorkspaceSidebar<Header: View, Content: View>: View {
                 VStack(spacing: 7) {
                     Image(systemName: "arrow.down.to.line").font(.system(size: 17, weight: .medium))
                     Text("Drop to attach").font(Theme.heading(14))
-                    Text("Images and text files").font(Theme.small).foregroundStyle(Theme.quiet)
+                    Text("Images, PDFs and text files").font(Theme.small).foregroundStyle(Theme.quiet)
                 }
                 .foregroundStyle(Theme.ink)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
