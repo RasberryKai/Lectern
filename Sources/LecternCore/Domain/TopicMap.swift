@@ -1,0 +1,192 @@
+import Foundation
+
+public struct TopicMap: Codable, Equatable, Sendable {
+    public struct Page: Codable, Hashable, Sendable {
+        public var lectureID: UUID
+        public var page: Int
+    }
+    public struct Explanation: Codable, Equatable, Sendable {
+        public let explanation, question, answer: String
+    }
+    public struct Part: Codable, Equatable, Identifiable, Sendable {
+        public var id = UUID()
+        public var title: String
+        public var sources: [Page]
+        public var edited = false
+        public var hidden = false
+        public var pinned = false
+        public var questionType: String?
+        public var detail: Explanation?
+    }
+    public struct Topic: Codable, Equatable, Identifiable, Sendable {
+        public var id = UUID()
+        public var title: String
+        public var parts: [Part] = []
+        public var edited = false
+        public var pinned = false
+        public var hidden = false
+    }
+    public struct Evidence: Codable, Equatable, Sendable {
+        public let fileID: UUID
+        public let question: Int
+        public var partID: UUID?
+    }
+    struct Skill: Codable, Equatable, Sendable {
+        let topic, part: String
+        let pages: [Int]
+    }
+    struct Reading: Codable, Equatable, Sendable {
+        let digest: String
+        let skills: [Skill]
+    }
+    struct Contents: Codable, Equatable, Sendable {
+        var topics: [Topic] = []
+        var evidence: [Evidence] = []
+    }
+    var contents = Contents()
+    var previous: Contents?
+    var readings: [UUID: Reading] = [:]
+    var material: [UUID: PracticeFile.Kind] = [:]
+    public var notice: String?
+    public var topics: [Topic] { contents.topics }
+    public var evidence: [Evidence] { contents.evidence }
+    public var canUndo: Bool { previous != nil }
+    public var lectureCount: Int { readings.count }
+    public var messages: [String] = []
+
+    public func focus(files: [PracticeFile]) -> [Topic] {
+        let exams = Set(files.filter { $0.kind == .exam }.map(\.id))
+        let counts = Dictionary(grouping: evidence.filter { exams.contains($0.fileID) }.compactMap(\.partID), by: { $0 })
+        func score(_ topic: Topic) -> Int {
+            topic.parts.filter { !$0.hidden }.reduce(0) { $0 + (counts[$1.id]?.count ?? 0) }
+        }
+        return Array(topics.filter { !$0.hidden && score($0) > 0 }.sorted { score($0) > score($1) }.prefix(3))
+    }
+
+    mutating func removeLecture(_ id: UUID) {
+        readings[id] = nil
+        for i in contents.topics.indices {
+            for j in contents.topics[i].parts.indices {
+                contents.topics[i].parts[j].sources.removeAll { $0.lectureID == id }
+            }
+        }
+    }
+
+    mutating func prune() {
+        let asked = Set(evidence.filter { material[$0.fileID] == .exam }.compactMap(\.partID))
+        for index in contents.topics.indices {
+            contents.topics[index].parts.removeAll { $0.sources.isEmpty && !$0.edited && !asked.contains($0.id) }
+        }
+        contents.topics.removeAll { $0.parts.isEmpty }
+        let ids = Set(topics.flatMap(\.parts).map(\.id))
+        for index in contents.evidence.indices {
+            if let id = contents.evidence[index].partID, !ids.contains(id) { contents.evidence[index].partID = nil }
+        }
+    }
+}
+
+extension TopicMap {
+    struct Edit: Codable, Sendable {
+        enum Action: String, Codable, Sendable { case add, rename, move, split, merge, hide, show, pin, unpin, questionType }
+        let action: Action
+        let topic, part, value: String
+        let sources: [Page]
+    }
+
+    /// Work on a copy. Invalid operations never publish the preceding edits in a turn.
+    mutating func apply(_ edits: [Edit], read: Set<Page>, automatic: Bool) throws {
+        var next = self
+        for edit in edits {
+            guard !automatic || edit.action == .add else { throw LectureError.staleSnapshot }
+            try next.perform(edit, read: read, automatic: automatic)
+        }
+        guard next.topics.allSatisfy({ $0.parts.count <= 8 }) else {
+            throw LibraryError.invalid("Split topics with more than eight parts.")
+        }
+        self = next
+    }
+
+    private mutating func perform(_ edit: Edit, read: Set<Page>, automatic: Bool) throws {
+        let invalid = LibraryError.invalid("The topic map change refers to an unknown topic, part or unread page.")
+        let pageSet = Set(edit.sources)
+        if edit.action == .add || edit.action == .split {
+            guard !pageSet.isEmpty, pageSet.isSubset(of: read), !edit.part.isEmpty, !edit.topic.isEmpty else { throw invalid }
+        }
+        var index = topics.firstIndex { $0.title == edit.topic }
+        if edit.action == .add && index == nil {
+            index = topics.count
+            contents.topics.append(Topic(title: edit.topic, edited: !automatic))
+        }
+        guard let i = index else { throw invalid }
+        let position = topics[i].parts.firstIndex { $0.title == edit.part }
+        if edit.action == .add {
+            if let j = position {
+                let old = Set(topics[i].parts[j].sources)
+                contents.topics[i].parts[j].sources += edit.sources.filter { !old.contains($0) }
+                if !automatic { contents.topics[i].parts[j].edited = true }
+            } else {
+                if automatic && topics[i].parts.count == 8 {
+                    let movable = topics[i].parts.filter { !$0.edited }
+                    guard movable.count >= 2 else { throw invalid }
+                    let moved = Array(movable.suffix(min(3, movable.count)))
+                    let ids = Set(moved.map(\.id))
+                    contents.topics[i].parts.removeAll { ids.contains($0.id) }
+                    contents.topics.insert(Topic(title: edit.part, parts: moved), at: i + 1)
+                    contents.topics[i + 1].parts.append(Part(title: edit.part, sources: edit.sources))
+                } else {
+                    contents.topics[i].parts.append(Part(title: edit.part, sources: edit.sources, edited: !automatic))
+                }
+            }
+            return
+        }
+        guard !automatic else { throw invalid }
+        contents.topics[i].edited = true
+        if edit.part.isEmpty {
+            switch edit.action {
+            case .rename where !edit.value.isEmpty && !topics.contains(where: { $0.title == edit.value }):
+                contents.topics[i].title = edit.value
+            case .hide, .show: contents.topics[i].hidden = edit.action == .hide
+            case .pin, .unpin: contents.topics[i].pinned = edit.action == .pin
+            case .merge:
+                guard let target = topics.firstIndex(where: { $0.title == edit.value }), target != i else { throw invalid }
+                let moved = topics[i].parts.map { var part = $0; part.edited = true; return part }
+                contents.topics[target].parts += moved
+                contents.topics[target].edited = true
+                contents.topics.remove(at: i)
+            default: throw invalid
+            }
+            return
+        }
+        guard let j = position else { throw invalid }
+        contents.topics[i].parts[j].edited = true
+        let part = topics[i].parts[j]
+        switch edit.action {
+        case .rename, .split:
+            guard !edit.value.isEmpty, !topics[i].parts.contains(where: { $0.title == edit.value }) else { throw invalid }
+            if edit.action == .split {
+                contents.topics[i].parts.insert(Part(title: edit.value, sources: edit.sources, edited: true), at: j + 1)
+            } else {
+                contents.topics[i].parts[j].title = edit.value
+                contents.topics[i].parts[j].detail = nil
+            }
+        case .move:
+            guard let target = topics.firstIndex(where: { $0.title == edit.value }), target != i else { throw invalid }
+            contents.topics[target].parts.append(part)
+            contents.topics[i].parts.remove(at: j)
+        case .merge:
+            guard let other = topics[i].parts.firstIndex(where: { $0.title == edit.value }), other != j else { throw invalid }
+            let target = topics[i].parts[other]
+            contents.topics[i].parts[other].sources += part.sources.filter { !target.sources.contains($0) }
+            contents.topics[i].parts[other].edited = true
+            contents.topics[i].parts[other].detail = nil
+            for k in contents.evidence.indices where contents.evidence[k].partID == part.id {
+                contents.evidence[k].partID = target.id
+            }
+            contents.topics[i].parts.remove(at: j)
+        case .hide, .show: contents.topics[i].parts[j].hidden = edit.action == .hide
+        case .pin, .unpin: contents.topics[i].parts[j].pinned = edit.action == .pin
+        case .questionType: contents.topics[i].parts[j].questionType = edit.value
+        default: throw invalid
+        }
+    }
+}

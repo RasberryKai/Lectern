@@ -1,0 +1,128 @@
+import LecternCore
+import SwiftUI
+
+@Observable final class TopicController {
+    let moduleID: UUID
+    var workspace = ModuleWorkspace()
+    var error: String?
+    var reading = ""
+    var done = 0
+    var total = 0
+    var generating = false
+    var working = false
+    private var task: Task<Void, Never>?
+    private var refreshPending = false
+    private var signature: [String]?
+
+    init(moduleID: UUID) { self.moduleID = moduleID }
+
+    func sync(_ app: AppModel, rows: [LectureRowSummary]) {
+        let next = rows.filter { !$0.isArchived }.map { "\($0.id):\($0.pageCount):\($0.pdfRevision?.uuidString ?? "")" }
+        guard next != signature, !app.isArchived(moduleID) else { return }
+        signature = next
+        Task {
+            guard let value = try? await app.store.workspace(moduleID), value.revision >= workspace.revision else { return }
+            changed(value, app: app)
+        }
+    }
+
+    func changed(_ value: ModuleWorkspace, app: AppModel) {
+        if value.revision >= workspace.revision { workspace = value }
+        if workspace.map != nil || generating { generate(app) }
+    }
+
+    func generate(_ app: AppModel) {
+        if generating || working { refreshPending = true; return }
+        generating = true
+        error = nil
+        done = 0
+        total = app.lectureRows(in: moduleID).filter { !$0.isArchived && $0.pageCount > 0 }.count
+        task = Task {
+            defer {
+                generating = false
+                task = nil
+                resume(app)
+            }
+            do {
+                let result = try await app.runner.generateMap(moduleID, backend: app.settings.backend, model: app.settings.selectedModel) { name, done, total in
+                    await MainActor.run {
+                        self.reading = name
+                        self.done = done
+                        self.total = total
+                    }
+                }
+                if result.revision >= workspace.revision { workspace = result }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    func stop() { refreshPending = false; task?.cancel() }
+
+    private func resume(_ app: AppModel) {
+        if refreshPending { refreshPending = false; generate(app) }
+    }
+
+    func update(_ app: AppModel, operation: @escaping () async throws -> ModuleWorkspace) {
+        guard !working && !generating else { return }
+        working = true
+        error = nil
+        Task {
+            defer { working = false; resume(app) }
+            do { workspace = try await operation() }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func acknowledge(_ app: AppModel, undo: Bool) {
+        let revision = workspace.revision
+        update(app) { try await app.store.acknowledgeMap(self.moduleID, revision: revision, undo: undo) }
+    }
+}
+
+struct TopicMapLine: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let controller: TopicController
+    let count: Int
+
+    private var subtitle: String {
+        if controller.generating {
+            return controller.reading.isEmpty ? "Updating the topic map. You can keep working." : "Reading \(controller.reading). You can keep working."
+        }
+        if let map = controller.workspace.map {
+            return "\(Format.count(map.topics.filter { !$0.hidden }.count, "topic")) from \(Format.count(map.lectureCount, "lecture"))."
+        }
+        if count == 0 { return "Add your lecture PDFs below first. Then Lectern can generate the topic map from them." }
+        return "Lectern reads your \(Format.count(count, "lecture")) and lists everything you need to be able to do, topic by topic."
+    }
+
+    var body: some View {
+        HStack(spacing: 32) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Topic map").font(Theme.heading(20))
+                Text(subtitle).font(Theme.body).foregroundStyle(Theme.quiet)
+                if let error = controller.error {
+                    Text(error).font(Theme.small).foregroundStyle(Theme.bad)
+                    if controller.workspace.map != nil {
+                        Button("Try again") { controller.generate(app) }.buttonStyle(LinkButtonStyle())
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if controller.generating {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("\(controller.done) of \(controller.total) lectures read").font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
+                    ProgressBar(value: Double(controller.done), total: Double(controller.total), tone: .ai)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: controller.done)
+                }.frame(width: 260)
+                Button("Stop") { controller.stop() }.buttonStyle(SecondaryButtonStyle())
+            } else if controller.workspace.map != nil {
+                Button("Open topic map") { app.topicModuleID = controller.moduleID }.buttonStyle(PrimaryButtonStyle(size: .lg))
+            } else if count > 0 {
+                Button("Generate topic map") { controller.generate(app) }.buttonStyle(PrimaryButtonStyle(size: .lg))
+            }
+        }.padding(.horizontal, 28).padding(.top, 20).padding(.bottom, 24)
+            .disabled(app.isArchived(controller.moduleID))
+    }
+}

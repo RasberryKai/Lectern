@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 struct PracticeMaterialBox: View {
     @Environment(AppModel.self) private var model
     let moduleID: UUID
-    @Binding var workspace: ModuleWorkspace
+    let controller: TopicController
+    private var workspace: ModuleWorkspace { controller.workspace }
     let archived: Bool
     @State private var choosing = false
     @State private var targeted = false
@@ -53,7 +54,7 @@ struct PracticeMaterialBox: View {
             do { add(try result.get()) } catch { self.error = error.localizedDescription }
         }
         .task(id: moduleID) {
-            do { workspace = try await model.store.workspace(moduleID) } catch { self.error = error.localizedDescription }
+            controller.sync(model, rows: model.lectureRows(in: moduleID))
         }
     }
 
@@ -95,8 +96,9 @@ struct PracticeMaterialBox: View {
         Task {
             defer { pending = [] }
             do {
-                workspace = try await model.runner.importPractice(urls, moduleID: moduleID,
+                let updated = try await model.runner.importPractice(urls, moduleID: moduleID,
                     backend: model.settings.backend, model: model.settings.selectedModel)
+                controller.changed(updated, app: model)
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -104,7 +106,10 @@ struct PracticeMaterialBox: View {
     private func change(_ file: PracticeFile, to kind: PracticeFile.Kind?) {
         error = nil
         Task {
-            do { workspace = try await model.store.setPracticeKind(kind, moduleID: moduleID, fileID: file.id) }
+            do {
+                let updated = try await model.store.setPracticeKind(kind, moduleID: moduleID, fileID: file.id)
+                controller.changed(updated, app: model)
+            }
             catch { self.error = error.localizedDescription }
         }
     }

@@ -868,3 +868,51 @@ struct ChatHistoryControls: View {
         }.padding(16).frame(width: 310)
     }
 }
+
+struct TopicAskPanel: View {
+    @Environment(AppModel.self) private var app
+    let controller: TopicController
+    let map: TopicMap
+    @State private var question = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Ask AI · Topic map").font(Theme.heading(16))
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(map.messages.indices, id: \.self) { index in
+                        Text(map.messages[index]).textSelection(.enabled).font(Theme.body)
+                            .padding(index.isMultiple(of: 2) ? 12 : 0)
+                            .background(index.isMultiple(of: 2) ? Theme.inset : .clear, in: RoundedRectangle(cornerRadius: Radius.l))
+                            .frame(maxWidth: .infinity, alignment: index.isMultiple(of: 2) ? .trailing : .leading)
+                    }
+                    if map.notice == "On the map" && map.canUndo {
+                        HStack {
+                            Text("On the map").foregroundStyle(Theme.accentText)
+                            Spacer()
+                            Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(LinkButtonStyle())
+                        }
+                    }
+                    if controller.working { Text("Reading…").foregroundStyle(Theme.quiet) }
+                }
+            }
+            HStack {
+                TextField("Ask or change the topic map…", text: $question, axis: .vertical)
+                    .lineLimit(1...6).lecternField().onSubmit(send)
+                Button(action: send) { Image(systemName: "arrow.up") }.buttonStyle(SecondaryButtonStyle())
+                    .accessibilityLabel("Send")
+            }.disabled(controller.working || controller.generating)
+        }.padding(16)
+    }
+
+    private func send() {
+        let prompt = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        controller.update(app) {
+            let result = try await app.runner.askMap(prompt, in: controller.moduleID, backend: app.settings.backend, model: app.settings.selectedModel)
+            question = ""
+            return result
+        }
+    }
+}

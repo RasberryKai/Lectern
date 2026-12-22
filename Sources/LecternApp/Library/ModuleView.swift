@@ -20,7 +20,7 @@ struct ModuleView: View {
     @State private var emptyRowFrames: [Int: CGRect] = [:]
     @State private var dropSlot: Int?
     @State private var importing = false
-    @State private var workspace = ModuleWorkspace()
+    private var controller: TopicController { model.topics(moduleID) }
 
     private var module: Module? { model.module(moduleID) }
     private var progress: ModuleProgress? { model.progress(moduleID) }
@@ -42,7 +42,11 @@ struct ModuleView: View {
             if archived { ReadOnlyBanner() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    header
+                    VStack(spacing: 0) {
+                        header
+                        Divider()
+                        TopicMapLine(controller: controller, count: lectures.filter { $0.pageCount > 0 }.count)
+                    }.panel(padding: 0)
                     HStack(alignment: .top, spacing: 24) {
                         VStack(alignment: .leading, spacing: 14) {
                             HStack(spacing: 14) {
@@ -55,7 +59,7 @@ struct ModuleView: View {
                             table
                             lectureArchive
                         }
-                        PracticeMaterialBox(moduleID: moduleID, workspace: $workspace, archived: archived)
+                        PracticeMaterialBox(moduleID: moduleID, controller: controller, archived: archived)
                             .frame(width: 316)
                     }
                 }

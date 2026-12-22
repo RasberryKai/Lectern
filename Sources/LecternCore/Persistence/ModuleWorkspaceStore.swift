@@ -89,3 +89,39 @@ extension LibraryStore {
         }
     }
 }
+
+extension LibraryStore {
+    public func acknowledgeMap(_ id: UUID, revision: Int, undo: Bool) throws -> ModuleWorkspace {
+        try changeWorkspace(id, expected: revision) { workspace, _ in
+            guard var map = workspace.map else { throw LectureError.staleSnapshot }
+            if undo, let prior = map.previous {
+                map.contents = prior
+                let available = Set(workspace.files.map(\.id))
+                map.contents.evidence.removeAll { !available.contains($0.fileID) }
+                for i in map.contents.topics.indices {
+                    for j in map.contents.topics[i].parts.indices {
+                        map.contents.topics[i].parts[j].sources.removeAll { map.readings[$0.lectureID] == nil }
+                    }
+                }
+                map.prune()
+            }
+            map.notice = nil
+            map.previous = nil
+            workspace.map = map
+        }
+    }
+
+    func publish(_ map: TopicMap, moduleID: UUID, revision: Int) throws -> ModuleWorkspace {
+        try Task.checkCancellation()
+        return try changeWorkspace(moduleID, expected: revision) { value, _ in
+            let module = try moduleUnlocked(moduleID)
+            let lectures = try lectureListUnlocked(in: module).filter { !$0.isArchived && $0.pageCount > 0 }
+            let pages = Dictionary(uniqueKeysWithValues: lectures.map { ($0.id, $0.pageCount) })
+            guard Set(pages.keys) == Set(map.readings.keys),
+                  map.topics.flatMap(\.parts).flatMap(\.sources).allSatisfy({ $0.page > 0 && $0.page <= pages[$0.lectureID, default: 0] })
+            else { throw LectureError.staleSnapshot }
+            try Task.checkCancellation()
+            value.map = map
+        }
+    }
+}

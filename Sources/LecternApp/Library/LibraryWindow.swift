@@ -23,6 +23,9 @@ struct LibraryWindow: View {
                 LectureWindow(ref: ref).id(ref)
             } else if let session = model.studySession {
                 StudySessionView(session: session, isSettingsOpen: model.showSettings)
+            } else if let id = model.topicModuleID, let map = model.topics(id).workspace.map {
+                TopicMapScreen(controller: model.topics(id), map: map).id(id)
+                    .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
             } else if case .ready = model.phase, model.modules.isEmpty {
                 ModuleCreationForm()
             } else {
