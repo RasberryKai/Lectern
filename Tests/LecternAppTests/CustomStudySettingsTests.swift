@@ -227,6 +227,47 @@ struct CustomStudySettingsTests {
         #expect(session.progress == (1, 4))
     }
 
+    /// A finished card that comes due again and Keep going both add work, and neither takes progress back.
+    @Test(arguments: [StudyRating.good, .again]) func aReturningCardAndKeepGoingNeverLowerTheDoneCount(last: StudyRating) async throws {
+        let f = try await Fixture(cards: 4)
+        defer { f.remove() }
+        f.set { $0.stop = .cards(3) }
+        // Lets the returned card be graded without waiting for it.
+        await f.app.startStudy(scope: .all, includeFuture: true)
+        let session = try #require(f.app.studySession)
+        let first = try #require(session.current?.id)
+        await grade(session, .good)
+        let later = f.app.studyNow.addingTimeInterval(900)
+        session.admitDueCards(from: try await f.app.store.studyCatalog(now: later), at: later)
+        #expect(session.progress == (1, 3))
+        #expect(session.queueProgress == (1, 5))
+
+        var shown = session.progress
+        func check() {
+            #expect(session.progress.completed >= shown.completed && session.progress.total >= shown.total)
+            shown = session.progress
+        }
+        var returned = false
+        var steps = 0
+        while session.status == .studying, steps < 10 {
+            returned = returned || session.current?.id == first
+            await grade(session, session.distinctGradeCount == 2 && session.current?.id != first ? last : .good)
+            check()
+            steps += 1
+        }
+        #expect(session.status == .limited && shown == (3, 3))
+        session.keepGoing()
+        check()
+        #expect(shown.completed == 3 && shown.total > 3)
+        while session.status == .studying, steps < 20 {
+            returned = returned || session.current?.id == first
+            await grade(session, .good)
+            check()
+            steps += 1
+        }
+        #expect(returned && session.status == .done && shown.completed == shown.total)
+    }
+
     @Test func aMinuteLimitKeepsTheDoneCountOnKeepGoing() async throws {
         let f = try await Fixture(cards: 3)
         defer { f.remove() }
