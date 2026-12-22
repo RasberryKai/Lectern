@@ -318,7 +318,8 @@ private struct StudyRescheduleControls: View {
         if moduleID == nil, model.studyPreferencesAutosave.error != nil {
             return "Study settings must be saved before previewing updated due dates."
         }
-        return "Saving study settings…"
+        // A line here while autosave runs would resize the card on every change.
+        return nil
     }
 
     private func loadPreview() async {
