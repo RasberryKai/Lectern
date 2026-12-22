@@ -94,8 +94,8 @@ PLIST
 fi
 
 cp "$ROOT_DIR/Assets/Brand/Lectern.icns" "$CONTENTS_DIR/Resources/Lectern.icns"
-# SwiftPM resource bundles (MathJax, bundled card rules). Bundle.module finds them via
-# Bundle.main.resourceURL; at the .app root the app crashes at launch (checked on macOS).
+# SwiftPM resource bundles (MathJax, bundled card rules). Bundle.packagedResources finds them
+# here with every SwiftPM build system; at the .app root the app crashes at launch (checked on macOS).
 for bundle in "$BIN_DIR"/Lectern_*.bundle; do
   [ -d "$bundle" ] && cp -R "$bundle" "$CONTENTS_DIR/Resources/"
 done
