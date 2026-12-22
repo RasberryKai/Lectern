@@ -59,9 +59,7 @@ struct StudySettingsTab: View {
                 studyBlock("Timing") {
                     retention(preferences.defaults.desiredRetention)
                     Divider()
-                    firstCorrect("First correct answer, flip card", preferences.defaults.flipFirstCorrect)
-                    Divider()
-                    firstCorrect("First correct answer, solve card", preferences.defaults.solveFirstCorrect)
+                    firstCorrect("First correct answer", preferences.defaults.flipFirstCorrect)
                     Divider()
                     retryPicker(preferences.defaults.retryAfterMiss)
                     Divider()
@@ -159,12 +157,8 @@ struct ModuleStudySettings: View {
                     StudyNumber(value: $0, range: 80...97, unit: "%", label: "Desired retention")
                 }
                 Divider()
-                override("First correct answer, flip card", \.flipFirstCorrect, default: defaults.flipFirstCorrect, describe: firstCorrectDescription) {
-                    firstCorrectControl($0, label: "First correct answer, flip card")
-                }
-                Divider()
-                override("First correct answer, solve card", \.solveFirstCorrect, default: defaults.solveFirstCorrect, describe: firstCorrectDescription) {
-                    firstCorrectControl($0, label: "First correct answer, solve card")
+                override("First correct answer", \.flipFirstCorrect, default: defaults.flipFirstCorrect, describe: firstCorrectDescription) {
+                    firstCorrectControl($0, label: "First correct answer")
                 }
                 Divider()
                 override("Retry after a miss", \.retryAfterMiss, default: defaults.retryAfterMiss,
@@ -180,8 +174,6 @@ struct ModuleStudySettings: View {
                 timingFlow(effective)
             }
             studyBlock("Session defaults") {
-                override("Card types", \.cardTypes, default: defaults.session.cardTypes, describe: \.title, control: cardTypes)
-                Divider()
                 override("Queue order", \.queueOrder, default: defaults.session.queueOrder, describe: \.title, control: queueOrder)
                 Divider()
                 override("New card order", \.newCardOrder, default: defaults.session.newCardOrder, describe: \.title, control: newCardOrder)
@@ -250,8 +242,6 @@ struct StudySessionControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            studyRow("Card types") { cardTypes($options.cardTypes) }
-            Divider()
             studyRow("Queue order") { queueOrder($options.queueOrder) }
             Divider()
             studyRow("New card order") { newCardOrder($options.newCardOrder) }

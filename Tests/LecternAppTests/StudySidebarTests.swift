@@ -155,17 +155,12 @@ struct StudySidebarTests {
         #expect(!study.revealed)
     }
 
-    @Test func skippingToAFlipCardKeepsVariationsSelected() async throws {
+    @Test func studyBeginsOnFirstVisibleCard() async throws {
         let fixture = try await Fixture(startsWithSolve: true)
         defer { fixture.remove() }
         let study = try await fixture.startStudy()
-        try #require(study.current?.card.solve != nil)
-        study.showVariations()
-
-        await study.skip()
-
+        #expect(study.current != nil)
         #expect(study.current?.card.solve == nil)
-        #expect(study.pane == .variations)
     }
 
     @Test func undoingSkipRestoresChatContextWithoutReplacingTheConversation() async throws {
@@ -354,7 +349,7 @@ struct StudySidebarTests {
         #expect(study.pane == .ask)
     }
 
-    @Test func followingScreenWaitsUntilTheNewSolveCardIsChecked() async throws {
+    @Test func followingScreenSkipsHiddenCards() async throws {
         let fixture = try await Fixture(firstLectureCount: 1, solvePage: 2)
         defer { fixture.remove() }
         let study = try await fixture.startStudy()
@@ -365,30 +360,8 @@ struct StudySidebarTests {
 
         model.chatContext.followsScreen = true
         await study.skip()
-        let solve = try #require(study.current)
-        try #require(solve.card.solve != nil)
-        #expect(!study.revealed)
+        #expect(study.current?.card.solve == nil)
         #expect(study.chatModel === model)
-        #expect(study.pane == .ask)
-        #expect(!model.canSendStudyFocus)
-        #expect(model.visibleScreenChatContext.isEmpty)
-        model.setChatDraft("What am I looking at?")
-        await model.sendChat()
-        #expect(await fixture.provider.requests.isEmpty)
-        #expect(model.chatDraft == "What am I looking at?")
-
-        await study.prepareCurrentSolveCase()
-        let exercise = try #require(study.currentSolveCase)
-        study.checkSolve(answers: [.order(["Adjust", "Close", "Verify"])])
-        try #require(study.revealed)
-        #expect(model.canSendStudyFocus)
-        await fixture.provider.release()
-        await model.sendChat()
-        await fixture.app.runner.waitUntilIdle()
-        let request = try #require(await fixture.provider.requests.last)
-        #expect(request.chatSnapshot?.sourceLectures?.map(\.id) == [solve.lectureID])
-        #expect(request.prompt.contains("Case ID: \(exercise.id.uuidString)"))
-        #expect(request.prompt.contains(exercise.content.staticAnswer))
     }
 
     @Test(arguments: [false, true])

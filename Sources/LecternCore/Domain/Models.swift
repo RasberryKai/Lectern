@@ -179,6 +179,7 @@ public struct Card: Codable, Equatable, Identifiable, Sendable {
         self.id = id; self.sourcePages = sourcePages; self.front = front; self.back = back; self.verdict = verdict; self.feedback = feedback; self.flag = flag; self.issue = issue; self.mathInterpretations = mathInterpretations; self.history = history ?? [CardRevision(front: front, back: back, author: origin == .manual ? .user : .ai)]; self.proposal = proposal; self.origin = origin; self.supersededBy = supersededBy; self.exported = exported; self.allowedSourcePages = allowedSourcePages
     }
     public var currentRevisionID: UUID? { history.last?.id }
+    public var isVisibleFlashcard: Bool { solve == nil && !isSuperseded }
     public var isSuperseded: Bool { supersededBy != nil }
     public var changedSinceExport: Bool { exported.map { $0.revisionID != currentRevisionID } ?? false }
     public var proposalIsStale: Bool { proposal.map { $0.baseRevisionID != currentRevisionID } ?? false }

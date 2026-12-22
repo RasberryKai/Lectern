@@ -12,9 +12,9 @@ extension Lecture {
         if let citedCards = job?.chatCitationCardIDs ?? job?.chatCardVersions?.map(\.cardID) {
             guard citedCards.indices.contains(index) else { return nil }
             let id = citedCards[index]
-            return cards.contains { $0.id == id && !$0.isSuperseded } ? id : nil
+            return cards.contains { $0.id == id && $0.isVisibleFlashcard } ? id : nil
         }
-        return cards.lazy.filter { !$0.isSuperseded }.dropFirst(index).first?.id
+        return cards.lazy.filter { $0.isVisibleFlashcard }.dropFirst(index).first?.id
     }
 }
 

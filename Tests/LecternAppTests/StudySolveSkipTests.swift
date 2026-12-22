@@ -5,7 +5,7 @@ import Testing
 @testable import LecternCore
 
 @MainActor
-@Test func undoSkipRestoresCheckedSolveAttempt() async throws {
+@Test func hiddenCardsNeverRecordAPresentation() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = LibraryStore(rootURL: root)
@@ -32,23 +32,6 @@ import Testing
     await app.startStudy(scope: .module(module.id))
     let session = try #require(app.studySession)
 
-    await session.prepareCurrentSolveCase()
-    let presented = try #require(session.currentSolveCase)
-    let answers: [SolveAnswer] = [.order(steps)]
-    session.checkSolve(answers: answers)
-    let presentation = try Data(contentsOf: journal)
-
-    await session.skip()
     #expect(session.current?.id == flip.id)
-    await session.undoLast()
-    #expect(session.current?.id == solve.id)
-    #expect(session.currentSolveCase == presented)
-    #expect(session.currentSolveAnswers == answers)
-    #expect(session.revealed)
-    #expect(session.gradeCount == 0)
-    #expect(try Data(contentsOf: journal) == presentation)
-
-    await session.grade(.good)
-    #expect(session.current?.id == flip.id)
-    #expect(session.gradeCount == 1)
+    #expect(!FileManager.default.fileExists(atPath: journal.path))
 }

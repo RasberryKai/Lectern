@@ -190,7 +190,7 @@ struct ExportView: View {
 
     private func exclusions(_ lecture: Lecture) -> [Exclusion: Int] {
         var counts: [Exclusion: Int] = [:]
-        for card in lecture.cards where !card.isSuperseded {
+        for card in lecture.cards where card.isVisibleFlashcard {
             if lecture.issues(for: card).contains(where: { $0.kind == .unresolvedMath }) {
                 counts[.math, default: 0] += 1
                 continue
@@ -209,7 +209,7 @@ struct ExportView: View {
     }
 
     private func leftOut(_ lecture: Lecture) -> String {
-        guard lecture.cards.contains(where: { !$0.isSuperseded }) else { return "No cards yet" }
+        guard lecture.cards.contains(where: { $0.isVisibleFlashcard }) else { return "No cards yet" }
         let counts = exclusions(lecture)
         let reasons = Exclusion.allCases.compactMap { reason in
             counts[reason].map { "\($0) \(reason.rawValue)" }

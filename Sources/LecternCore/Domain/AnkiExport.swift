@@ -39,7 +39,7 @@ public enum AnkiExporter {
         var entries: [ExportEntry] = []
         for lecture in lectures where includingArchived || !lecture.isArchived {
             _ = try lecture.validated()
-            for card in lecture.cards where card.verdict == .good && !card.isSuperseded && (!changedOnly || card.exported == nil || card.changedSinceExport) {
+            for card in lecture.cards where card.verdict == .good && card.isVisibleFlashcard && (!changedOnly || card.exported == nil || card.changedSinceExport) {
                 guard lecture.issues(for: card).isEmpty else { throw LectureError.invalidApproval(card.id) }
                 let front: String
                 let back: String

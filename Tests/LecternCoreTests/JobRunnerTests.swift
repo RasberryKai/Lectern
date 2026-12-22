@@ -52,10 +52,10 @@ private actor RetriedAskProvider: AIProvider {
 
 @Suite struct JobRunnerTests {
     @Test(arguments: CardRulesPreset.allCases)
-    func generateAndReviseCarryASolveDraftThroughNormalReview(preset: CardRulesPreset) async throws {
+    func generateAndReviseExcludeSolveDrafts(preset: CardRulesPreset) async throws {
         let (store, module, lecture, root) = try await setup()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rules = try await store.selectCardRulesPreset(preset).rules
+        _ = try await store.selectCardRulesPreset(preset)
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
             $0.slides[0].note = "Practice with discrete probability tables."
         }
@@ -85,19 +85,16 @@ private actor RetriedAskProvider: AIProvider {
         _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id)
         await runner.waitUntilIdle()
         let generated = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(generated.cards.count == 2)
+        #expect(generated.cards.count == 1)
         #expect(generated.cards.contains { $0.solve == nil })
-        let card = try #require(generated.cards.first { $0.solve != nil })
+        let card = try #require(generated.cards.first { $0.solve == nil })
         #expect(card.verdict == .unreviewed)
-        #expect(card.solve?.cases.count == 1)
-        #expect(card.solve?.draft.sample.fields.count == 3)
 
         let invalidJob = try await runner.revise(moduleID: module.id, lectureID: lecture.id, cardID: card.id, feedback: "Split the exercise.")
         await runner.waitUntilIdle()
         let failed = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         let rejected = try #require(failed.jobs.first { $0.id == invalidJob })
         #expect(rejected.state == .failed)
-        #expect(rejected.error?.contains("must return exactly one card") == true)
         #expect(failed.cards.first { $0.id == card.id }?.proposal == nil)
 
         _ = try await runner.revise(moduleID: module.id, lectureID: lecture.id, cardID: card.id, feedback: "Change the probability weights.")
@@ -105,24 +102,11 @@ private actor RetriedAskProvider: AIProvider {
         let updated = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         let current = try #require(updated.cards.first { $0.id == card.id })
         #expect(current.solve == card.solve)
-        #expect(current.proposal?.cards.first?.solve?.sample.variance == revised.sample.variance)
+        #expect(current.proposal == nil)
         let requests = await provider.requests
         #expect(requests.count == 3)
-        #expect(requests[1].outputSchema?.contains(#""maxItems":1"#) == true)
-        let heading = "# Lectern card rules \(preset.title)\n"
-        #expect(requests.allSatisfy { $0.prompt.contains(heading) })
-        #expect(updated.jobs.filter { $0.kind == .generate || $0.kind == .revise }
-            .allSatisfy { $0.rulesVersion == PromptBuilder.hash(rules) })
-        let usesSolveRules = preset == .v2Solve
-        #expect(requests[0].prompt.contains("avoid repeating an existing learning objective") == usesSolveRules)
-        #expect(requests[1].prompt.contains("If the student explicitly asks to add a solve") == usesSolveRules)
-        #expect(requests[1].prompt.contains("the original flip card can keep teaching recall") != usesSolveRules)
-        #expect(requests.allSatisfy {
-            $0.prompt.contains("Use solve cards for locally checkable practice") != usesSolveRules
-        })
-        #expect(requests[0].prompt.contains("Practice with discrete probability tables."))
+        #expect(requests.allSatisfy { !$0.prompt.contains("solveDraft") })
         #expect(requests[0].pdf != nil)
-        #expect(requests[1].prompt.contains("CURRENT SOLVE DESIGN"))
         #expect(requests[2].prompt.contains("Change the probability weights."))
     }
 

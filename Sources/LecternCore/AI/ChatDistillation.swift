@@ -420,7 +420,7 @@ extension JobRunner {
                 struct ExistingCard: Encodable { var id: UUID; var front: String; var back: String; var sourceSlides: [Int] }
                 let points = lecture.learningPoints.filter { !$0.pages.allSatisfy { !readPages.contains($0) } }
                     .map { ExistingPoint(id: $0.id, text: $0.text, pages: $0.pages, excluded: !$0.included) }
-                let cards = lecture.cards.filter { !$0.isSuperseded && $0.verdict != .bad && $0.sourcePages.contains(where: readPages.contains) }
+                let cards = lecture.cards.filter { $0.isVisibleFlashcard && $0.verdict != .bad && $0.sourcePages.contains(where: readPages.contains) }
                     .map { ExistingCard(id: $0.id, front: $0.front, back: $0.back, sourceSlides: $0.sourcePages) }
                 let state: String
                 if closeAll, let endBoundaryIndex, let id = messages.indices.contains(endBoundaryIndex) ? messages[endBoundaryIndex].id : nil {
@@ -431,7 +431,7 @@ extension JobRunner {
                 schema = AIOutputSchema.chatDistillation
             case .suggestion(let window, let target, let discussed, let readPages, let changed):
                 struct DiscussedCard: Encodable { var cardID: UUID; var baseRevisionID: UUID?; var number: Int; var front: String; var back: String; var sourceSlides: [Int] }
-                let active = lecture.cards.filter { !$0.isSuperseded }
+                let active = lecture.cards.filter { $0.isVisibleFlashcard }
                 let numbers = Dictionary(uniqueKeysWithValues: active.enumerated().map { ($0.element.id, $0.offset + 1) })
                 prompt = ChatDistillationRules.suggestionInstructions + "\n\n" + prompt
                     + "TARGET: \(target.id.uuidString)\(target.clicked ? " (clicked)" : "")\nLATEST EXCHANGE CHANGED CARDS: \(changed)\nCHAT (oldest first):\n\(try json(lines(window)))\n"
@@ -579,7 +579,7 @@ extension JobRunner {
         let window = Array(messages[max(0, targetIndex - 7)...targetIndex]).filter { ChatDistillationRules.isReview($0, in: lecture) }
         guard clicked || window.filter({ $0.role == .user }).count >= 2 else { return nil }
         let ids = Set(window.flatMap(\.context).compactMap { if case .card(let id) = $0 { id } else { nil } })
-        let discussed = lecture.cards.filter { ids.contains($0.id) && !$0.isSuperseded }
+        let discussed = lecture.cards.filter { ids.contains($0.id) && $0.isVisibleFlashcard }
         var pages = ChatDistillationRules.readPages(of: window, pageCount: lecture.pageCount)
         pages.formUnion(discussed.flatMap(\.sourcePages).filter { $0 > 0 && $0 <= lecture.pageCount })
         return .suggestion(window: window, target: target, discussed: discussed, readPages: pages, exchangeChangedCards: changed)
@@ -598,7 +598,7 @@ extension JobRunner {
             return CardSuggestion(reason: reason, cardID: id, baseRevisionID: card.currentRevisionID, front: front, back: back, sourcePages: Array(Set(pages)).sorted())
         }
         guard Set(wire.sourceSlides).isSubset(of: readPages),
-              !lecture.cards.contains(where: { !$0.isSuperseded && ChatDistillationRules.normalized($0.front) == ChatDistillationRules.normalized(front) }) else { return nil }
+              !lecture.cards.contains(where: { $0.isVisibleFlashcard && ChatDistillationRules.normalized($0.front) == ChatDistillationRules.normalized(front) }) else { return nil }
         return CardSuggestion(reason: reason, front: front, back: back, sourcePages: Array(Set(wire.sourceSlides)).sorted())
     }
 
@@ -630,7 +630,7 @@ extension JobRunner {
         var activeCount: [Int: Int] = [:]
         for point in lecture.learningPoints where point.included { for page in point.pages { activeCount[page, default: 0] += 1 } }
         var mergeable = Dictionary(uniqueKeysWithValues: lecture.learningPoints.filter { $0.included && ($0.cardIDs ?? []).isEmpty }.map { ($0.id, $0) })
-        let activeCards = lecture.cards.filter { !$0.isSuperseded }
+        let activeCards = lecture.cards.filter { $0.isVisibleFlashcard }
         decision.rejected += max(0, output.learningPoints.count - ChatDistillationRules.maximumPoints)
         for wire in output.learningPoints.prefix(ChatDistillationRules.maximumPoints) {
             let text = wire.text.trimmingCharacters(in: .whitespacesAndNewlines)

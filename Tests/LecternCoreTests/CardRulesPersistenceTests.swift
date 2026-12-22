@@ -13,7 +13,7 @@ struct CardRulesPersistenceTests {
         try PropertyListSerialization.data(fromPropertyList: ["lectern.appearance": appearance], format: .xml, options: 0)
     }
 
-    @Test func presetsKeepIndependentCustomRulesAndReloadTheActiveSelection() async throws {
+    @Test func retiredPresetRemainsOnDiskButOnlyFlipRulesAreActive() async throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = LibraryStore(rootURL: root)
@@ -31,13 +31,13 @@ struct CardRulesPersistenceTests {
         _ = try await store.saveRules("custom solve", for: .v2Solve)
         let selected = try await store.selectCardRulesPreset(.v2Solve)
         #expect(selected == CardRulesSelection(preset: .v2Solve, rules: "custom solve"))
-        #expect(try await store.loadRules() == "custom solve")
+        #expect(try await store.loadRules() == "custom v2")
 
         let reopened = LibraryStore(rootURL: root)
-        #expect(try await reopened.loadCardRules() == selected)
-        _ = try await reopened.saveRules("edited active solve")
-        #expect(try await reopened.selectCardRulesPreset(.v2).rules == "custom v2")
-        #expect(try await reopened.selectCardRulesPreset(.v2Solve).rules == "edited active solve")
+        #expect(try await reopened.loadCardRules().preset == .v2)
+        _ = try await reopened.saveRules("edited active v2")
+        #expect(try await reopened.selectCardRulesPreset(.v2).rules == "edited active v2")
+        #expect(try await reopened.selectCardRulesPreset(.v2Solve).rules == "custom solve")
     }
 
     @Test func invalidTargetDoesNotChangeThePersistedSelection() async throws {
@@ -74,7 +74,7 @@ struct CardRulesPersistenceTests {
         try await restored.stageLibraryBackupImport(from: archive)
         let result = try #require(try await restored.restorePendingLibraryBackup(previousPreferences: preferences("Light")))
         #expect(result.preferences == importedPreferences)
-        #expect(try await restored.loadCardRules() == CardRulesSelection(preset: .v2Solve, rules: "custom solve"))
+        #expect(try await restored.loadCardRules().preset == .v2)
         #expect(try await restored.selectCardRulesPreset(.v2).rules == "custom v2")
         try await restored.finishPendingLibraryBackupImport()
     }

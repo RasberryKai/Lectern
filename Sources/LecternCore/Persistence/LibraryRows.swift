@@ -35,8 +35,8 @@ public struct LectureRowSummary: Equatable, Identifiable, Sendable {
         name = lecture.name
         isArchived = lecture.isArchived
         pageCount = lecture.pageCount
-        approvedCardCount = lecture.cards.filter({ !$0.isSuperseded }).count { $0.verdict == .good }
-        activeCardCount = lecture.cards.count { !$0.isSuperseded }
+        approvedCardCount = lecture.cards.filter({ $0.isVisibleFlashcard }).count { $0.verdict == .good }
+        activeCardCount = lecture.cards.count { $0.isVisibleFlashcard }
         progress = DashboardBuilder.lectureProgress(lecture)
         runningGenerationIDs = lecture.jobs.filter { $0.runsCardCreation && $0.state == .running }.map(\.id)
         hasRunningJobs = lecture.jobs.contains { $0.state == .running }

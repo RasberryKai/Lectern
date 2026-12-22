@@ -37,7 +37,7 @@ extension LibraryStore {
 
     public func loadCardRules() throws -> CardRulesSelection {
         try locked {
-            let preset = try selectedCardRulesPresetUnlocked()
+            let preset = CardRulesPreset.v2
             return CardRulesSelection(preset: preset, rules: try loadCardRulesUnlocked(for: preset))
         }
     }
@@ -63,7 +63,7 @@ extension LibraryStore {
     @discardableResult
     public func saveRules(_ rules: String, for preset: CardRulesPreset? = nil) throws -> String {
         try locked {
-            let target = try preset ?? selectedCardRulesPresetUnlocked()
+            let target = preset ?? .v2
             let data = Data(rules.utf8)
             try data.write(to: rootURL.appendingPathComponent(target.filename), options: .atomic)
             return Self.rulesHash(data)

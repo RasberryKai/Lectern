@@ -193,7 +193,7 @@ struct SQLiteMigrationTests {
         #expect(try Data(contentsOf: snapshot) == frozen)
         let loaded = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(loaded == lecture)
-        #expect(try await store.loadCardRules().preset == .v2Solve)
+        #expect(try await store.loadCardRules().preset == .v2)
         let current = try LibrarySQLite(url: file, access: .readOnly)
         #expect(try current.usage(module: module.id, lecture: lecture.id) == Data("torn".utf8))
         try AIUsageLedger.append(.init(jobID: job.id, backend: job.backend, model: "fixture", kind: .chat), workingDirectory: directory)

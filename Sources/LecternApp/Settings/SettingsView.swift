@@ -431,11 +431,6 @@ private struct RulesTab: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Global card rules").settingsHeading()
-                Text("Preset").font(Theme.small.weight(.medium)).foregroundStyle(Theme.quiet)
-                SegmentedControl(options: CardRulesPreset.allCases.map { ($0, $0.title) },
-                                 selection: presetBinding, size: .sm, label: "Card rules preset")
-                .fixedSize()
-                .disabled(busy || selection == nil)
                 Text(savedRules.map { "version \(String(PromptBuilder.hash($0).prefix(8)))" } ?? "version —")
                     .font(Theme.caption.monospaced()).foregroundStyle(Theme.faint)
                 Spacer()

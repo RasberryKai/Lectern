@@ -229,7 +229,7 @@ public actor JobRunner {
         guard !points.isEmpty else { throw AIError.configuration("No included learning points for this slide.") }
         let feedback = points.map(\.text).joined(separator: "\n")
         var result = ProposeUpdatesResult()
-        for card in lecture.cards where !card.isSuperseded && card.verdict != .bad && card.sourcePages.contains(page) {
+        for card in lecture.cards where card.isVisibleFlashcard && card.verdict != .bad && card.sourcePages.contains(page) {
             if card.proposal != nil || lecture.jobs.contains(where: { $0.state == .running && $0.kind == .revise && $0.targetCardID == card.id }) {
                 result.skippedCardIDs.append(card.id); continue
             }
@@ -273,7 +273,7 @@ public actor JobRunner {
         let initial = try await store.loadLecture(moduleID: moduleID, lectureID: lectureID)
         let card: Card?
         if let cardID {
-            guard let found = initial.cards.first(where: { $0.id == cardID && !$0.isSuperseded }) else { throw LectureError.missingCard(cardID) }
+            guard let found = initial.cards.first(where: { $0.id == cardID && $0.isVisibleFlashcard }) else { throw LectureError.missingCard(cardID) }
             card = found
         } else { card = nil }
         let anchor = anchorPage
@@ -335,7 +335,7 @@ public actor JobRunner {
         if kind == .ask || kind == .chat {
             switch thread?.flashcardContext ?? .none {
             case .none: contextCards = []
-            case .all: contextCards = initial.cards.filter { !$0.isSuperseded }
+            case .all: contextCards = initial.cards.filter { $0.isVisibleFlashcard }
             case .current:
                 guard card != nil else { throw AIError.configuration("Select a flashcard to use This flashcard.") }
                 contextCards = nil // Sent once through CURRENT CARD below.
@@ -484,7 +484,7 @@ public actor JobRunner {
               point.isPendingDraft, let current = point.draft else { return false }
         return current.front == draft.front && current.back == draft.back &&
             current.replacesCardID == draft.replacesCardID &&
-            !lecture.cards.contains { !$0.isSuperseded && $0.learningPointID == draft.pointID }
+            !lecture.cards.contains { $0.isVisibleFlashcard && $0.learningPointID == draft.pointID }
     }
 
     static func normalizedCardKey(front: String, back: String, solve: SolveDraft?) -> String {
@@ -700,7 +700,7 @@ public actor JobRunner {
                 var unlinkedCards: [CardDraft] = []
                 var invalidSolvePages = Set<Int>()
                 let primaryPages = Set(work.job.pages)
-                for wire in output.cards {
+                for wire in output.cards where wire.solve == nil {
                     if work.request.generationUsesSupportingMaterial == true,
                        (wire.solve == nil && wire.sourceSlides.isEmpty) || !wire.sourceSlides.allSatisfy(primaryPages.contains) {
                         continue
@@ -762,7 +762,7 @@ public actor JobRunner {
                     lecture[keyPath: path].updatedAt = Date()
                 }
             case .revise:
-                guard let output = frozenRevised else { throw AIError.invalidResponse("Missing revision payload.") }
+                guard let output = frozenRevised, output.cards.allSatisfy({ $0.solve == nil }) else { throw AIError.invalidResponse("Missing revision payload.") }
                 if let card = lecture.cards.first(where: { $0.id == work.job.targetCardID }),
                    card.solve != nil || card.history.first(where: { $0.id == work.job.baseRevisionID })?.solve != nil {
                     guard output.cards.count == 1 else { throw AIError.invalidResponse("A solve revision must return exactly one card.") }

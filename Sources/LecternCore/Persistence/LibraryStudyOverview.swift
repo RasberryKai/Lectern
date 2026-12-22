@@ -5,7 +5,6 @@ import Foundation
 public struct LibraryStudyOverview: Encodable, Sendable {
     public struct Counts: Encodable, Sendable {
         public fileprivate(set) var activeFlashcards = 0
-        public fileprivate(set) var activeSolveCards = 0
         public fileprivate(set) var eligible = 0
         public fileprivate(set) var dueNow = 0
         public fileprivate(set) var overdueFromPriorDays = 0
@@ -17,7 +16,6 @@ public struct LibraryStudyOverview: Encodable, Sendable {
 
         fileprivate mutating func add(_ other: Counts) {
             activeFlashcards += other.activeFlashcards
-            activeSolveCards += other.activeSolveCards
             eligible += other.eligible
             dueNow += other.dueNow
             overdueFromPriorDays += other.overdueFromPriorDays
@@ -43,8 +41,8 @@ public struct LibraryStudyOverview: Encodable, Sendable {
     public let totals: Counts
     public let modules: [Entry]
     public let definitions = """
-        Active flashcards are non-rejected, non-superseded flip cards in active lectures. Solve cards are counted separately.
-        Eligible cards include both types allowed by the scoped Practice configuration, using approved cards with available solve cases where needed.
+        Active flashcards are non-rejected, non-superseded flip cards in active lectures.
+        Eligible cards include approved flashcards.
         Due now includes prior-day overdue cards and is measured at as_of. Unseen backlog includes new available after daily limits, before session stops.
         Limits use only introductions in scope, so other modules may reduce actual availability. With shuffled new cards, the per-module allocation is illustrative.
         Unfinished prep uses effective preparation status. Not imported counts every empty slot regardless of its manual status. Exam dates are local calendar dates.
@@ -88,9 +86,8 @@ extension LibraryMCPReader {
             for (progress, deck) in zip(dashboard.modules, catalog.decks) {
                 var counts = LibraryStudyOverview.Counts()
                 for lecture in deck.lectures {
-                    for card in lecture.cards where !card.isSuperseded && card.verdict != .bad {
-                        if card.solve == nil { counts.activeFlashcards += 1 }
-                        else { counts.activeSolveCards += 1 }
+                    for card in lecture.cards where card.isVisibleFlashcard && card.verdict != .bad {
+                        counts.activeFlashcards += 1
                     }
                 }
                 // Use the same filter as the combined session. Only the combined queue allocates the global limit.
