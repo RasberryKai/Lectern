@@ -188,8 +188,9 @@ extension JobRunner {
         job.chatCardVersions = snapshot.editableCards.compactMap { card in card.currentRevisionID.map { ChatCardVersion(cardID: card.id, revisionID: $0, verdict: card.verdict, mathInterpretations: card.mathInterpretations) } }
         job.chatCitationCardIDs = snapshot.citationCardIDs
         var request = AIRequest(jobID: job.id, kind: .chat, model: job.model, prompt: prompt, pdf: nil, workingDirectory: directory, systemPrompt: Self.chatSystemPrompt + (snapshot.allowsCardCreation == true ? "\n\n" + Self.chatCardCreationInstructions : ""))
-        if snapshot.allowsCardCreation == true, job.isCardRun == true {
-            let rules = try await store.loadCardRules().rules
+        // Any of these answers can add cards, including follow-ups like "yeah add one".
+        if snapshot.allowsCardCreation == true {
+            let rules = try await store.loadRules()
             request.prompt = "Card-writing preferences (only for new cards, retain chat format):\n" + rules + "\n\n" + request.prompt
         }
         if let target = snapshot.studyEditTarget {

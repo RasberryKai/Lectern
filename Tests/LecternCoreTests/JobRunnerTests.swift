@@ -51,11 +51,10 @@ private actor RetriedAskProvider: AIProvider {
 }
 
 @Suite struct JobRunnerTests {
-    @Test(arguments: CardRulesPreset.allCases)
-    func generateAndReviseCarryASolveDraftThroughNormalReview(preset: CardRulesPreset) async throws {
+    @Test func generateAndReviseCarryASolveDraftThroughNormalReview() async throws {
         let (store, module, lecture, root) = try await setup()
         defer { try? FileManager.default.removeItem(at: root) }
-        let rules = try await store.selectCardRulesPreset(preset).rules
+        let rules = try await store.loadRules()
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) {
             $0.slides[0].note = "Practice with discrete probability tables."
         }
@@ -109,17 +108,12 @@ private actor RetriedAskProvider: AIProvider {
         let requests = await provider.requests
         #expect(requests.count == 3)
         #expect(requests[1].outputSchema?.contains(#""maxItems":1"#) == true)
-        let heading = "# Lectern card rules \(preset.title)\n"
-        #expect(requests.allSatisfy { $0.prompt.contains(heading) })
+        #expect(requests.allSatisfy { $0.prompt.contains("# Lectern card rules v3\n") })
         #expect(updated.jobs.filter { $0.kind == .generate || $0.kind == .revise }
             .allSatisfy { $0.rulesVersion == PromptBuilder.hash(rules) })
-        let usesSolveRules = preset == .v2Solve
-        #expect(requests[0].prompt.contains("avoid repeating an existing learning objective") == usesSolveRules)
-        #expect(requests[1].prompt.contains("If the student explicitly asks to add a solve") == usesSolveRules)
-        #expect(requests[1].prompt.contains("the original flip card can keep teaching recall") != usesSolveRules)
-        #expect(requests.allSatisfy {
-            $0.prompt.contains("Use solve cards for locally checkable practice") != usesSolveRules
-        })
+        #expect(requests[0].prompt.contains("Set solve to null on every card."))
+        #expect(!requests[0].prompt.contains("worked sample"))
+        #expect(requests[1].prompt.contains("Keep it a solve card"))
         #expect(requests[0].prompt.contains("Practice with discrete probability tables."))
         #expect(requests[0].pdf != nil)
         #expect(requests[1].prompt.contains("CURRENT SOLVE DESIGN"))

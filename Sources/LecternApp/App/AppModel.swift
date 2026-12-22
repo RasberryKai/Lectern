@@ -130,7 +130,6 @@ final class AppModel {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var started = false
     @ObservationIgnored private var librarySessionLock: LibrarySessionLock?
-    @ObservationIgnored private var cardRulesSelectionTask: Task<CardRulesSelection, Error>?
     private var solveRefillTasks: [SolveRefillKey: Task<Void, Never>] = [:]
     private var solveRefillFailures: [SolveRefillKey: (date: Date, message: String)] = [:]
 
@@ -750,7 +749,7 @@ final class AppModel {
 
     private func makeCardRulesAutosave() -> SettingsAutosave<CardRulesSelection> {
         SettingsAutosave { [store] selection in
-            try await store.saveRules(selection.rules, for: selection.preset)
+            try await store.saveRules(selection.rules)
         }
     }
 
@@ -872,7 +871,7 @@ final class AppModel {
     }
 
     var hasPendingSettings: Bool {
-        cardRulesSelectionTask != nil || aiSettingsAutosave.hasPendingChanges
+        aiSettingsAutosave.hasPendingChanges
             || cardRulesAutosave.hasPendingChanges || studyPreferencesAutosave.hasPendingChanges
             || moduleStudyAutosaves.values.contains(where: \.hasPendingChanges)
     }
@@ -880,22 +879,10 @@ final class AppModel {
     func flushSettings() async throws {
         try await aiSettingsAutosave.flush()
         try await cardRulesAutosave.flush()
-        _ = try await cardRulesSelectionTask?.value
         try await studyPreferencesAutosave.flush()
         for autosave in Array(moduleStudyAutosaves.values) where autosave.hasPendingChanges {
             try await autosave.flush()
         }
-    }
-
-    func selectCardRulesPreset(_ preset: CardRulesPreset) -> Task<CardRulesSelection, Error> {
-        if let cardRulesSelectionTask { return cardRulesSelectionTask }
-        let task = Task {
-            defer { cardRulesSelectionTask = nil }
-            try await cardRulesAutosave.flush()
-            return try await store.selectCardRulesPreset(preset)
-        }
-        cardRulesSelectionTask = task
-        return task
     }
 
     func refreshAPIKeyState() {
