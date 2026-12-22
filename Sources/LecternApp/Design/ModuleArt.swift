@@ -13,7 +13,7 @@ enum ModuleArt {
         let icons_24x24_stroke: [String: String]
     }
     private static let palette: Palette = {
-        let url = Bundle.module.url(forResource: "palette", withExtension: "json", subdirectory: "ModuleArt")!
+        let url = Bundle.appResources.url(forResource: "palette", withExtension: "json", subdirectory: "ModuleArt")!
         return try! JSONDecoder().decode(Palette.self, from: Data(contentsOf: url))
     }()
     private static let cache = NSCache<NSString, NSImage>()
@@ -36,7 +36,7 @@ enum ModuleArt {
         } else {
             let scene = look.picture == .icon
             let name = (scene ? "scene-" + look.icon.rawValue : "object-" + look.picture.rawValue) + (dark ? "-dark" : "")
-            guard let url = Bundle.module.url(forResource: name, withExtension: "svg", subdirectory: "ModuleArt"),
+            guard let url = Bundle.appResources.url(forResource: name, withExtension: "svg", subdirectory: "ModuleArt"),
                   var source = try? String(contentsOf: url, encoding: .utf8) else { return nil }
             let original = roles(.teal, dark: dark && scene)
             let current = roles(look.colour, dark: dark && scene)
