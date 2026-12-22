@@ -238,6 +238,7 @@ struct LibraryMCPProcessTests {
         let tools = try #require(catalog["tools"] as? [[String: Any]])
         #expect(Set(tools.compactMap { $0["name"] as? String }) == [
             "app_info", "get_study_overview", "get_module_settings", "update_module_settings",
+            "get_custom_study_settings", "update_custom_study_settings",
             "list_modules", "get_module", "search_module", "read_lecture", "lecture_pdfs"
         ])
         let mutator = tools.first { $0["name"] as? String == "update_module_settings" }
@@ -413,6 +414,24 @@ struct LibraryMCPProcessTests {
             let conflict = try await patch(inheritedRevision, change)
             #expect(conflict["isError"] as? Bool == true)
             #expect(String(describing: conflict).contains("settings changed"))
+
+            func custom(_ read: [String: Any], _ change: [String: Any]) async throws -> [String: Any] {
+                try await tool("update_custom_study_settings", change.merging(
+                    ["read_token": read["readToken"] ?? "", "expected_revision": read["revision"] ?? ""]) { old, _ in old })
+            }
+            let unread = try await custom([:], ["reset": true])
+            #expect(unread["isError"] as? Bool == true)
+            let customRead = try payload(await tool("get_custom_study_settings"))
+            #expect(customRead["settingsGuide"] != nil)
+            for change: [String: Any] in [[:], ["reset": false], ["reset": true, "patch": ["queueOrder": "mixed"]], ["patch": "mixed"]] {
+                #expect(try await custom(customRead, change)["isError"] as? Bool == true)
+            }
+            let customEdit = try payload(await custom(customRead, ["patch": ["queueOrder": "mixed"]]))
+            #expect((customEdit["customStudy"] as? [String: String]) == ["queueOrder": "mixed"])
+            #expect(try await custom(customRead, ["reset": true])["isError"] as? Bool == true)
+            let customLatest = try payload(await tool("get_custom_study_settings"))
+            let customReset = try payload(await custom(customLatest, ["reset": true]))
+            #expect((customReset["customStudy"] as? [String: Any])?.isEmpty == true)
         } else {
             #expect(optInSettings["readToken"] == nil)
             let legacyDenied = try await patch(revision, ["instructions": "Do not save on legacy storage."])

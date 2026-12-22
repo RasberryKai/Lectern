@@ -129,8 +129,8 @@ struct MCPConnectionsTab: View {
                 switchRow("Module instructions", detail: "Read your card generation instructions in shared modules.",
                           accessibility: "Share module instructions", isOn: binding(\.moduleInstructionsAccess))
                 Divider().overlay(Theme.border)
-                switchRow("Edit module settings", detail: "Change study overrides and any shared module instructions.",
-                          accessibility: "Allow module settings edits", isOn: binding(\.moduleSettingsWrites))
+                switchRow("Edit study settings", detail: "Change study settings and any shared instructions of shared modules, and the custom study settings for all modules.",
+                          accessibility: "Allow study settings edits", isOn: binding(\.moduleSettingsWrites))
             }
             .block()
             Text(sharedLine).font(Theme.small).foregroundStyle(Theme.faint)
@@ -403,7 +403,7 @@ private extension View {
 }
 
 /// The design's switch: 34 × 20 (44 × 26 large), Lectern green when on.
-private struct LecternSwitchStyle: ToggleStyle {
+struct LecternSwitchStyle: ToggleStyle {
     var large = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

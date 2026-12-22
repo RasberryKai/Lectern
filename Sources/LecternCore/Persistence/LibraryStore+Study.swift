@@ -128,14 +128,42 @@ extension LibraryStore {
         }
     }
 
+    /// Saves the app defaults. The custom study settings may have changed since `preferences` was read,
+    /// so the stored ones are kept, without options that now equal a default.
     public func saveStudyPreferences(_ preferences: StudyPreferences) throws {
         try locked {
-            try preferences.validated()
-            if let sqlite {
-                try sqlite.savePreferences(preferences)
-            } else {
-                try write(preferences, to: rootURL.appendingPathComponent("study-preferences.json"))
-            }
+            try saveStudyPreferencesUnlocked(preferences.replacingCustom(studyPreferencesUnlocked().custom))
+        }
+    }
+
+    /// Saves only the custom study settings changed between the two values.
+    @discardableResult
+    public func saveCustomStudyChanges(from old: StudySessionOptions, to new: StudySessionOptions) throws -> StudyPreferences {
+        try locked {
+            let stored = try studyPreferencesUnlocked()
+            var custom = stored.activeCustom
+            custom.apply(changesFrom: old, to: new)
+            let updated = stored.replacingCustom(custom)
+            if updated != stored { try saveStudyPreferencesUnlocked(updated) }
+            return updated
+        }
+    }
+
+    @discardableResult
+    public func resetCustomStudyOptions() throws -> StudyPreferences {
+        try locked {
+            let updated = try studyPreferencesUnlocked().replacingCustom(nil)
+            try saveStudyPreferencesUnlocked(updated)
+            return updated
+        }
+    }
+
+    private func saveStudyPreferencesUnlocked(_ preferences: StudyPreferences) throws {
+        try preferences.validated()
+        if let sqlite {
+            try sqlite.savePreferences(preferences)
+        } else {
+            try write(preferences, to: rootURL.appendingPathComponent("study-preferences.json"))
         }
     }
 

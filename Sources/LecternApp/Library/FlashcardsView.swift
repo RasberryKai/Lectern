@@ -5,7 +5,6 @@ struct FlashcardsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("lectern.flashcards.expandedModules") private var savedExpandedModules = ""
     @State private var showingOptions = false
-    @State private var sessionOptions: StudySessionOptions?
 
     private var expandedModules: Set<UUID> {
         Set(savedExpandedModules.split(separator: ",").compactMap { UUID(uuidString: String($0)) })
@@ -20,6 +19,9 @@ struct FlashcardsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 header(catalog, plan: plan)
                 if let error = model.studyError { ErrorBanner(message: error) }
+                if let error = model.customStudyError, !showingOptions {
+                    ErrorBanner(message: error) { model.customStudyError = nil }
+                }
                 overallPace(catalog, now: now)
                 ForEach(catalog.decks, id: \.module.id) { deck in
                     FlashcardsDeckView(deck: deck, now: now, isExpanded: expanded.contains(deck.id)) {
@@ -54,29 +56,49 @@ struct FlashcardsView: View {
                 Text("Flashcards").modifier(Theme.display)
                     .accessibilityAddTraits(.isHeader)
             }
+            .fixedSize()
             Spacer(minLength: 0)
             HStack(spacing: 8) {
-                workload(plan.cards.count)
-                exportButton(catalog.decks.map(\.module))
-                Button {
-                    sessionOptions = catalog.preferences.defaults.session
-                    showingOptions = true
-                } label: {
-                    Image(systemName: "slider.horizontal.3").frame(width: 16, height: 22)
+                ViewThatFits(in: .horizontal) {
+                    headerActions(catalog, plan: plan, showsWorkload: true)
+                    headerActions(catalog, plan: plan, showsWorkload: false)
+                    headerActions(catalog, plan: plan, showsWorkload: false, shortLabel: true)
                 }
-                .buttonStyle(SecondaryButtonStyle())
-                .accessibilityLabel("Session options")
-                .help("Session options")
-                .popover(isPresented: $showingOptions, arrowEdge: .bottom) { optionsPopover }
+                // The settings button comes last and grows to the left, so this spot is always inside it.
+                .overlay(alignment: .bottomTrailing) {
+                    Color.clear.frame(width: StudySettingsButton.iconWidth, height: 1)
+                        .allowsHitTesting(false)
+                        .popover(isPresented: $showingOptions, arrowEdge: .bottom) { StudySettingsPopover(isPresented: $showingOptions) }
+                }
                 Button {
                     Task { await model.startStudy(scope: .all) }
                 } label: {
-                    StudyStartLabel(title: "Study all", count: plan.startingCount)
-                }.buttonStyle(PrimaryButtonStyle()).disabled(model.studyLoading)
-            }.padding(.bottom, 5)
+                    StudyStartLabel(title: "Study all", count: plan.startingCount, largestCount: plan.cards.count)
+                }
+                .buttonStyle(PrimaryButtonStyle()).disabled(model.studyLoading)
+                .fixedSize()
+            }
+            .padding(.bottom, 5)
         }
         .frame(minHeight: 104, alignment: .bottomLeading)
         .padding(.bottom, 6)
+    }
+
+    private func headerActions(_ catalog: StudyCatalog, plan: StudyPlan, showsWorkload: Bool, shortLabel: Bool = false) -> some View {
+        let custom = model.customStudy
+        return HStack(spacing: 8) {
+            if showsWorkload { workload(plan.cards.count) }
+            exportButton(catalog.decks.map(\.module))
+            if !custom.isEmpty {
+                Button("Reset") { model.resetCustomStudy() }
+                    .buttonStyle(LinkButtonStyle(color: Theme.quiet))
+                    .padding(.horizontal, 4)
+                    .accessibilityLabel("Reset study settings to defaults")
+                    .help("Reset study settings to defaults")
+            }
+            StudySettingsButton(custom: custom, shortLabel: shortLabel) { showingOptions = true }
+        }
+        .fixedSize()
     }
 
     private func workload(_ count: Int) -> some View {
@@ -121,37 +143,6 @@ struct FlashcardsView: View {
                     .panel(padding: 14, fill: Theme.amberWash, stroke: Theme.amber.opacity(0.25))
             }
         }
-    }
-
-    private var optionsPopover: some View {
-        let defaults = model.studyCatalog.preferences.defaults.session
-        let options = sessionOptions ?? defaults
-        let plan = model.studyCatalog.plan(options: options, shuffleSeed: model.studyShuffleSeed, now: model.studyNow)
-        return VStack(alignment: .leading, spacing: 15) {
-            HStack {
-                Text("This session").font(Theme.heading(21)).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Defaults in Settings") {
-                    showingOptions = false
-                    model.openStudySettings()
-                }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
-            }
-            Divider()
-            StudySessionControls(options: Binding(get: { sessionOptions ?? defaults }, set: { sessionOptions = $0 }))
-            Divider()
-            HStack(spacing: 8) {
-                if plan.dueRemaining > 0 {
-                    let verb = plan.dueRemaining == 1 ? "stays" : "stay"
-                    Text("About \(Format.count(plan.dueRemaining, "due card")) \(verb) for later")
-                        .font(Theme.small).foregroundStyle(Theme.amber)
-                }
-                Spacer(minLength: 0)
-                Button("Start · \(plan.startingCount)") {
-                    showingOptions = false
-                    Task { await model.startStudy(scope: .all, options: options) }
-                }.buttonStyle(PrimaryButtonStyle())
-            }
-        }.padding(20).frame(width: 476)
     }
 }
 
@@ -320,11 +311,16 @@ private struct FlashcardsDeckView: View {
 struct StudyStartLabel: View {
     let title: String
     let count: Int
+    /// Keeps room for this count, so the button doesn't resize when `count` changes.
+    var largestCount = 0
 
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
-            Tag(count.formatted(), tone: .onAccent, shape: .pill).monospacedDigit()
+            ZStack {
+                Tag(max(count, largestCount).formatted(), tone: .onAccent, shape: .pill).hidden()
+                Tag(count.formatted(), tone: .onAccent, shape: .pill)
+            }.monospacedDigit()
         }.accessibilityElement(children: .ignore)
             .accessibilityLabel("\(title), \(Format.count(count, "card"))")
     }
