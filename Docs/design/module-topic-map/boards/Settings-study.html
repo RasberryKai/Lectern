@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings-study</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&amp;family=Newsreader:opsz,wght@6..72,600&amp;family=STIX+Two+Text:ital,wght@0,700;1,700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-pm.css">
+<style>body{margin:0}
+
+.lab{font-size:14px;font-weight:600}
+.hint{font-size:12.5px;line-height:1.45;color:var(--quiet)}
+.fl{display:flex;flex-direction:column;gap:8px}
+.sw{width:32px;height:32px;border-radius:50%;border:0;cursor:pointer;padding:0}
+.ib{height:44px;border-radius:var(--radius-8);border:1px solid var(--line2);background:var(--surface);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.pk{padding:0;border-radius:var(--radius-8);border:1px solid var(--line2);background:var(--surface);cursor:pointer;overflow:hidden;text-align:center;font-size:12.5px;color:var(--quiet)}
+.ib:hover,.pk:hover{border-color:var(--ink)}
+.ta{width:100%;flex:1;min-height:120px;resize:none;border:0;outline:0;border-radius:var(--radius-8);box-shadow:inset 0 0 0 1px var(--border-strong);background:var(--surface);padding:12px;font-size:13px;line-height:1.5}
+.ta:focus-visible{box-shadow:inset 0 0 0 1px var(--ai),0 0 0 3px color-mix(in srgb,var(--ai) 28%,transparent)}
+.foot{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding-top:20px}
+.srow{display:flex;align-items:center;gap:16px;padding:11px 0;border-top:1px solid var(--line)}
+section>h2+.srow{border-top:0}
+.rad{display:flex;align-items:center;gap:10px;border:0;background:transparent;padding:5px 0;text-align:left;cursor:pointer;font-size:13px}
+.rad i{width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line2);flex:none}
+.rad[aria-checked=true] i{box-shadow:inset 0 0 0 5px var(--pri)}
+</style>
+</head>
+<body style="margin:0">
+<div class="w " style="width: 1440px; height: 1010px;">
+  <div class="tb" aria-hidden="true"><i></i><i></i><i></i></div>
+  <main class="lec-canvas" style="flex: 1 1 0%; display: flex; justify-content: center; align-items: flex-start; padding: 32px;">
+    <div class="lec-panel" style="width: 1040px; padding: 32px 36px; display: flex; flex-direction: column; gap: 24px;">
+      <div style="display: flex; align-items: center; gap: 24px;">
+        <h1 class="hd" style="font-size: 32px; letter-spacing: -1px; flex: 1 1 0%;">Module settings</h1>
+        <div class="lec-seg lec-seg--fill" role="tablist" aria-label="Module settings section" style="width: 330px;">
+          <button type="button" role="tab" aria-selected="false" class="lec-seg__item" style=""><span class="sc-interp">General</span></button><button type="button" role="tab" aria-selected="true" class="lec-seg__item is-active" style="border-left: 1px solid var(--line);"><span class="sc-interp">Study</span></button><button type="button" role="tab" aria-selected="false" class="lec-seg__item" style="border-left: 1px solid var(--line);"><span class="sc-interp">Export</span></button>
+        </div>
+      </div>
+
+      
+
+      
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0px, 1fr)); gap: 20px; align-items: start;">
+        <div style="display: flex; flex-direction: column; gap: 20px;"><section class="lec-panel" style="padding: 16px 18px 4px;"><h2 class="hd" style="font-size: 20px; margin-bottom: 6px;"><span class="sc-interp">Daily workload</span></h2>
+          <div style=""><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">New cards per day</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">30 cards</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="New cards per day"><button type="button" class="lec-seg__item">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item is-active">Override</button></span></div>
+            <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding-bottom: 12px;"><span class="lec-field" style="width: 64px;"><input class="lec-field__input" aria-label="New cards per day" value="30" style="text-align: right;"></span><span class="q"><span class="sc-interp">cards</span></span></div>
+            </div>
+          
+          
+        </section><section class="lec-panel" style="padding: 16px 18px 4px;"><h2 class="hd" style="font-size: 20px; margin-bottom: 6px;"><span class="sc-interp">Timing</span></h2>
+          <div style=""><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">Desired retention</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">90%</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="Desired retention"><button type="button" class="lec-seg__item is-active">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item">Override</button></span></div>
+            
+            </div><div style="border-top: 1px solid var(--line);"><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">First correct answer</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">Repeat after 10 min</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="First correct answer"><button type="button" class="lec-seg__item is-active">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item">Override</button></span></div>
+            
+            </div><div style="border-top: 1px solid var(--line);"><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">Retry after a miss</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">Within 15 cards</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="Retry after a miss"><button type="button" class="lec-seg__item is-active">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item">Override</button></span></div>
+            
+            </div><div style="border-top: 1px solid var(--line);"><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">Retry delay, new card</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">1 min</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="Retry delay, new card"><button type="button" class="lec-seg__item is-active">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item">Override</button></span></div>
+            
+            </div><div style="border-top: 1px solid var(--line);"><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">Retry delay, established card</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">10 min</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="Retry delay, established card"><button type="button" class="lec-seg__item is-active">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item">Override</button></span></div>
+            
+            </div>
+          <p class="q" style="background: var(--inset); border-radius: var(--radius-8); padding: 10px 12px; margin: 4px 0px 14px; font-size: 12.5px; line-height: 1.6;">Got it → Back in 10 min → Got it → FSRS schedules<br>Missed → After up to 15 cards → Got it, as above</p>
+          
+        </section></div>
+        <div style="display: flex; flex-direction: column; gap: 20px;"><section class="lec-panel" style="padding: 16px 18px 4px;"><h2 class="hd" style="font-size: 20px; margin-bottom: 6px;"><span class="sc-interp">Session defaults</span></h2>
+          <div style=""><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">Queue order</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">Due first</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="Queue order"><button type="button" class="lec-seg__item is-active">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item">Override</button></span></div>
+            
+            </div><div style="border-top: 1px solid var(--line);"><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">New card order</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">Sequential</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="New card order"><button type="button" class="lec-seg__item is-active">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item">Override</button></span></div>
+            
+            </div><div style="border-top: 1px solid var(--line);"><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">Space related cards apart</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">On</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="Space related cards apart"><button type="button" class="lec-seg__item is-active">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item">Override</button></span></div>
+            
+            </div><div style="border-top: 1px solid var(--line);"><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">Stop after</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">Queue is complete</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="Stop after"><button type="button" class="lec-seg__item is-active">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item">Override</button></span></div>
+            
+            </div>
+          
+          
+        </section><section class="lec-panel" style="padding: 16px 18px 4px;"><h2 class="hd" style="font-size: 20px; margin-bottom: 6px;"><span class="sc-interp">Advanced</span></h2>
+          <div style=""><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">Maximum review interval</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">Automatic</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="Maximum review interval"><button type="button" class="lec-seg__item is-active">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item">Override</button></span></div>
+            
+            </div><div style="border-top: 1px solid var(--line);"><div class="srow" style="border-top: 0px;"><span style="flex: 1 1 0%; min-width: 0px;"><b style="font-weight: 600; display: block;"><span class="sc-interp">Spread review dates</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">Off</span></span></span><span class="lec-seg lec-seg--sm" role="radiogroup" aria-label="Spread review dates"><button type="button" class="lec-seg__item is-active">App default</button><span class="lec-seg__div"></span><button type="button" class="lec-seg__item">Override</button></span></div>
+            
+            </div>
+          
+          <div class="srow"><b style="font-weight: 600; flex: 1 1 0%;">Reschedule existing cards</b><button type="button" class="lec-btn lec-btn--secondary lec-btn--md">Preview…</button></div>
+        </section></div>
+      </div>
+      <div class="foot"><span class="q" style="flex: 1 1 0%;">Changes here save by themselves.</span><a class="lec-btn lec-btn--secondary lec-btn--md" href="Module-4-ready.html">Back</a></div>
+      
+
+      
+    </div>
+  </main></div>
+</body>
+</html>

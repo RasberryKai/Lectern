@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TopicMap-dark</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&amp;family=Newsreader:opsz,wght@6..72,600&amp;family=STIX+Two+Text:ital,wght@0,700;1,700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-map.css">
+<style>body{margin:0}
+.tmback{width:28px;height:28px;border-radius:var(--radius-8);border:1px solid var(--line2);background:var(--surface);color:var(--ink);display:inline-flex;align-items:center;justify-content:center}
+.tmtile{width:24px;height:24px;border-radius:var(--radius-4);background:#E3F0EE;color:#245F5A;display:inline-flex;align-items:center;justify-content:center}
+.w.dark .tmtile{background:#1C2F2D;color:#8FCBC3}
+.toc{width:270px;overflow:auto}
+.tocsec{font-size:12.5px;color:var(--quiet)}
+.tocb{flex-direction:row;align-items:center;gap:10px}
+.tocb b{flex:1;font-weight:600;line-height:1.3}
+.tocb .c{font-size:12.5px;color:var(--quiet);font-variant-numeric:tabular-nums}
+.gpart{grid-template-columns:minmax(0,1fr) auto 14px;padding:14px 0}
+.gpart svg{margin-top:4px;color:var(--quiet);transition:transform .15s}
+.gpart.open svg{transform:rotate(90deg)}
+.gtext{font-size:14px}
+.expl{padding-left:0}
+.irow{grid-template-columns:minmax(0,1fr) auto}
+.infb{border:0;background:transparent;color:inherit;font:inherit;font-size:12.5px;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:5px 4px}
+.un{color:var(--quiet);border:0;background:transparent;font:inherit;font-size:13px;padding:14px 0;text-align:left;cursor:pointer;text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px;border-top:1px solid var(--line);width:100%}
+.chrow{display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:10px 0;border-top:1px solid var(--line)}
+.chrow:first-child{border-top:0;padding-top:12px}
+</style>
+</head>
+<body style="margin:0">
+<div class="w dark" style="width: 1600px; height: 1220px;">
+  <header class="bar">
+    <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    <span style="font-weight: 600;">Lectern</span>
+  </header>
+  <div class="body">
+    <main class="main gridbg">
+      <div style="display: flex; align-items: flex-end; gap: 20px;">
+        <div style="flex: 1 1 0%; display: flex; flex-direction: column; gap: 8px;">
+          <div style="display: flex; align-items: center; gap: 10px;"><a href="Module-4-ready.html" class="tmback" aria-label="Back to the module"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></a><span class="tmtile" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 9.5h16M11 9.5V19"></path></svg></span><p class="ey" style="margin: 0px;">Financial Accounting &amp; Financial Statements</p></div>
+          <h1 class="h hl">Topic map</h1>
+        </div>
+        <button type="button" class="btn on" aria-pressed="true"><svg width="14" height="14" viewBox="0 0 256 256" aria-hidden="true"><polygon points="50,32 94,32 94,146.4 184.5,94.2 206.5,132.3 50,222.6" fill="none" stroke="currentColor" stroke-width="20" stroke-linejoin="round"></polygon></svg>Ask AI<span class="kbd">⌘⇧A</span></button>
+      </div>
+
+      <div style="display: flex; gap: 20px; flex: 1 1 0%; min-height: 0px;">
+        <nav class="toc" aria-label="Topics">
+          
+            <p class="tocsec" style="margin-top: 0px;"><span class="sc-interp">Focus next</span></p>
+            
+              <button type="button" class="tocb" aria-current="false"><b><span class="sc-interp">Recognise revenue</span></b><span class="c"><span class="sc-interp">6</span></span></button>
+            
+              <button type="button" class="tocb on" aria-current="page"><b><span class="sc-interp">Write an asset down</span></b><span class="c"><span class="sc-interp">6</span></span></button>
+            
+              <button type="button" class="tocb" aria-current="false"><b><span class="sc-interp">Finance the operations</span></b><span class="c"><span class="sc-interp">4</span></span></button>
+            
+          
+            <p class="tocsec" style="margin-top: 16px;"><span class="sc-interp">All topics</span></p>
+            
+              <button type="button" class="tocb" aria-current="false"><b><span class="sc-interp">Say what accounting is for</span></b><span class="c"><span class="sc-interp">5</span></span></button>
+            
+              <button type="button" class="tocb" aria-current="false"><b><span class="sc-interp">Record transactions</span></b><span class="c"><span class="sc-interp">4</span></span></button>
+            
+              <button type="button" class="tocb" aria-current="false"><b><span class="sc-interp">Recognise liabilities and provisions</span></b><span class="c"><span class="sc-interp">3</span></span></button>
+            
+              <button type="button" class="tocb" aria-current="false"><b><span class="sc-interp">Read an income statement</span></b><span class="c"><span class="sc-interp">3</span></span></button>
+            
+              <button type="button" class="tocb" aria-current="false"><b><span class="sc-interp">Put an asset on the balance sheet</span></b><span class="c"><span class="sc-interp">4</span></span></button>
+            
+              <button type="button" class="tocb" aria-current="false"><b><span class="sc-interp">Read a cash flow statement</span></b><span class="c"><span class="sc-interp">3</span></span></button>
+            
+              <button type="button" class="tocb" aria-current="false"><b><span class="sc-interp">Read group accounts</span></b><span class="c"><span class="sc-interp">3</span></span></button>
+            
+          
+            <p class="tocsec" style="margin-top: 16px;"><span class="sc-interp">Asked, but not in your lectures</span></p>
+            
+              <button type="button" class="tocb" aria-current="false"><b><span class="sc-interp">1 question</span></b><span class="c"><span class="sc-interp"></span></span></button>
+            
+          
+        </nav>
+        <article class="sheet">
+          
+            <div class="info" role="status" style="margin-bottom: 24px;">
+              <div class="ih"><b><span class="sc-interp">Old exam 2024 added</span></b><span><span class="sc-interp">It asks 2 parts of this topic.</span></span><span style="flex: 1 1 0%;"></span><button type="button" class="infb">Undo</button><button type="button" class="got">Got it</button></div>
+              
+                <button type="button" class="irow"><span><span class="sc-interp">Compare depreciation methods</span></span><span class="iw"><span class="sc-interp">Asked for 8 marks</span></span></button>
+              
+                <button type="button" class="irow"><span><span class="sc-interp">Test an asset for impairment</span></span><span class="iw"><span class="sc-interp">Asked for 6 marks</span></span></button>
+              
+            </div>
+          
+          <h2 class="h" style="font-size: 26px; margin-bottom: 20px;"><span class="sc-interp">Write an asset down</span></h2>
+          
+            <button type="button" class="gpart" aria-expanded="false">
+              <span class="gtext"><span class="sc-interp">Set cost, life and residual value</span></span>
+              <span class="ptype"><span class="sc-interp"></span></span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+            </button>
+            
+          
+            <button type="button" class="gpart open" aria-expanded="true">
+              <span class="gtext"><span class="sc-interp">Compare depreciation methods</span></span>
+              <span class="ptype"><span class="sc-interp">Calculation</span></span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+            </button>
+            
+              <div class="expl">
+                <p><span class="sc-interp">All methods write off the same total. They differ in when. Straight-line spreads it evenly, units of production follows use, and double-declining takes the most at the start.</span></p>
+                <div class="exbox"><p class="q" style="font-size: 12.5px;">Example</p><p><b><span class="sc-interp">A plane costs €160m, flies for 15 years and is worth €40m at the end. What is the depreciation in the first three years?</span></b></p><p><span class="sc-interp">Straight-line: €8.0m every year. Double-declining: €21.3m, €18.5m, €16.0m. Units of production follows the hours flown, for example €7.0m, €9.0m, €8.0m.</span></p></div>
+                
+                  <div style="display: flex; flex-direction: column; gap: 6px;">
+                    <span class="q" style="font-size: 12.5px; font-weight: 600;"><span class="sc-interp">Lectures</span></span>
+                    <div class="dgrid">
+                      
+                        <button type="button" class="doc">
+                          <span class="dico" aria-hidden="true">PDF</span>
+                          <span style="display: flex; flex-direction: column; gap: 1px; min-width: 0px;"><b style="font-size: 13.5px;"><span class="sc-interp">FS 3</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">Long-term assets, page 5</span></span></span>
+                        </button>
+                      
+                    </div>
+                  </div>
+                
+                  <div style="display: flex; flex-direction: column; gap: 6px;">
+                    <span class="q" style="font-size: 12.5px; font-weight: 600;"><span class="sc-interp">Practice material</span></span>
+                    <div class="dgrid">
+                      
+                        <button type="button" class="doc">
+                          <span class="dico" aria-hidden="true">PDF</span>
+                          <span style="display: flex; flex-direction: column; gap: 1px; min-width: 0px;"><b style="font-size: 13.5px;"><span class="sc-interp">Old exam 2024</span></b><span class="q" style="font-size: 12.5px;"><span class="sc-interp">Question 3, 8 marks</span></span></span>
+                        </button>
+                      
+                    </div>
+                  </div>
+                
+              </div>
+            
+          
+            <button type="button" class="gpart" aria-expanded="false">
+              <span class="gtext"><span class="sc-interp">Depreciate components separately</span></span>
+              <span class="ptype"><span class="sc-interp"></span></span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+            </button>
+            
+          
+            <button type="button" class="gpart" aria-expanded="false">
+              <span class="gtext"><span class="sc-interp">Change an estimate later</span></span>
+              <span class="ptype"><span class="sc-interp"></span></span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+            </button>
+            
+          
+            <button type="button" class="gpart" aria-expanded="false">
+              <span class="gtext"><span class="sc-interp">Test an asset for impairment</span></span>
+              <span class="ptype"><span class="sc-interp">Calculation</span></span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+            </button>
+            
+          
+            <button type="button" class="gpart" aria-expanded="false">
+              <span class="gtext"><span class="sc-interp">Read what depreciation says about the business</span></span>
+              <span class="ptype"><span class="sc-interp"></span></span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+            </button>
+            
+          
+          <button type="button" class="un"><span class="sc-interp">1 hidden part</span></button>
+        </article>
+      </div>
+
+    </main>
+  
+    <aside class="pane" aria-label="Ask AI about the topic map">
+      <div class="ph">
+        <span style="font-weight: 600; font-size: 13.5px;">Ask AI</span><span class="q" style="font-size: 12.5px;">· Topic map</span><span style="flex: 1 1 0%;"></span>
+        <button type="button" class="ib" aria-label="New chat"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M13 9v3.5a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 2 12.5v-8A1.5 1.5 0 0 1 3.5 3H7"></path><path d="M11.5 2.2l2.3 2.3L8.6 9.7 6 10l.3-2.6z"></path></svg></button>
+        <button type="button" class="ib" aria-label="Close pane"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg></button>
+      </div>
+      <div class="msgs">
+        <div class="um">Revaluation won’t be in the exam. And make changing an estimate its own part, I always mess that up.</div>
+        <p style="margin: 0px; line-height: 1.55; font-size: 13.5px;"><span class="sc-interp">Done. I made two changes to Write an asset down:</span></p>
+        <div class="eblock">
+          <div class="ebb" style="padding: 0px 14px; gap: 0px;">
+            <div class="chrow"><b style="font-weight: 600;">Hidden</b><span class="del">Revalue an asset</span></div>
+            <div class="chrow"><b style="font-weight: 600;">Split into two parts</b><span class="del">Set the inputs and change an estimate later</span><span class="add">Set cost, life and residual value</span><span class="add">Change an estimate later</span></div>
+          </div>
+          <div class="ebf" style="padding: 9px 14px;"><span class="q" style="flex: 1 1 0%;"><span class="sc-interp">On the map</span></span><button type="button" class="btn"><span class="sc-interp">Undo</span></button></div>
+        </div>
+      </div>
+      <div class="comp"><span>Ask or change the topic map…</span><button type="button" class="send" aria-label="Send" disabled=""><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"></path></svg></button></div>
+    </aside>
+  
+  </div>
+  </div>
+</body>
+</html>
