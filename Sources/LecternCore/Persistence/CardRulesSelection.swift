@@ -109,7 +109,7 @@ extension LibraryStore {
             }
         }
 
-        let resource = URL(fileURLWithPath: preset.filename)
+        let resource = URL(fileURLWithPath: CardRulesPreset.v2.filename)
         guard let bundled = Bundle.module.url(forResource: resource.deletingPathExtension().lastPathComponent,
                                               withExtension: resource.pathExtension) else {
             throw LibraryError.unavailable("Bundled rules are missing for \(preset.title).")

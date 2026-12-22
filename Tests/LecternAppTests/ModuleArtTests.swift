@@ -1,3 +1,4 @@
+import PDFKit
 import AppKit
 import Testing
 @testable import LecternApp
@@ -22,5 +23,39 @@ import LecternCore
                 }
             }
         }
+    }
+}
+
+extension ModuleArtTests {
+    @Test func moduleRouteGeneratesAndReopensWithoutAnExternalProvider() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let app = AppModel(store: store, fixtureProviders: AIBackend.allCases.map { AskFixtureProvider(backend: $0) })
+        let module = try await app.createModule(name: "Accounting")
+        let url = root.appendingPathComponent("Lecture.pdf")
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        try #require(pdf.write(to: url))
+        await app.importPDFs([url], into: module.id)
+        #expect(app.lectureRows(in: module.id).count == 1)
+        let controller = app.topics(module.id)
+        controller.generate(app)
+        controller.stop()
+        while controller.generating { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(controller.workspace.map == nil)
+        controller.generate(app)
+        while controller.generating { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(controller.error == nil)
+        #expect(controller.workspace.map?.topics.first?.parts.count == 3)
+        var look = module.look
+        look.picture = .clipboard
+        look.icon = .chart
+        look.colour = .rose
+        try await store.updateModuleSettings(moduleID: module.id, name: "Financial reporting", plannedLectureCount: 1, examDate: nil, look: look)
+        let reopened = LibraryStore(rootURL: root)
+        #expect(try await reopened.loadModule(moduleID: module.id).look == look)
+        #expect(try await reopened.workspace(module.id).map == controller.workspace.map)
     }
 }

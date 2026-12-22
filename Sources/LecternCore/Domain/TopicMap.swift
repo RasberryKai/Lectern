@@ -127,7 +127,9 @@ extension TopicMap {
             } else {
                 if automatic && topics[i].parts.count == 8 {
                     let movable = topics[i].parts.filter { !$0.edited }
-                    guard movable.count >= 2 else { throw invalid }
+                    guard !topics[i].edited, movable.count >= 2 else {
+                        throw LibraryError.invalid("This edited topic is full. Split it in Ask AI before adding more parts.")
+                    }
                     let moved = Array(movable.suffix(min(3, movable.count)))
                     let ids = Set(moved.map(\.id))
                     contents.topics[i].parts.removeAll { ids.contains($0.id) }
@@ -140,8 +142,8 @@ extension TopicMap {
             return
         }
         guard !automatic else { throw invalid }
-        contents.topics[i].edited = true
         if edit.part.isEmpty {
+            contents.topics[i].edited = true
             switch edit.action {
             case .rename where !edit.value.isEmpty && !topics.contains(where: { $0.title == edit.value }):
                 contents.topics[i].title = edit.value

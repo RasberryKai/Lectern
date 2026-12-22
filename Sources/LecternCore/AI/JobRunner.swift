@@ -698,15 +698,10 @@ public actor JobRunner {
                 var linked = Set<UUID>()
                 var linkedCards: [CardDraft] = []
                 var unlinkedCards: [CardDraft] = []
-                var invalidSolvePages = Set<Int>()
                 let primaryPages = Set(work.job.pages)
                 for wire in output.cards where wire.solve == nil {
                     if work.request.generationUsesSupportingMaterial == true,
                        (wire.solve == nil && wire.sourceSlides.isEmpty) || !wire.sourceSlides.allSatisfy(primaryPages.contains) {
-                        continue
-                    }
-                    if let solve = wire.solve, solve.validated == nil {
-                        invalidSolvePages.formUnion(wire.sourceSlides)
                         continue
                     }
                     if let label = wire.point {
@@ -744,7 +739,7 @@ public actor JobRunner {
                 }
                 let covered = Set(cards.flatMap(\.sourcePages) + output.skipped.map(\.slide))
                 let missing = work.job.pages.filter { !covered.contains($0) }.map { page in
-                    let reason = invalidSolvePages.contains(page) ? "Model returned a solve exercise with an invalid answer key." : "Model returned no card or skip reason; review this slide."
+                    let reason = "Model returned no card or skip reason; review this slide."
                     return SkippedSlide(slide: page, reason: reason)
                 }
                 let firstNew = lecture.cards.count

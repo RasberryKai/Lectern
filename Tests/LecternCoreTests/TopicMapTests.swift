@@ -10,7 +10,9 @@ struct TopicMapTests {
         func add(_ n: Int) -> TopicMap.Edit {
             .init(action: .add, topic: "Recognise revenue", part: "Allocate price \(n)", value: "", sources: [page])
         }
-        try map.apply([add(0)], read: [page], automatic: false)
+        try map.apply([add(0)], read: [page], automatic: true)
+        let pin = TopicMap.Edit(action: .pin, topic: "Recognise revenue", part: "Allocate price 0", value: "", sources: [])
+        try map.apply([pin], read: [], automatic: false)
         try map.apply((1...8).map(add), read: [page], automatic: true)
         #expect(map.topics.count == 2)
         #expect(map.topics.first?.parts.first?.edited == true)

@@ -120,6 +120,10 @@ extension LibraryStore {
             guard Set(pages.keys) == Set(map.readings.keys),
                   map.topics.flatMap(\.parts).flatMap(\.sources).allSatisfy({ $0.page > 0 && $0.page <= pages[$0.lectureID, default: 0] })
             else { throw LectureError.staleSnapshot }
+            for lecture in lectures {
+                let url = sourceURL(moduleID: moduleID, lectureID: lecture.id)
+                guard try LibraryLayout.assetHash(url) == map.readings[lecture.id]?.digest else { throw LectureError.staleSnapshot }
+            }
             try Task.checkCancellation()
             value.map = map
         }

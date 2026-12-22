@@ -16,13 +16,14 @@ import SwiftUI
 
     init(moduleID: UUID) { self.moduleID = moduleID }
 
-    func sync(_ app: AppModel, rows: [LectureRowSummary]) {
+    func sync(_ app: AppModel, rows: [LectureRowSummary], force: Bool = false) {
         let next = rows.filter { !$0.isArchived }.map { "\($0.id):\($0.pageCount):\($0.pdfRevision?.uuidString ?? "")" }
-        guard next != signature, !app.isArchived(moduleID) else { return }
+        guard (force || next != signature), !app.isArchived(moduleID) else { return }
         signature = next
         Task {
             guard let value = try? await app.store.workspace(moduleID), value.revision >= workspace.revision else { return }
-            changed(value, app: app)
+            workspace = value
+            if app.topicRecoveryComplete && workspace.map != nil { generate(app) }
         }
     }
 

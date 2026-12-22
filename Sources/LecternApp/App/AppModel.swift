@@ -105,7 +105,8 @@ final class AppModel {
     var showNewModule = false
     var settingsModuleID: UUID? = nil
     var topicModuleID: UUID?
-    private var topicControllers: [UUID: TopicController] = [:]
+    @ObservationIgnored private var topicControllers: [UUID: TopicController] = [:]
+    private(set) var topicRecoveryComplete = false
     func topics(_ id: UUID) -> TopicController {
         if let existing = topicControllers[id] { return existing }
         let controller = TopicController(moduleID: id)
@@ -202,6 +203,7 @@ final class AppModel {
         }
         runner = JobRunner(store: store, providers: providers, waitsForStartupRecovery: fixtureStore == nil)
         library = LibraryService(store: store, runner: runner)
+        topicRecoveryComplete = fixtureStore != nil
     }
 
     // MARK: Startup
@@ -286,7 +288,13 @@ final class AppModel {
         }
         await configuration
         // New jobs take the configured backend and can only start after recovery.
-        if recoveredJobs { await runner.finishStartupRecovery() }
+        if recoveredJobs {
+            await runner.finishStartupRecovery()
+            topicRecoveryComplete = true
+            for module in modules where !module.isArchived {
+                topics(module.id).sync(self, rows: lectureRows(in: module.id), force: true)
+            }
+        }
         bootstrapReport = BootstrapReport(interruptedJobs: interrupted, migrations: reports, warnings: warnings)
         showBootstrapReport = interrupted > 0 || !warnings.isEmpty
             || reports.contains { !$0.failures.isEmpty || !$0.imported.isEmpty }

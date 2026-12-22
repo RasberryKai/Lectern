@@ -213,7 +213,7 @@ private struct Sidebar: View {
             .buttonStyle(.plain)
             if archivedExpanded {
                 ForEach(archived) { module in
-                    SidebarRow(title: module.name, detail: nil, isSelected: isSelected(module.id), muted: true) {
+                    SidebarRow(title: module.name, detail: nil, isSelected: isSelected(module.id), muted: true, look: module.look) {
                         model.selection = .module(module.id)
                     }
                 }
