@@ -18,7 +18,6 @@ enum Theme {
     static let onStageToReview = Color(hex: 0x0E1E30)
     static let onStagePreparing = Color(hex: 0x3A2A12)
 
-    static let reminderPulse = Color(red: 0.92, green: 0.64, blue: 0.23)
     static let toggleKnob = Color.white
     static let shadow = Color.black
     static let previewScrim = Color.black.opacity(0.58)
