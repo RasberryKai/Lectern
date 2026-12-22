@@ -8,6 +8,39 @@ import UniformTypeIdentifiers
 @testable import LecternCore
 
 struct GenerationSupportingMaterialTests {
+    @Test(arguments: [AIBackend.claudeCLI, .messagesAPI, .codexCLI])
+    func chatCardTurnKeepsPDFExcerptSeparateFromPrimarySlides(backend: AIBackend) async throws {
+        let fixture = try await Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let lecture = fixture.primary
+        let file = try GenerationSupportingFile.load(from: fixture.examURL)
+        let excerpt = try #require(file.textExcerpt)
+        let attachment = try await fixture.store.importChatAttachment(
+            moduleID: lecture.moduleID, lectureID: lecture.id, data: Data(excerpt.utf8),
+            filename: file.name, mediaType: "text/plain")
+        try FileManager.default.removeItem(at: fixture.examURL)
+        let instructions = "Make cards using the exam style."
+        let submission = ChatDraftSubmission(persisted: lecture.currentChat, editorText: instructions,
+                                             editorAttachments: [attachment], remainingText: "", remainingAttachments: [])
+        let turn = GenerationTurn(chatID: lecture.currentChat.id, messageID: UUID(), submission: submission)
+        let response = try Self.response(cards: [WireCard(front: "Question", back: "Answer", sourceSlides: [1])])
+        let provider = FakeAIProvider(responses: [response], backend: backend)
+        let runner = JobRunner(store: fixture.store, providers: [provider])
+        let session = await LectureSession(lecture: lecture, store: fixture.store, runner: runner)
+        _ = try await session.generate(backend: backend, additionalInstructions: instructions, turn: turn)
+        await runner.waitUntilIdle()
+        let request = try #require(await provider.requests.first)
+        #expect(request.generationUsesSupportingMaterial == true)
+        #expect(request.prompt.contains("SUPPORTING_EXAM_PDF_SENTINEL"))
+        #expect(!request.prompt.contains(fixture.root.path))
+        #expect(!request.prompt.contains("PRIMARY_UNSELECTED_PDF_TEXT"))
+        let pdf = try #require(request.pdf)
+        let primary = try #require(PDFDocument(data: pdf))
+        #expect(primary.pageCount == 1)
+        #expect(primary.string?.contains("PRIMARY_SELECTED_PDF_TEXT") == true)
+        #expect(primary.string?.contains("SUPPORTING_EXAM_PDF_SENTINEL") == false)
+    }
+
     @Test @MainActor func rejectSolvesAndMissingPrimaryCitations() async throws {
         let fixture = try await Fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
