@@ -12,6 +12,7 @@ nonisolated struct LectureRef: Codable, Hashable, Sendable, Identifiable {
 
 nonisolated enum SidebarItem: Hashable {
     case overview
+    case interlude
     case flashcards
     case module(UUID)
     case export(UUID, lectureID: UUID? = nil)

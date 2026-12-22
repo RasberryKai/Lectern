@@ -395,6 +395,14 @@ struct PDFDropDelegate: DropDelegate {
     }
 }
 
+struct LectureRowTitle: View {
+    let name: String
+
+    var body: some View {
+        Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+    }
+}
+
 private struct LectureRow: View {
     @Environment(AppModel.self) private var model
     let slotNumber: Int
@@ -413,13 +421,7 @@ private struct LectureRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Button { open(nil) } label: {
-                HStack(spacing: 10) {
-                    // Names that already start with a number keep their own numbering.
-                    if lectureName.first?.isNumber != true {
-                        Text(String(format: "%02d", slotNumber)).font(.system(size: 13, weight: .semibold))
-                    }
-                    Text(lectureName).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                }
+                LectureRowTitle(name: lectureName)
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
