@@ -30,9 +30,6 @@ struct StudySettingsTab: View {
                 if let error = error ?? model.studyPreferencesAutosave.error {
                     ErrorBanner(message: error)
                 }
-                studyBlock("Screen-facing reminder") {
-                    StudyReminderSetting()
-                }
                 studyBlock("Daily workload") {
                     studyRow("New cards per module per day") {
                         StudyNumber(value: preferences.defaults.newCardLimit, range: 0...Int.max, unit: "cards", label: "New cards per module per day")

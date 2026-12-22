@@ -59,7 +59,7 @@ struct StudySessionProgressTests {
 
     private func renderHeader(of session: StudySessionModel) throws -> Data {
         // Clip the Study view to its header while preserving the full window's layout proposal.
-        let renderer = ImageRenderer(content: StudySessionView(session: session, isSettingsOpen: true)
+        let renderer = ImageRenderer(content: StudySessionView(session: session)
             .frame(width: 1000, height: 640)
             .frame(height: 56, alignment: .top)
             .clipped()

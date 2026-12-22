@@ -60,7 +60,7 @@ struct StudySessionTests {
         let application = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
                               styleMask: [.borderless], backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: StudySessionView(session: session, isSettingsOpen: false))
+        let host = NSHostingView(rootView: StudySessionView(session: session))
         window.contentView = host
         defer { window.contentView = nil }
         host.layoutSubtreeIfNeeded()
