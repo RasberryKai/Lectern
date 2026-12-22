@@ -13,6 +13,8 @@ struct TopicMapScreen: View {
     @State private var openQuestion: Int?
     @State private var hidden = false
     @State private var asking = false
+    @State private var options = false
+    @State private var optionFrame = CGRect.zero
     @State private var screenWidth: CGFloat = 0
     @AppStorage("v2.topics.right") private var sidebarWidth = 360.0
     @State private var preview: PagePreview?
@@ -30,7 +32,7 @@ struct TopicMapScreen: View {
         let topic = topics.first { $0.id == selected } ?? focus.first ?? topics.first
         HStack(spacing: 0) {
             VStack(spacing: 16) {
-                HStack(alignment: .bottom, spacing: 20) {
+                HStack(alignment: .bottom, spacing: 10) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 10) {
                             Button { app.topicModuleID = nil } label: { Image(systemName: "chevron.left").frame(width: 8) }
@@ -43,6 +45,10 @@ struct TopicMapScreen: View {
                         Text("Topic map").modifier(Theme.display)
                     }
                     Spacer()
+                    Button { options.toggle() } label: {
+                        Image(systemName: "ellipsis").frame(width: 10)
+                    }.buttonStyle(SecondaryButtonStyle()).accessibilityLabel("Topic map options")
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("map")) }) { optionFrame = $0 }
                     Button { asking.toggle() } label: {
                         HStack(spacing: 6) {
                             LogoMark().stroke(lineWidth: 1.1).frame(width: 14, height: 14).accessibilityHidden(true)
@@ -73,6 +79,12 @@ struct TopicMapScreen: View {
                     }.frame(width: 270)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
+                            if controller.generating && !controller.reading.isEmpty {
+                                InlineNotice(title: "Reading \(controller.reading)…", message: "You can keep working.") {}
+                                    .padding(.bottom, 24)
+                            } else if let notice = map.notice {
+                                updateNotice(notice, topic: topic)
+                            }
                             if unmatched && !extra.isEmpty {
                                 Text("Asked, but not in your lectures").font(Theme.heading(26)).padding(.bottom, 20)
                                 ForEach(extra.indices, id: \.self) { index in
@@ -87,7 +99,6 @@ struct TopicMapScreen: View {
                                     }
                                 }
                             } else if let topic {
-                                if let notice = map.notice { updateNotice(notice, topic: topic) }
                                 Text(topic.title).font(Theme.heading(26)).padding(.bottom, 20)
                                 ForEach(topic.parts.filter { hidden || !$0.hidden }.sorted { $0.pinned && !$1.pinned }) { part in
                                     partRow(part)
@@ -114,6 +125,14 @@ struct TopicMapScreen: View {
                 TopicAskPanel(controller: controller, map: map).frame(width: width)
             }
         }
+        .coordinateSpace(name: "map")
+        .overlay(alignment: .topLeading) {
+            if options {
+                Color.clear.contentShape(Rectangle()).onTapGesture { options = false }
+                optionMenu.offset(x: optionFrame.maxX - 288, y: optionFrame.maxY + 6)
+                    .onExitCommand { options = false }
+            }
+        }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { screenWidth = $0 }
         .sheet(item: $preview) { item in
             VStack {
@@ -123,17 +142,43 @@ struct TopicMapScreen: View {
         }
     }
 
-    private func updateNotice(_ title: String, topic: TopicMap.Topic) -> some View {
+    private var optionMenu: some View {
+        let count = app.lectureRows(in: controller.moduleID).filter { !$0.isArchived && $0.pageCount > 0 }.count
+        let label = map.lectureCount == count ? "All \(Format.count(count, "lecture"))" : "\(map.lectureCount) of \(Format.count(count, "lecture"))"
+        return VStack(spacing: 0) {
+            option("Choose lectures…", "\(label) \(count == 1 ? "is" : "are") in this map.") {
+                app.choosingTopicLectures = controller.moduleID
+            }.disabled(count == 0)
+            Rectangle().fill(Theme.border).frame(height: 1).padding(.horizontal, 10).padding(.vertical, 6)
+            option("Delete topic map", "Then you can generate a new one.", color: Theme.bad) {
+                controller.delete(app)
+            }
+        }.disabled(busy).opacity(busy ? 0.5 : 1)
+            .padding(6).frame(width: 288).panel(padding: 0, stroke: Theme.borderStrong)
+            .shadow(color: Theme.shadow.opacity(0.12), radius: 12, y: 8)
+    }
+
+    private func option(_ title: String, _ detail: String, color: Color = Theme.ink, action: @escaping () -> Void) -> some View {
+        Button {
+            options = false
+            action()
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(Theme.body.weight(.semibold)).foregroundStyle(color)
+                Text(detail).font(Theme.selectionDetail).foregroundStyle(Theme.quiet).frame(minHeight: 17.5)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10).padding(.vertical, 9).contentShape(Rectangle())
+        }.buttonStyle(InsetRowStyle())
+    }
+
+    @ViewBuilder private func updateNotice(_ title: String, topic: TopicMap.Topic?) -> some View {
         let added = files.first { $0.id == map.changedFileID && $0.kind == .exam }
         let matches = map.evidence.filter { $0.fileID == added?.id }
-        let affected = topic.parts.filter { part in matches.contains { $0.partID == part.id } }
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Text(title).font(Theme.body.bold())
-                if !affected.isEmpty {
-                    Text("It asks \(Format.count(affected.count, "part")) of this topic.").font(Theme.body)
-                }
-                Spacer()
+        let affected = (topic?.parts ?? []).filter { part in matches.contains { $0.partID == part.id } }
+        let message = map.removedTopicCount.map { "\(Format.count($0, "topic")) went with it." } ??
+            (affected.isEmpty ? "" : "It asks \(Format.count(affected.count, "part")) of this topic.")
+        VStack(alignment: .leading, spacing: 6) {
+            InlineNotice(title: title, message: message, embedded: !affected.isEmpty) {
                 if map.canUndo && map.changes.isEmpty {
                     Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(LinkButtonStyle(size: .sm)).disabled(busy)
                 }
@@ -156,7 +201,8 @@ struct TopicMapScreen: View {
                 }.buttonStyle(.plain).padding(.bottom, 2)
             }
         }.foregroundStyle(Theme.accentText)
-            .panel(padding: 14, fill: Theme.goodWash, stroke: Theme.goodWash).padding(.bottom, 24)
+            .panel(padding: affected.isEmpty ? 0 : 14, fill: Theme.goodWash, stroke: Theme.goodWash)
+            .padding(.bottom, 24)
     }
 
     private func section(_ title: String, items: [TopicMap.Topic], current: UUID?) -> some View {

@@ -12,7 +12,7 @@ The map grows with every upload and never undoes your own changes. Uploads and A
 
 ## 2. When you upload a lecture
 
-1. The AI reads only the new file and lists what it teaches, with pages. The list is saved, so no file is read twice.
+1. The AI reads selected lectures and saves each reading for reuse. It sees the current topic count and tries existing topics first. Aim for about 25 topics per module and at most 2–3 new topics per lecture. Keep all testable material even if that means more topics. Existing maps are never reorganised just to hit the target.
 2. It compares that list with the map and takes the first row that fits:
 
 | What it finds | What happens |
@@ -20,14 +20,16 @@ The map grows with every upload and never undoes your own changes. Uploads and A
 | Already a part | The page is added as another source |
 | New, fits a topic | New part in that topic |
 | New, fits no topic | New topic |
-| A topic now has more than 8 parts | It is split into two topics |
+| A topic now has more than 8 parts | The AI groups related parts and names the new topic for the whole group. The original keeps its name. If grouping fails, use the original name plus “ 2” |
 | Not sure if it is the same | Stays separate, you can merge it in chat |
 
 3. The info box shows what changed, with one Undo.
 
 - An upload never renames, merges or deletes. It never splits or moves anything you changed yourself.
 - Several files dropped together count as one update.
-- The first map starts with a **Generate topic map** button. After that it updates by itself.
+- **Generate topic map** opens a lecture picker. Pick at least one active lecture with slides. New uploads are included by default.
+- **Choose lectures…** leaves lectures out without an AI call. The same rules as deleting a lecture apply to their pages. Undo restores ticks, readings and pages together. Ticking a lecture again can reuse its reading.
+- **Delete topic map** removes the map, edits, explanations, chats and reading cache. Lectures, ticks, cards and practice material stay. Automatic updates pause until a new map is saved. Undo survives restart, Stop and failed generation. A fresh generation reads all selected lectures again and can reuse its own partial readings after Stop.
 - If you delete a lecture, its pages go. A part with no page left goes too, unless an exam asks it or you edited it.
 
 **With your lectures** (from the first 8 pages of FS 2 and FS 3; the exam row is made up):

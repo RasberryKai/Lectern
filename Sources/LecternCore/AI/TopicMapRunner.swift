@@ -33,11 +33,17 @@ extension JobRunner {
     private struct Reply: Decodable { let message: String; let edits: [TopicMap.Edit] }
 
     public func generateMap(_ id: UUID, backend: AIBackend, model: String,
+                            automatic: Bool = false, excluding: Set<UUID>? = nil,
                             progress: @Sendable (String, Int, Int) async -> Void) async throws -> ModuleWorkspace {
         try await store.assertModuleEditable(moduleID: id)
         var workspace = try await store.workspace(id)
+        if automatic && workspace.map == nil { return workspace }
+        let excluded = excluding ?? workspace.excluded
         let module = try await store.loadModule(moduleID: id)
-        let rows = try await store.libraryRows().rowsByModule[id, default: []].filter { !$0.isArchived && $0.pageCount > 0 }
+        let rows = try await store.libraryRows().rowsByModule[id, default: []].filter {
+            !$0.isArchived && $0.pageCount > 0 && !excluded.contains($0.id)
+        }
+        if excluding != nil && rows.isEmpty { throw LibraryError.invalid("Choose at least one lecture.") }
         let slots = module.resolvedLectureSlots(for: rows.map(\.id))
         let lectures = rows.sorted { slots[$0.id, default: 0] < slots[$1.id, default: 0] }
         var map = workspace.map ?? TopicMap()
@@ -47,10 +53,10 @@ extension JobRunner {
         var changed = false
         for (index, row) in lectures.enumerated() {
             try Task.checkCancellation()
-            await progress(row.name, index, lectures.count)
             let url = store.sourceURL(moduleID: id, lectureID: row.id)
             let digest = try LibraryLayout.assetHash(url)
             if map.readings[row.id]?.digest == digest { continue }
+            await progress(row.name, index, lectures.count)
             changed = true
             map.removeLecture(row.id)
             let skills: [TopicMap.Skill]
@@ -62,7 +68,7 @@ extension JobRunner {
                     throw LibraryError.invalid("Unable to read \(row.name).")
                 }
                 let output = try await moduleRequest(List.self, backend: backend, model: model,
-                    prompt: TopicMapPrompt.read + "\nExisting map: " + ChatSourceToolContract.readMap(map),
+                    prompt: TopicMapPrompt.read + "\nExisting map (\(map.topics.count) topics): " + ChatSourceToolContract.readMap(map),
                     schema: TopicMapPrompt.skills, pdf: pdf)
                 skills = output.skills
                 guard skills.allSatisfy({ !$0.topic.isEmpty && !$0.part.isEmpty && !$0.pages.isEmpty &&
@@ -79,7 +85,11 @@ extension JobRunner {
                               sources: Set(skill.pages).sorted().map { .init(lectureID: row.id, page: $0) })
             }
             let read = Set((1...row.pageCount).map { TopicMap.Page(lectureID: row.id, page: $0) })
-            try ChatSourceToolContract.changeMap(&map, edits: edits, read: read, automatic: true)
+            try await map.addReading(edits, read: read) { title, parts in
+                try await self.moduleRequest(TopicMap.Split.self, backend: backend, model: model,
+                    prompt: TopicMapPrompt.split + "\nTopic: " + title + "\nParts: " + PromptBuilder.json(parts),
+                    schema: TopicMapPrompt.grouping)
+            }
         }
         await progress("", lectures.count, lectures.count)
         guard !map.topics.isEmpty || workspace.map != nil else {
@@ -118,10 +128,13 @@ extension JobRunner {
             }
         }
         map.prune()
-        if let prior = workspace.map, prior.readings == map.readings, prior.material == map.material {
+        if excluding == nil, let prior = workspace.map, prior.readings == map.readings, prior.material == map.material {
             return workspace
         }
-        if workspace.map != nil {
+        if let original = workspace.map, excluding != nil {
+            map.recordSelection(from: original, excluded: workspace.excluded, notice: "Lectures updated")
+        } else if workspace.map != nil {
+            map.previousSelection = nil
             map.previous = before
             let added = files.filter { oldMaterial[$0.id] == nil }
             map.changes = []
@@ -131,7 +144,7 @@ extension JobRunner {
             else if oldMaterial != map.material { map.notice = "Practice material updated" }
             else { map.notice = "Lectures updated" }
         }
-        return try await store.publish(map, moduleID: id, revision: workspace.revision, base: before)
+        return try await store.publish(map, moduleID: id, revision: workspace.revision, base: before, excluding: excluding)
     }
 
     private func readPages(_ pages: [TopicMap.Page], from workspace: ModuleWorkspace, id: UUID) async throws -> Data? {
@@ -201,6 +214,8 @@ extension JobRunner {
             prompt: TopicMapPrompt.ask + context + "\nPDF pages in order: " + PromptBuilder.json(search.pages),
             schema: TopicMapPrompt.changes, pdf: pdf)
         if !reply.edits.isEmpty {
+            if map.previousSelection != nil { map.notice = nil }
+            map.previousSelection = nil
             map.previous = map.contents
             let read = Set(search.pages.filter { map.readings[$0.lectureID] != nil })
             try ChatSourceToolContract.changeMap(&map, edits: reply.edits, read: read, automatic: false)

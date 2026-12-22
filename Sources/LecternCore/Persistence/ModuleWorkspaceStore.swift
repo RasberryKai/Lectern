@@ -91,6 +91,44 @@ extension LibraryStore {
 }
 
 extension LibraryStore {
+    public func deleteMap(_ id: UUID, revision: Int) throws -> ModuleWorkspace {
+        try changeWorkspace(id, expected: revision) { value, _ in
+            guard let map = value.map else { throw LectureError.staleSnapshot }
+            value.deleted = .init(map: map, cache: value.cache, excluded: value.excluded)
+            value.map = nil
+            value.cache = [:]
+        }
+    }
+
+    public func restoreMap(_ id: UUID, revision: Int) throws -> ModuleWorkspace {
+        try changeWorkspace(id, expected: revision) { value, _ in
+            guard let deleted = value.deleted, value.map == nil else { throw LectureError.staleSnapshot }
+            value.map = deleted.map
+            value.cache = deleted.cache
+            value.excludedLectures = deleted.excluded
+            value.deleted = nil
+        }
+    }
+
+    /// Save a generation's ticks before reading, or remove sources locally without a provider.
+    public func selectMapLectures(_ id: UUID, revision: Int, excluding ids: Set<UUID>) throws -> ModuleWorkspace {
+        try changeWorkspace(id, expected: revision) { value, _ in
+            let rows = try lectureListUnlocked(in: moduleUnlocked(id)).filter { !$0.isArchived && $0.pageCount > 0 }
+            guard rows.contains(where: { !ids.contains($0.id) }) else {
+                throw LibraryError.invalid("Choose at least one lecture.")
+            }
+            if let original = value.map {
+                let removed = rows.filter { ids.contains($0.id) && !value.excluded.contains($0.id) }
+                guard !removed.isEmpty, ids.isSuperset(of: value.excluded) else { throw LectureError.staleSnapshot }
+                var map = original.leavingOut(ids)
+                let label = removed.count == 1 ? removed[0].name : "\(removed.count) lectures"
+                map.recordSelection(from: original, excluded: value.excluded, notice: label + " left out")
+                value.map = map
+            }
+            value.excludedLectures = ids
+        }
+    }
+
     /// Undo reverts the latest change: the Ask AI change if there is one, else the upload.
     /// "Got it" only dismisses the upload notice, so an Ask AI change stays undoable.
     public func acknowledgeMap(_ id: UUID, revision: Int, undo: Bool) throws -> ModuleWorkspace {
@@ -98,6 +136,10 @@ extension LibraryStore {
             guard var map = workspace.map else { throw LectureError.staleSnapshot }
             if undo, let prior = map.previous {
                 let latest = map
+                if let selection = map.previousSelection {
+                    workspace.excludedLectures = selection.excluded
+                    map.readings = selection.readings
+                }
                 map.contents = prior
                 map.keepExplanations(from: latest, base: prior)
                 let available = Set(workspace.files.map(\.id))
@@ -118,6 +160,7 @@ extension LibraryStore {
                 map.changes = []
                 map.changedMessage = nil
                 map.previous = nil
+                map.previousSelection = nil
             }
             workspace.map = map
         }
@@ -167,11 +210,15 @@ extension LibraryStore {
     }
 
     /// `base` is the map the change started from.
-    func publish(_ map: TopicMap, moduleID: UUID, revision: Int, base: TopicMap.Contents? = nil) throws -> ModuleWorkspace {
+    func publish(_ map: TopicMap, moduleID: UUID, revision: Int, base: TopicMap.Contents? = nil,
+                 excluding: Set<UUID>? = nil) throws -> ModuleWorkspace {
         try Task.checkCancellation()
         return try changeWorkspace(moduleID, expected: revision) { value, _ in
             let module = try moduleUnlocked(moduleID)
-            let lectures = try lectureListUnlocked(in: module).filter { !$0.isArchived && $0.pageCount > 0 }
+            if let excluding { value.excludedLectures = excluding }
+            let lectures = try lectureListUnlocked(in: module).filter {
+                !$0.isArchived && $0.pageCount > 0 && !value.excluded.contains($0.id)
+            }
             let pages = Dictionary(uniqueKeysWithValues: lectures.map { ($0.id, $0.pageCount) })
             guard Set(pages.keys) == Set(map.readings.keys),
                   map.topics.flatMap(\.parts).flatMap(\.sources).allSatisfy({ $0.page > 0 && $0.page <= pages[$0.lectureID, default: 0] })
@@ -183,6 +230,7 @@ extension LibraryStore {
             try Task.checkCancellation()
             var map = map
             if let base, let latest = value.map { map.keepExplanations(from: latest, base: base) }
+            value.deleted = nil
             value.map = map
         }
     }

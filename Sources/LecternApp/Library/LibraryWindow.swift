@@ -42,6 +42,13 @@ struct LibraryWindow: View {
                 }
             }
         }
+        .disabled(model.choosingTopicLectures != nil)
+        .accessibilityHidden(model.choosingTopicLectures != nil)
+        .overlay {
+            if let id = model.choosingTopicLectures {
+                TopicLecturePicker(controller: model.topics(id)).id(id)
+            }
+        }
         .disabled(model.showSettings)
         .accessibilityHidden(model.showSettings)
         .overlay {

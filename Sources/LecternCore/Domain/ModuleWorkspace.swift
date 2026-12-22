@@ -46,6 +46,17 @@ public struct ModuleWorkspace: Codable, Equatable, Sendable {
     public internal(set) var files: [PracticeFile] = []
     public internal(set) var map: TopicMap?
     var cache: [String: [TopicMap.Skill]] = [:]
+    // Exclusions keep future uploads selected without migrating existing libraries.
+    var excludedLectures: Set<UUID>?
+    public var excluded: Set<UUID> { excludedLectures ?? [] }
+
+    struct DeletedMap: Codable, Equatable, Sendable {
+        let map: TopicMap
+        let cache: [String: [TopicMap.Skill]]
+        let excluded: Set<UUID>
+    }
+    var deleted: DeletedMap?
+    public var canRestoreMap: Bool { deleted != nil }
     public init() {}
 
     public mutating func setExplanation(_ detail: TopicMap.Explanation, partID: UUID) {

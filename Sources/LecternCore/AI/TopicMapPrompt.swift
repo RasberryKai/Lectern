@@ -4,6 +4,9 @@ import Foundation
 enum TopicMapPrompt {
     static let read = """
     Read this lecture only. List what a student must be able to DO in teaching order.
+    Aim for about 25 topics across the whole module. Use existing topics first. Add at most 2–3
+    new topics per lecture where possible. Group related tasks under a broad, useful skill.
+    These are targets, never omit testable content to meet them.
     A topic is a skill like Recognise revenue, never a lecture or chapter. Give each topic 3–8 parts.
     Each part is one independently testable task such as Split the price of a bundle.
     Exclude company stories, examples, memorised definitions and isolated facts. Use short verb phrases.
@@ -11,6 +14,12 @@ enum TopicMapPrompt {
     Reuse exact topic and part titles from the existing map for identical tasks, reuse the topic for
     closely related new tasks, and keep uncertain matches separate. Never rename or remove anything.
     """
+    static let split = """
+    Group these nine parts into two coherent skills. Return the one-based indices of 3–6 parts
+    to move together, leaving all edited parts in the original topic. The original keeps its name.
+    Give the new topic a distinct short verb phrase describing ALL moved parts together.
+    """
+    static let grouping = #"{"type":"object","additionalProperties":false,"required":["title","indices"],"properties":{"title":{"type":"string"},"indices":{"type":"array","items":{"type":"integer"}}}}"#
     static let skills = #"{"type":"object","additionalProperties":false,"required":["skills"],"properties":{"skills":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["topic","part","pages"],"properties":{"topic":{"type":"string"},"part":{"type":"string"},"pages":{"type":"array","items":{"type":"integer"}}}}}}}"#
     static let match = """
     Match each practice task by one-based question index to one existing part UUID, or use an empty
