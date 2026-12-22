@@ -43,5 +43,7 @@ AGENTS.md is authoritative and shared with Codex. Put project rules there. This 
 
 - For routine implementation, open a draft PR to `dev`. Only on Kai's explicit request: merge, update `main`, replace `/Applications/Lectern.app`, or touch the live library.
 - "Put on dev" means verify both local and GitHub `dev` and preserve local-only history. After an authorised merge, verify the integrated `dev` build, not just the feature branch.
-- End with the commit and PR, build path, what passed, what wasn't tested, and what Kai should try.
+- Put each finished release build in `~/Downloads` for Kai. Copy it with `ditto .build/Lectern.app "$HOME/Downloads/Lectern <feature> (<PR or dev>, <short commit>).app"`, then run `codesign --verify --deep --strict` on the copy. Copy only the build you hand over, never intermediate or QA builds, and skip it if the app hasn't changed since a build already there. Don't overwrite or delete anything in Downloads.
+- These builds open Kai's real library, so don't launch them. If a build changes the library format compared with `dev` (`schemaVersion` or `currentSchemaVersion`), add `UPGRADES LIBRARY` to the file name. In the handoff, say that opening it can stop older builds from reading the library and that Kai should back up first.
+- End with the commit and PR, build path in Downloads and in the worktree, what passed, what wasn't tested, and what Kai should try.
 - List new feature-local components separately from shared design changes. Don't say the external design needs updating when it already matches.
