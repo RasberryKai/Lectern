@@ -1,3 +1,4 @@
+import LecternCore
 import SwiftUI
 
 /// Centers navigation targets using their rendered frames, including slides whose
@@ -5,7 +6,10 @@ import SwiftUI
 struct CenteredThumbnailList<Content: View>: View {
     let pageIndices: [Int]
     let focusedPageIndex: Int?
+    let thumbnailSize: ThumbnailSize
     @ViewBuilder let content: (Int) -> Content
+
+    private let horizontalInset: CGFloat = 10
 
     @State private var scrollPosition = ScrollPosition()
     @State private var scrollOffset: CGFloat = 0
@@ -18,11 +22,14 @@ struct CenteredThumbnailList<Content: View>: View {
     var body: some View {
         ScrollViewReader { proxy in
             GeometryReader { viewport in
+                let available = max(0, viewport.size.width - 2 * horizontalInset)
+                let rowWidth = thumbnailSize.rowWidth(available: available)
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(pageIndices, id: \.self) { pageIndex in
                             let isFocused = pageIndex == focusedPageIndex
                             content(pageIndex)
+                                .frame(width: rowWidth)
                                 .onGeometryChange(for: ThumbnailGeometry?.self) { geometry in
                                     guard isFocused else { return nil }
                                     return ThumbnailGeometry(pageIndex: pageIndex, frame: geometry.frame(in: .named("thumbnailViewport")))
@@ -35,7 +42,7 @@ struct CenteredThumbnailList<Content: View>: View {
                                 .id(pageIndex)
                         }
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, horizontalInset)
                     .padding(.vertical, 4)
                 }
                 .coordinateSpace(name: "thumbnailViewport")
@@ -136,4 +143,15 @@ nonisolated private struct CenteringRequest: Hashable {
 nonisolated private struct ThumbnailScrollMetrics: Equatable {
     let offset: CGFloat
     let maximumOffset: CGFloat
+}
+
+private extension ThumbnailSize {
+    /// Scale the row with the pane while keeping PDF requests in a stable render bucket.
+    func rowWidth(available: CGFloat) -> CGFloat {
+        switch self {
+        case .compact: min(available, max(105, available * 2 / 3))
+        case .regular: min(available, max(160, available * 0.9))
+        case .large: available
+        }
+    }
 }
