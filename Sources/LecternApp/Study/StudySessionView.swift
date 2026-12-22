@@ -72,9 +72,10 @@ struct StudySessionView: View {
     }
 
     private var topBar: some View {
-        let progress = session.queueProgress
+        let progress = session.progress
         return StudySessionHeader(
             scopeLabel: session.scopeLabel,
+            custom: session.custom,
             backLabel: session.backLabel,
             totalCount: progress.total,
             completedCount: progress.completed,
@@ -377,13 +378,14 @@ struct StudySessionView: View {
                     Text(notice).font(Theme.small).foregroundStyle(Theme.quiet)
                 }
                 completionActions
+                if session.status == .limited { nextSessionSettings }
                 if session.status == .done || session.status == .empty {
                     let cram = session.cramCount
                     if cram > 0 {
                         Divider()
                         HStack {
                             Button("Learn \(min(20, cram)) more new cards") {
-                                var nextOptions = session.options
+                                var nextOptions = session.nextOptions
                                 nextOptions.stop = .complete
                                 Task {
                                     await session.app.startStudy(scope: session.scope, options: nextOptions,
@@ -403,6 +405,28 @@ struct StudySessionView: View {
             .frame(maxWidth: .infinity, minHeight: 408)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder private var nextSessionSettings: some View {
+        let custom = session.app.customStudy
+        if !custom.isEmpty || !session.custom.isEmpty {
+            Divider()
+            HStack(spacing: 10) {
+                Text(custom.isEmpty ? "Your next session uses your defaults."
+                     : "Your next session also uses \(custom.sentencePart).")
+                    .font(Theme.small).foregroundStyle(Theme.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !custom.isEmpty {
+                    Button("Reset to defaults") { session.app.resetCustomStudy() }
+                        .buttonStyle(LinkButtonStyle())
+                        .fixedSize()
+                }
+            }
+            .frame(minHeight: 30)
+            if let error = session.app.customStudyError {
+                ErrorBanner(message: error) { session.app.customStudyError = nil }
+            }
+        }
     }
 
     private var completionMark: some View {
@@ -471,7 +495,7 @@ struct StudySessionView: View {
             if (session.status == .done || session.status == .empty), session.continuationDueCount > 0 {
                 Button("Study \(session.continuationDueCount) due") {
                     Task {
-                        await session.app.startStudy(scope: session.scope, options: session.options, limitNewInSession: 0)
+                        await session.app.startStudy(scope: session.scope, options: session.nextOptions, limitNewInSession: 0)
                     }
                 }.buttonStyle(PrimaryButtonStyle())
             } else if session.status == .done || session.status == .empty, session.readySolveCount > 0 {

@@ -80,6 +80,8 @@ final class StudySessionModel {
     let app: AppModel
     let scope: StudyScope
     let options: StudySessionOptions
+    /// The custom study settings this session started with. Later changes apply from the next session.
+    let custom: StudyCustomOptions
     let includeFuture: Bool
     let extraNewPerModule: Int
     let scopeLabel: String
@@ -119,10 +121,11 @@ final class StudySessionModel {
     var editDraft: EditDraft?
 
     init(app: AppModel, scope: StudyScope, options: StudySessionOptions, includeFuture: Bool,
-         extraNewPerModule: Int, plan: StudyPlan) {
+         extraNewPerModule: Int, plan: StudyPlan, custom: StudyCustomOptions = StudyCustomOptions()) {
         self.app = app
         self.scope = scope
         self.options = options
+        self.custom = custom
         self.includeFuture = includeFuture
         self.extraNewPerModule = extraNewPerModule
         self.plan = plan
@@ -166,6 +169,13 @@ final class StudySessionModel {
         return (completed.count, completed.count + pending.count)
     }
 
+    /// A card limit ends the session after that many different cards, so count towards it while it can be reached.
+    var progress: (completed: Int, total: Int) {
+        guard case .cards(let limit) = options.stop, !limitLifted else { return queueProgress }
+        let reachable = Set(gradedIDs.keys).union(queue[position...].lazy.map { CardKey($0.entry) }).count
+        return limit <= reachable ? (min(distinctGradeCount, limit), limit) : queueProgress
+    }
+
     private static func scopeLabel(for scope: StudyScope, in app: AppModel) -> String {
         switch scope {
         case .all: return "All modules"
@@ -181,8 +191,14 @@ final class StudySessionModel {
     var unseenCount: Int { refreshedPlan.totalUnseen }
     var dueRemaining: Int { refreshedPlan.dueCount }
     var deferredSolveCount: Int { refreshedPlan.deferredSolveCount }
+    /// Continuing from the end screen starts another session, so it uses the settings saved by then.
+    var nextOptions: StudySessionOptions {
+        var next = app.studyCatalog.configuration(moduleID: scope.moduleID).session
+        next.cardTypes = options.cardTypes
+        return next
+    }
     var solveContinuationOptions: StudySessionOptions {
-        var solveOptions = options
+        var solveOptions = nextOptions
         solveOptions.cardTypes = .solve
         return solveOptions
     }

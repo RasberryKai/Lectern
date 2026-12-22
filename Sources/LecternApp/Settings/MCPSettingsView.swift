@@ -403,7 +403,7 @@ private extension View {
 }
 
 /// The design's switch: 34 × 20 (44 × 26 large), Lectern green when on.
-private struct LecternSwitchStyle: ToggleStyle {
+struct LecternSwitchStyle: ToggleStyle {
     var large = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

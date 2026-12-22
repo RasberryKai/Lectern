@@ -186,8 +186,15 @@ public struct StudyCatalog: Equatable, Sendable {
         self.introducedToday = introducedToday
     }
 
+    /// The settings in effect. Each session option is custom, then the module's override, then the app default.
     public func configuration(moduleID: UUID?) -> StudyConfiguration {
-        decks.first { $0.id == moduleID }?.overrides.applying(to: preferences.defaults) ?? preferences.defaults
+        var result = decks.first { $0.id == moduleID }?.overrides.applying(to: preferences.defaults) ?? preferences.defaults
+        result.session = preferences.activeCustom.applying(to: result.session)
+        return result
+    }
+
+    public func replacing(preferences: StudyPreferences) -> Self {
+        Self(decks: decks, preferences: preferences, introducedToday: introducedToday)
     }
 
     public static func studyDay(at date: Date, timeZone: TimeZone) -> String {
