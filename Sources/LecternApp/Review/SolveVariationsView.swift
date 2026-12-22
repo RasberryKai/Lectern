@@ -160,12 +160,7 @@ private struct VariationRow: View {
             Button(action: toggle) {
                 HStack(alignment: .top, spacing: 10) {
                     VariationSquare(state: seen ? .seen : .ready).padding(.top, 5)
-                    Text(VariationText.highlighted(content.prompt, against: sample.prompt, seen: seen && !isOpen))
-                        .font(.system(size: 12.5))
-                        .lineSpacing(2)
-                        .lineLimit(isOpen ? 8 : 2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    prompt(content).frame(maxWidth: .infinity, alignment: .leading)
                     Text(tag(content))
                         .font(.system(size: 12)).monospacedDigit()
                         .foregroundStyle(Theme.faint)
@@ -213,18 +208,44 @@ private struct VariationRow: View {
         }
     }
 
+    @ViewBuilder private func prompt(_ content: SolveCaseContent) -> some View {
+        let changes = VariationText.changes(content.prompt, against: sample.prompt)
+        let dimmed = seen && !isOpen
+        let lineLimit = isOpen ? 8 : 2
+        if changes.contains(where: \.token.isMath) {
+            ClampedMathText(runs: VariationText.mathRuns(changes), size: 12.5, lineHeight: 17,
+                            ink: dimmed ? Theme.faint : Theme.quiet, highlight: dimmed ? Theme.faint : Theme.ink,
+                            highlightWeight: dimmed ? 500 : 600, lineLimit: lineLimit)
+        } else {
+            Text(VariationText.highlighted(changes, seen: dimmed))
+                .font(.system(size: 12.5))
+                .lineSpacing(2)
+                .lineLimit(lineLimit)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private func tag(_ content: SolveCaseContent) -> String {
         if seen { return "Seen" }
         guard showsKey, content.fields.count == 1, let field = content.fields.first, field.input != nil else { return "" }
-        return VariationText.key(field)
+        // The narrow tag can't typeset a formula. The opened row shows it.
+        let key = VariationText.key(field)
+        return VariationText.containsMath(key) ? "" : key
     }
 
     private func key(_ field: SolveField, labelled: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if labelled { Text(field.prompt).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.quiet) }
+        let key = VariationText.key(field)
+        return VStack(alignment: .leading, spacing: 4) {
+            if labelled {
+                RenderedCardText(text: field.prompt, size: 11.5, emphasized: true, style: .label(Theme.quiet), inlineEmphasis: true)
+            }
             HStack(spacing: 8) {
-                Text(VariationText.key(field)).monospacedDigit().foregroundStyle(Theme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                if VariationText.containsMath(key) {
+                    RenderedCardText(text: key, size: 12.5, emphasized: false, style: .label(Theme.ink), inlineEmphasis: true)
+                } else {
+                    Text(key).monospacedDigit().foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer(minLength: 0)
                 if let instructions = field.input?.instructions, !instructions.isEmpty {
                     Text(instructions).font(.system(size: 11)).foregroundStyle(Theme.faint).lineLimit(1)
@@ -422,26 +443,52 @@ private struct VariationSlot<Marker: View, Content: View>: View {
 // MARK: - Text
 
 enum VariationText {
+    /// A word, number, single other character or whole formula. Formulas hold their TeX without delimiters.
+    struct Token: Equatable {
+        var text: String
+        var isMath = false
+    }
+
     /// First paragraph of a prompt as one plain line: no math delimiters or bold markers.
     static func preview(_ prompt: String) -> String {
-        let paragraph = prompt.components(separatedBy: "\n\n").first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? prompt
-        let stripped = paragraph.replacingOccurrences(of: "$", with: "").replacingOccurrences(of: "**", with: "")
-        return stripped.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        tokens(prompt).map(\.text).joined()
+    }
+
+    static func containsMath(_ text: String) -> Bool { !MathPreviewAnalysis(text: text).mathRanges.isEmpty }
+
+    /// The prompt preview, marking the words and formulas that differ from the sample.
+    static func changes(_ prompt: String, against sample: String) -> [(token: Token, changed: Bool)] {
+        let tokens = tokens(prompt)
+        let changed = changedIndices(tokens, base: Self.tokens(sample))
+        return tokens.enumerated().map { index, token in
+            (token, changed.contains(index) && token.text.contains { $0.isLetter || $0.isNumber })
+        }
     }
 
     /// The prompt preview with the words that differ from the sample in ink and semibold.
-    static func highlighted(_ prompt: String, against sample: String, seen: Bool) -> AttributedString {
-        let tokens = tokenize(preview(prompt))
-        let changed = changedIndices(tokens, base: tokenize(preview(sample)))
+    static func highlighted(_ changes: [(token: Token, changed: Bool)], seen: Bool) -> AttributedString {
         var result = AttributedString()
-        for (index, token) in tokens.enumerated() {
-            var part = AttributedString(token)
-            let isChanged = changed.contains(index) && token.contains { $0.isLetter || $0.isNumber }
+        for (token, isChanged) in changes {
+            var part = AttributedString(token.text)
             part.foregroundColor = seen ? Theme.faint : (isChanged ? Theme.ink : Theme.quiet)
             if isChanged { part.font = .system(size: 12.5, weight: seen ? .medium : .semibold) }
             result += part
         }
         return result
+    }
+
+    /// The same preview for the math renderer. Display formulas become inline ones to fit the row.
+    static func mathRuns(_ changes: [(token: Token, changed: Bool)]) -> [SolveLabelEmphasis.Run] {
+        var runs: [SolveLabelEmphasis.Run] = []
+        for (token, changed) in changes {
+            let text = token.isMath ? "\\(\(token.text)\\)" : token.text.replacingOccurrences(of: "$", with: "\\$")
+            if let last = runs.last, last.highlighted == changed {
+                runs[runs.count - 1] = .init(text: last.text + text, bold: false, italic: false, highlighted: changed)
+            } else {
+                runs.append(.init(text: text, bold: false, italic: false, highlighted: changed))
+            }
+        }
+        return runs
     }
 
     /// The answer key of one field in words.
@@ -469,6 +516,34 @@ enum VariationText {
         return shown
     }
 
+    private static func tokens(_ prompt: String) -> [Token] {
+        let paragraph = prompt.components(separatedBy: "\n\n").first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? prompt
+        let source = paragraph.trimmingCharacters(in: .whitespacesAndNewlines)
+        let characters = Array(source)
+        var tokens: [Token] = []
+        func appendText(_ range: Range<Int>) {
+            let text = String(characters[range]).replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "\\$", with: "$")
+            for word in tokenize(text) {
+                if word.allSatisfy(\.isWhitespace) {
+                    if let last = tokens.last, last != Token(text: " ") { tokens.append(Token(text: " ")) }
+                } else {
+                    tokens.append(Token(text: word))
+                }
+            }
+        }
+        var position = 0
+        for range in MathPreviewAnalysis(text: source).mathRanges {
+            appendText(position..<range.lowerBound)
+            let isSingleDollar = characters[range.lowerBound] == "$" && characters[range.lowerBound + 1] != "$"
+            let width = isSingleDollar ? 1 : 2
+            tokens.append(Token(text: String(characters[(range.lowerBound + width)..<(range.upperBound - width)]), isMath: true))
+            position = range.upperBound
+        }
+        appendText(position..<characters.count)
+        if tokens.last == Token(text: " ") { tokens.removeLast() }
+        return tokens
+    }
+
     /// Words, numbers (with their decimal marks) and single other characters, so joining them gives the text back.
     private static func tokenize(_ text: String) -> [String] {
         var tokens: [String] = []
@@ -490,7 +565,7 @@ enum VariationText {
     }
 
     /// Indices of `tokens` outside the longest common subsequence with `base`.
-    private static func changedIndices(_ tokens: [String], base: [String]) -> Set<Int> {
+    private static func changedIndices(_ tokens: [Token], base: [Token]) -> Set<Int> {
         guard !tokens.isEmpty, !base.isEmpty, tokens.count * base.count <= 250_000 else { return [] }
         let n = tokens.count, m = base.count
         var lengths = Array(repeating: Array(repeating: 0, count: m + 1), count: n + 1)
