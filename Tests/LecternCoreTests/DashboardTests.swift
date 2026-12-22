@@ -108,16 +108,14 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(progress(lecture).status, .done)
     }
 
-    func testReviewRequiresThirtyPercentOfSelectedSlidesAndCountsResolvedCards() {
-        let pages = Array(1...11)
-        let job = Job(kind: .generate, pages: pages, state: .succeeded)
+    func testReviewWithoutGenerationRequiresThirtyPercentOfSelectedSlidesAndCountsResolvedCards() {
         let hidden = Card(front: "Old", back: "A", supersededBy: [])
         var lecture = Lecture(moduleID: UUID(), name: "L", pageCount: 11, cards: [
-            Card(sourcePages: [1], front: "Q", back: "A"),
+            Card(sourcePages: Array(1...11), front: "Q", back: "A"),
             approved(pages: [2]),
             Card(sourcePages: [3], front: "Q", back: "A", verdict: .bad),
             hidden
-        ], jobs: [job])
+        ])
 
         let belowMinimum = snapshot([lecture]).modules[0]
         XCTAssertEqual(belowMinimum.slots[0].status, .preparing)
@@ -129,6 +127,41 @@ final class DashboardTests: XCTestCase {
         let atMinimum = snapshot([lecture]).modules[0]
         XCTAssertEqual(atMinimum.slots[0].status, .toReview)
         XCTAssertEqual(atMinimum.nextUp.first, .review(lectureID: lecture.id, cardCount: 1))
+    }
+
+    func testGeneratedCardsAreToReviewBeforeAnyVerdictEvenWhenFewForTheSlideCount() throws {
+        let job = Job(kind: .generate, pages: Array(1...47))
+        var lecture = Lecture(moduleID: UUID(), name: "Lecture 4", pageCount: 47, jobs: [job])
+        XCTAssertEqual(progress(lecture).status, .preparing)
+        try LectureReducer.reduce(&lecture, action: .landGeneration(jobID: job.id, cards: (1...11).map {
+            CardDraft(front: "Q\($0)", back: "A\($0)", sourcePages: [$0])
+        }, skipped: [], usage: nil), now: now)
+
+        let module = snapshot([lecture]).modules[0]
+        XCTAssertEqual(module.lectures[0].status, .toReview)
+        XCTAssertEqual(module.lectures[0].reviewCardCount, 11)
+        XCTAssertTrue(module.lectures[0].preparationReasons.isEmpty)
+        XCTAssertEqual(module.nextUp.first, .review(lectureID: lecture.id, cardCount: 11))
+
+        for card in lecture.cards.dropLast() {
+            try LectureReducer.reduce(&lecture, action: .setVerdict(cardID: card.id, .good), now: now)
+        }
+        XCTAssertEqual(progress(lecture).status, .toReview)
+        try LectureReducer.reduce(&lecture, action: .setVerdict(cardID: lecture.cards[10].id, .good), now: now)
+        XCTAssertEqual(progress(lecture).status.cardMakingStatus, .done)
+    }
+
+    func testPartlyGeneratedLectureIsToReviewAndKeepsRemainingSlidesListed() {
+        let running = Job(kind: .generate, pages: [1, 2])
+        var lecture = Lecture(moduleID: UUID(), name: "L", pageCount: 10,
+                              cards: [Card(sourcePages: [1], front: "Q", back: "A")], jobs: [running])
+        for state in [JobState.running, .failed, .cancelled] {
+            lecture.jobs[0].state = state
+            XCTAssertEqual(progress(lecture).status, .preparing)
+        }
+        lecture.jobs[0].state = .succeeded
+        XCTAssertEqual(progress(lecture).status, .toReview)
+        XCTAssertEqual(progress(lecture).preparationReasons, [.generateMissingCoverage(pages: Array(3...10))])
     }
 
     func testReviewingAllCardsBelowMinimumCompletesCardMaking() {
