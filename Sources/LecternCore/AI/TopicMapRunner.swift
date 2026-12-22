@@ -118,6 +118,8 @@ extension JobRunner {
         if workspace.map != nil {
             map.previous = before
             let added = files.filter { oldMaterial[$0.id] == nil }
+            map.changes = []
+            map.changedFileID = added.count == 1 ? added.first?.id : nil
             if added.count == 1 { map.notice = added[0].name + " added" }
             else if oldMaterial != map.material { map.notice = "Practice material updated" }
             else { map.notice = "Lectures updated" }
@@ -187,6 +189,10 @@ extension JobRunner {
             map.previous = map.contents
             let read = Set(search.pages.filter { map.readings[$0.lectureID] != nil })
             try ChatSourceToolContract.changeMap(&map, edits: reply.edits, read: read, automatic: false)
+            map.changedFileID = nil
+            map.changes = reply.edits.map { edit in
+                TopicMap.Change(action: edit.action.rawValue, before: edit.part.isEmpty ? edit.topic : edit.part, after: edit.value)
+            }
             map.notice = "On the map"
         }
         map.messages += [question, reply.message]

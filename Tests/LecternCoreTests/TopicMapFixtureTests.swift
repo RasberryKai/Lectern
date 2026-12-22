@@ -51,7 +51,7 @@ struct TopicMapFixtureTests {
         _ = try await store.changeWorkspace(pending.id) { workspace, _ in workspace = ModuleWorkspace() }
         var map = try #require(current.map)
         let first = map.topics[1].parts[1].id
-        let question = PracticeFile.Question(page: 1, text: "Compare depreciation methods for 8 marks", type: "Calculation")
+        let question = PracticeFile.Question(page: 1, text: "Compare depreciation methods for 8 marks", type: "Calculation", marks: 8)
         let extra = PracticeFile.Question(page: 1, text: "Explain hedge accounting", type: "Explanation")
         let url = folder.appendingPathComponent("Old exam 2024.pdf")
         try lecturePDF(url, number: 7)

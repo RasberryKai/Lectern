@@ -26,7 +26,7 @@ extension JobRunner {
 
     public func importPractice(_ urls: [URL], moduleID: UUID, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
         struct Reading: Decodable { let kind: PracticeFile.Kind; let questions: [PracticeFile.Question] }
-        let schema = #"{"type":"object","additionalProperties":false,"required":["kind","questions"],"properties":{"kind":{"type":"string","enum":["Exam","Exercises"]},"questions":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["page","text","type"],"properties":{"page":{"type":"integer"},"text":{"type":"string"},"type":{"type":"string"}}}}}}"#
+        let schema = #"{"type":"object","additionalProperties":false,"required":["kind","questions"],"properties":{"kind":{"type":"string","enum":["Exam","Exercises"]},"questions":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["page","text","type","marks"],"properties":{"marks":{"type":["integer","null"]},"page":{"type":"integer"},"text":{"type":"string"},"type":{"type":"string"}}}}}}"#
         var batch: [(PracticeFile, Data)] = []
         var known = Set(try await store.workspace(moduleID).files.map(\.digest))
         for url in urls {
@@ -40,7 +40,7 @@ extension JobRunner {
             let digest = PromptBuilder.hash(pdf)
             guard known.insert(digest).inserted else { continue }
             let reading = try await moduleRequest(Reading.self, backend: backend, model: model,
-                prompt: "Classify this PDF as Exam (past or mock exam) or Exercises (tutorial or sheet). List every distinct question with its one-based PDF page, complete task text and question type such as Calculation.",
+                prompt: "Classify this PDF as Exam (past or mock exam) or Exercises (tutorial or sheet). List every distinct question with its one-based PDF page, complete task text and question type such as Calculation, and marks (null if unspecified).",
                 schema: schema, pdf: pdf)
             let file = PracticeFile(name: url.deletingPathExtension().lastPathComponent, kind: reading.kind,
                                     questions: reading.questions, pageCount: count, digest: digest)

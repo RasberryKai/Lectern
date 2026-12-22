@@ -31,6 +31,7 @@ public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
     public struct Question: Codable, Equatable, Sendable {
         public let page: Int
         public let text, type: String
+        public var marks: Int? = nil
     }
     public var id = UUID()
     public let name: String

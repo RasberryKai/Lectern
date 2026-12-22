@@ -106,6 +106,8 @@ extension LibraryStore {
                 map.prune()
             }
             map.notice = nil
+            map.changedFileID = nil
+            map.changes = []
             map.previous = nil
             workspace.map = map
         }

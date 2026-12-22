@@ -888,6 +888,18 @@ struct TopicAskPanel: View {
                             .frame(maxWidth: .infinity, alignment: index.isMultiple(of: 2) ? .trailing : .leading)
                     }
                     if map.notice == "On the map" && map.canUndo {
+                        ForEach(map.changes.indices, id: \.self) { i in
+                            let change = map.changes[i]
+                            VStack(alignment: .leading, spacing: 5) {
+                                Divider()
+                                Text(change.action == "hide" ? "Hidden" : change.action.capitalized).font(Theme.body.bold())
+                                Text(change.before).foregroundStyle(Theme.diffRemovedText)
+                                    .strikethrough(["hide", "merge", "rename"].contains(change.action))
+                                if !change.after.isEmpty {
+                                    Text(change.after).foregroundStyle(Theme.diffAddedText)
+                                }
+                            }
+                        }
                         HStack {
                             Text("On the map").foregroundStyle(Theme.accentText)
                             Spacer()

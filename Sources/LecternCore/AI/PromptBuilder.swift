@@ -148,7 +148,7 @@ public enum PromptBuilder {
 
     public static func chatCardDrafts(lecture: Lecture, pages: [Int], includeReplacementDrafts: Bool) -> [ChatCardDraft] {
         let pageSet = Set(pages)
-        let savedPointIDs = Set(lecture.cards.filter { !$0.isSuperseded }.compactMap(\.learningPointID))
+        let savedPointIDs = Set(lecture.cards.filter { $0.isVisibleFlashcard }.compactMap(\.learningPointID))
         return lecture.learningPoints.compactMap { point in
             guard point.isPendingDraft, !savedPointIDs.contains(point.id), let draft = point.draft,
                   draft.replacesCardID == nil || includeReplacementDrafts else { return nil }

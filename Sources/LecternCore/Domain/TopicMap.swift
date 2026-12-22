@@ -48,6 +48,11 @@ public struct TopicMap: Codable, Equatable, Sendable {
     var readings: [UUID: Reading] = [:]
     var material: [UUID: PracticeFile.Kind] = [:]
     public var notice: String?
+    public var changedFileID: UUID?
+    public struct Change: Codable, Equatable, Sendable {
+        public let action, before, after: String
+    }
+    public var changes: [Change] = []
     public var topics: [Topic] { contents.topics }
     public var evidence: [Evidence] { contents.evidence }
     public var canUndo: Bool { previous != nil }

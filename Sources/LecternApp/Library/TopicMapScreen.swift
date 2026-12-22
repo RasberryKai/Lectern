@@ -58,14 +58,7 @@ struct TopicMapScreen: View {
                     }.frame(width: 270)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            if let notice = map.notice {
-                                HStack(spacing: 10) {
-                                    Text(notice).font(Theme.body.bold())
-                                    Spacer()
-                                    if map.canUndo { Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(LinkButtonStyle()) }
-                                    Button("Got it") { controller.acknowledge(app, undo: false) }.buttonStyle(SecondaryButtonStyle(size: .sm))
-                                }.foregroundStyle(Theme.accentText).disabled(busy).panel(padding: 14, fill: Theme.goodWash, stroke: Theme.goodWash).padding(.bottom, 24)
-                            }
+                            if let notice = map.notice, map.changes.isEmpty { updateNotice(notice) }
                             if unmatched && !extra.isEmpty {
                                 Text("Asked, but not in your lectures").font(Theme.heading(26)).padding(.bottom, 20)
                                 ForEach(extra.indices, id: \.self) { index in
@@ -106,6 +99,48 @@ struct TopicMapScreen: View {
         }
     }
 
+    private func updateNotice(_ title: String) -> some View {
+        let added = files.first { $0.id == map.changedFileID && $0.kind == .exam }
+        let matches = map.evidence.filter { $0.fileID == added?.id }
+        let affected = topic?.parts.filter { part in matches.contains { $0.partID == part.id } } ?? []
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text(title).font(Theme.body.bold())
+                if !affected.isEmpty {
+                    Text("It asks \(Format.count(affected.count, "part")) of this topic.").font(Theme.body)
+                }
+                Spacer()
+                if map.canUndo {
+                    Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(LinkButtonStyle())
+                }
+                Button("Got it") { controller.acknowledge(app, undo: false) }.buttonStyle(SecondaryButtonStyle(size: .sm))
+            }
+            ForEach(affected) { part in
+                Divider()
+                Button {
+                    expanded = part.id
+                    if part.detail == nil { explain(part) }
+                } label: {
+                    HStack {
+                        Text(part.title)
+                        Spacer()
+                        if let source = added, let evidence = matches.first(where: { $0.partID == part.id }),
+                           let marks = source.questions[evidence.question - 1].marks {
+                            Text("Asked for \(Format.count(marks, "mark"))").font(Theme.small)
+                        }
+                    }.padding(.vertical, 6).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }.foregroundStyle(Theme.accentText).disabled(busy)
+            .panel(padding: 14, fill: Theme.goodWash, stroke: Theme.goodWash).padding(.bottom, 24)
+    }
+
+    private func explain(_ part: TopicMap.Part) {
+        controller.update(app) {
+            try await app.runner.explainPart(part.id, in: controller.moduleID, backend: app.settings.backend, model: app.settings.selectedModel)
+        }
+    }
+
     private func section(_ title: String, items: [TopicMap.Topic]) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(Theme.small.weight(.semibold)).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.bottom, 4)
@@ -138,9 +173,7 @@ struct TopicMapScreen: View {
         Button {
             expanded = open ? nil : part.id
             if !open && part.detail == nil {
-                controller.update(app) {
-                    try await app.runner.explainPart(part.id, in: controller.moduleID, backend: app.settings.backend, model: app.settings.selectedModel)
-                }
+                explain(part)
             }
         } label: {
             HStack(spacing: 16) {
