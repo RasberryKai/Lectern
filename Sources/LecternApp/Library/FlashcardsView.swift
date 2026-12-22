@@ -5,10 +5,6 @@ struct FlashcardsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("lectern.flashcards.expandedModules") private var savedExpandedModules = ""
     @State private var showingOptions = false
-    /// Distance from the settings button's centre to the trailing edge.
-    @State private var settingsButtonInset: CGFloat = 0
-    /// The same distance when the popover opened. The button grows with its label and would drag the popover along.
-    @State private var popoverInset: CGFloat = 0
 
     private var expandedModules: Set<UUID> {
         Set(savedExpandedModules.split(separator: ",").compactMap { UUID(uuidString: String($0)) })
@@ -62,16 +58,25 @@ struct FlashcardsView: View {
             }
             .fixedSize()
             Spacer(minLength: 0)
-            ViewThatFits(in: .horizontal) {
-                headerActions(catalog, plan: plan, showsWorkload: true)
-                headerActions(catalog, plan: plan, showsWorkload: false)
-                headerActions(catalog, plan: plan, showsWorkload: false, shortLabel: true)
-            }
-            .coordinateSpace(.named(Self.actionsSpace))
-            .overlay(alignment: .bottomTrailing) {
-                Color.clear.frame(width: 2 * popoverInset, height: 1)
-                    .allowsHitTesting(false)
-                    .popover(isPresented: $showingOptions, arrowEdge: .bottom) { StudySettingsPopover(isPresented: $showingOptions) }
+            HStack(spacing: 8) {
+                ViewThatFits(in: .horizontal) {
+                    headerActions(catalog, plan: plan, showsWorkload: true)
+                    headerActions(catalog, plan: plan, showsWorkload: false)
+                    headerActions(catalog, plan: plan, showsWorkload: false, shortLabel: true)
+                }
+                // The settings button comes last and grows to the left, so this spot is always inside it.
+                .overlay(alignment: .bottomTrailing) {
+                    Color.clear.frame(width: StudySettingsButton.iconWidth, height: 1)
+                        .allowsHitTesting(false)
+                        .popover(isPresented: $showingOptions, arrowEdge: .bottom) { StudySettingsPopover(isPresented: $showingOptions) }
+                }
+                Button {
+                    Task { await model.startStudy(scope: .all) }
+                } label: {
+                    StudyStartLabel(title: "Study all", count: plan.startingCount, largestCount: plan.cards.count)
+                }
+                .buttonStyle(PrimaryButtonStyle()).disabled(model.studyLoading)
+                .fixedSize()
             }
             .padding(.bottom, 5)
         }
@@ -79,33 +84,19 @@ struct FlashcardsView: View {
         .padding(.bottom, 6)
     }
 
-    private static let actionsSpace = "flashcards-actions"
-
     private func headerActions(_ catalog: StudyCatalog, plan: StudyPlan, showsWorkload: Bool, shortLabel: Bool = false) -> some View {
         let custom = model.customStudy
         return HStack(spacing: 8) {
             if showsWorkload { workload(plan.cards.count) }
             exportButton(catalog.decks.map(\.module))
-            StudySettingsButton(custom: custom, shortLabel: shortLabel) {
-                popoverInset = settingsButtonInset
-                showingOptions = true
-            }
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    let trailingEdge = proxy.bounds(of: .named(Self.actionsSpace))?.maxX ?? 0
-                    return max(0, trailingEdge - proxy.size.width / 2)
-                } action: { settingsButtonInset = $0 }
             if !custom.isEmpty {
                 Button("Reset") { model.resetCustomStudy() }
                     .buttonStyle(LinkButtonStyle(color: Theme.quiet))
-                    .padding(.leading, 2).padding(.trailing, 6)
+                    .padding(.horizontal, 4)
                     .accessibilityLabel("Reset study settings to defaults")
                     .help("Reset study settings to defaults")
             }
-            Button {
-                Task { await model.startStudy(scope: .all) }
-            } label: {
-                StudyStartLabel(title: "Study all", count: plan.startingCount)
-            }.buttonStyle(PrimaryButtonStyle()).disabled(model.studyLoading)
+            StudySettingsButton(custom: custom, shortLabel: shortLabel) { showingOptions = true }
         }
         .fixedSize()
     }
@@ -320,11 +311,16 @@ private struct FlashcardsDeckView: View {
 struct StudyStartLabel: View {
     let title: String
     let count: Int
+    /// Keeps room for this count, so the button doesn't resize when `count` changes.
+    var largestCount = 0
 
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
-            Tag(count.formatted(), tone: .onAccent, shape: .pill).monospacedDigit()
+            ZStack {
+                Tag(max(count, largestCount).formatted(), tone: .onAccent, shape: .pill).hidden()
+                Tag(count.formatted(), tone: .onAccent, shape: .pill)
+            }.monospacedDigit()
         }.accessibilityElement(children: .ignore)
             .accessibilityLabel("\(title), \(Format.count(count, "card"))")
     }

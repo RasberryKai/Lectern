@@ -159,6 +159,24 @@ struct CustomStudySettingsTests {
         #expect(sizes[1].width <= 436)
     }
 
+    /// The popover is anchored to the trailing `iconWidth` of the settings button, right beside Study all.
+    @Test func thePopoverAnchorStaysInsideTheSettingsButton() {
+        func width<V: View>(_ view: V) -> CGFloat { NSHostingView(rootView: view).fittingSize.width }
+        var one = StudyCustomOptions(), two = StudyCustomOptions(), three = StudyCustomOptions()
+        one.queueOrder = .mixed
+        two.queueOrder = .mixed; two.stop = .cards(25)
+        three.queueOrder = .mixed; three.stop = .cards(25); three.spaceRelatedCards = false
+        #expect(width(StudySettingsButton(custom: .init()) {}) == StudySettingsButton.iconWidth)
+        for custom in [one, two, three] {
+            for short in [false, true] {
+                #expect(width(StudySettingsButton(custom: custom, shortLabel: short) {}) > StudySettingsButton.iconWidth)
+            }
+        }
+        // Study all sits to its right, so its width must not follow the count.
+        let widths = [1, 25, 157].map { width(StudyStartLabel(title: "Study all", count: $0, largestCount: 157)) }
+        #expect(Set(widths).count == 1)
+    }
+
     private func grade(_ session: StudySessionModel, _ rating: StudyRating) async {
         session.reveal()
         await session.grade(rating)

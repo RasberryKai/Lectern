@@ -3,6 +3,9 @@ import SwiftUI
 
 /// Opens the custom study settings. Shows what is custom, because every Study button uses it.
 struct StudySettingsButton: View {
+    /// Width without a label.
+    static let iconWidth = 16 + 2 * ButtonSize.md.padding
+
     let custom: StudyCustomOptions
     var shortLabel = false
     let action: () -> Void
@@ -61,6 +64,9 @@ struct StudySettingsPopover: View {
             }
         }
         .padding(20).frame(width: 476)
+        // The system popover material turns grey over the page and makes the quiet text hard to read.
+        .background(Theme.surface)
+        .presentationBackground(Theme.surface)
     }
 }
 
