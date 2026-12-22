@@ -1,35 +1,117 @@
 @testable import LecternApp
+import SwiftUI
 import Testing
 import WebKit
 
 @MainActor
 struct InterludeTests {
-    @Test func bundledGameStartsAtSetupAndReturnsToOverview() async throws {
-        var exited = false
-        let navigation = InterludeNavigation(onExit: { exited = true }, onFailure: {
-            Issue.record("Interlude failed to load")
-        })
-        let game = navigation.makeGame()
-        defer { withExtendedLifetime(navigation) {} }
-        game.frame.size = CGSize(width: 1100, height: 700)
-        #expect(!game.configuration.websiteDataStore.isPersistent)
-        #expect(game.configuration.userContentController.userScripts.isEmpty)
-        for _ in 0..<200 where game.isLoading {
-            try await Task.sleep(for: .milliseconds(50))
+    private func wait(_ session: InterludeSession, for phase: InterludeSession.Phase) async throws {
+        for _ in 0..<200 {
+            if session.phase == phase || session.phase == .failed { break }
+            try await Task.sleep(for: .milliseconds(30))
         }
-        let track = try await game.evaluateJavaScript("""
-            const meta = document.getElementById('trackMeta');
-            const initial = meta.textContent;
-            document.getElementById('nextLec').click();
-            !document.getElementById('setup').hidden &&
-                initial.includes('Enzyme kinetics') && meta.textContent.includes('Fourier series')
+        try #require(session.phase == phase)
+    }
+
+    @Test func guideMatchesPhysicalLaneOrder() {
+        #expect(InterludeGuide.lanes == ["a", "s", "d", "f", .space])
+        var practice = InterludeGuide.Practice()
+        practice.press("x", down: true)
+        #expect(practice.tried.isEmpty)
+        for key in InterludeGuide.lanes {
+            practice.press(key, down: true)
+            #expect(practice.held.contains(key))
+            practice.press(key, down: false)
+        }
+        #expect(practice.held.isEmpty)
+        #expect(practice.tried.count == 5)
+    }
+
+    @Test func nativeSetupUsesTheBundledCharts() async throws {
+        let session = InterludeSession()
+        try await wait(session, for: .setup)
+        #expect(!session.canvas.configuration.websiteDataStore.isPersistent)
+        #expect(session.canvas.configuration.userContentController.userScripts.isEmpty)
+        let page = try await session.canvas.evaluateJavaScript("typeof window.interlude")
+        #expect(page as? String == "undefined")
+        #expect(session.tracks.map(\.name) == ["Enzyme kinetics", "Fourier series", "Market equilibrium", "Entropy and the second law"])
+        for track in session.tracks {
+            #expect(track.counts.count == 3)
+            #expect(track.counts[0] > 0 && track.counts[0] < track.counts[1] && track.counts[1] < track.counts[2])
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func completedChartsProduceNativeResults(duel: Bool) async throws {
+        let session = InterludeSession()
+        session.canvas.frame.size = CGSize(width: 1100, height: 700)
+        try await wait(session, for: .setup)
+        // Offscreen WebKit throttles animation frames. Capture one in a fresh engine
+        // and advance its clock through the whole chart without playing audible music.
+        let engine = try String(contentsOf: #require(Bundle.appResources.url(forResource: "Interlude", withExtension: "js")), encoding: .utf8)
+        _ = try await session.canvas.callAsyncJavaScript("""
+            window.AudioContext = class extends AudioContext {
+                get destination() { return this.createGain(); }
+                get currentTime() { return window.testTime ?? 0; }
+            };
+            const requestAnimationFrame = callback => { window.testFrame = callback; };
+            class ResizeObserver {
+                constructor(callback) { this.update = callback; }
+                observe() { this.update(); }
+            }
+            \(engine)
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        session.settings.duel = duel
+        session.start()
+        _ = try await session.canvas.callAsyncJavaScript("""
+            window.testTime = 95;
+            window.testFrame();
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        try await wait(session, for: .results)
+        #expect(session.results.count == (duel ? 2 : 1))
+        for result in session.results {
+            #expect(result.grade == "D")
+            #expect(result.score == 0)
+            #expect(result.judgments[3] >= session.tracks[0].counts[1])
+        }
+        #expect(session.best == (duel ? nil : 0))
+    }
+
+    @Test func playPauseResumeRestartAndReturnToTracks() async throws {
+        let session = InterludeSession()
+        session.canvas.frame.size = CGSize(width: 1100, height: 700)
+        try await wait(session, for: .setup)
+        // Keep real audio scheduling and synthesis but route output into an unconnected gain node.
+        _ = try await session.canvas.callAsyncJavaScript("""
+            window.AudioContext = class extends AudioContext {
+              get destination() { return this.createGain(); }
+            };
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
+        session.settings.track = 2
+        session.settings.duel = true
+        session.settings.difficulty = 2
+        session.preview()
+        session.start()
+        try await Task.sleep(for: .milliseconds(450))
+        _ = try await session.canvas.evaluateJavaScript("""
+            document.dispatchEvent(new KeyboardEvent("keydown", {code:"Escape"}))
             """)
-        #expect(track as? Bool == true)
-        _ = try await game.evaluateJavaScript("document.getElementById('backBtn').click()")
-        for _ in 0..<100 where !exited {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(exited)
-        #expect(game.url?.absoluteString == "about:blank")
+        try await wait(session, for: .paused)
+        session.resume()
+        #expect(session.phase == .countdown(3))
+        for n in [3, 2, 1] { session.tick(n) }
+        #expect(session.phase == .playing)
+        try await Task.sleep(for: .milliseconds(150))
+        session.pause()
+        try await wait(session, for: .paused)
+        session.start()
+        try await Task.sleep(for: .milliseconds(150))
+        session.pause()
+        try await wait(session, for: .paused)
+        session.setup()
+        #expect(session.phase == .setup)
+        #expect(session.settings.duel)
+        #expect(session.settings.track == 2)
+        #expect(session.canvas.url?.absoluteString == "about:blank")
     }
 }
