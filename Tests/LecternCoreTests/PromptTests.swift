@@ -26,11 +26,14 @@ import Testing
         let plain = try PromptBuilder.build(kind: .generate, rules: "Short.", module: module, lecture: lecture,
                                             pages: [1, 2], existingFronts: [])
         #expect(!plain.contains(PromptBuilder.requestedTopicPolicy))
+        #expect(!plain.contains(PromptBuilder.requestedScopePolicy))
         let requested = try PromptBuilder.build(kind: .generate, rules: "Short.", module: module, lecture: lecture,
                                                 pages: [1, 2], existingFronts: [],
                                                 generationInstructions: "Cards on integration by parts only.")
         #expect(requested.contains("Cards on integration by parts only."))
         #expect(requested.contains(PromptBuilder.requestedTopicPolicy))
+        #expect(requested.contains(PromptBuilder.requestedScopePolicy))
+        #expect(PromptBuilder.requestedScopePolicy.contains("not requested"))
         #expect(PromptBuilder.requestedTopicPolicy.contains("missing from the slides"))
         #expect(PromptBuilder.requestedTopicPolicy.contains("Never drop a requested topic silently"))
         #expect(PromptBuilder.systemPrompt.contains("except for topics the student explicitly requests in Generate instructions"))
