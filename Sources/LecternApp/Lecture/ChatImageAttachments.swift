@@ -6,9 +6,12 @@ nonisolated enum ChatImageInput: Sendable {
     case file(URL)
     case data(Data, filename: String)
 
+    static let allowedTypes: [UTType] = [.image, .plainText] +
+        GenerationSupportingFile.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
+
     static func acceptsFile(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
-        return type.conforms(to: .image) || type.conforms(to: .plainText)
+        return allowedTypes.contains { type.conforms(to: $0) }
     }
 
     static func attachments(on pasteboard: NSPasteboard) -> [ChatImageInput] {
@@ -38,19 +41,14 @@ nonisolated enum ChatImageInput: Sendable {
         case .file(let url):
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
-            let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard values.isRegularFile == true else { throw LibraryError.invalid("Choose an image or text file.") }
-            let size = values.fileSize ?? 0
-            if UTType(filenameExtension: url.pathExtension)?.conforms(to: .plainText) == true {
-                guard size <= ChatAttachment.maximumTextBytes else {
-                    throw LibraryError.invalid("Choose a text file of at most 64 KiB.")
-                }
-                let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                guard data.count <= ChatAttachment.maximumTextBytes,
-                      let text = String(data: data, encoding: .utf8), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    throw LibraryError.invalid("Choose a nonempty UTF-8 text file of at most 64 KiB.")
-                }
-                return (data, url.lastPathComponent, "text/plain")
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true, Self.acceptsFile(url),
+                  let size = values.fileSize else {
+                throw LibraryError.invalid("Choose an image, searchable PDF or text file.")
+            }
+            if UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) != true {
+                let text = try GenerationSupportingFile.documentText(from: url, size: size)
+                return (Data(text.utf8), url.lastPathComponent, "text/plain")
             }
             guard size <= AttachmentImage.maximumFileBytes else { throw LibraryError.invalid("Choose an image smaller than 25 MB.") }
             bytes = try Data(contentsOf: url, options: .mappedIfSafe)
@@ -68,10 +66,10 @@ extension LectureWindowModel {
     func chooseChatAttachments() {
         guard canAttachChatImages else { return }
         let panel = NSOpenPanel()
-        panel.title = "Attach images or text files"
-        panel.message = "Images can be up to 5 MiB each after resizing. UTF-8 text files can be up to 64 KiB each."
+        panel.title = "Attach images, PDFs or text files"
+        panel.message = "Choose searchable PDFs or UTF-8 or UTF-16 text files up to 20 MiB. Long documents attach as text excerpts. Images may be up to 5 MiB after resizing."
         panel.prompt = "Attach"
-        panel.allowedContentTypes = [.image, .plainText]
+        panel.allowedContentTypes = ChatImageInput.allowedTypes
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         if panel.runModal() == .OK { Task { await importChatImages(panel.urls.map(ChatImageInput.file)) } }
