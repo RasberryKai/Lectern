@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings-export</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&amp;family=Newsreader:opsz,wght@6..72,600&amp;family=STIX+Two+Text:ital,wght@0,700;1,700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-pm.css">
+<style>body{margin:0}
+
+.lab{font-size:14px;font-weight:600}
+.hint{font-size:12.5px;line-height:1.45;color:var(--quiet)}
+.fl{display:flex;flex-direction:column;gap:8px}
+.sw{width:32px;height:32px;border-radius:50%;border:0;cursor:pointer;padding:0}
+.ib{height:44px;border-radius:var(--radius-8);border:1px solid var(--line2);background:var(--surface);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.pk{padding:0;border-radius:var(--radius-8);border:1px solid var(--line2);background:var(--surface);cursor:pointer;overflow:hidden;text-align:center;font-size:12.5px;color:var(--quiet)}
+.ib:hover,.pk:hover{border-color:var(--ink)}
+.ta{width:100%;flex:1;min-height:120px;resize:none;border:0;outline:0;border-radius:var(--radius-8);box-shadow:inset 0 0 0 1px var(--border-strong);background:var(--surface);padding:12px;font-size:13px;line-height:1.5}
+.ta:focus-visible{box-shadow:inset 0 0 0 1px var(--ai),0 0 0 3px color-mix(in srgb,var(--ai) 28%,transparent)}
+.foot{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding-top:20px}
+.srow{display:flex;align-items:center;gap:16px;padding:11px 0;border-top:1px solid var(--line)}
+section>h2+.srow{border-top:0}
+.rad{display:flex;align-items:center;gap:10px;border:0;background:transparent;padding:5px 0;text-align:left;cursor:pointer;font-size:13px}
+.rad i{width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line2);flex:none}
+.rad[aria-checked=true] i{box-shadow:inset 0 0 0 5px var(--pri)}
+</style>
+</head>
+<body style="margin:0">
+<div class="w " style="width: 1440px; height: 1010px;">
+  <div class="tb" aria-hidden="true"><i></i><i></i><i></i></div>
+  <main class="lec-canvas" style="flex: 1 1 0%; display: flex; justify-content: center; align-items: flex-start; padding: 32px;">
+    <div class="lec-panel" style="width: 1040px; padding: 32px 36px; display: flex; flex-direction: column; gap: 24px;">
+      <div style="display: flex; align-items: center; gap: 24px;">
+        <h1 class="hd" style="font-size: 32px; letter-spacing: -1px; flex: 1 1 0%;">Module settings</h1>
+        <div class="lec-seg lec-seg--fill" role="tablist" aria-label="Module settings section" style="width: 330px;">
+          <button type="button" role="tab" aria-selected="false" class="lec-seg__item" style=""><span class="sc-interp">General</span></button><button type="button" role="tab" aria-selected="false" class="lec-seg__item" style="border-left: 1px solid var(--line);"><span class="sc-interp">Study</span></button><button type="button" role="tab" aria-selected="true" class="lec-seg__item is-active" style="border-left: 1px solid var(--line);"><span class="sc-interp">Export</span></button>
+        </div>
+      </div>
+
+      
+
+      
+
+      
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0px, 1fr)); gap: 20px;">
+        <section class="lec-panel" style="padding: 20px; display: flex; flex-direction: column; gap: 14px;"><h2 class="hd" style="font-size: 20px;">Lecture ZIP</h2><p class="q" style="font-size: 13.5px; line-height: 1.5;">Your lecture PDFs in one ZIP file, including archived lectures.</p>
+          <div role="radiogroup" aria-label="Include in export" style="display: flex; flex-direction: column;"><button type="button" class="rad" role="radio" aria-checked="true"><i></i><span class="sc-interp">Lectures only</span></button><button type="button" class="rad" role="radio" aria-checked="false"><i></i><span class="sc-interp">Lectures and notes</span></button><button type="button" class="rad" role="radio" aria-checked="false"><i></i><span class="sc-interp">Lectures, notes and flashcards</span></button></div>
+          <p class="hint">Notes go in the PDFs. If there are approved flashcards, the last option adds an Anki text file.</p>
+          <span style="flex: 1 1 0%;"></span><div><button type="button" class="lec-btn lec-btn--secondary lec-btn--md">Export ZIP…</button></div></section>
+        <section class="lec-panel" style="padding: 20px; display: flex; flex-direction: column; gap: 14px;"><h2 class="hd" style="font-size: 20px;">Anki deck</h2><p class="q" style="font-size: 13.5px; line-height: 1.5;">Approved cards from each active lecture as an .apkg file. Each lecture gets its own subdeck. Study progress is not included.</p>
+          <span style="flex: 1 1 0%;"></span><div><button type="button" class="lec-btn lec-btn--secondary lec-btn--md">Export Anki…</button></div></section>
+      </div>
+      <div class="foot"><span style="flex: 1 1 0%;"></span><a class="lec-btn lec-btn--secondary lec-btn--md" href="Module-4-ready.html">Back</a></div>
+      
+    </div>
+  </main></div>
+</body>
+</html>

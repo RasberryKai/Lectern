@@ -274,9 +274,9 @@ public enum AIOutputSchema {
             let edit = #"{"type":"object","additionalProperties":false,"required":["cardID","baseRevisionID","front","back"\#(solveKey)\#(caseEditsKey)],"properties":{"cardID":{"type":"string","format":"uuid"},"baseRevisionID":{"type":"string","format":"uuid"},"front":{"type":"string"},"back":{"type":"string"}\#(solveProperty)\#(caseEditsProperty)}}"#
             return #"{"type":"object","additionalProperties":false,"required":["message","edits","quiz"\#(extraRequired)],"properties":{\#(extraProperties)"quiz":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["question","answer"],"properties":{"question":{"type":"string"},"answer":{"type":"string"}}}},"message":{"type":"string"},"edits":{"type":"array","items":\#(edit)}}\#(definitions)}"#
         case .generate:
-            return #"{"type":"object","additionalProperties":false,"required":["cards","skipped"],"properties":{"cards":{"type":"array","items":\#(cardSchema(generated: true))},"skipped":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["slide","reason"],"properties":{"slide":{"type":"integer"},"reason":{"type":"string"}}}}},"$defs":\#(solveDefinitions)}"#
+            return #"{"type":"object","additionalProperties":false,"required":["cards","skipped"],"properties":{"cards":{"type":"array","items":\#(cardSchema(generated: true))},"skipped":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["slide","reason"],"properties":{"slide":{"type":"integer"},"reason":{"type":"string"}}}}}}"#
         case .revise:
-            return #"{"type":"object","additionalProperties":false,"required":["cards","rationale"],"properties":{"cards":{"type":"array","minItems":1,"maxItems":\#(revisingSolveCard ? 1 : 3),"items":\#(cardSchema(generated: false))},"rationale":{"type":"string"}},"$defs":\#(solveDefinitions)}"#
+            return #"{"type":"object","additionalProperties":false,"required":["cards","rationale"],"properties":{"cards":{"type":"array","minItems":1,"maxItems":\#(revisingSolveCard ? 1 : 3),"items":\#(cardSchema(generated: false))},"rationale":{"type":"string"}}}"#
         case .distil:
             return #"{"type":"object","additionalProperties":false,"required":["learningPoints","summary"],"properties":{"summary":{"type":"string"},"learningPoints":{"type":"array","maxItems":3,"items":{"type":"object","additionalProperties":false,"required":["text","pages"],"properties":{"text":{"type":"string"},"pages":{"type":"array","items":{"type":"integer"}}}}}}}"#
         }
@@ -290,7 +290,7 @@ public enum AIOutputSchema {
     private static func cardSchema(generated: Bool) -> String {
         let pointKey = generated ? #","point""# : ""
         let pointProperty = generated ? #","point":{"type":["string","null"]}"# : ""
-        return #"{"type":"object","additionalProperties":false,"required":["front","back","sourceSlides","flag","solve"\#(pointKey)],"properties":{"front":{"type":"string"},"back":{"type":"string"},"sourceSlides":{"type":"array","items":{"type":"integer"}},"flag":{"type":["string","null"]},\#(solveDraftProperty)\#(pointProperty)}}"#
+        return #"{"type":"object","additionalProperties":false,"required":["front","back","sourceSlides","flag"\#(pointKey)],"properties":{"front":{"type":"string"},"back":{"type":"string"},"sourceSlides":{"type":"array","items":{"type":"integer"}},"flag":{"type":["string","null"]}\#(pointProperty)}}"#
     }
 }
 

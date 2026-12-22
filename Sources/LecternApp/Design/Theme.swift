@@ -303,8 +303,8 @@ extension View {
     func panel(padding: CGFloat = 20, fill: Color = Theme.surface, stroke: Color = Theme.border) -> some View {
         modifier(PanelModifier(padding: padding, fill: fill, stroke: stroke))
     }
-    func eyebrow() -> some View {
-        font(Theme.eyebrow).kerning(0.8).foregroundStyle(Theme.quiet).textCase(.uppercase)
+    func eyebrow(color: Color = Theme.quiet) -> some View {
+        font(Theme.eyebrow).kerning(0.8).foregroundStyle(color).textCase(.uppercase)
     }
 }
 

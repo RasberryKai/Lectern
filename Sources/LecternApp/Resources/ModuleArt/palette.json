@@ -1,0 +1,181 @@
+{
+ "colours": {
+  "indigo": {
+   "light": {
+    "ink": "#3D4790",
+    "mid": "#737CBE",
+    "light": "#C3C7EA",
+    "ground": "#EBECF7",
+    "paper": "#FFFCF3"
+   },
+   "dark": {
+    "ink": "#A9B3F0",
+    "mid": "#737CBE",
+    "light": "#444A74",
+    "ground": "#22263F",
+    "paper": "#1B1D2A"
+   }
+  },
+  "teal": {
+   "light": {
+    "ink": "#245F5A",
+    "mid": "#5A968F",
+    "light": "#B3D5D0",
+    "ground": "#E3F0EE",
+    "paper": "#FFFCF3"
+   },
+   "dark": {
+    "ink": "#8FCBC3",
+    "mid": "#5A968F",
+    "light": "#365A56",
+    "ground": "#1C2F2D",
+    "paper": "#182220"
+   }
+  },
+  "plum": {
+   "light": {
+    "ink": "#6A4180",
+    "mid": "#9C77AF",
+    "light": "#D8C4E2",
+    "ground": "#F2EAF5",
+    "paper": "#FFFCF3"
+   },
+   "dark": {
+    "ink": "#CDA8DF",
+    "mid": "#9C77AF",
+    "light": "#5D4669",
+    "ground": "#2F2337",
+    "paper": "#221B26"
+   }
+  },
+  "clay": {
+   "light": {
+    "ink": "#8F4424",
+    "mid": "#BC7550",
+    "light": "#E6BFA6",
+    "ground": "#F6EAE2",
+    "paper": "#FFFCF3"
+   },
+   "dark": {
+    "ink": "#E3A583",
+    "mid": "#BC7550",
+    "light": "#6F4732",
+    "ground": "#37251C",
+    "paper": "#261C17"
+   }
+  },
+  "ochre": {
+   "light": {
+    "ink": "#7A5B12",
+    "mid": "#B38E3C",
+    "light": "#E6D29F",
+    "ground": "#F5EEDC",
+    "paper": "#FFFCF3"
+   },
+   "dark": {
+    "ink": "#DDBB6C",
+    "mid": "#B38E3C",
+    "light": "#685426",
+    "ground": "#322A16",
+    "paper": "#241F14"
+   }
+  },
+  "rose": {
+   "light": {
+    "ink": "#8E3851",
+    "mid": "#C06B84",
+    "light": "#E9BFCB",
+    "ground": "#F7E7EC",
+    "paper": "#FFFCF3"
+   },
+   "dark": {
+    "ink": "#E6A0B5",
+    "mid": "#C06B84",
+    "light": "#714150",
+    "ground": "#38222A",
+    "paper": "#271B1F"
+   }
+  },
+  "slate": {
+   "light": {
+    "ink": "#3E4B57",
+    "mid": "#74828F",
+    "light": "#C5CDD5",
+    "ground": "#E9EDF1",
+    "paper": "#FFFCF3"
+   },
+   "dark": {
+    "ink": "#AEBBC8",
+    "mid": "#74828F",
+    "light": "#46505A",
+    "ground": "#252C33",
+    "paper": "#1C2024"
+   }
+  },
+  "olive": {
+   "light": {
+    "ink": "#535F24",
+    "mid": "#8A9750",
+    "light": "#D0D8A8",
+    "ground": "#EEF1E0",
+    "paper": "#FFFCF3"
+   },
+   "dark": {
+    "ink": "#BCC97E",
+    "mid": "#8A9750",
+    "light": "#525A30",
+    "ground": "#292E18",
+    "paper": "#1F2115"
+   }
+  }
+ },
+ "icons_24x24_stroke": {
+  "ledger": "M4 5h16v14H4zM4 9.5h16M11 9.5V19",
+  "curve": "M3 19h18M6 21V3M6 15c2.5-7 4.5-8 6.5-4s4 5.5 8-2",
+  "scales": "M12 4v16M8 20h8M5 7h14M5 7 2.5 13a2.5 2.5 0 0 0 5 0L5 7M19 7l-2.5 6a2.5 2.5 0 0 0 5 0L19 7",
+  "circles": "M3.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0M10.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0",
+  "speech": "M4 5h16v11h-9l-5 4v-4H4z",
+  "globe": "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3 12h18M12 3c3.2 3.5 3.2 14.5 0 18M12 3c-3.2 3.5-3.2 14.5 0 18",
+  "chart": "M4 20V11M10 20V5M16 20v-6M2 20h20",
+  "flask": "M9 3h6M10 3v6l-5 10h14l-5-10V3",
+  "code": "M8 7l-5 5 5 5M16 7l5 5-5 5",
+  "sigma": "M18 5H6l6 7-6 7h12",
+  "leaf": "M5 19c0-8 5-14 14-14 0 9-6 14-14 14zM5 19l7-7",
+  "book": "M4 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h6z"
+ },
+ "pictures": [
+  "icon (scene-<icon>)",
+  "book",
+  "notebook",
+  "binder",
+  "cards",
+  "stack",
+  "clipboard"
+ ],
+ "defaults_from_name": {
+  "maths": [
+   "curve",
+   "indigo"
+  ],
+  "accounting": [
+   "ledger",
+   "teal"
+  ],
+  "psychology": [
+   "circles",
+   "plum"
+  ],
+  "law": [
+   "scales",
+   "clay"
+  ],
+  "languages": [
+   "speech",
+   "ochre"
+  ],
+  "geography, politics": [
+   "globe",
+   "rose"
+  ]
+ }
+}

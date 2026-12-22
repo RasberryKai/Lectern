@@ -15,6 +15,7 @@ extension LibrarySQLite {
             try module.examDate.map { .blob(try JSONEncoder().encode($0)) } ?? .null,
             module.archivedAt.map { .real($0.timeIntervalSinceReferenceDate) } ?? .null
         ])
+        try saveLook(module.look, id: module.id)
     }
 
     func saveModuleOrder(_ module: Module) throws {
@@ -44,6 +45,9 @@ extension LibrarySQLite {
             return Module(id: id, name: try row.text(0), instructions: try row.text(1), plannedLectureCount: row.int(2),
                           examDate: exam, archivedAt: row.date(4))
         }).first else { throw LibraryError.unavailable("The module is missing from this library.") }
+        if let look = try rows("SELECT appearance FROM module_workspace WHERE module_id=?", binding, map: {
+            try JSONDecoder().decode(ModuleLook.self, from: $0.data(0))
+        }).first { module.look = look }
         let order = try rows("SELECT lecture_id, slot FROM lecture_order WHERE module_id = ? ORDER BY ordinal", binding) {
             (try $0.id(0), $0.isNull(1) ? nil : $0.int(1))
         }

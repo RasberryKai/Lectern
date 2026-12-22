@@ -325,7 +325,6 @@ public struct CodexCLIProvider: AIProvider {
         var tools: [[String: Any]] = [tool("read_slides", "Read frozen lecture slides as text and images by original slide number.", "pages", "integer", maxItems: 100),
                 ["type": "function", "name": "get_cards", "description": ChatProviderContext.cardLookupDescription,
                  "inputSchema": ChatProviderContext.cardLookupSchema],
-                tool("get_solve_cases", "Read the frozen complete case pool and editable status for solve cards by displayed ID such as C12. Read before proposing case edits.", "ids", "string"),
                 tool("read_images", "Read earlier uploaded images by their frozen attachment UUID.", "ids", "string", maxItems: 4)]
         if includeSources { tools += ChatSourceToolContract.codexTools }
         return tools

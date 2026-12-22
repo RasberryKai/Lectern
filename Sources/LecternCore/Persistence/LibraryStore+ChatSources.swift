@@ -14,7 +14,7 @@ extension LibraryStore {
                 return ChatSourceLecture(
                     id: lecture.id, moduleID: module.id, moduleName: module.name, name: lecture.name,
                     number: number, slideCount: lecture.pageCount,
-                    approvedCardCount: lecture.cards.filter { $0.verdict == .good && !$0.isSuperseded }.count,
+                    approvedCardCount: lecture.cards.filter { $0.verdict == .good && $0.isVisibleFlashcard }.count,
                     hasSearchableSlideText: lecture.pageCount == 0 ? false :
                         (try? index.hasSlideText(moduleID: module.id, lectureID: lecture.id,
                                                 pdfLayoutRevision: lecture.pdfLayoutRevision, pageCount: lecture.pageCount))

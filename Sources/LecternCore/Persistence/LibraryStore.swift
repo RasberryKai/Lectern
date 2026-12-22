@@ -47,7 +47,7 @@ public actor LibraryStore {
         let db: LibrarySQLite
         do {
             db = try LibrarySQLite(url: LibraryLayout.database(in: rootURL), access: .readWrite)
-        } catch LibraryError.unsupportedSchema(3) {
+        } catch LibraryError.unsupportedSchema(let version) where version == 3 || version == 4 {
             // The exclusive library lock covers the backup and the complete transactional upgrade.
             try LibraryUpgradeBackup.save(root: rootURL)
             try LibrarySQLite.upgradeStagedDatabase(in: rootURL)
@@ -151,6 +151,7 @@ public actor LibraryStore {
         // This compatibility API edits metadata/order. Planning belongs to the narrow
         // settings operation, so a cached pre-import Module cannot erase a newer plan.
         updated.plannedLectureCount = current.plannedLectureCount
+        updated.look = current.look
         updated.examDate = current.examDate
         updated.slotStatusOverrides = current.slotStatusOverrides
         // Reordering imported lectures reuses their occupied positions, preserving gaps.
@@ -161,7 +162,7 @@ public actor LibraryStore {
         try saveModule(updated)
     } }
     /// Module settings are saved together. A stale instruction draft must not erase rules from Review.
-    @discardableResult public func updateModuleSettings(moduleID: UUID, name: String, plannedLectureCount: Int, examDate: ExamDate?, instructions: String? = nil, expectedInstructions: String? = nil) throws -> Module { try locked {
+    @discardableResult public func updateModuleSettings(moduleID: UUID, name: String, plannedLectureCount: Int, examDate: ExamDate?, instructions: String? = nil, expectedInstructions: String? = nil, look: ModuleLook? = nil) throws -> Module { try locked {
         var module = try moduleUnlocked(moduleID); try requireEditable(module)
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw LibraryError.invalid("Give the module a name.") }
@@ -171,6 +172,7 @@ public actor LibraryStore {
             }
             module.instructions = instructions
         }
+        if let look { module.look = look }
         module.name = name; module.plannedLectureCount = plannedLectureCount; module.examDate = examDate
         module.slotStatusOverrides = module.slotStatusOverrides.filter { $0.key <= plannedLectureCount }
         try validateModule(module, activeLectureCount: lectureListUnlocked(in: module).filter { !$0.isArchived }.count)

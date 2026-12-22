@@ -142,9 +142,6 @@ import Testing
         let original = try #require(before.cards.first)
         let originalSolve = try #require(original.solve)
         let oldSample = try #require(originalSolve.cases.first)
-        let presentationID = UUID()
-        let studyCard = try #require(try await store.studyCatalog().decks.first?.approvedCards.first)
-        #expect(try await store.presentSolveCase(studyCard, presentationID: presentationID)?.id == oldSample.id)
 
         let revised = content("Revenue is 105 and costs are 35. Calculate profit.", answer: "70", explanation: "Subtract 35 from 105.")
         let proposal = edit(original, cases: [ChatSolveCaseEdit(caseID: oldSample.id,
@@ -174,12 +171,9 @@ import Testing
         #expect(savedSolve.cases.last(where: { $0.id == oldSample.id }) == SolveCase(id: oldSample.id, content: oldSample.content, retired: true))
         #expect(savedSolve.cases.filter { $0.id != oldSample.id && $0.id != savedSolve.cases[0].id } == Array(originalSolve.cases.dropFirst()))
         let afterCatalog = try await reopened.studyCatalog()
-        let afterStudyCard = try #require(afterCatalog.decks.first?.approvedCards.first)
-        #expect(afterStudyCard.seenSolveCaseIDs.contains(oldSample.id))
-        #expect(afterStudyCard.availableSolveCases.contains(where: { $0.id == savedSolve.cases[0].id }))
+        #expect(afterCatalog.decks.first?.approvedCards.isEmpty == true)
         #expect(applied.jobs.last?.chatEditDisposition == .applied)
         let newSampleID = savedSolve.cases[0].id
-        #expect(try await reopened.presentSolveCase(afterStudyCard, presentationID: UUID())?.id == newSampleID)
 
         try await session.dispatch(.undoChatEdits(jobID: try #require(applied.jobs.last?.id)))
         let undone = try await reopened.loadLecture(moduleID: module.id, lectureID: before.id)
@@ -194,8 +188,6 @@ import Testing
         #expect(restored.verdict == original.verdict)
         #expect(restored.mathInterpretations == original.mathInterpretations)
         #expect(undone.jobs.last?.chatEditsUndoneAt != nil)
-        let afterUndoCard = try #require(try await reopened.studyCatalog().decks.first?.approvedCards.first)
-        #expect(afterUndoCard.seenSolveCaseIDs.isSuperset(of: [oldSample.id, newSampleID]))
     }
 
     @Test @MainActor func multipleCasesOnOneCardReplaceOnlyTargetsAndKeepUnrelatedPool() async throws {
@@ -225,7 +217,7 @@ import Testing
         #expect(session.lecture.cards.first?.mathInterpretations == card.mathInterpretations)
     }
 
-    @Test @MainActor func generatedCaseEditsStayPendingAndFrozenLookupAssetsAreVerified() async throws {
+    @Test @MainActor func hiddenLegacyCardsCannotBeAddressedByChat() async throws {
         let (store, module, before, root) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let card = try #require(before.cards.first)
@@ -246,33 +238,10 @@ import Testing
         object["deletions"] = []
         let provider = FakeAIProvider(responses: [AIResponse(content: String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self))])
         let runner = JobRunner(store: store, providers: [provider])
-        let jobID = try await runner.chat(moduleID: module.id, lectureID: before.id, question: "Edit this variation's answer key.",
-                                          contextRefs: [.card(card.id)])
-        await runner.waitUntilIdle()
-
-        let after = try await store.loadLecture(moduleID: module.id, lectureID: before.id)
-        let saved = try #require(after.cards.first)
-        let job = try #require(after.jobs.first(where: { $0.id == jobID }))
-        let message = try #require(after.currentChat.messages.last(where: { $0.editJobID == jobID }))
-        #expect(saved == card)
-        #expect(job.chatEditDisposition == .proposed)
-        #expect(message.pendingEdits.count == 1)
-        #expect(message.pendingEdits[0].caseEdits?.first?.caseID == target.id)
-
-        let request = try #require(await provider.requests.first)
-        let snapshot = try #require(request.chatSnapshot)
-        #expect(snapshot.solveCaseContextVersion == 1)
-        let casePath = snapshot.solveCasePath(at: 0)
-        let context = ChatProviderContext(request: request, snapshot: snapshot)
-        try context.verifyAssets()
-        #expect(snapshot.assetHashes?[casePath] == PromptBuilder.hash(try context.data(casePath)))
-        let lookup = try JSONDecoder().decode(ChatSolveCaseLookup.self, from: context.data(casePath))
-        #expect(lookup.cases.first(where: { $0.caseID == target.id })?.baseContentHash == edit.baseContentHash)
-        #expect(!request.prompt.contains(target.content.prompt))
-        #expect(!String(decoding: try context.data("cards.json"), as: UTF8.self).contains(target.content.prompt))
-        #expect(request.prompt.contains("get_solve_cases"))
-        #expect(request.outputSchema?.contains("caseEdits") == true)
-        #expect(module.id == after.moduleID)
+        await #expect(throws: LectureError.self) {
+            _ = try await runner.chat(moduleID: module.id, lectureID: before.id, question: "Edit this variation.", contextRefs: [.card(card.id)])
+        }
+        #expect(await provider.requests.isEmpty)
     }
 
     @Test(arguments: ["staleHash", "retired", "revision"])

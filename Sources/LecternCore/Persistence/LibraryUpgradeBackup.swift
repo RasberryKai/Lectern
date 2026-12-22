@@ -1,6 +1,6 @@
 import Foundation
 
-/// The upgrade to schema 4 deletes cards for good, so the untouched database is kept first.
+/// Keep the untouched database before changing its schema.
 /// PDFs and other assets are not part of the upgrade and stay where they are.
 enum LibraryUpgradeBackup {
     /// Next to the library, so ZIP exports and restores don't include it.
@@ -24,7 +24,12 @@ enum LibraryUpgradeBackup {
         let folder = directory(for: root)
         try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // Named by content: retrying a failed upgrade reuses its backup instead of adding another.
-        let name = "library-schema-3-\(hash.dropFirst("sha256:".count).prefix(12)).sqlite"
+        let db = try LibrarySQLite(url: source, access: .upgrade)
+        try db.validateIntegrity()
+        guard let version = try db.rows("PRAGMA user_version", map: { $0.int(0) }).first else {
+            throw LibraryError.invalid("Missing database version.")
+        }
+        let name = "library-schema-\(version)-\(hash.dropFirst("sha256:".count).prefix(12)).sqlite"
         let backup = folder.appendingPathComponent(name)
         if files.fileExists(atPath: backup.path), try LibraryLayout.assetHash(backup) == hash { return backup }
 

@@ -107,6 +107,29 @@ actor AskFixtureProvider: AIProvider {
     init(backend: AIBackend) { self.backend = backend }
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        if let schema = request.outputSchemaOverride {
+            if schema.contains(#""skills""#) {
+                try await Task.sleep(for: .seconds(1))
+                return AIResponse(content: #"{"skills":[{"topic":"Recognise revenue","part":"Identify obligations","pages":[1]},{"topic":"Recognise revenue","part":"Allocate the price","pages":[1]},{"topic":"Recognise revenue","part":"Determine timing","pages":[1]}]}"#)
+            }
+            if schema.contains(#""questions""#) {
+                try await Task.sleep(for: .seconds(2))
+                return AIResponse(content: #"{"kind":"Exam","questions":[{"text":"Explain hedge accounting","type":"Explanation","page":1}]}"#)
+            }
+            if schema.contains(#""matches""#) { return AIResponse(content: #"{"matches":[{"question":1,"part":""}]}"#) }
+            if schema.contains(#""explanation","question","answer""#) {
+                return AIResponse(content: #"{"explanation":"Assign the bundle price to its components.","question":"Split €90 equally.","answer":"€45 each."}"#)
+            }
+            if schema.contains(#""message","edits""#) {
+                if request.prompt.contains("qa-hide") {
+                    return AIResponse(content: #"{"message":"I hid Compare depreciation methods.","edits":[{"action":"hide","topic":"Write an asset down","part":"Compare depreciation methods","value":"","sources":[]}]}"#)
+                }
+                return AIResponse(content: #"{"message":"This is a synthetic map.","edits":[]}"#)
+            }
+            if schema.hasPrefix(#"{"type":"object","additionalProperties":false,"required":["pages"]"#) {
+                return AIResponse(content: #"{"pages":[]}"#)
+            }
+        }
         if request.kind == .distil { return AIResponse(content: #"{"learningPoints":[]}"#) }
         if request.kind == .generate {
             onEvent(.stage("Reading"))

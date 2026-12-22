@@ -519,7 +519,7 @@ extension LibraryStore {
             var solveIDs: Set<UUID> = []
             var scheduleIDs: [UUID: UUID] = [:]
             for lecture in try lectureListUnlocked(in: module) where !lecture.isArchived {
-                for card in lecture.cards where card.verdict == .good && !card.isSuperseded {
+                for card in lecture.cards where card.verdict == .good && card.isVisibleFlashcard {
                     guard let previous = journal.state.memory(for: card.id, studyScheduleID: card.studyScheduleID) else { continue }
                     let next = StudyScheduler.reschedule(previous, configuration: configuration, cardID: card.id,
                                                          isSolve: card.solve != nil)

@@ -76,9 +76,9 @@ struct LibraryMCPModuleSettingsTests {
         #expect(JSONSerialization.isValidJSONObject(LibraryMCPReader.moduleSettingsPatchSchema))
         let revision = try f.revision()
         let values: [String: Any] = [
-            "newCardLimit": 8, "flipFirstCorrect": "startSpacedReviews", "solveFirstCorrect": ["repeatAfter": 4],
+            "newCardLimit": 8, "flipFirstCorrect": "startSpacedReviews",
             "retryAfterMiss": false, "newRetryMinutes": 2, "establishedRetryMinutes": 5, "maximumInterval": ["days": 120],
-            "spreadReviewDates": true, "cardTypes": "solve", "queueOrder": "mixed", "newCardOrder": "shuffleWithinLecture",
+            "spreadReviewDates": true, "queueOrder": "mixed", "newCardOrder": "shuffleWithinLecture",
             "spaceRelatedCards": false, "stop": ["minutes": 30]
         ]
         let response = try f.patch(["instructions": "new", "studyOverrides": values], revision: revision)
@@ -86,7 +86,7 @@ struct LibraryMCPModuleSettingsTests {
         #expect(response["instructions"] as? String == "new")
         #expect(try response["revision"] as? String == f.revision())
         let overrides = try #require(response["studyOverrides"] as? [String: Any])
-        #expect(overrides.count == 14)
+        #expect(overrides.count == 12)
         #expect(overrides["desiredRetention"] as? Int == 91)
         #expect(NSDictionary(dictionary: overrides).isEqual(to: try #require(response["effectiveStudy"] as? [String: Any])))
         let module = try await f.store.loadModule(moduleID: f.id)

@@ -293,8 +293,7 @@ public struct MessagesAPIProvider: AIProvider {
             ["name": "read_slides", "description": "Read frozen lecture slide PNGs and extracted text.", "input_schema": array("pages", ["type": "integer"])],
             ["name": "read_images", "description": "Read uploaded images from the frozen image index by UUID, including prior-turn uploads.", "input_schema": array("ids", ["type": "string"])],
             ["name": "get_cards", "description": ChatProviderContext.cardLookupDescription, "input_schema": ChatProviderContext.cardLookupSchema],
-            ["name": "get_solve_cases", "description": "Read the frozen full case pool and editable status for solve cards by displayed reference (for example C12). Call before proposing a solve-case edit.", "input_schema": array("ids", ["type": "string"])],
-            ["name": "edit_cards", "description": "Propose flip-card wording edits using each card's frozen base revision ID. For solve-card edits and flip-to-solve replacements use the final edits array.", "input_schema": array("edits", edit)]
+            ["name": "edit_cards", "description": "Propose flip-card wording edits using each card's frozen base revision ID.", "input_schema": array("edits", edit)]
         ]
     }
 

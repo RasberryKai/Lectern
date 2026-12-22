@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240" fill="none" role="img" aria-label="sigma scene">
+  <defs><pattern id="dots-teal-sigma-scene" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.1" fill="#5A968F" opacity=".35"></circle></pattern></defs>
+  <rect width="400" height="240" fill="#E3F0EE"></rect><rect width="400" height="240" fill="url(#dots-teal-sigma-scene)"></rect><g>
+  <path d="M270 112C282 140 296 180 344 196V200H270Z" fill="#5A968F"></path>
+  <path d="M56 200H352" stroke="#245F5A" stroke-width="3" stroke-linecap="round"></path>
+  <path d="M200 52V200" stroke="#5A968F" stroke-width="2.5" stroke-dasharray="7 7"></path>
+  <path d="M56 198C130 196 150 52 200 52C250 52 270 196 344 198" stroke="#245F5A" stroke-width="4.5" stroke-linecap="round"></path>
+  <path d="M206 160H262M206 160l8-6M206 160l8 6M262 160l-8-6M262 160l-8 6" stroke="#245F5A" stroke-width="2.5" stroke-linecap="round"></path>
+  <text x="234" y="148" text-anchor="middle" fill="#245F5A" font-family="'STIX Two Text','Times New Roman',serif" font-style="italic" font-weight="700" font-size="30">σ</text></g></svg>

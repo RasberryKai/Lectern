@@ -432,7 +432,7 @@ private struct PartialThenOfflineProvider: AIProvider {
     }
 
     @Test(arguments: ["format", "key", "invalidKey", "missingExercise"])
-    @MainActor func sidebarRevisesSolveCardsInPlaceAndValidatesTheAnswerKey(change: String) async throws {
+    @MainActor func sidebarOmitsLegacySolveCards(change: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-chat-solve-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = LibraryStore(rootURL: root)
@@ -480,7 +480,7 @@ private struct PartialThenOfflineProvider: AIProvider {
         let provider = FakeAIProvider(responses: [AIResponse(content: String(decoding: try JSONEncoder().encode(reply), as: UTF8.self))])
         let runner = JobRunner(store: store, providers: [provider])
         let session = LectureSession(lecture: lecture, store: store, runner: runner)
-        let jobID = try await session.chat(question: question, contextRefs: [.card(original.id)], allowsCardCreation: true)
+        _ = try await session.chat(question: question, contextRefs: [], allowsCardCreation: true)
         await runner.waitUntilIdle()
         try await session.refresh()
         let request = try #require(await provider.requests.first)
@@ -489,36 +489,9 @@ private struct PartialThenOfflineProvider: AIProvider {
         let properties = try #require(contract["properties"] as? [String: Any])
         let edits = try #require(properties["edits"] as? [String: Any])
         let item = try #require(edits["items"] as? [String: Any])
-        #expect((item["required"] as? [String])?.contains("solve") == true)
-        #expect((contract["$defs"] as? [String: Any])?["solveDraft"] != nil)
-        #expect(request.prompt.contains(schema))
-        #expect(request.prompt.contains(original.id.uuidString))
-        #expect(!request.systemPrompt.contains("Request revision"))
-
-        let saved = try #require(session.lecture.cards.first)
-        let job = try #require(session.lecture.jobs.first(where: { $0.id == jobID }))
-        if change == "invalidKey" || change == "missingExercise" {
-            #expect(job.state == .failed)
-            #expect(saved == original)
-            return
-        }
-        #expect(job.chatEditDisposition == .applied)
-        #expect(saved.id == original.id)
-        #expect(saved.sourcePages == original.sourcePages)
-        #expect(saved.verdict == .unreviewed)
-        #expect(saved.front == revised.sample.prompt)
-        #expect(saved.solve?.draft == revised)
-        #expect(saved.history.last?.solve == revised)
-        #expect(saved.currentRevisionID != original.currentRevisionID)
-        let answer = change == "key" ? "1100001" : "1100000"
-        #expect(SolveChecker.check(try #require(saved.solve?.draft.sample), answers: [.text(answer)]).fields[0].status == .correct)
-
-        #expect(session.lecture.canUndoChatEdits(jobID: jobID))
-        try await session.dispatch(.undoChatEdits(jobID: jobID))
-        let undone = try #require(session.lecture.cards.first)
-        #expect(undone.solve == original.solve)
-        #expect(undone.front == original.front)
-        #expect(undone.verdict == .good)
+        #expect((item["required"] as? [String])?.contains("solve") == false)
+        #expect(!request.prompt.contains(original.id.uuidString))
+        #expect(session.lecture.cards.first == original)
     }
 
     @Test @MainActor func deletionRequestsWaitForIndividualOrBatchApproval() async throws {

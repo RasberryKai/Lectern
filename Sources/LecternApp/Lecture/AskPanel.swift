@@ -868,3 +868,111 @@ struct ChatHistoryControls: View {
         }.padding(16).frame(width: 310)
     }
 }
+
+struct TopicAskPanel: View {
+    @Environment(AppModel.self) private var app
+    let controller: TopicController
+    let map: TopicMap
+    let close: () -> Void
+    @State private var question = ""
+    @State private var sent: String?
+    @FocusState private var focused: Bool
+
+    private var busy: Bool { controller.working || controller.generating }
+    private var prompt: String { question.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Text("Ask AI").font(Theme.body.weight(.semibold))
+                Text("· Topic map").font(Theme.small).foregroundStyle(Theme.quiet)
+                Spacer()
+                Button { controller.newChat(app) } label: { Image(systemName: "square.and.pencil").frame(width: 28, height: 28) }
+                    .buttonStyle(QuietButtonStyle()).disabled(busy || map.messages.isEmpty).help("New chat").accessibilityLabel("New chat")
+                Button(action: close) { Image(systemName: "xmark").frame(width: 28, height: 28) }
+                    .buttonStyle(QuietButtonStyle()).help("Close").accessibilityLabel("Close Ask AI")
+            }.padding(.leading, 20).padding(.trailing, 10).frame(height: 52)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(map.messages.indices, id: \.self) { index in
+                        if index.isMultiple(of: 2) { bubble(map.messages[index]) }
+                        else { Text(map.messages[index]).font(Theme.body).lineSpacing(4).textSelection(.enabled) }
+                        if index == map.changedMessage, !map.changes.isEmpty { changeCard }
+                    }
+                    if let sent {
+                        bubble(sent)
+                        Text("Reading…").font(Theme.body).foregroundStyle(Theme.quiet)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+            }.defaultScrollAnchor(.bottom, for: .sizeChanges)
+            composer
+        }
+    }
+
+    private func bubble(_ text: String) -> some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: Radius.l, bottomLeadingRadius: Radius.l,
+                                           bottomTrailingRadius: Radius.s, topTrailingRadius: Radius.l)
+        return Text(text).font(Theme.body).lineSpacing(3).textSelection(.enabled)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Theme.inset, in: shape).overlay(shape.stroke(Theme.border))
+            .frame(maxWidth: 310, alignment: .trailing).frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var changeCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(map.changes.indices, id: \.self) { index in
+                    let change = map.changes[index]
+                    if index > 0 { Divider() }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(change.title).fontWeight(.semibold)
+                        if let before = change.before { Text(before).strikethrough().foregroundStyle(Theme.faint) }
+                        ForEach(change.after, id: \.self) { name in
+                            Text(name).foregroundStyle(Theme.accentText).padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.s))
+                        }
+                    }.padding(.vertical, 10)
+                }
+            }.padding(.horizontal, 14)
+            Divider()
+            HStack {
+                Text("On the map").foregroundStyle(Theme.quiet)
+                Spacer()
+                if map.canUndo {
+                    Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
+                }
+            }.padding(.horizontal, 14).padding(.vertical, 9)
+        }.font(Theme.body).panel(padding: 0, stroke: Theme.borderStrong)
+    }
+
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("Ask or change the topic map…", text: $question, axis: .vertical)
+                .textFieldStyle(.plain).font(Theme.body).lineLimit(1...6).focused($focused).onSubmit(send).padding(.vertical, 7)
+            Button(action: send) {
+                Image(systemName: "arrow.up").font(Theme.body.weight(.semibold)).foregroundStyle(Theme.surface)
+                    .frame(width: 30, height: 30)
+                    .background(prompt.isEmpty || busy ? Theme.borderStrong : Theme.accent, in: RoundedRectangle(cornerRadius: Radius.m))
+            }.buttonStyle(.plain).disabled(prompt.isEmpty || busy).accessibilityLabel("Send")
+        }.padding(.leading, 14).padding([.trailing, .vertical], 10)
+            .panel(padding: 0, stroke: focused ? Theme.ai : Theme.borderStrong)
+            .padding(.horizontal, 16).padding(.bottom, 16)
+    }
+
+    private func send() {
+        let text = prompt
+        guard !text.isEmpty, !busy else { return }
+        sent = text
+        question = ""
+        controller.update(app) {
+            defer { sent = nil }
+            do {
+                return try await app.runner.askMap(text, in: controller.moduleID, backend: app.settings.backend, model: app.settings.selectedModel)
+            } catch {
+                question = text
+                throw error
+            }
+        }
+    }
+}
