@@ -41,7 +41,7 @@ struct GenerationSupportingMaterialTests {
         #expect(primary.string?.contains("SUPPORTING_EXAM_PDF_SENTINEL") == false)
     }
 
-    @Test @MainActor func onlyValidSolvesMayOmitPrimaryCitations() async throws {
+    @Test @MainActor func rejectSolvesAndMissingPrimaryCitations() async throws {
         let fixture = try await Fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         func exercise(_ prompt: String, _ slides: [Int], answer: String = "4") -> WireCard {
@@ -65,15 +65,9 @@ struct GenerationSupportingMaterialTests {
                                        includeReplacementDrafts: true, supportingSources: .init(lectureIDs: [fixture.reference.id]))
         await runner.waitUntilIdle()
         try await session.refresh()
-        #expect(session.lecture.cards.map(\.front) == ["Add 2 + 2"])
-        let card = try #require(session.lecture.cards.first)
-        #expect(card.solve != nil && card.sourcePages.isEmpty)
-        #expect(card.allowedSourcePages == [1])
+        #expect(session.lecture.cards.isEmpty)
         #expect(session.lecture.coverage(page: 1) == 0)
         #expect(session.lecture.skippedSlides.map(\.slide) == [1])
-        try await session.dispatch(.setVerdict(cardID: card.id, .good))
-        let saved = try await fixture.store.loadLecture(moduleID: fixture.module.id, lectureID: fixture.primary.id)
-        #expect(saved.cards.first?.verdict == .good)
     }
 
     @Test func legacyGenerationRetriesCannotResendEmbeddedSources() {

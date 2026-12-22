@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240" fill="none" role="img" aria-label="book scene">
+  <defs><pattern id="dots-teal-book-scene" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.1" fill="#5A968F" opacity=".35"></circle></pattern></defs>
+  <rect width="400" height="240" fill="#E3F0EE"></rect><rect width="400" height="240" fill="url(#dots-teal-book-scene)"></rect><g>
+  <path d="M200 72C172 54 116 50 72 60V206C116 196 172 198 200 214Z" fill="#FFFCF3" stroke="#245F5A" stroke-width="3" stroke-linejoin="round"></path>
+  <path d="M200 72C228 54 284 50 328 60V206C284 196 228 198 200 214Z" fill="#FFFCF3" stroke="#245F5A" stroke-width="3" stroke-linejoin="round"></path>
+  <path d="M96 94C130 86 158 88 182 96M96 118C130 110 158 112 182 120M96 142C126 134 150 136 170 142M218 96C242 88 270 86 304 94M218 120C242 112 270 110 304 118M230 144C250 136 274 134 304 142" stroke="#5A968F" stroke-width="3" stroke-linecap="round"></path>
+  <path d="M286 52H304V112L295 102L286 112Z" fill="#245F5A"></path>
+  <path d="M200 72V214" stroke="#245F5A" stroke-width="2"></path></g></svg>

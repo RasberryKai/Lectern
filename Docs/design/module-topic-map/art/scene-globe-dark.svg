@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240" fill="none" role="img" aria-label="globe scene">
+  <defs><pattern id="dots-d-teal-globe-scene" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.1" fill="#5A968F" opacity=".35"></circle></pattern></defs>
+  <rect width="400" height="240" fill="#1C2F2D"></rect><rect width="400" height="240" fill="url(#dots-d-teal-globe-scene)"></rect><g>
+  <circle cx="196" cy="132" r="86" fill="#182220" stroke="#8FCBC3" stroke-width="3"></circle>
+  <path d="M126 90C150 82 160 100 150 116C140 132 118 128 114 112M210 66C236 60 262 74 258 96C254 116 232 110 226 128C220 146 236 170 216 182C200 190 194 168 196 150C198 132 184 120 190 98C194 82 200 70 210 66Z" fill="#365A56" stroke="#8FCBC3" stroke-width="2" stroke-linejoin="round"></path>
+  <ellipse cx="196" cy="132" rx="40" ry="86" stroke="#8FCBC3" stroke-width="1.6" opacity=".5"></ellipse>
+  <path d="M110 132H282M196 46V218M122 88H270M122 176H270" stroke="#8FCBC3" stroke-width="1.6" opacity=".5"></path>
+  <path d="M98 196C150 44 268 26 322 84" stroke="#5A968F" stroke-width="3" stroke-dasharray="7 7" stroke-linecap="round"></path>
+  <path d="M322 56C334 56 342 64 342 76C342 90 322 108 322 108C322 108 302 90 302 76C302 64 310 56 322 56Z" fill="#8FCBC3"></path>
+  <circle cx="322" cy="76" r="7" fill="#182220"></circle></g></svg>

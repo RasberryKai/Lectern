@@ -1,0 +1,209 @@
+import Foundation
+import PDFKit
+
+extension ChatSourceToolContract {
+    static func readMap(_ map: TopicMap) throws -> String {
+        var topics = map.topics
+        for i in topics.indices {
+            for j in topics[i].parts.indices { topics[i].parts[j].detail = nil }
+        }
+        return try PromptBuilder.json(topics)
+    }
+
+    static func searchMaterial(_ map: TopicMap, files: [PracticeFile]) throws -> String {
+        try PromptBuilder.json(map.readings) + "\n" + PromptBuilder.json(files)
+    }
+
+    static func changeMap(_ map: inout TopicMap, edits: [TopicMap.Edit], read: Set<TopicMap.Page>, automatic: Bool) throws {
+        try map.apply(edits, read: read, automatic: automatic)
+    }
+}
+
+extension JobRunner {
+    private struct List: Decodable { let skills: [TopicMap.Skill] }
+    private struct Match: Decodable { let question: Int; let part: String }
+    private struct Matches: Decodable { let matches: [Match] }
+    private struct Pages: Decodable { let pages: [TopicMap.Page] }
+    private struct Reply: Decodable { let message: String; let edits: [TopicMap.Edit] }
+
+    public func generateMap(_ id: UUID, backend: AIBackend, model: String,
+                            progress: @Sendable (String, Int, Int) async -> Void) async throws -> ModuleWorkspace {
+        try await store.assertModuleEditable(moduleID: id)
+        var workspace = try await store.workspace(id)
+        let module = try await store.loadModule(moduleID: id)
+        let rows = try await store.libraryRows().rowsByModule[id, default: []].filter { !$0.isArchived && $0.pageCount > 0 }
+        let slots = module.resolvedLectureSlots(for: rows.map(\.id))
+        let lectures = rows.sorted { slots[$0.id, default: 0] < slots[$1.id, default: 0] }
+        var map = workspace.map ?? TopicMap()
+        let before = map.contents
+        let live = Set(lectures.map(\.id))
+        for removed in Set(map.readings.keys).subtracting(live) { map.removeLecture(removed) }
+        var changed = false
+        for (index, row) in lectures.enumerated() {
+            try Task.checkCancellation()
+            await progress(row.name, index, lectures.count)
+            let url = store.sourceURL(moduleID: id, lectureID: row.id)
+            let digest = try LibraryLayout.assetHash(url)
+            if map.readings[row.id]?.digest == digest { continue }
+            changed = true
+            map.removeLecture(row.id)
+            let skills: [TopicMap.Skill]
+            if let cached = workspace.cache[digest] {
+                skills = cached
+            } else {
+                let pdf = try Data(contentsOf: url)
+                guard let doc = PDFDocument(data: pdf), doc.pageCount == row.pageCount, !doc.isLocked else {
+                    throw LibraryError.invalid("Unable to read \(row.name).")
+                }
+                let output = try await moduleRequest(List.self, backend: backend, model: model,
+                    prompt: TopicMapPrompt.read + "\nExisting map: " + ChatSourceToolContract.readMap(map),
+                    schema: TopicMapPrompt.skills, pdf: pdf)
+                skills = output.skills
+                guard skills.allSatisfy({ !$0.topic.isEmpty && !$0.part.isEmpty && !$0.pages.isEmpty &&
+                    $0.pages.allSatisfy((1...row.pageCount).contains) }) else {
+                    throw AIError.invalidResponse("The reading of \(row.name) contains an invalid page.")
+                }
+                workspace = try await store.changeWorkspace(id, expected: workspace.revision) { value, _ in
+                    value.cache[digest] = skills
+                }
+            }
+            map.readings[row.id] = .init(digest: digest, skills: skills)
+            let edits = skills.map { skill in
+                TopicMap.Edit(action: .add, topic: skill.topic, part: skill.part, value: "",
+                              sources: Set(skill.pages).sorted().map { .init(lectureID: row.id, page: $0) })
+            }
+            let read = Set((1...row.pageCount).map { TopicMap.Page(lectureID: row.id, page: $0) })
+            try ChatSourceToolContract.changeMap(&map, edits: edits, read: read, automatic: true)
+        }
+        await progress("", lectures.count, lectures.count)
+        guard !map.topics.isEmpty || workspace.map != nil else {
+            throw AIError.invalidResponse("No supported topics found in these lectures.")
+        }
+        let files = workspace.files
+        let oldMaterial = map.material
+        map.material = Dictionary(uniqueKeysWithValues: files.map { ($0.id, $0.kind) })
+        map.contents.evidence.removeAll { map.material[$0.fileID] == nil }
+        for file in files where oldMaterial[file.id] == nil || changed {
+            try Task.checkCancellation()
+            let pending = file.questions.indices.filter { index in
+                !map.evidence.contains { $0.fileID == file.id && $0.question == index + 1 && $0.partID != nil }
+            }
+            guard !pending.isEmpty else { continue }
+            let questions = try pending.map { "\($0 + 1): " + (try PromptBuilder.json(file.questions[$0])) }.joined(separator: "\n")
+            let output = try await moduleRequest(Matches.self, backend: backend, model: model,
+                prompt: TopicMapPrompt.match + "\n" + ChatSourceToolContract.readMap(map) + "\n" + questions,
+                schema: TopicMapPrompt.matches)
+            let ids = Set(map.topics.flatMap(\.parts).map(\.id))
+            for index in pending {
+                let raw = output.matches.filter { $0.question == index + 1 }
+                guard raw.count == 1, let match = raw.first,
+                      match.part.isEmpty || UUID(uuidString: match.part).map(ids.contains) == true else {
+                    throw AIError.invalidResponse("A practice question could not be matched to the map.")
+                }
+                map.contents.evidence.removeAll { $0.fileID == file.id && $0.question == index + 1 }
+                let part = UUID(uuidString: match.part)
+                map.contents.evidence.append(.init(fileID: file.id, question: index + 1, partID: part))
+                if file.kind == .exercises, let part { map.clearExplanation(part) }
+            }
+        }
+        if oldMaterial != map.material {
+            for part in before.evidence where oldMaterial[part.fileID] != map.material[part.fileID] {
+                if let id = part.partID { map.clearExplanation(id) }
+            }
+        }
+        map.prune()
+        if let prior = workspace.map, prior.readings == map.readings, prior.material == map.material {
+            return workspace
+        }
+        if workspace.map != nil {
+            map.previous = before
+            let added = files.filter { oldMaterial[$0.id] == nil }
+            map.changes = []
+            map.changedMessage = nil
+            map.changedFileID = added.count == 1 ? added.first?.id : nil
+            if added.count == 1 { map.notice = added[0].name + " added" }
+            else if oldMaterial != map.material { map.notice = "Practice material updated" }
+            else { map.notice = "Lectures updated" }
+        }
+        return try await store.publish(map, moduleID: id, revision: workspace.revision)
+    }
+
+    private func readPages(_ pages: [TopicMap.Page], from workspace: ModuleWorkspace, id: UUID) async throws -> Data? {
+        guard !pages.isEmpty else { return nil }
+        var data: [UUID: Data] = [:]
+        for key in Set(pages.map(\.lectureID)) {
+            if let reading = workspace.map?.readings[key] {
+                let url = store.sourceURL(moduleID: id, lectureID: key)
+                guard try LibraryLayout.assetHash(url) == reading.digest else { throw LectureError.staleSnapshot }
+                data[key] = try Data(contentsOf: url)
+            } else if let file = workspace.files.first(where: { $0.id == key }) {
+                data[key] = try await store.practicePDF(moduleID: id, file: file)
+            } else { throw LectureError.staleSnapshot }
+        }
+        let result = PDFDocument()
+        let documents = data.compactMapValues { PDFDocument(data: $0) }
+        for page in pages {
+            guard let doc = documents[page.lectureID], page.page > 0, page.page <= doc.pageCount,
+                  let original = doc.page(at: page.page - 1), let copy = original.copy() as? PDFPage else {
+                throw LectureError.staleSnapshot
+            }
+            result.insert(copy, at: result.pageCount)
+        }
+        guard let pdf = result.dataRepresentation() else { throw LectureError.staleSnapshot }
+        return pdf
+    }
+
+    public func explainPart(_ partID: UUID, in id: UUID, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
+        let workspace = try await store.workspace(id)
+        guard var map = workspace.map, let i = map.topics.firstIndex(where: { $0.parts.contains(where: { $0.id == partID }) }),
+              let j = map.topics[i].parts.firstIndex(where: { $0.id == partID }) else { throw LectureError.staleSnapshot }
+        let part = map.topics[i].parts[j]
+        if part.detail != nil { return workspace }
+        var pages = part.sources
+        for evidence in map.evidence where evidence.partID == partID {
+            if let file = workspace.files.first(where: { $0.id == evidence.fileID }),
+               file.questions.indices.contains(evidence.question - 1) {
+                let source = TopicMap.Page(lectureID: file.id, page: file.questions[evidence.question - 1].page)
+                if file.kind == .exercises { pages.insert(source, at: 0) } else { pages.append(source) }
+            }
+        }
+        let pdf = try await readPages(pages, from: workspace, id: id)
+        let detail = try await moduleRequest(TopicMap.Explanation.self, backend: backend, model: model,
+            prompt: TopicMapPrompt.explain + "\n" + part.title, schema: TopicMapPrompt.explanation, pdf: pdf)
+        map.contents.topics[i].parts[j].detail = detail
+        return try await store.publish(map, moduleID: id, revision: workspace.revision)
+    }
+
+    public func askMap(_ question: String, in id: UUID, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
+        let workspace = try await store.workspace(id)
+        guard var map = workspace.map else { throw LectureError.staleSnapshot }
+        let context = try "\nRead map: " + ChatSourceToolContract.readMap(map) + "\nMaterial: " +
+            ChatSourceToolContract.searchMaterial(map, files: workspace.files) +
+            "\nHistory: " + PromptBuilder.json(map.messages.suffix(8)) + "\nStudent: " + question
+        let search = try await moduleRequest(Pages.self, backend: backend, model: model,
+            prompt: TopicMapPrompt.search + context, schema: TopicMapPrompt.pages)
+        let pdf = try await readPages(search.pages, from: workspace, id: id)
+        let reply = try await moduleRequest(Reply.self, backend: backend, model: model,
+            prompt: TopicMapPrompt.ask + context + "\nPDF pages in order: " + PromptBuilder.json(search.pages),
+            schema: TopicMapPrompt.changes, pdf: pdf)
+        if !reply.edits.isEmpty {
+            map.previous = map.contents
+            let read = Set(search.pages.filter { map.readings[$0.lectureID] != nil })
+            try ChatSourceToolContract.changeMap(&map, edits: reply.edits, read: read, automatic: false)
+            map.changes = TopicMap.Change.list(reply.edits)
+            map.changedMessage = map.messages.count + 1
+        }
+        map.messages += [question, reply.message]
+        return try await store.publish(map, moduleID: id, revision: workspace.revision)
+    }
+}
+
+extension TopicMap {
+    mutating func clearExplanation(_ id: UUID) {
+        for i in topics.indices {
+            if let j = topics[i].parts.firstIndex(where: { $0.id == id }) {
+                contents.topics[i].parts[j].detail = nil
+            }
+        }
+    }
+}

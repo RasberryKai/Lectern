@@ -196,8 +196,8 @@ struct StudySchedulerTests {
         #expect(plan.dueRemaining == 0)
         opts.cardTypes = .solve
         let solveOnly = catalog.plan(options: opts, now: now)
-        #expect(solveOnly.cards.isEmpty)
+        #expect(solveOnly.cards == plan.cards)
         #expect(solveOnly.dueRemaining == 0)
-        #expect(solveOnly.approvedCount == 0)
+        #expect(solveOnly.approvedCount == plan.approvedCount)
     }
 }

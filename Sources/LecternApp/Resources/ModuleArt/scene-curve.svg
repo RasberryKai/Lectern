@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240" fill="none" role="img" aria-label="curve scene">
+  <defs><pattern id="dots-teal-curve-scene" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.1" fill="#5A968F" opacity=".35"></circle></pattern></defs>
+  <rect width="400" height="240" fill="#E3F0EE"></rect><rect width="400" height="240" fill="url(#dots-teal-curve-scene)"></rect><g>
+  <path d="M56 186H356M206 60V214" stroke="#B3D5D0" stroke-width="2.5" stroke-linecap="round"></path>
+  <path d="M50 132H360" stroke="#5A968F" stroke-width="2.5" stroke-dasharray="8 7"></path>
+  <path d="M42 104C84 96 120 56 160 54C204 52 214 196 248 196C284 196 318 164 364 152" stroke="#245F5A" stroke-width="4.5" stroke-linecap="round"></path>
+  <circle cx="160" cy="54" r="8" fill="#245F5A"></circle><circle cx="248" cy="196" r="8" fill="#245F5A"></circle>
+  <text x="290" y="86" fill="#245F5A" font-family="'STIX Two Text','Times New Roman',serif" font-style="italic" font-weight="700" font-size="40">f(x)</text></g></svg>

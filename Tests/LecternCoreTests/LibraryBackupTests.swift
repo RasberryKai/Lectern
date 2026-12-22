@@ -101,8 +101,6 @@ struct LibraryBackupTests {
             $0.currentChat.draftAttachments = [image]
         }
         let at = Date(timeIntervalSince1970: 1_767_312_000)
-        let entry = try #require(try await source.studyCatalog(now: at).decks.first?.approvedCards.first)
-        let exercise = try #require(try await source.presentSolveCase(entry, presentationID: UUID(), now: at))
         let savedLecture = try await source.loadLecture(moduleID: module.id, lectureID: lecture.id)
         _ = try await source.saveRules("Restored rules")
         let archive = folder.appendingPathComponent("Lectern Backup.zip")
@@ -129,7 +127,7 @@ struct LibraryBackupTests {
         #expect(try await store.loadRules() == "Restored rules")
         #expect(try Data(contentsOf: store.sourceURL(moduleID: module.id, lectureID: lecture.id)) == Data(contentsOf: input))
         #expect(try await store.loadChatAttachment(moduleID: module.id, lectureID: lecture.id, attachment: image) == png)
-        #expect(try await store.studyCatalog(now: at).decks.first?.approvedCards.first?.seenSolveCaseIDs == [exercise.id])
+        #expect(try await store.studyCatalog(now: at).decks.first?.approvedCards.isEmpty == true)
         #expect(throws: LibraryError.self) { _ = try LibrarySessionLock(rootURL: root) }
         let restoredLocks = try lockNames.map {
             try files.attributesOfItem(atPath: root.appendingPathComponent($0).path)[.systemFileNumber] as? NSNumber

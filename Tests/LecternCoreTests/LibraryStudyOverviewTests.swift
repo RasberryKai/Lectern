@@ -97,8 +97,8 @@ struct LibraryStudyOverviewTests {
         try await store.saveStudyOverrides(moduleID: module.id, overrides)
         let filtered = try reader.studyOverview(moduleID: module.id, now: memory.due, timeZone: utc)
         #expect(filtered.totals.activeFlashcards == 3)
-        #expect(filtered.totals.eligible == 0)
-        #expect(filtered.totals.dueNow == 0)
+        #expect(filtered.totals.eligible == entry.counts.eligible)
+        #expect(filtered.totals.dueNow == 1)
     }
 
     @Test func rejectsInvalidStudyFilesWithoutRecovery() async throws {

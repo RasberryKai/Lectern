@@ -496,7 +496,7 @@ public final class SourceSearchIndex: @unchecked Sendable {
 
     private static func approvedCards(in lecture: Lecture) -> [IndexedCard] {
         lecture.cards.enumerated().compactMap { offset, card in
-            guard card.verdict == .good, !card.isSuperseded else { return nil }
+            guard card.verdict == .good, card.isVisibleFlashcard else { return nil }
             let content = IndexedCardContent(id: card.id, revisionID: card.currentRevisionID,
                                             front: card.front, back: card.back, sourcePages: card.sourcePages,
                                             solveSample: card.solve?.draft.sample)

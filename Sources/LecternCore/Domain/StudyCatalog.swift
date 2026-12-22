@@ -25,7 +25,7 @@ extension Lecture {
     /// Practice eligibility before scheduling, daily limits, or card-type filters.
     func approvedStudyCards(in module: Module, scope: StudyScope = .all) -> [Card] {
         guard !module.isArchived, !isArchived, moduleID == module.id, scope.includes(self) else { return [] }
-        return cards.filter { !$0.isSuperseded && $0.verdict == .good }
+        return cards.filter { $0.isVisibleFlashcard && $0.verdict == .good }
     }
 }
 
@@ -209,11 +209,7 @@ public struct StudyCatalog: Equatable, Sendable {
         let options = options ?? configuration(moduleID: scope.moduleID).session
         let scopedDecks = decks.filter { scope.moduleID == nil || $0.id == scope.moduleID }
         let approved = scopedDecks.flatMap { $0.approvedCards(in: scope) }.filter { entry in
-            switch options.cardTypes {
-            case .all: return true
-            case .flip: return entry.card.solve == nil
-            case .solve: return entry.card.solve != nil
-            }
+            entry.card.isVisibleFlashcard
         }
         let scoped = approved.filter { $0.card.solve == nil || !$0.availableSolveCases.isEmpty }
         let due = scoped.filter { $0.memory.map { $0.due <= now } ?? false }

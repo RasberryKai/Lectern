@@ -283,7 +283,7 @@ final class LectureWindowModel {
 
     var scopedUnreviewedCount: Int { scopedCards.filter { $0.verdict.isAwaitingReview }.count }
     var approvedCount: Int { scopedCards.count { $0.verdict == .good } }
-    var activeCards: [Card] { lecture.cards.filter { !$0.isSuperseded } }
+    var activeCards: [Card] { lecture.cards.filter { $0.isVisibleFlashcard } }
 
     var scopedReviewProgress: (reviewed: Int, total: Int) {
         let cards = scopedCards
@@ -297,7 +297,7 @@ final class LectureWindowModel {
 
     var selectedCard: Card? {
         guard let id = selectedCardID else { return nil }
-        return lecture.cards.first { $0.id == id && !$0.isSuperseded }
+        return lecture.cards.first { $0.id == id && $0.isVisibleFlashcard }
     }
 
     func cards(from page: Int) -> [Card] { activeCards.filter { $0.sourcePages.contains(page) } }

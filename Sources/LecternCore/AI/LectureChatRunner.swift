@@ -50,7 +50,7 @@ extension JobRunner {
         if let studyFocus, externalFocus == nil {
             let card = studyFocus.entry.card
             guard studyFocus.entry.moduleID == moduleID,
-                  lecture.cards.filter({ !$0.isSuperseded }).contains(where: {
+                  lecture.cards.filter({ $0.isVisibleFlashcard }).contains(where: {
                       $0.id == card.id && $0.currentRevisionID == card.currentRevisionID &&
                       $0.front == card.front && $0.back == card.back && $0.sourcePages == card.sourcePages &&
                       $0.solve?.draft.sample == card.solve?.draft.sample
@@ -123,12 +123,11 @@ extension JobRunner {
             let entry = focus.entry
             let owner = try await store.loadEditableLecture(moduleID: entry.moduleID, lectureID: entry.lectureID)
             guard let card = owner.cards.first(where: { $0.id == entry.id }),
-                  card.verdict == .good, !card.isSuperseded, card.currentRevisionID != nil,
+                  card.verdict == .good, card.isVisibleFlashcard, card.currentRevisionID != nil,
                   card == entry.card, let number = studyReads.first?.card?.number
             else { throw LectureError.staleSnapshot }
             snapshot.studyEditTarget = StudyEditTarget(moduleID: owner.moduleID, lectureID: owner.id,
                 label: "\(entry.moduleName) · \(entry.lectureName)", number: number, card: card, layout: owner.pdfLayoutRevision)
-            snapshot.allowsSolveCardEdits = true
             job.studyEditTarget = snapshot.studyEditTarget
             job.preservesCardApproval = true
             job.allowsCardCreation = nil
@@ -276,7 +275,7 @@ extension JobRunner {
     static func chatSnapshot(lecture: Lecture, refs: [ContextRef], source: URL, directory: URL,
                              slideTexts: [Int: String], version: PDFSourceVersion?,
                              cache: inout ChatSlideAssetCache) throws -> (ChatSnapshot, ChatSlideAssetCache.SnapshotAssets?) {
-        let cards = lecture.cards.filter({ !$0.isSuperseded })
+        let cards = lecture.cards.filter({ $0.isVisibleFlashcard })
         for ref in refs {
             switch ref {
             case .slide(let p): guard p > 0 && p <= lecture.pageCount else { throw AIError.configuration("Invalid slide context.") }
@@ -295,8 +294,6 @@ extension JobRunner {
         var seen = Set<ContextRef>()
         var snapshot = ChatSnapshot(slides: prepared.slides, cards: cards, initialRefs: refs.filter { seen.insert($0).inserted })
         snapshot.cardContextVersion = 1
-        snapshot.solveCaseContextVersion = 1
-        if !cards.isEmpty { snapshot.allowsSolveCardEdits = true }
         try write(ChatContextJSON.encode(snapshot.cardDeck), to: "cards.json")
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("cards"), withIntermediateDirectories: true)
         if snapshot.solveCaseContextVersion == 1, cards.contains(where: { $0.solve != nil }) {
@@ -425,7 +422,7 @@ extension JobRunner {
             throw AIError.invalidResponse("AI returned invalid card deletion requests.")
         }
         let deletionRequests = try deletions.map { deletion in
-            guard let card = frozenCards[deletion.cardID], !card.isSuperseded, card.currentRevisionID == deletion.baseRevisionID else {
+            guard let card = frozenCards[deletion.cardID], card.isVisibleFlashcard, card.currentRevisionID == deletion.baseRevisionID else {
                 throw AIError.invalidResponse("A deletion request did not match a frozen flashcard revision.")
             }
             let version = ChatCardVersion(cardID: card.id, revisionID: deletion.baseRevisionID, verdict: card.verdict, mathInterpretations: card.mathInterpretations)

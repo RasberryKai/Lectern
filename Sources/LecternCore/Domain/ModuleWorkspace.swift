@@ -1,0 +1,50 @@
+import Foundation
+
+public struct ModuleLook: Codable, Equatable, Sendable {
+    public enum Colour: String, Codable, CaseIterable, Sendable {
+        case indigo, teal, plum, clay, ochre, rose, slate, olive
+    }
+    public enum Icon: String, Codable, CaseIterable, Sendable {
+        case ledger, curve, scales, circles, speech, globe, chart, flask, code, sigma, leaf, book
+    }
+    public enum Picture: String, Codable, CaseIterable, Sendable {
+        case icon, book, notebook, binder, cards, stack, clipboard
+    }
+    public var colour: Colour
+    public var icon: Icon
+    public var picture: Picture = .icon
+
+    public init(name: String) {
+        let matches: [(String, Icon, Colour)] = [
+            ("math", .curve, .indigo), ("accounting", .ledger, .teal),
+            ("psychology", .circles, .plum), ("law", .scales, .clay),
+            ("language", .speech, .ochre), ("geography", .globe, .rose), ("politics", .globe, .rose)
+        ]
+        let match = matches.first { name.localizedCaseInsensitiveContains($0.0) }
+        icon = match?.1 ?? .book
+        colour = match?.2 ?? .indigo
+    }
+}
+
+public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
+    public enum Kind: String, Codable, Sendable, CaseIterable { case exam = "Exam", exercises = "Exercises" }
+    public struct Question: Codable, Equatable, Sendable {
+        public let page: Int
+        public let text, type: String
+        public var marks: Int? = nil
+    }
+    public var id = UUID()
+    public let name: String
+    public var kind: Kind
+    public let questions: [Question]
+    public let pageCount: Int
+    public let digest: String
+}
+
+public struct ModuleWorkspace: Codable, Equatable, Sendable {
+    public internal(set) var revision = 0
+    public internal(set) var files: [PracticeFile] = []
+    public internal(set) var map: TopicMap?
+    var cache: [String: [TopicMap.Skill]] = [:]
+    public init() {}
+}
