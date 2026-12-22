@@ -144,8 +144,6 @@ struct ModuleStudySettings: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 if let reloadError { ErrorBanner(message: reloadError) }
-            } else if autosave.hasPendingChanges {
-                Text("Saving…").font(Theme.small).foregroundStyle(Theme.quiet)
             }
             HStack(alignment: .top, spacing: 20) {
                 VStack(spacing: 20) {

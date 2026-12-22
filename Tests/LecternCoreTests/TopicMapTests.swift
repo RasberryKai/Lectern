@@ -54,6 +54,57 @@ struct TopicMapTests {
         #expect(TopicMap.Change.list([edit(.split, "Both", "Second"), edit(.rename, "Both", "First")]) == [split])
     }
 
+    @Test func uploadNoticeOutlivesAChatChangeAndItsUndo() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Accounting")
+        let file = UUID()
+        let upload = TopicMap.Contents()
+        let chat = TopicMap.Contents(topics: [.init(title: "Before chat", parts: [.init(title: "Part", sources: [], edited: true)])])
+        func save(changes: [TopicMap.Change], previous: TopicMap.Contents) async throws -> ModuleWorkspace {
+            var map = TopicMap()
+            map.notice = "Exam added"
+            map.changedFileID = file
+            map.changes = changes
+            map.previous = previous
+            return try await store.publish(map, moduleID: module.id, revision: store.workspace(module.id).revision)
+        }
+        let hidden = TopicMap.Change(title: "Hidden", before: "Part", after: [])
+
+        var value = try await save(changes: [hidden], previous: chat)
+        value = try await store.acknowledgeMap(module.id, revision: value.revision, undo: true)
+        #expect(value.map?.notice == "Exam added" && value.map?.changedFileID == file)
+        #expect(value.map?.topics.first?.title == "Before chat")
+        #expect(value.map?.changes.isEmpty == true && value.map?.canUndo == false)
+
+        value = try await save(changes: [hidden], previous: chat)
+        value = try await store.acknowledgeMap(module.id, revision: value.revision, undo: false)
+        #expect(value.map?.notice == nil && value.map?.changes == [hidden] && value.map?.canUndo == true)
+
+        value = try await save(changes: [hidden], previous: chat)
+        value = try await store.newMapChat(module.id, revision: value.revision)
+        #expect(value.map?.notice == "Exam added" && value.map?.canUndo == false)
+
+        value = try await save(changes: [], previous: upload)
+        value = try await store.acknowledgeMap(module.id, revision: value.revision, undo: true)
+        #expect(value.map?.notice == nil && value.map?.changedFileID == nil && value.map?.canUndo == false)
+    }
+
+    @Test func typedExamDates() throws {
+        let zone = try #require(TimeZone(identifier: "Europe/Berlin"))
+        let today = try ExamDate(year: 2026, month: 12, day: 22).date(in: zone)
+        func read(_ text: String) -> ExamDate? { ExamDate(typed: text, today: today, timeZone: zone) }
+        let exam = try ExamDate(year: 2027, month: 1, day: 29)
+        for text in ["29.1.2027", "29.01.27", "29/1", "29. Jan. 2027", "29 january", "Jan 29, 2027", "29. Januar", "2027-01-29"] {
+            #expect(read(text) == exam, "\(text)")
+        }
+        #expect(try read("24.12") == ExamDate(year: 2026, month: 12, day: 24))
+        #expect(try read("3 März") == ExamDate(year: 2027, month: 3, day: 3))
+        for text in ["31.2.2027", "29", "29.1.2", "soon", "29 xyz", "1.2.3.4"] { #expect(read(text) == nil, "\(text)") }
+    }
+
     @Test func generateExplainAskUndoAndReopen() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

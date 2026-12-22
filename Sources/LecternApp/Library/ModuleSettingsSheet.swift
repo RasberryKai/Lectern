@@ -21,6 +21,7 @@ struct ModuleSettingsSheet: View {
     @State private var minimum = 0
     @State private var hasExam = false
     @State private var examDate = Date()
+    @State private var examValid = true
     @State private var archived = false
     @State private var error: String?
     @State private var saving = false
@@ -105,7 +106,7 @@ struct ModuleSettingsSheet: View {
             if archived {
                 Button("Unarchive module") { Task { await unarchive() } }.buttonStyle(LinkButtonStyle())
             } else {
-                Button("Archive module") { Task { await startArchive() } }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
+                Button("Archive module") { Task { await startArchive() } }.buttonStyle(QuietButtonStyle())
             }
             Spacer()
             Button(archived ? "Close" : "Cancel", action: close)
@@ -113,7 +114,7 @@ struct ModuleSettingsSheet: View {
             if !archived {
                 Button(saving ? "Saving…" : "Save") { Task { await save() } }
                     .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
-                    .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(saving || !examValid || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(.top, 8)
@@ -157,23 +158,10 @@ struct ModuleSettingsSheet: View {
                     Text("Exam date").font(Theme.heading(14, weight: .semibold))
                     Text("optional").font(Theme.body).foregroundStyle(Theme.quiet)
                 }
-                if hasExam {
-                    HStack {
-                        DatePicker("Exam date", selection: $examDate, displayedComponents: .date)
-                            .labelsHidden().datePickerStyle(.field)
-                        Spacer(minLength: 0)
-                        Button("Clear") { hasExam = false }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
-                    }
-                    .frame(minHeight: 20).lecternField(size: .lg)
-                } else {
-                    Button { hasExam = true } label: {
-                        Label("Add exam date", systemImage: "calendar")
-                            .frame(maxWidth: .infinity, minHeight: 26)
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                }
-                Text("Sets the pace: lectures per week to finish in time.")
-                    .font(Theme.small).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
+                ExamDateField(date: Binding(get: { hasExam ? examDate : nil }, set: { value in
+                    hasExam = value != nil
+                    if let value { examDate = value }
+                }), valid: $examValid, today: model.studyNow)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -186,7 +174,7 @@ struct ModuleSettingsSheet: View {
             }
             TextEditor(text: $instructions)
                 .font(Theme.body).scrollContentBackground(.hidden)
-                .lecternField(size: .lg, height: 120)
+                .lecternField(size: .lg, height: 163)
                 .accessibilityLabel("Module instructions").disabled(archived)
             Text("Added after your global card rules, before slide notes.")
                 .font(Theme.small).foregroundStyle(Theme.quiet)

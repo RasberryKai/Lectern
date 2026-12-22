@@ -91,6 +91,8 @@ extension LibraryStore {
 }
 
 extension LibraryStore {
+    /// Undo reverts the latest change: the Ask AI change if there is one, else the upload.
+    /// "Got it" only dismisses the upload notice, so an Ask AI change stays undoable.
     public func acknowledgeMap(_ id: UUID, revision: Int, undo: Bool) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { workspace, _ in
             guard var map = workspace.map else { throw LectureError.staleSnapshot }
@@ -105,11 +107,16 @@ extension LibraryStore {
                 }
                 map.prune()
             }
-            map.notice = nil
-            map.changedFileID = nil
-            map.changes = []
-            map.changedMessage = nil
-            map.previous = nil
+            let chatChange = !map.changes.isEmpty
+            if !undo || !chatChange {
+                map.notice = nil
+                map.changedFileID = nil
+            }
+            if undo || !chatChange {
+                map.changes = []
+                map.changedMessage = nil
+                map.previous = nil
+            }
             workspace.map = map
         }
     }
@@ -120,7 +127,6 @@ extension LibraryStore {
             guard var map = workspace.map else { throw LectureError.staleSnapshot }
             map.messages = []
             if !map.changes.isEmpty {
-                map.notice = nil
                 map.changes = []
                 map.changedMessage = nil
                 map.previous = nil

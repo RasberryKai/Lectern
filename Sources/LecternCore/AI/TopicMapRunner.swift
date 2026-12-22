@@ -190,10 +190,8 @@ extension JobRunner {
             map.previous = map.contents
             let read = Set(search.pages.filter { map.readings[$0.lectureID] != nil })
             try ChatSourceToolContract.changeMap(&map, edits: reply.edits, read: read, automatic: false)
-            map.changedFileID = nil
             map.changes = TopicMap.Change.list(reply.edits)
             map.changedMessage = map.messages.count + 1
-            map.notice = "On the map"
         }
         map.messages += [question, reply.message]
         return try await store.publish(map, moduleID: id, revision: workspace.revision)

@@ -69,7 +69,6 @@ struct TopicMapScreen: View {
                     }.frame(width: 270)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            if let notice = map.notice, map.changes.isEmpty { updateNotice(notice) }
                             if unmatched && !extra.isEmpty {
                                 Text("Asked, but not in your lectures").font(Theme.heading(26)).padding(.bottom, 20)
                                 ForEach(extra.indices, id: \.self) { index in
@@ -84,6 +83,7 @@ struct TopicMapScreen: View {
                                     }
                                 }
                             } else if let topic {
+                                if let notice = map.notice { updateNotice(notice) }
                                 Text(topic.title).font(Theme.heading(26)).padding(.bottom, 20)
                                 ForEach(topic.parts.filter { hidden || !$0.hidden }.sorted { $0.pinned && !$1.pinned }) { part in
                                     partRow(part)
@@ -100,7 +100,7 @@ struct TopicMapScreen: View {
                 }
             }.padding(.horizontal, 44).padding(.vertical, 30)
             if asking {
-                Divider()
+                Rectangle().fill(Theme.border).frame(width: 1).ignoresSafeArea(edges: .top)
                 TopicAskPanel(controller: controller, map: map) { asking = false }.frame(width: 400).background(Theme.surface)
             }
         }
@@ -123,7 +123,7 @@ struct TopicMapScreen: View {
                     Text("It asks \(Format.count(affected.count, "part")) of this topic.").font(Theme.body)
                 }
                 Spacer()
-                if map.canUndo {
+                if map.canUndo && map.changes.isEmpty {
                     Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(LinkButtonStyle(size: .sm))
                 }
                 Button("Got it") { controller.acknowledge(app, undo: false) }
@@ -171,10 +171,10 @@ struct TopicMapScreen: View {
 
     private func tocRow(_ title: String, count: Int? = nil, current: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 5) {
                 Text(title).font(Theme.body.weight(.semibold)).multilineTextAlignment(.leading)
                     .foregroundStyle(current ? Theme.ink : Theme.quiet)
-                Spacer()
+                Spacer(minLength: 0)
                 if let count { Text("\(count)").font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet) }
             }.padding(.horizontal, 12).padding(.vertical, 10)
                 .background(current ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.m))

@@ -20,6 +20,8 @@ struct ModuleView: View {
     @State private var emptyRowFrames: [Int: CGRect] = [:]
     @State private var dropSlot: Int?
     @State private var importing = false
+    /// The lecture table needs about 640 points, so practice material moves below it in a narrow window.
+    @State private var narrow = false
     private var controller: TopicController { model.topics(moduleID) }
 
     private var module: Module? { model.module(moduleID) }
@@ -47,11 +49,13 @@ struct ModuleView: View {
                         Divider()
                         TopicMapLine(controller: controller, count: lectures.filter { $0.pageCount > 0 }.count)
                     }.panel(padding: 0).clipShape(RoundedRectangle(cornerRadius: Radius.l))
-                    HStack(alignment: .top, spacing: 24) {
+                    let columns = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
+                                         : AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+                    columns {
                         VStack(alignment: .leading, spacing: 14) {
                             HStack(spacing: 14) {
-                                Text("Lectures").font(Theme.heading(20))
-                                if !lectures.isEmpty { Text(summaryLine).font(Theme.body).foregroundStyle(Theme.quiet) }
+                                Text("Lectures").font(Theme.heading(20)).fixedSize()
+                                if !lectures.isEmpty { Text(summaryLine).font(Theme.body).foregroundStyle(Theme.quiet).lineLimit(1) }
                                 Spacer()
                                 if !lectures.isEmpty && !archived && !model.studyLoading { flashcardsLink }
                             }.frame(height: 30)
@@ -60,9 +64,10 @@ struct ModuleView: View {
                             lectureArchive
                         }
                         PracticeMaterialBox(moduleID: moduleID, controller: controller, archived: archived)
-                            .frame(width: 316)
+                            .frame(width: narrow ? nil : 316)
                     }
                 }
+                .onGeometryChange(for: Bool.self) { $0.size.width < 980 } action: { narrow = $0 }
                 .padding(.horizontal, 40).padding(.vertical, 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -188,7 +193,7 @@ struct ModuleView: View {
                 Text("Slides").frame(width: 52, alignment: .leading)
                 Text("Cards").frame(width: 128, alignment: .leading)
                 Text("Progress").frame(width: 176, alignment: .leading)
-                Color.clear.frame(width: 80)
+                Color.clear.frame(width: 80, height: 1)
             }
             .eyebrow()
             .padding(.horizontal, 20).padding(.vertical, 12)
@@ -228,7 +233,7 @@ struct ModuleView: View {
                     Spacer()
                     Button("Choose files") {
                         Task { importing = true; await model.chooseAndImportPDFs(into: moduleID); importing = false }
-                    }.buttonStyle(LinkButtonStyle()).disabled(importing)
+                    }.buttonStyle(QuietButtonStyle(color: Theme.accentText)).disabled(importing)
                 }.padding(.horizontal, 20).frame(height: 46)
             }
         }
@@ -408,7 +413,13 @@ private struct LectureRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Button { open(nil) } label: {
-                Text(lectureName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                HStack(spacing: 10) {
+                    // Names that already start with a number keep their own numbering.
+                    if lectureName.first?.isNumber != true {
+                        Text(String(format: "%02d", slotNumber)).font(.system(size: 13, weight: .semibold))
+                    }
+                    Text(lectureName).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                }
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
