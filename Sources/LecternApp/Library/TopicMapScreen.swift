@@ -31,6 +31,7 @@ struct TopicMapScreen: View {
                             Button { app.topicModuleID = nil } label: { Image(systemName: "arrow.left") }
                                 .buttonStyle(SecondaryButtonStyle(size: .sm)).accessibilityLabel("Back to the module")
                             if let module = app.module(controller.moduleID) {
+                                ModuleTile(look: module.look)
                                 Text(module.name).font(Theme.body.weight(.semibold))
                             }
                         }

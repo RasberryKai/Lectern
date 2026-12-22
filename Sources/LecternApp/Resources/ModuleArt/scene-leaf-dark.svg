@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240" fill="none" role="img" aria-label="leaf scene">
+  <defs><pattern id="dots-d-teal-leaf-scene" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.1" fill="#5A968F" opacity=".35"></circle></pattern></defs>
+  <rect width="400" height="240" fill="#1C2F2D"></rect><rect width="400" height="240" fill="url(#dots-d-teal-leaf-scene)"></rect><g>
+  <path d="M118 198C112 116 182 50 304 44C310 150 236 208 118 198Z" fill="#365A56" stroke="#8FCBC3" stroke-width="3" stroke-linejoin="round"></path>
+  <path d="M90 226L118 198L292 58" stroke="#8FCBC3" stroke-width="3" stroke-linecap="round"></path>
+  <path d="M164 160L150 112M164 160L222 166M206 126L198 84M206 126L262 128M246 94L246 66M246 94L284 92" stroke="#5A968F" stroke-width="2.5" stroke-linecap="round"></path>
+  <path d="M300 214C300 196 304 184 316 174M316 174C326 166 342 166 348 158C342 180 330 186 316 174ZM300 196C296 186 284 180 272 182C276 194 288 198 300 196Z" fill="#5A968F" stroke="#8FCBC3" stroke-width="2.5" stroke-linejoin="round"></path></g></svg>

@@ -125,7 +125,7 @@ private struct Sidebar: View {
                     ForEach(active) { progress in
                         SidebarRow(title: progress.module.name,
                                    detail: "\(progress.cardMakingDoneCount) / \(progress.totals.plannedLectureCount)",
-                                   isSelected: isSelected(progress.module.id)) {
+                                   isSelected: isSelected(progress.module.id), look: progress.module.look) {
                             model.selection = .module(progress.module.id)
                         }
                     }
@@ -228,13 +228,18 @@ private struct SidebarRow: View {
     let isSelected: Bool
     var muted = false
     var icon: String? = nil
+    var look: ModuleLook?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack {
-                Image(systemName: icon ?? (detail == nil && !muted ? "square.grid.2x2" : "folder"))
-                    .font(.system(size: 13))
+                if let look {
+                    ModuleTile(look: look)
+                } else {
+                    Image(systemName: icon ?? (detail == nil && !muted ? "square.grid.2x2" : "folder"))
+                        .font(Theme.body)
+                }
                 Text(title).font(.system(size: 13, weight: isSelected ? .semibold : .regular)).lineLimit(1)
                 Spacer(minLength: 8)
                 if let detail { Text(detail).font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet) }

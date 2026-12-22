@@ -41,12 +41,12 @@ struct ModuleView: View {
         VStack(spacing: 0) {
             if archived { ReadOnlyBanner() }
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 24) {
                     VStack(spacing: 0) {
                         header
                         Divider()
                         TopicMapLine(controller: controller, count: lectures.filter { $0.pageCount > 0 }.count)
-                    }.panel(padding: 0)
+                    }.panel(padding: 0).clipShape(RoundedRectangle(cornerRadius: Radius.l))
                     HStack(alignment: .top, spacing: 24) {
                         VStack(alignment: .leading, spacing: 14) {
                             HStack(spacing: 14) {
@@ -63,30 +63,20 @@ struct ModuleView: View {
                             .frame(width: 316)
                     }
                 }
-                .padding(.horizontal, 40).padding(.vertical, 36)
-                .frame(maxWidth: 1240, alignment: .leading)
+                .padding(.horizontal, 40).padding(.vertical, 32)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
     // MARK: Header
 
-    private var header: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                if let module {
-                    HStack(spacing: 8) {
-                        Text(Format.examLine(module.examDate, now: model.studyNow)).eyebrow()
-                        if let pace = progress?.cardMakingPaceCaption(now: model.studyNow) {
-                            Tag(pace, tone: .neutral, shape: .pill)
-                        }
-                    }
-                }
-                Text(module?.name ?? "Module").modifier(Theme.display).lineLimit(1)
+    @ViewBuilder private var header: some View {
+        if let module {
+            ModuleHeader(name: module.name, exam: Format.examLine(module.examDate, now: model.studyNow),
+                         look: module.look, pace: progress?.cardMakingPaceCaption(now: model.studyNow)) {
+                model.settingsModuleID = moduleID
             }
-            Spacer()
-            Button("Module settings") { model.settingsModuleID = moduleID }.buttonStyle(SecondaryButtonStyle())
-
         }
     }
 
@@ -191,12 +181,12 @@ struct ModuleView: View {
         let lastOccupied = allSlots.last { $0.lectureID != nil || $0.statusOverride != nil }?.id.index ?? 0
         let visibleCount = showAll ? allSlots.count : min(allSlots.count, lastOccupied + 2)
         return LazyVStack(spacing: 0) {
-            HStack(spacing: 0) {
+            HStack(spacing: 12) {
                 Text("Lecture").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Slides").frame(width: 75, alignment: .leading)
-                Text("Cards").frame(width: 150, alignment: .leading)
-                Text("Progress").frame(width: 170, alignment: .leading)
-                Color.clear.frame(width: 76)
+                Text("Slides").frame(width: 52, alignment: .leading)
+                Text("Cards").frame(width: 128, alignment: .leading)
+                Text("Progress").frame(width: 176, alignment: .leading)
+                Color.clear.frame(width: 80)
             }
             .eyebrow()
             .padding(.horizontal, 20).padding(.vertical, 12)
@@ -318,7 +308,7 @@ struct ModuleView: View {
     }
 
     private func emptySlotRow(_ slot: LectureSlot) -> some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 12) {
             HStack(spacing: 6) {
                 Text(String(format: "%02d", slot.id.index)).font(.system(size: 13, weight: .semibold))
                 Text("Not imported").italic().foregroundStyle(Theme.quiet)
@@ -327,15 +317,15 @@ struct ModuleView: View {
             Text(slot.statusOverride.map { "\(Format.statusLabel($0.cardMakingStatus)) · Manual" } ?? "Drop a PDF on this row")
                 .font(Theme.small).foregroundStyle(Theme.quiet)
             Button("Import") { Task { await model.chooseAndImportPDFs(into: moduleID, slot: slot.id.index) } }
-                .buttonStyle(LinkButtonStyle()).disabled(archived || importing)
-                .frame(width: 76, alignment: .trailing)
+                .buttonStyle(SecondaryButtonStyle(size: .sm)).disabled(archived || importing)
+                .frame(width: 80, alignment: .trailing)
                 .accessibilityLabel("Import PDF for lecture \(slot.id.index)")
             Button("Open") { openSlot(slot) }
-                .buttonStyle(LinkButtonStyle()).disabled(archived || importing)
-                .frame(width: 76, alignment: .trailing)
+                .buttonStyle(SecondaryButtonStyle(size: .sm)).disabled(archived || importing)
+                .frame(width: 80, alignment: .trailing)
         }
         .font(Theme.body)
-        .padding(.horizontal, 20).padding(.vertical, 14)
+        .padding(.horizontal, 20).frame(height: 46)
         .background(dropSlot == slot.id.index && dropCount > 0 ? Theme.goodWash : Color.clear)
     }
 
@@ -409,20 +399,20 @@ private struct LectureRow: View {
     private var lectureName: String { Format.lectureName(lecture.name, slotNumber: slotNumber) }
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 12) {
             Button { open(nil) } label: {
                 Text(lectureName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(lecture.pageCount > 0 ? "\(lecture.progress.selectedPageCount) / \(lecture.pageCount)" : "No slides")
-                .foregroundStyle(Theme.quiet).frame(width: 75, alignment: .leading)
-            Text(Format.moduleLectureCardCount(lecture)).frame(width: 150, alignment: .leading)
-            status.frame(width: 170, alignment: .leading)
-            rowAction.frame(width: 76, alignment: .trailing)
+            Text(lecture.pageCount > 0 ? "\(lecture.pageCount)" : "No slides")
+                .foregroundStyle(Theme.quiet).frame(width: 52, alignment: .leading)
+            Text(Format.moduleLectureCardCount(lecture)).frame(width: 128, alignment: .leading)
+            status.frame(width: 176, alignment: .leading)
+            rowAction.frame(width: 80, alignment: .trailing)
         }
         .font(Theme.body)
-        .padding(.horizontal, 20).padding(.vertical, 14)
+        .padding(.horizontal, 20).frame(height: 46)
         .contentShape(Rectangle())
         .overlay { if dropCount > 0 { dropTarget } }
         .contextMenu {
@@ -470,8 +460,7 @@ private struct LectureRow: View {
             if let progress { LectureDestination.open(progress, in: lecture.moduleID, model: model) }
             else { open(nil) }
         }
-        if progress?.status == .toReview { button.buttonStyle(PrimaryButtonStyle()) }
-        else { button.buttonStyle(SecondaryButtonStyle()) }
+        button.buttonStyle(SecondaryButtonStyle(size: .sm))
     }
 
     @ViewBuilder private var status: some View {

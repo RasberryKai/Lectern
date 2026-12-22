@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240" fill="none" role="img" aria-label="ledger scene">
+  <defs><pattern id="dots-teal-ledger-scene" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.1" fill="#5A968F" opacity=".35"></circle></pattern></defs>
+  <rect width="400" height="240" fill="#E3F0EE"></rect><rect width="400" height="240" fill="url(#dots-teal-ledger-scene)"></rect><g transform="rotate(-3 200 150)">
+  <rect x="88" y="42" width="236" height="230" rx="9" fill="#FFFCF3" stroke="#245F5A" stroke-width="3"></rect>
+  <path d="M88 51a9 9 0 0 1 9-9h218a9 9 0 0 1 9 9v31H88z" fill="#245F5A"></path>
+  <text x="236" y="72" text-anchor="middle" fill="#FFFCF3" font-family="Inter,system-ui,sans-serif" font-weight="600" font-size="19">Dr</text>
+  <text x="290" y="72" text-anchor="middle" fill="#FFFCF3" font-family="Inter,system-ui,sans-serif" font-weight="600" font-size="19">Cr</text>
+  <path d="M208 82V272M264 82V272M88 130H324M88 176H324M88 222H324" stroke="#245F5A" stroke-width="1.6" opacity=".55"></path>
+  <path d="M106 106H180M106 152H190M120 198H176M222 106H250M276 152H310M222 198H246M276 198H304" stroke="#245F5A" stroke-width="5" stroke-linecap="round"></path></g></svg>
