@@ -160,10 +160,17 @@ final class StudySessionModel {
     var againCount: Int { queue.dropFirst(position).count(where: \.isRetry) }
     var distinctGradeCount: Int { gradedIDs.count }
     var queueProgress: (completed: Int, total: Int) {
-        // A card leaves the queue only when none of its attempts remain ahead of the cursor.
-        let pending = Set(queue[position...].lazy.map { CardKey($0.entry) })
-        let completed = Set(queue[..<position].lazy.map { CardKey($0.entry) }).subtracting(pending)
-        return (completed.count, completed.count + pending.count)
+        // Clearing a card finishes one piece of work for good. If it becomes due again, that is new
+        // work, so only the total grows. A retry after a miss continues the piece it came from.
+        var completed = 0
+        var continued: Set<CardKey> = []
+        for index in queue.indices.reversed() {
+            let key = CardKey(queue[index].entry)
+            if index < position, !continued.contains(key) { completed += 1 }
+            if queue[index].isRetry { continued.insert(key) } else { continued.remove(key) }
+        }
+        let pending = Set(queue[position...].lazy.map { CardKey($0.entry) }).count
+        return (completed, completed + pending)
     }
 
     private static func scopeLabel(for scope: StudyScope, in app: AppModel) -> String {
