@@ -57,7 +57,6 @@ extension Job {
 struct CardRunBlock: View {
     let model: LectureWindowModel
     let job: Job
-    var large = false
 
     private var step: Int { job.cardStep(model.progress(job.id)) }
 
@@ -74,12 +73,11 @@ struct CardRunBlock: View {
     }
 
     private var detail: some View {
-        VStack(alignment: large ? .center : .leading, spacing: 5) {
-            Text(large ? "Writing your first cards" : "Writing your cards")
-                .font(large ? Theme.heading(28) : Theme.body.weight(.semibold))
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Writing your cards").font(Theme.body.weight(.semibold))
             TimelineView(.periodic(from: job.startedAt, by: 1)) { context in
                 let source = model.runSource(job)
-                Text("\(large ? "From \(source)" : source.prefix(1).uppercased() + source.dropFirst()) · \(job.backend.displayName) · \(job.elapsed(context.date))")
+                Text("\(source.prefix(1).uppercased() + source.dropFirst()) · \(job.backend.displayName) · \(job.elapsed(context.date))")
                     .font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
             }
             Text(status).font(Theme.caption).foregroundStyle(Theme.quiet)
@@ -88,32 +86,25 @@ struct CardRunBlock: View {
     }
 
     var body: some View {
-        if large {
-            VStack(spacing: 20) {
-                GenerationAnimation()
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                GenerationAnimation().scaleEffect(0.4).frame(width: 112, height: 80)
+                    .background(Theme.canvas).clipShape(RoundedRectangle(cornerRadius: Radius.m))
                 detail
-            }.frame(maxWidth: .infinity)
-        } else {
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    GenerationAnimation().scaleEffect(0.4).frame(width: 112, height: 80)
-                        .background(Theme.canvas).clipShape(RoundedRectangle(cornerRadius: Radius.m))
-                    detail
-                    Spacer(minLength: 0)
-                }.padding(11)
-                Divider()
-                HStack(spacing: 4) {
-                    Text("Runs on if you leave · Stop with")
-                    Image(systemName: "stop.fill").font(.system(size: 7)).accessibilityLabel("the stop button")
-                    Text("below or")
-                    ShortcutKey(text: "esc")
-                }.font(Theme.caption).foregroundStyle(Theme.quiet).lineLimit(1)
-                    .padding(.horizontal, 11).padding(.vertical, 7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
-            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.borderStrong))
+                Spacer(minLength: 0)
+            }.padding(11)
+            Divider()
+            HStack(spacing: 4) {
+                Text("Runs on if you leave · Stop with")
+                Image(systemName: "stop.fill").font(.system(size: 7)).accessibilityLabel("the stop button")
+                Text("below or")
+                ShortcutKey(text: "esc")
+            }.font(Theme.caption).foregroundStyle(Theme.quiet).lineLimit(1)
+                .padding(.horizontal, 11).padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.borderStrong))
     }
 }
 
@@ -220,7 +211,6 @@ struct MakeCardsControl: View {
                                 Text("Writing cards · \(job.elapsed(tick.date))").monospacedDigit()
                             }
                         }
-                        Image(systemName: "sidebar.right").foregroundStyle(Theme.quiet).accessibilityHidden(true)
                     }
                 }
                 .buttonStyle(SecondaryButtonStyle())

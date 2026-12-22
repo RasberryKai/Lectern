@@ -80,6 +80,56 @@ struct GenerationComposerTests {
         #expect(model.activeCards.count == 2)
     }
 
+    @Test func justAddedKeepsRatedCardsInSidebarOrderUntilTheLectureReopens() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-just-added-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        let module = try await store.createModule(name: "Just added")
+        let lecture = try await store.createLecture(Lecture(moduleID: module.id, name: "No slides"))
+        let provider = FakeAIProvider(responses: [["A", "B"], ["C", "D", "E"]].map { fronts in
+            let cards = fronts.map { #"{"front":"\#($0)","back":"Answer \#($0)","sourceSlides":[]}"# }.joined(separator: ",")
+            return AIResponse(content: #"{"message":"Done","edits":[],"newCards":[\#(cards)]}"#)
+        })
+        let app = AppModel(store: store, fixtureProviders: [provider])
+        let session = LectureSession(lecture: lecture, store: store, runner: app.runner)
+        let ref = LectureRef(moduleID: module.id, lectureID: lecture.id)
+        let model = LectureWindowModel(ref: ref, session: session, app: app)
+        func land() async throws {
+            try await session.chat(question: "Make cards", contextRefs: [], allowsCardCreation: true)
+            await app.runner.waitUntilIdle()
+            try await session.refresh()
+            model.syncEditor()
+        }
+
+        // The first cards of a lecture belong to the main list.
+        try await land()
+        #expect(model.reviewList.justAdded.isEmpty)
+        #expect(model.reviewList.rest.map(\.front) == ["A", "B"])
+
+        try await land()
+        #expect(model.reviewList.justAdded.map { $0.cards.map(\.front) } == [["C", "D", "E"]])
+        #expect(model.visibleCards.map(\.front) == ["C", "D", "E", "A", "B"])
+
+        // Rated cards keep their place and show their verdict.
+        model.selectCard(model.visibleCards[1].id)
+        await model.setVerdict(.good)
+        model.syncEditor()
+        #expect(model.selectedCard?.front == "E")
+        #expect(model.reviewList.justAdded.first?.cards.map(\.verdict) == [.unreviewed, .good, .unreviewed])
+        await model.setVerdict(.bad)
+        #expect(model.selectedCard?.front == "A")
+        #expect(model.visibleCards.map(\.front) == ["C", "D", "E", "A", "B"])
+        model.stepCard(-1)
+        #expect(model.selectedCard?.front == "E")
+        model.stepCard(-1)
+        #expect(model.selectedCard?.front == "D")
+
+        let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        let reopened = LectureWindowModel(ref: ref, session: LectureSession(lecture: saved, store: store, runner: app.runner), app: app)
+        #expect(reopened.reviewList.justAdded.isEmpty)
+        #expect(reopened.visibleCards.map(\.front) == ["A", "B", "C", "D", "E"])
+    }
+
     @Test func generateButtonSendsPendingDraftsAndOtherLectureContextWithoutSavedCurrentCards() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-generation-composer-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -150,6 +150,7 @@ final class LectureWindowModel {
         thumbnailSize = prefs.thumbnailSize
         thumbnailsVisible = prefs.sidebarVisible
         coverageShowsBacks = prefs.coverageShowsBacks
+        noteLandedCards()
         if !visibleCards.contains(where: { $0.id == selectedCardID }) { selectedCardID = visibleCards.first?.id }
         if !isStudyChat && lecture.pageCount == 0 && activeCards.isEmpty { showAsk() }
         chatDraft = lecture.currentChat.draft
@@ -235,7 +236,38 @@ final class LectureWindowModel {
 
     var canUndoReview: Bool { !readOnly && !isUndoingReview && (!pendingReview.isEmpty || session.canUndo) }
 
+    /// Cards from runs that landed while this lecture is open. Verdicts leave them here; reopening clears the list.
+    private var justAddedIDs: Set<UUID> = []
+    @ObservationIgnored private var knownCardIDs: Set<UUID> = []
+    @ObservationIgnored private var hadCards = false
+
+    private func noteLandedCards() {
+        let cards = activeCards
+        if hadCards {
+            let landed = cards.filter { $0.creationRunID != nil && !knownCardIDs.contains($0.id) }
+            if !landed.isEmpty { justAddedIDs.formUnion(landed.map(\.id)) }
+        }
+        knownCardIDs.formUnion(cards.map(\.id))
+        hadCards = !cards.isEmpty
+    }
+
+    /// The Review list from top to bottom: just added cards by run, newest first, then the rest.
+    var reviewList: (justAdded: [(job: Job, cards: [Card])], rest: [Card]) {
+        let matching = matchingCards
+        let groups = Dictionary(grouping: matching.filter { justAddedIDs.contains($0.id) }, by: \.creationRunID)
+        let landed = lecture.jobs.compactMap { job in groups[job.id].map { (job: job, cards: $0) } }
+            .sorted { ($0.job.finishedAt ?? $0.job.startedAt) > ($1.job.finishedAt ?? $1.job.startedAt) }
+        let shown = Set(landed.flatMap(\.cards).map(\.id))
+        return (landed, matching.filter { !shown.contains($0.id) })
+    }
+
+    /// Cards matching the filter and search, in the order the Review list shows them.
     var visibleCards: [Card] {
+        let list = reviewList
+        return list.justAdded.flatMap(\.cards) + list.rest
+    }
+
+    private var matchingCards: [Card] {
         var copy = lecture
         let scoped = scopedCards
         copy.cards = scoped
@@ -474,6 +506,7 @@ final class LectureWindowModel {
     /// Called when the session's lecture changes. Keeps the user's in-flight typing, but picks
     /// up text that changed elsewhere (accepted proposal, restore, undo, another window).
     func syncEditor() {
+        noteLandedCards()
         // The first chat landing has no prior selection. Preserve an existing
         // selection (and any pending edits) on every subsequent landing.
         if selectedCardID == nil, mode == .review, let first = visibleCards.first {
