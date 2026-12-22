@@ -33,20 +33,18 @@ struct TopicLecturePicker: View {
         GeometryReader { proxy in
             ZStack {
                 Theme.dialogScrim.ignoresSafeArea()
-                VStack(spacing: 0) {
+                TopicPickerPanel(availableHeight: proxy.size.height, rowCount: rows.count) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(map == nil ? "Generate topic map" : "Choose lectures").font(Theme.heading(26))
                         Text("Untick what won’t be in your exam. New lectures go in automatically.")
                             .font(Theme.selectionLabel).foregroundStyle(Theme.quiet).frame(minHeight: 20)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 28).padding(.top, 26).padding(.bottom, 14)
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            ForEach(rows) { row in
-                                rowToggle(row, slot: slots[row.id] ?? 0)
-                            }
-                        }
-                    }.frame(maxHeight: CGFloat(rows.count) * 38).padding(.horizontal, 18)
+                } lectures: {
+                    ForEach(rows) { row in
+                        rowToggle(row, slot: slots[row.id] ?? 0)
+                    }
+                } footer: {
                     HStack(spacing: 10) {
                         Text(count == 0 ? "Choose at least one lecture." : impact(map))
                             .font(Theme.body).frame(maxWidth: .infinity, alignment: .leading)
@@ -59,9 +57,7 @@ struct TopicLecturePicker: View {
                             .disabled(count == 0 || controller.working || controller.generating ||
                                       (map != nil && excluded == controller.workspace.excluded))
                     }.padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 24)
-                }.frame(width: 560).frame(maxHeight: min(836, proxy.size.height - 64))
-                    .panel(padding: 0, stroke: Theme.borderStrong)
-                    .shadow(color: Theme.shadow.opacity(0.3), radius: 35, y: 24)
+                }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -79,5 +75,28 @@ struct TopicLecturePicker: View {
                 Text(Format.count(row.pageCount, "slide"))
             }.font(Theme.selectionDetail).monospacedDigit().foregroundStyle(Theme.quiet)
         }.toggleStyle(SelectionCheckbox())
+    }
+}
+
+struct TopicPickerPanel<Header: View, Lectures: View, Footer: View>: View {
+    let availableHeight: CGFloat
+    let rowCount: Int
+    @ViewBuilder var header: Header
+    @ViewBuilder var lectures: Lectures
+    @ViewBuilder var footer: Footer
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header.fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(spacing: 0) { lectures }
+            }.frame(maxHeight: CGFloat(rowCount) * 38).padding(.horizontal, 18)
+            footer.fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: 560)
+        .panel(padding: 0, stroke: Theme.borderStrong)
+        .shadow(color: Theme.shadow.opacity(0.3), radius: 35, y: 24)
+        // Limit the proposal outside the painted surface so a short list hugs its contents.
+        .frame(maxHeight: max(0, min(836, availableHeight - 64)))
     }
 }

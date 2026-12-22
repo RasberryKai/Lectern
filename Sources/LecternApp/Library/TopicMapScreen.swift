@@ -2,6 +2,14 @@ import LecternCore
 import PDFKit
 import SwiftUI
 
+private nonisolated struct TopicOptionsAnchor: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct TopicMapScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -14,7 +22,6 @@ struct TopicMapScreen: View {
     @State private var hidden = false
     @State private var asking = false
     @State private var options = false
-    @State private var optionFrame = CGRect.zero
     @State private var screenWidth: CGFloat = 0
     @AppStorage("v2.topics.right") private var sidebarWidth = 360.0
     @State private var preview: PagePreview?
@@ -46,9 +53,11 @@ struct TopicMapScreen: View {
                     }
                     Spacer()
                     Button { options.toggle() } label: {
-                        Image(systemName: "ellipsis").frame(width: 10)
-                    }.buttonStyle(SecondaryButtonStyle()).accessibilityLabel("Topic map options")
-                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("map")) }) { optionFrame = $0 }
+                        Image(systemName: "ellipsis").frame(width: 10, height: ButtonSize.md.height)
+                    }.buttonStyle(SecondaryButtonStyle())
+                        .contentShape(Rectangle())
+                        .accessibilityLabel("Topic map options")
+                        .anchorPreference(key: TopicOptionsAnchor.self, value: .bounds) { $0 }
                     Button { asking.toggle() } label: {
                         HStack(spacing: 6) {
                             LogoMark().stroke(lineWidth: 1.1).frame(width: 14, height: 14).accessibilityHidden(true)
@@ -125,12 +134,18 @@ struct TopicMapScreen: View {
                 TopicAskPanel(controller: controller, map: map).frame(width: width)
             }
         }
-        .coordinateSpace(name: "map")
-        .overlay(alignment: .topLeading) {
-            if options {
-                Color.clear.contentShape(Rectangle()).onTapGesture { options = false }
-                optionMenu.offset(x: optionFrame.maxX - 288, y: optionFrame.maxY + 6)
-                    .onExitCommand { options = false }
+        .overlayPreferenceValue(TopicOptionsAnchor.self) { anchor in
+            if options, let anchor {
+                GeometryReader { proxy in
+                    let button = proxy[anchor]
+                    ZStack(alignment: .topTrailing) {
+                        Color.clear.contentShape(Rectangle()).onTapGesture { options = false }
+                        optionMenu
+                            .padding(.top, button.maxY + 6)
+                            .padding(.trailing, proxy.size.width - button.maxX)
+                            .onExitCommand { options = false }
+                    }
+                }
             }
         }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { screenWidth = $0 }
