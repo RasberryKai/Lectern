@@ -19,6 +19,12 @@ extension ChatSourceToolContract {
     }
 }
 
+/// What Ask AI on the topic map is doing.
+public enum TopicMapAskStep: Equatable, Sendable {
+    case searching
+    case answering(pages: Int)
+}
+
 extension JobRunner {
     private struct List: Decodable { let skills: [TopicMap.Skill] }
     private struct Match: Decodable { let question: Int; let part: String }
@@ -178,16 +184,19 @@ extension JobRunner {
         return try await store.saveExplanation(detail, partID: partID, readFrom: map, moduleID: id)
     }
 
-    public func askMap(_ question: String, in id: UUID, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
+    public func askMap(_ question: String, in id: UUID, backend: AIBackend, model: String,
+                       progress: @Sendable (TopicMapAskStep) async -> Void = { _ in }) async throws -> ModuleWorkspace {
         let workspace = try await store.workspace(id)
         guard var map = workspace.map else { throw LectureError.staleSnapshot }
         let context = try "\nRead map: " + ChatSourceToolContract.readMap(map) + "\nMaterial: " +
             ChatSourceToolContract.searchMaterial(map, files: workspace.files) +
             "\nHistory: " + PromptBuilder.json(map.messages.suffix(8)) + "\nStudent: " + question
         let before = map.contents
+        await progress(.searching)
         let search = try await moduleRequest(Pages.self, backend: backend, model: model,
             prompt: TopicMapPrompt.search + context, schema: TopicMapPrompt.pages)
         let pdf = try await readPages(search.pages, from: workspace, id: id)
+        await progress(.answering(pages: search.pages.count))
         let reply = try await moduleRequest(Reply.self, backend: backend, model: model,
             prompt: TopicMapPrompt.ask + context + "\nPDF pages in order: " + PromptBuilder.json(search.pages),
             schema: TopicMapPrompt.changes, pdf: pdf)
@@ -199,6 +208,7 @@ extension JobRunner {
             map.changedMessage = map.messages.count + 1
         }
         map.messages += [question, reply.message]
+        map.chatUpdatedAt = Date()
         return try await store.publish(map, moduleID: id, revision: workspace.revision, base: before)
     }
 }

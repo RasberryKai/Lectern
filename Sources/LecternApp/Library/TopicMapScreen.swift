@@ -13,6 +13,8 @@ struct TopicMapScreen: View {
     @State private var openQuestion: Int?
     @State private var hidden = false
     @State private var asking = false
+    @State private var screenWidth: CGFloat = 0
+    @AppStorage("v2.topics.right") private var sidebarWidth = 360.0
     @State private var preview: PagePreview?
 
     private var files: [PracticeFile] { controller.workspace.files }
@@ -102,10 +104,17 @@ struct TopicMapScreen: View {
                 }
             }.padding(.horizontal, 44).padding(.vertical, 30)
             if asking {
-                Rectangle().fill(Theme.border).frame(width: 1).ignoresSafeArea(edges: .top)
-                TopicAskPanel(controller: controller, map: map) { asking = false }.frame(width: 400).background(Theme.surface)
+                // Leaves the topic list and an open topic readable in the smallest window.
+                let maximum = max(300, min(680, screenWidth - 740))
+                let width = min(sidebarWidth, maximum)
+                PaneDivider(side: .right, width: width, maximum: maximum, defaultWidth: 360) {
+                    sidebarWidth = max(300, $0)
+                } focusChanged: { _ in
+                } collapse: { asking = false }
+                TopicAskPanel(controller: controller, map: map).frame(width: width)
             }
         }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { screenWidth = $0 }
         .sheet(item: $preview) { item in
             VStack {
                 HStack { Text(item.title).font(Theme.heading(18)); Spacer(); Button("Done") { preview = nil }.buttonStyle(SecondaryButtonStyle()) }

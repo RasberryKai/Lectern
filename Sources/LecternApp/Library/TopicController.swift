@@ -2,6 +2,12 @@ import LecternCore
 import SwiftUI
 
 @Observable final class TopicController {
+    struct AskFailure {
+        let question: String
+        let message: String
+        let stopped: Bool
+    }
+
     let moduleID: UUID
     var workspace = ModuleWorkspace()
     var error: String?
@@ -13,6 +19,13 @@ import SwiftUI
     /// Parts being explained, with the text written so far. Independent of `working` and `generating`.
     private(set) var explaining: [UUID: TopicMap.Explanation?] = [:]
     private(set) var explainErrors: [UUID: String] = [:]
+    /// Ask AI outlives the sidebar, so closing it keeps the draft, the running question and a failure.
+    var askDraft = ""
+    private(set) var asking: String?
+    private(set) var askStep = TopicMapAskStep.searching
+    private(set) var stoppingAsk = false
+    private(set) var askFailure: AskFailure?
+    private var askTask: Task<Void, Never>?
     private var task: Task<Void, Never>?
     private var refreshPending = false
     private var signature: [String]?
@@ -104,9 +117,60 @@ import SwiftUI
         explaining[id] = draft
     }
 
+    func ask(_ app: AppModel, _ question: String) {
+        guard !working && !generating else { return }
+        working = true
+        asking = question
+        askStep = .searching
+        askFailure = nil
+        askTask = Task {
+            defer {
+                working = false
+                asking = nil
+                stoppingAsk = false
+                askTask = nil
+                resume(app)
+            }
+            do {
+                let result = try await app.runner.askMap(question, in: moduleID, backend: app.settings.backend,
+                                                         model: app.settings.selectedModel) { step in
+                    await MainActor.run { self.askStep = step }
+                }
+                if result.revision >= workspace.revision { workspace = result }
+            } catch {
+                let stopped = Task.isCancelled
+                askFailure = AskFailure(question: question, message: stopped ? "The topic map didn’t change." : error.localizedDescription,
+                                        stopped: stopped)
+            }
+        }
+    }
+
+    func stopAsking() {
+        guard let askTask else { return }
+        stoppingAsk = true
+        askTask.cancel()
+    }
+
+    func dismissAskFailure() {
+        if askDraft.isEmpty, let askFailure { askDraft = askFailure.question }
+        askFailure = nil
+    }
+
     func newChat(_ app: AppModel) {
         let revision = workspace.revision
+        askFailure = nil
         update(app) { try await app.store.newMapChat(self.moduleID, revision: revision) }
+    }
+
+    func resumeChat(_ app: AppModel, _ chatID: UUID) {
+        let revision = workspace.revision
+        askFailure = nil
+        update(app) { try await app.store.resumeMapChat(self.moduleID, chatID: chatID, revision: revision) }
+    }
+
+    func deleteChat(_ app: AppModel, _ chatID: UUID) {
+        let revision = workspace.revision
+        update(app) { try await app.store.deleteMapChat(self.moduleID, chatID: chatID, revision: revision) }
     }
 
     func acknowledge(_ app: AppModel, undo: Bool) {

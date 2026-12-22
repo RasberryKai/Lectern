@@ -11,8 +11,6 @@ struct AskPanel: View {
     let cardID: UUID?
     var focus: FocusState<EditorField?>.Binding
     var offersAskActivity = false
-    @State private var composerHeight = ChatComposerTextView.minimumHeight
-    @State private var composerHasContentAbove = false
     @State private var composerChipHeight: CGFloat = 23
     @State private var explicitlyFollowsScreen = false
     @State private var explicitlyPinnedStudyCards: Set<UUID> = []
@@ -283,26 +281,7 @@ struct AskPanel: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: Radius.l).fill(Theme.ink)
-                .overlay(LogoMark().fill(Theme.surface).frame(width: 19, height: 19))
-                .frame(width: 47, height: 47)
-                .accessibilityHidden(true)
-            Text(screenEyebrow)
-                .font(Theme.eyebrow).tracking(0.65).textCase(.uppercase)
-                .foregroundStyle(Theme.quiet).padding(.top, 19)
-            Text(emptyTitle)
-                .font(Theme.heading(emptyLecture ? 24 : 27)).tracking(-0.9).foregroundStyle(Theme.ink)
-                .accessibilityAddTraits(.isHeader).padding(.top, 7)
-            Text(emptyLine)
-                .font(.system(size: 13.5)).foregroundStyle(Theme.quiet)
-                .lineSpacing(2).frame(maxWidth: 250).padding(.top, 8)
-        }
-        .multilineTextAlignment(.center)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity)
-        .containerRelativeFrame(.vertical) { length, _ in max(0, length - 36) }
-        .accessibilityElement(children: .combine)
+        ChatEmptyState(eyebrow: screenEyebrow, title: emptyTitle, line: emptyLine, titleSize: emptyLecture ? 24 : 27)
     }
     @ViewBuilder private var runningStatus: some View {
         if let job = model.displayedRunningChat {
@@ -328,7 +307,7 @@ struct AskPanel: View {
                    message: failure.message) {
                 HStack {
                     Button("Try again") { Task { await model.sendChat(retrying: failure) } }.buttonStyle(SecondaryButtonStyle())
-                    if needsSettings(failure.message) { Button("Open Settings") { model.app.showSettings = true }.buttonStyle(SecondaryButtonStyle()) }
+                    if ChatFailure.needsSettings(failure.message) { Button("Open Settings") { model.app.showSettings = true }.buttonStyle(SecondaryButtonStyle()) }
                     Button("Dismiss") { model.chatPreparationFailure = nil }.buttonStyle(QuietButtonStyle(size: .sm))
                 }.disabled(model.readOnly || model.isStartingChat || model.runningChat != nil || waitingFlashcard != nil)
             }
@@ -338,16 +317,13 @@ struct AskPanel: View {
                    message: job.error ?? "Lectern closed before the answer finished.") {
                 HStack {
                     Button("Try again") { Task { await model.retry(job.id) } }.buttonStyle(SecondaryButtonStyle())
-                    if needsSettings(job.error ?? "") {
+                    if ChatFailure.needsSettings(job.error ?? "") {
                         Button("Open Settings") { model.app.showSettings = true }.buttonStyle(SecondaryButtonStyle())
                     }
                     Button("Dismiss") { model.dismissedJobIDs.insert(job.id) }.buttonStyle(QuietButtonStyle(size: .sm))
                 }.disabled(model.readOnly || waitingFlashcard != nil)
             }
         }
-    }
-    private func needsSettings(_ message: String) -> Bool {
-        ["login", "auth", "sign in", "subscription profile", "configure", "api key"].contains { message.localizedCaseInsensitiveContains($0) }
     }
     private func composer(maximumChipHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -467,23 +443,15 @@ struct AskPanel: View {
     }
 
     private func composerSurface(maximumChipHeight: CGFloat, focused: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.l)
-        return VStack(alignment: .leading, spacing: 0) {
+        ChatComposerSurface(focused: focused) {
             composerAttachmentStrip
             composerChips(maximumHeight: maximumChipHeight)
-            HStack(alignment: .bottom, spacing: 7) {
+            ChatComposerRow {
                 composerEditor(focused: focused)
+            } action: {
                 if canStop { stopButton }
-                else { composerAction(icon: "arrow.up", label: "Send", disabled: !canSend, action: send) }
+                else { ChatComposerAction(icon: "arrow.up", label: "Send", disabled: !canSend, action: send) }
             }
-            .padding(.leading, 13).padding(.trailing, 9).padding(.vertical, 9)
-        }
-        .background { shape.fill(Theme.surface) }
-        .overlay {
-            if focused {
-                shape.strokeBorder(Theme.aiWash, lineWidth: 3).padding(-2)
-            }
-            shape.strokeBorder(focused ? Theme.ai : Theme.borderStrong)
         }
     }
 
@@ -502,40 +470,12 @@ struct AskPanel: View {
     }
 
     private func composerEditor(focused: Bool) -> some View {
-        ZStack(alignment: .leading) {
-            if model.chatDraft.isEmpty {
-                Text(composerPlaceholder)
-                    .font(.system(size: ChatComposerTextView.fontSize)).foregroundStyle(Theme.faint)
-                    .lineLimit(1).allowsHitTesting(false).accessibilityHidden(true)
-            }
-            ChatComposerTextView(
-                text: Binding(get: { model.chatDraft }, set: { model.setChatDraft($0) }),
-                height: $composerHeight, hasContentAbove: $composerHasContentAbove,
-                placeholder: composerPlaceholder, sourceRange: promptSourceRange,
-                focused: focused, editable: !model.readOnly && model.chatAttachmentPreview == nil,
-                onFocus: { hasFocus in
-                    if hasFocus { focus.wrappedValue = .ask }
-                    else if focus.wrappedValue == .ask { focus.wrappedValue = nil }
-                }, onSend: send, onMenuKey: menuKey,
-                onFlashcardKey: model.handleAskFlashcardKey,
-                onImages: { images in Task { await model.importChatImages(images) } },
-                onPastedTextAttachment: { text in Task { await model.importChatText(text) } })
-                .focused(focus, equals: .ask)
-                .frame(height: composerHeight)
-                .mask(alignment: .top) { composerEditorMask }
-        }
-    }
-
-    @ViewBuilder private var composerEditorMask: some View {
-        if composerHasContentAbove {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 10)
-                Color.black
-            }
-        } else {
-            Color.black
-        }
+        ChatComposerInput(text: Binding(get: { model.chatDraft }, set: { model.setChatDraft($0) }),
+                          placeholder: composerPlaceholder, sourceRange: promptSourceRange,
+                          editable: !model.readOnly && model.chatAttachmentPreview == nil, focus: focus,
+                          onSend: send, onMenuKey: menuKey, onFlashcardKey: model.handleAskFlashcardKey,
+                          onImages: { images in Task { await model.importChatImages(images) } },
+                          onPastedTextAttachment: { text in Task { await model.importChatText(text) } })
     }
 
     private var composerSourcesPicker: some View {
@@ -547,23 +487,9 @@ struct AskPanel: View {
                           })
     }
 
-    private func composerAction(icon: String, label: String, disabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 28, height: 28)
-                .foregroundStyle(Theme.surface)
-                .background(disabled ? Theme.borderStrong : Theme.ink, in: .rect(cornerRadius: Radius.m))
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .help(label)
-        .accessibilityLabel(label)
-    }
-
     private var stopButton: some View {
-        composerAction(icon: "stop.fill", label: model.isStoppingChat ? "Stopping…" : "Stop answer",
-                       disabled: model.isStoppingChat, action: stop)
+        ChatComposerAction(icon: "stop.fill", label: model.isStoppingChat ? "Stopping…" : "Stop answer",
+                           disabled: model.isStoppingChat, action: stop)
     }
 
     private func stop() { Task { await model.stopCurrentChat() } }
@@ -824,155 +750,82 @@ struct ConceptEndLine: View {
     }
 }
 
+/// Earlier chats and New chat, for lecture and Study chats.
 struct ChatHistoryControls: View {
     @Bindable var model: LectureWindowModel
+
+    var body: some View {
+        let busy = model.pendingNewChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity
+        ChatHistoryButtons(
+            chats: model.earlierChats.map {
+                ChatHistoryEntry(id: $0.id, title: $0.title, updatedAt: $0.updatedAt, messageCount: $0.messages.count,
+                                 isRunning: model.lecture.hasRunningAnswer(in: $0.id))
+            },
+            canStart: !model.readOnly && !busy, canResume: !busy,
+            canDelete: !model.readOnly && model.pendingNewChat == nil,
+            newChat: { await model.newChat() }, resume: { await model.resumeChat($0) }, delete: { await model.deleteChat($0) })
+    }
+}
+
+struct ChatHistoryEntry: Identifiable {
+    let id: UUID
+    let title: String
+    let updatedAt: Date
+    let messageCount: Int
+    var isRunning = false
+}
+
+/// The header tools of every Ask AI sidebar.
+struct ChatHistoryButtons: View {
+    let chats: [ChatHistoryEntry]
+    let canStart: Bool
+    let canResume: Bool
+    let canDelete: Bool
+    let newChat: () async -> Void
+    let resume: (UUID) async -> Void
+    let delete: (UUID) async -> Void
     @State private var history = false
     @State private var deleting: UUID?
+
     var body: some View {
         HStack(spacing: 10) {
             Button { history.toggle() } label: { Image(systemName: "clock.arrow.circlepath") }
-                .help("Earlier chats").popover(isPresented: $history, arrowEdge: .bottom) { historyList }
-            Button { Task { await model.newChat() } } label: { Image(systemName: "square.and.pencil") }
+                .help("Earlier chats").accessibilityLabel("Earlier chats")
+                .popover(isPresented: $history, arrowEdge: .bottom) { historyList }
+            Button { Task { await newChat() } } label: { Image(systemName: "square.and.pencil") }
                 .help("New chat · ⌘N").accessibilityLabel("New chat")
-                .disabled(model.readOnly || model.pendingNewChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
+                .disabled(!canStart)
         }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.quiet)
     }
+
     private var historyList: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Earlier chats").font(.system(size: 14, weight: .semibold))
-            if model.earlierChats.isEmpty { Text("Your previous chats will appear here.").font(Theme.small).foregroundStyle(Theme.quiet) }
+            if chats.isEmpty { Text("Your previous chats will appear here.").font(Theme.small).foregroundStyle(Theme.quiet) }
             ScrollView {
                 VStack(spacing: 8) {
-                    ForEach(model.earlierChats) { chat in
+                    ForEach(chats) { chat in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Button { Task { await model.resumeChat(chat.id); history = false } } label: {
+                                Button { Task { await resume(chat.id); history = false } } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(chat.title.isEmpty ? "Untitled chat" : chat.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
-                                        Text("\(chat.updatedAt.formatted(date: .abbreviated, time: .omitted)) · \(chat.messages.count) messages").font(Theme.caption).foregroundStyle(Theme.faint)
+                                        Text("\(chat.updatedAt.formatted(date: .abbreviated, time: .omitted)) · \(chat.messageCount) messages").font(Theme.caption).foregroundStyle(Theme.faint)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                }.buttonStyle(.plain).disabled(model.pendingNewChat != nil || model.isStartingChat || model.isImportingChatImages || model.isShowingAskActivity)
-                                if model.lecture.hasRunningAnswer(in: chat.id) {
+                                }.buttonStyle(.plain).disabled(!canResume)
+                                if chat.isRunning {
                                     SketchGlyph().accessibilityLabel("Running")
                                 } else {
-                                    Button { deleting = chat.id } label: { Image(systemName: "trash").foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("Delete chat").disabled(model.readOnly || model.pendingNewChat != nil)
+                                    Button { deleting = chat.id } label: { Image(systemName: "trash").foregroundStyle(Theme.faint) }.buttonStyle(.plain).help("Delete chat").disabled(!canDelete)
                                 }
                             }
                             if deleting == chat.id {
-                                HStack { Text("Delete this chat?").font(Theme.small); Spacer(); Button("Cancel") { deleting = nil }; Button("Delete", role: .destructive) { Task { await model.deleteChat(chat.id); deleting = nil } } }.font(Theme.small)
+                                HStack { Text("Delete this chat?").font(Theme.small); Spacer(); Button("Cancel") { deleting = nil }; Button("Delete", role: .destructive) { Task { await delete(chat.id); deleting = nil } } }.font(Theme.small)
                             }
                         }.padding(9).background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
                     }
                 }
             }.frame(maxHeight: 330)
         }.padding(16).frame(width: 310)
-    }
-}
-
-struct TopicAskPanel: View {
-    @Environment(AppModel.self) private var app
-    let controller: TopicController
-    let map: TopicMap
-    let close: () -> Void
-    @State private var question = ""
-    @State private var sent: String?
-    @FocusState private var focused: Bool
-
-    private var busy: Bool { controller.working || controller.generating }
-    private var prompt: String { question.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                Text("Ask AI").font(Theme.body.weight(.semibold))
-                Text("· Topic map").font(Theme.small).foregroundStyle(Theme.quiet)
-                Spacer()
-                Button { controller.newChat(app) } label: { Image(systemName: "square.and.pencil").frame(width: 28, height: 28) }
-                    .buttonStyle(QuietButtonStyle()).disabled(busy || map.messages.isEmpty).help("New chat").accessibilityLabel("New chat")
-                Button(action: close) { Image(systemName: "xmark").frame(width: 28, height: 28) }
-                    .buttonStyle(QuietButtonStyle()).help("Close").accessibilityLabel("Close Ask AI")
-            }.padding(.leading, 20).padding(.trailing, 10).frame(height: 52)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(map.messages.indices, id: \.self) { index in
-                        if index.isMultiple(of: 2) { bubble(map.messages[index]) }
-                        else { Text(map.messages[index]).font(Theme.body).lineSpacing(4).textSelection(.enabled) }
-                        if index == map.changedMessage, !map.changes.isEmpty { changeCard }
-                    }
-                    if let sent {
-                        bubble(sent)
-                        Text("Reading…").font(Theme.body).foregroundStyle(Theme.quiet)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-            }.defaultScrollAnchor(.bottom, for: .sizeChanges)
-            composer
-        }
-    }
-
-    private func bubble(_ text: String) -> some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: Radius.l, bottomLeadingRadius: Radius.l,
-                                           bottomTrailingRadius: Radius.s, topTrailingRadius: Radius.l)
-        return Text(text).font(Theme.body).lineSpacing(3).textSelection(.enabled)
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(Theme.inset, in: shape).overlay(shape.stroke(Theme.border))
-            .frame(maxWidth: 310, alignment: .trailing).frame(maxWidth: .infinity, alignment: .trailing)
-    }
-
-    private var changeCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(map.changes.indices, id: \.self) { index in
-                    let change = map.changes[index]
-                    if index > 0 { Divider() }
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(change.title).fontWeight(.semibold)
-                        if let before = change.before { Text(before).strikethrough().foregroundStyle(Theme.faint) }
-                        ForEach(change.after, id: \.self) { name in
-                            Text(name).foregroundStyle(Theme.accentText).padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.s))
-                        }
-                    }.padding(.vertical, 10)
-                }
-            }.padding(.horizontal, 14)
-            Divider()
-            HStack {
-                Text("On the map").foregroundStyle(Theme.quiet)
-                Spacer()
-                if map.canUndo {
-                    Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
-                }
-            }.padding(.horizontal, 14).padding(.vertical, 9)
-        }.font(Theme.body).panel(padding: 0, stroke: Theme.borderStrong)
-    }
-
-    private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Ask or change the topic map…", text: $question, axis: .vertical)
-                .textFieldStyle(.plain).font(Theme.body).lineLimit(1...6).focused($focused).onSubmit(send).padding(.vertical, 7)
-            Button(action: send) {
-                Image(systemName: "arrow.up").font(Theme.body.weight(.semibold)).foregroundStyle(Theme.surface)
-                    .frame(width: 30, height: 30)
-                    .background(prompt.isEmpty || busy ? Theme.borderStrong : Theme.accent, in: RoundedRectangle(cornerRadius: Radius.m))
-            }.buttonStyle(.plain).disabled(prompt.isEmpty || busy).accessibilityLabel("Send")
-        }.padding(.leading, 14).padding([.trailing, .vertical], 10)
-            .panel(padding: 0, stroke: focused ? Theme.ai : Theme.borderStrong)
-            .padding(.horizontal, 16).padding(.bottom, 16)
-    }
-
-    private func send() {
-        let text = prompt
-        guard !text.isEmpty, !busy else { return }
-        sent = text
-        question = ""
-        controller.update(app) {
-            defer { sent = nil }
-            do {
-                return try await app.runner.askMap(text, in: controller.moduleID, backend: app.settings.backend, model: app.settings.selectedModel)
-            } catch {
-                question = text
-                throw error
-            }
-        }
     }
 }
