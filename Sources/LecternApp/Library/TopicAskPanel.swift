@@ -1,0 +1,165 @@
+import LecternCore
+import SwiftUI
+
+/// The app's Ask AI sidebar on the topic map. It answers about the whole module and can change the map.
+struct TopicAskPanel: View {
+    @Environment(AppModel.self) private var app
+    @Bindable var controller: TopicController
+    let map: TopicMap
+    @State private var hoveredAnswer: Int?
+    @FocusState private var focus: EditorField?
+
+    private var busy: Bool { controller.working || controller.generating }
+    private var prompt: String { controller.askDraft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var question: String? { controller.asking ?? controller.askFailure?.question }
+
+    var body: some View {
+        WorkspaceSidebar {
+            SidebarHeader {
+                AskSidebarTitle()
+            } tools: {
+                ChatHistoryButtons(
+                    chats: map.earlierChats.map {
+                        ChatHistoryEntry(id: $0.id, title: $0.title, updatedAt: $0.updatedAt, messageCount: $0.messages.count)
+                    },
+                    canStart: !busy, canResume: !busy, canDelete: !busy,
+                    newChat: newChat, resume: { controller.resumeChat(app, $0) }, delete: { controller.deleteChat(app, $0) })
+            }
+        } content: {
+            transcript
+            composer
+        }
+        .task { focus = .ask }
+        .background(KeyMonitor { event, _ in
+            guard !app.showSettings, Key.modifiers(event) == .command, Key.letter(event) == "n" else { return false }
+            newChat()
+            return true
+        })
+    }
+
+    private var transcript: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                if map.messages.isEmpty, question == nil {
+                    ChatEmptyState(eyebrow: "Topic map · \(Format.count(map.lectureCount, "lecture"))",
+                                   title: "Ask about your topics",
+                                   line: "Ask what to focus on, or tell it what to change on the map.")
+                }
+                ForEach(map.messages.indices, id: \.self) { index in
+                    if index.isMultiple(of: 2) { bubble(map.messages[index]) }
+                    else { answer(index) }
+                }
+                if let question { bubble(question) }
+                if controller.asking != nil { ChatWorkingIndicator(hint) }
+                if let failure = controller.askFailure { banner(failure) }
+            }.padding(18)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+    }
+
+    private func bubble(_ text: String) -> some View {
+        HStack {
+            Spacer(minLength: 28)
+            ChatQuestionBubble(text: text)
+        }
+    }
+
+    private func answer(_ index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ChatMarkdownView(text: map.messages[index]) { _ in }
+            if index == map.changedMessage, !map.changes.isEmpty { changeCard }
+            ChatMessageAction.copy(map.messages[index])
+                .opacity(hoveredAnswer == index ? 1 : 0).accessibilityHidden(hoveredAnswer != index)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onHover { hoveredAnswer = $0 ? index : hoveredAnswer == index ? nil : hoveredAnswer }
+    }
+
+    private var hint: ChatWorkHint {
+        if controller.stoppingAsk { return ChatWorkHint(doing: "Stopping") }
+        switch controller.askStep {
+        case .searching:
+            return ChatWorkHint(doing: "Searching your lectures", glyph: .slides)
+        case .answering(let pages):
+            return ChatWorkHint(doing: pages == 0 ? "Writing the answer" : "Reading \(Format.count(pages, "page"))",
+                                done: "Searched your lectures", glyph: pages == 0 ? .writing : .slides, groups: 2)
+        }
+    }
+
+    private func banner(_ failure: TopicController.AskFailure) -> some View {
+        Banner(.bad, title: failure.stopped ? "Stopped" : "AI couldn’t finish", message: failure.message) {
+            HStack {
+                Button("Try again") { controller.ask(app, failure.question) }.buttonStyle(SecondaryButtonStyle())
+                if ChatFailure.needsSettings(failure.message) {
+                    Button("Open Settings") { app.showSettings = true }.buttonStyle(SecondaryButtonStyle())
+                }
+                Button("Dismiss") { controller.dismissAskFailure() }.buttonStyle(QuietButtonStyle(size: .sm))
+            }.disabled(busy)
+        }
+    }
+
+    private var changeCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(map.changes.indices, id: \.self) { index in
+                    let change = map.changes[index]
+                    if index > 0 { Divider() }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(change.title).fontWeight(.semibold)
+                        if let before = change.before { Text(before).strikethrough().foregroundStyle(Theme.faint) }
+                        ForEach(change.after, id: \.self) { name in
+                            Text(name).foregroundStyle(Theme.accentText).padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.s))
+                        }
+                    }.padding(.vertical, 10)
+                }
+            }.padding(.horizontal, 14)
+            Divider()
+            HStack {
+                Text("On the map").foregroundStyle(Theme.quiet)
+                Spacer()
+                if map.canUndo {
+                    Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
+                }
+            }.padding(.horizontal, 14).padding(.vertical, 9)
+        }.font(Theme.body).panel(padding: 0, stroke: Theme.borderStrong)
+    }
+
+    private var composer: some View {
+        ChatComposerSurface(focused: focus == .ask) {
+            ChatComposerRow {
+                ChatComposerInput(text: $controller.askDraft,
+                                  placeholder: controller.asking == nil ? "Ask or change the topic map" : "Ask a follow-up",
+                                  editable: true, focus: $focus, onSend: send, onMenuKey: menuKey)
+            } action: {
+                if controller.asking != nil {
+                    ChatComposerAction(icon: "stop.fill", label: controller.stoppingAsk ? "Stopping…" : "Stop answer",
+                                       disabled: controller.stoppingAsk, action: controller.stopAsking)
+                } else {
+                    ChatComposerAction(icon: "arrow.up", label: "Send", disabled: prompt.isEmpty || busy, action: send)
+                }
+            }
+        }.padding(.horizontal, 12).padding(.bottom, 12).padding(.top, 8)
+    }
+
+    private func menuKey(_ key: UInt16) -> Bool {
+        guard key == Key.escape, controller.asking != nil else { return false }
+        controller.stopAsking()
+        return true
+    }
+
+    private func newChat() {
+        focus = .ask
+        guard !busy, !map.messages.isEmpty || controller.askFailure != nil else { return }
+        controller.newChat(app)
+    }
+
+    private func send() {
+        let text = prompt
+        guard !text.isEmpty, !busy else { return }
+        controller.askDraft = ""
+        controller.ask(app, text)
+    }
+}

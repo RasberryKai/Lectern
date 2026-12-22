@@ -40,9 +40,7 @@ struct ChatMessageView: View {
                 if !message.attachments.isEmpty {
                     ChatAttachmentStrip(model: model, attachments: message.attachments, open: openAttachment)
                 }
-                if !message.text.isEmpty { Text(message.text).font(.system(size: 13.5)).lineSpacing(4).textSelection(.enabled)
-                    .padding(.horizontal, 12).padding(.vertical, 9).background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.l))
-                }
+                if !message.text.isEmpty { ChatQuestionBubble(text: message.text) }
             }
         }
     }
@@ -109,7 +107,7 @@ struct ChatMessageView: View {
         }
         if let suggestion = message.suggestion { CardSuggestionBlock(model: model, message: message, suggestion: suggestion) }
         HStack(spacing: 14) {
-            action("Copy", "doc.on.doc") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(message.text, forType: .string) }
+            ChatMessageAction.copy(message.text)
                 .opacity(hovering ? 1 : 0).accessibilityHidden(!hovering)
             if lectureChatJob?.state == .succeeded {
                 Button { Task { await model.toggleClicked(message) } } label: {
@@ -123,7 +121,7 @@ struct ChatMessageView: View {
             if message.createdCardIDs?.isEmpty != false,
                message.deletionRequests?.contains(where: { $0.state == .deleted }) != true,
                canRetryAnswer {
-                action("Retry", "arrow.clockwise") { Task { await model.retryChatAnswer(message) } }
+                ChatMessageAction(title: "Retry", symbol: "arrow.clockwise") { Task { await model.retryChatAnswer(message) } }
                     .opacity(hovering ? 1 : 0).accessibilityHidden(!hovering)
                     .disabled(model.readOnly || model.runningChat != nil || model.isShowingAskActivity)
             }
@@ -195,9 +193,6 @@ struct ChatMessageView: View {
         if job.studyEditTarget != nil, job.chatEditUndo?.isEmpty == false, job.chatEditsUndoneAt == nil { return false }
         guard model.chatEditHasFlipReplacement(job) else { return true }
         return (job.chatEditDisposition != .applied || job.chatEditsUndoneAt != nil) && !model.chatEditConflicted(job)
-    }
-    private func action(_ title: String, _ symbol: String, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) { Label(title, systemImage: symbol).font(.system(size: 10.5)) }.buttonStyle(.plain).foregroundStyle(Theme.faint)
     }
     private var quiz: some View {
         VStack(alignment: .leading, spacing: 7) {

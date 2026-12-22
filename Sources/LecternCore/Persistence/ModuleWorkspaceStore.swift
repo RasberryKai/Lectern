@@ -125,12 +125,25 @@ extension LibraryStore {
     public func newMapChat(_ id: UUID, revision: Int) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { workspace, _ in
             guard var map = workspace.map else { throw LectureError.staleSnapshot }
-            map.messages = []
-            if !map.changes.isEmpty {
-                map.changes = []
-                map.changedMessage = nil
-                map.previous = nil
+            map.openChat(nil)
+            workspace.map = map
+        }
+    }
+
+    public func resumeMapChat(_ id: UUID, chatID: UUID, revision: Int) throws -> ModuleWorkspace {
+        try changeWorkspace(id, expected: revision) { workspace, _ in
+            guard var map = workspace.map, let chat = map.earlierChats.first(where: { $0.id == chatID }) else {
+                throw LectureError.staleSnapshot
             }
+            map.openChat(chat)
+            workspace.map = map
+        }
+    }
+
+    public func deleteMapChat(_ id: UUID, chatID: UUID, revision: Int) throws -> ModuleWorkspace {
+        try changeWorkspace(id, expected: revision) { workspace, _ in
+            guard var map = workspace.map else { throw LectureError.staleSnapshot }
+            map.savedChats?.removeAll { $0.id == chatID }
             workspace.map = map
         }
     }
