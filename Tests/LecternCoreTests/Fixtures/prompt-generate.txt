@@ -19,32 +19,9 @@ SOURCE CONTEXT: lecture "Inference"; original source slides [1]. Read input.pdf,
 
 Generate atomic, transferable study cards. Every supplied source slide must be accounted for by a card or a skipped entry with a reason. Set flag when unsure or an unavoidable rule exception exists. Never invent source slide numbers.
 
-Write flip cards only. Set solve to null on every card.
+Write flip cards only.
 
 Set point to null on every card.
 
 OUTPUT CONTRACT: return only JSON conforming to:
-{"type":"object","additionalProperties":false,"required":["cards","skipped"],"properties":{"cards":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["front","back","sourceSlides","flag","solve","point"],"properties":{"front":{"type":"string"},"back":{"type":"string"},"sourceSlides":{"type":"array","items":{"type":"integer"}},"flag":{"type":["string","null"]},"solve":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/solveDraft"}]},"point":{"type":["string","null"]}}}},"skipped":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["slide","reason"],"properties":{"slide":{"type":"integer"},"reason":{"type":"string"}}}}},"$defs":{"solveDraft":{"type":"object","additionalProperties":false,"required":["skill","reason","variation","sample"],"properties":{"skill":{"type":"string"},"reason":{"type":"string"},"variation":{"type":"string"},"sample":{"$ref":"#/$defs/case"}}},"case":{"type":"object","additionalProperties":false,"required":["prompt","fields","explanation","variance"],"properties":{
-"prompt":{"type":"string"},"fields":{"type":"array","items":{"$ref":"#/$defs/field"}},"explanation":{"type":"string"},"variance":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["outcomes","weights"],"properties":{"outcomes":{"type":"array","items":{"type":"integer"}},"weights":{"type":"array","items":{"type":"integer"}}}}]}}},
-"field":{"anyOf":[
-{"type":"object","additionalProperties":false,"required":["prompt","input"],"properties":{"prompt":{"type":"string"},"input":{"$ref":"#/$defs/input"}}},
-{"type":"object","additionalProperties":false,"required":["prompt","choice"],"properties":{"prompt":{"type":"string"},"choice":{"$ref":"#/$defs/choice"}}},
-{"type":"object","additionalProperties":false,"required":["prompt","order"],"properties":{"prompt":{"type":"string"},"order":{"$ref":"#/$defs/order"}}},
-{"type":"object","additionalProperties":false,"required":["prompt","grid"],"properties":{"prompt":{"type":"string"},"grid":{"$ref":"#/$defs/grid"}}}
-]},
-"input":{"anyOf":[
-{"type":"object","additionalProperties":false,"required":["kind","answers","formats","unit","tolerance","decimalPlaces"],"properties":{"kind":{"type":"string","enum":["number"]},"answers":{"$ref":"#/$defs/strings"},"formats":{"type":"array","items":{"type":"string","enum":["decimalPoint","decimalComma","fraction","percent"]}},"unit":{"type":["string","null"]},"tolerance":{"type":["number","null"]},"decimalPlaces":{"type":["integer","null"]}}},
-{"type":"object","additionalProperties":false,"required":["kind","answers","formats"],"properties":{"kind":{"type":"string","enum":["date"]},"answers":{"$ref":"#/$defs/strings"},"formats":{"type":"array","items":{"type":"string","enum":["isoDate","dayMonthYear","monthDayYear"]}}}},
-{"type":"object","additionalProperties":false,"required":["kind","answers","language","ignoreCase","articles","allowTypo","tonesMatter"],"properties":{"kind":{"type":"string","enum":["term"]},"answers":{"$ref":"#/$defs/strings"},"language":{"type":["string","null"]},"ignoreCase":{"type":"boolean"},"articles":{"$ref":"#/$defs/strings"},"allowTypo":{"type":"boolean"},"tonesMatter":{"type":["boolean","null"]}}}
-]},
-"gridInput":{"anyOf":[
-{"$ref":"#/$defs/input"},
-{"type":"object","additionalProperties":false,"required":["kind","answers"],"properties":{"kind":{"type":"string","enum":["option"]},"answers":{"$ref":"#/$defs/strings"}}}
-]},
-"choice":{"type":"object","additionalProperties":false,"required":["options","correct","multiple","noneReason","shuffle"],"properties":{
-"options":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["label","reason"],"properties":{"label":{"type":"string"},"reason":{"type":"string"}}}},
-"correct":{"$ref":"#/$defs/strings"},"multiple":{"type":"boolean"},"noneReason":{"type":["string","null"]},"shuffle":{"type":"boolean"}}},
-"order":{"type":"object","additionalProperties":false,"required":["items","sequences"],"properties":{"items":{"$ref":"#/$defs/strings"},"sequences":{"type":"array","items":{"$ref":"#/$defs/strings"}}}},
-"grid":{"type":"object","additionalProperties":false,"required":["columns","rows","rowLabels","options","rowOrderMatters","shuffle"],"properties":{
-"columns":{"$ref":"#/$defs/strings"},"rows":{"type":"array","items":{"type":"array","items":{"$ref":"#/$defs/gridInput"}}},"rowLabels":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/strings"}]},"options":{"$ref":"#/$defs/strings"},"rowOrderMatters":{"type":"boolean"},"shuffle":{"type":"boolean"}}},
-"strings":{"type":"array","items":{"type":"string"}}}}
+{"type":"object","additionalProperties":false,"required":["cards","skipped"],"properties":{"cards":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["front","back","sourceSlides","flag","point"],"properties":{"front":{"type":"string"},"back":{"type":"string"},"sourceSlides":{"type":"array","items":{"type":"integer"}},"flag":{"type":["string","null"]},"point":{"type":["string","null"]}}}},"skipped":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["slide","reason"],"properties":{"slide":{"type":"integer"},"reason":{"type":"string"}}}}}}

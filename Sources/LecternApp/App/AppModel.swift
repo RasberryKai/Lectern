@@ -104,6 +104,15 @@ final class AppModel {
     }
     var showNewModule = false
     var settingsModuleID: UUID? = nil
+    var topicModuleID: UUID?
+    @ObservationIgnored private var topicControllers: [UUID: TopicController] = [:]
+    private(set) var topicRecoveryComplete = false
+    func topics(_ id: UUID) -> TopicController {
+        if let existing = topicControllers[id] { return existing }
+        let controller = TopicController(moduleID: id)
+        topicControllers[id] = controller
+        return controller
+    }
     /// A new import or existing lecture open in the PDF sheet.
     var pendingImport: PendingPDFImport? = nil
     /// Lecture windows read and clear this to switch mode when "Review"/"Open" targets an open window.
@@ -193,6 +202,7 @@ final class AppModel {
         }
         runner = JobRunner(store: store, providers: providers, waitsForStartupRecovery: fixtureStore == nil)
         library = LibraryService(store: store, runner: runner)
+        topicRecoveryComplete = fixtureStore != nil
     }
 
     // MARK: Startup
@@ -277,7 +287,13 @@ final class AppModel {
         }
         await configuration
         // New jobs take the configured backend and can only start after recovery.
-        if recoveredJobs { await runner.finishStartupRecovery() }
+        if recoveredJobs {
+            await runner.finishStartupRecovery()
+            topicRecoveryComplete = true
+            for module in modules where !module.isArchived {
+                topics(module.id).sync(self, rows: lectureRows(in: module.id), force: true)
+            }
+        }
         bootstrapReport = BootstrapReport(interruptedJobs: interrupted, migrations: reports, warnings: warnings)
         showBootstrapReport = interrupted > 0 || !warnings.isEmpty
             || reports.contains { !$0.failures.isEmpty || !$0.imported.isEmpty }
@@ -353,7 +369,13 @@ final class AppModel {
         let list = snapshot.modules
         if dashboard != snapshot.dashboard { dashboard = snapshot.dashboard }
         if modules != list { modules = list }
-        if lectureRowsByModule != snapshot.rowsByModule { lectureRowsByModule = snapshot.rowsByModule }
+        if lectureRowsByModule != snapshot.rowsByModule {
+            lectureRowsByModule = snapshot.rowsByModule
+            for module in list where !module.isArchived {
+                topics(module.id).sync(self, rows: lectureRows(in: module.id))
+            }
+        }
+        if let id = topicModuleID, !list.contains(where: { $0.id == id && !$0.isArchived }) { topicModuleID = nil }
         if case .module(let id) = selection, !list.contains(where: { $0.id == id }) { selection = .overview }
         if case .export(let id, _) = selection, !list.contains(where: { $0.id == id }) { selection = .overview }
         if case .flashcardExport(let id) = selection, !list.contains(where: { $0.id == id }) { selection = .flashcards }

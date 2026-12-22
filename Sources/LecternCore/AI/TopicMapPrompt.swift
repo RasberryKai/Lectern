@@ -1,0 +1,42 @@
+import Foundation
+
+/// All topic authoring instructions and wire formats live here for course-specific tuning.
+enum TopicMapPrompt {
+    static let read = """
+    Read this lecture only. List what a student must be able to DO in teaching order.
+    A topic is a skill like Recognise revenue, never a lecture or chapter. Give each topic 3–8 parts.
+    Each part is one independently testable task such as Split the price of a bundle.
+    Exclude company stories, examples, memorised definitions and isolated facts. Use short verb phrases.
+    Cite real one-based PDF pages on every part. Never fabricate coverage or pad a topic.
+    Reuse exact topic and part titles from the existing map for identical tasks, reuse the topic for
+    closely related new tasks, and keep uncertain matches separate. Never rename or remove anything.
+    """
+    static let skills = #"{"type":"object","additionalProperties":false,"required":["skills"],"properties":{"skills":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["topic","part","pages"],"properties":{"topic":{"type":"string"},"part":{"type":"string"},"pages":{"type":"array","items":{"type":"integer"}}}}}}}"#
+    static let match = """
+    Match each practice task by one-based question index to one existing part UUID, or use an empty
+    string for an uncovered task. Match the capability tested, not a shared word. Never create parts.
+    """
+    static let matches = #"{"type":"object","additionalProperties":false,"required":["matches"],"properties":{"matches":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["question","part"],"properties":{"question":{"type":"integer"},"part":{"type":"string"}}}}}}"#
+    static let explain = """
+    Explain this part concisely from the attached pages. Give a concrete worked example, using a linked
+    exercise when available. Put its problem in question and its worked solution in answer.
+    """
+    static let explanation = #"{"type":"object","additionalProperties":false,"required":["explanation","question","answer"],"properties":{"explanation":{"type":"string"},"question":{"type":"string"},"answer":{"type":"string"}}}"#
+    static let search = """
+    Read map and search the lecture and practice indexes for the student's message.
+    Return the relevant PDF pages to read, using file UUID as lectureID for practice. For an add or
+    split you MUST read the lecture pages that support the proposed changes. Use [] if none are relevant.
+    """
+    static let page = #"{"type":"object","additionalProperties":false,"required":["lectureID","page"],"properties":{"lectureID":{"type":"string"},"page":{"type":"integer"}}}"#
+    static let pages = #"{"type":"object","additionalProperties":false,"required":["pages"],"properties":{"pages":{"type":"array","items":\#(page)}}}"#
+    static let ask = """
+    Answer the latest student request using the current map and attached pages. Only change the map
+    if explicitly requested in the latest message. Return all changes together, in order, or edits=[].
+    Use exact topic and part titles. Empty part targets a topic. For add, supply new titles. For split,
+    first rename the original part if needed, then split with value=new part title. Only add and split
+    require sources, which must be attached LECTURE pages in original numbering. Otherwise sources=[].
+    For rename, value=new title. For move, value=target topic. For merge, value=target title at same level.
+    For questionType, value=type. Otherwise value="". Hide rather than delete. Never exceed 8 parts per topic.
+    """
+    static let changes = #"{"type":"object","additionalProperties":false,"required":["message","edits"],"properties":{"message":{"type":"string"},"edits":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["action","topic","part","value","sources"],"properties":{"action":{"type":"string","enum":["add","rename","move","split","merge","hide","show","pin","unpin","questionType"]},"topic":{"type":"string"},"part":{"type":"string"},"value":{"type":"string"},"sources":{"type":"array","items":\#(page)}}}}}}"#
+}

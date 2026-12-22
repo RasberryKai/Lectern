@@ -20,6 +20,9 @@ struct ModuleView: View {
     @State private var emptyRowFrames: [Int: CGRect] = [:]
     @State private var dropSlot: Int?
     @State private var importing = false
+    /// The lecture table needs about 640 points, so practice material moves below it in a narrow window.
+    @State private var narrow = false
+    private var controller: TopicController { model.topics(moduleID) }
 
     private var module: Module? { model.module(moduleID) }
     private var progress: ModuleProgress? { model.progress(moduleID) }
@@ -40,47 +43,45 @@ struct ModuleView: View {
         VStack(spacing: 0) {
             if archived { ReadOnlyBanner() }
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    header
-                    HStack {
-                        Text(summaryLine).font(Theme.body).foregroundStyle(Theme.quiet)
-                        Spacer()
-                        if !archived && !model.studyLoading { flashcardsLink }
+                VStack(alignment: .leading, spacing: 24) {
+                    VStack(spacing: 0) {
+                        header
+                        Divider()
+                        TopicMapLine(controller: controller, count: lectures.filter { $0.pageCount > 0 }.count)
+                    }.panel(padding: 0).clipShape(RoundedRectangle(cornerRadius: Radius.l))
+                    let columns = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
+                                         : AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+                    columns {
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack(spacing: 14) {
+                                Text("Lectures").font(Theme.heading(20)).fixedSize()
+                                if !lectures.isEmpty { Text(summaryLine).font(Theme.body).foregroundStyle(Theme.quiet).lineLimit(1) }
+                                Spacer()
+                                if !lectures.isEmpty && !archived && !model.studyLoading { flashcardsLink }
+                            }.frame(height: 30)
+                            if !slots.isEmpty { numberedSlots }
+                            table
+                            lectureArchive
+                        }
+                        PracticeMaterialBox(moduleID: moduleID, controller: controller, archived: archived)
+                            .frame(width: narrow ? nil : 316)
                     }
-                    if !slots.isEmpty { numberedSlots }
-                    table
-                    lectureArchive
                 }
-                .padding(.horizontal, 40).padding(.vertical, 36)
-                .frame(maxWidth: 1240, alignment: .leading)
+                .onGeometryChange(for: Bool.self) { $0.size.width < 980 } action: { narrow = $0 }
+                .padding(.horizontal, 40).padding(.vertical, 32)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
     // MARK: Header
 
-    private var header: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                if let module {
-                    HStack(spacing: 8) {
-                        Text(Format.examLine(module.examDate, now: model.studyNow)).eyebrow()
-                        if let pace = progress?.cardMakingPaceCaption(now: model.studyNow) {
-                            Tag(pace, tone: .neutral, shape: .pill)
-                        }
-                    }
-                }
-                Text(module?.name ?? "Module").modifier(Theme.display).lineLimit(1)
+    @ViewBuilder private var header: some View {
+        if let module {
+            ModuleHeader(name: module.name, exam: Format.examLine(module.examDate, now: model.studyNow),
+                         look: module.look, pace: progress?.cardMakingPaceCaption(now: model.studyNow)) {
+                model.settingsModuleID = moduleID
             }
-            Spacer()
-            Button("Module settings") { model.settingsModuleID = moduleID }.buttonStyle(SecondaryButtonStyle())
-            Button {
-                Task { importing = true; await model.chooseAndImportPDFs(into: moduleID); importing = false }
-            } label: {
-                if importing { ProgressView().controlSize(.small) } else { Text("Import PDFs") }
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(archived || importing)
         }
     }
 
@@ -183,22 +184,20 @@ struct ModuleView: View {
     private var table: some View {
         let allSlots = slots
         let lastOccupied = allSlots.last { $0.lectureID != nil || $0.statusOverride != nil }?.id.index ?? 0
-        let visibleCount = showAll ? allSlots.count : min(allSlots.count, lastOccupied + 2)
+        // A new module shows only the drop row. The numbered slots above still open any planned lecture.
+        let empty = lastOccupied == 0
+        let visibleCount = empty ? 0 : showAll ? allSlots.count : min(allSlots.count, lastOccupied + 2)
         return LazyVStack(spacing: 0) {
-            HStack(spacing: 0) {
+            HStack(spacing: 12) {
                 Text("Lecture").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Slides").frame(width: 75, alignment: .leading)
-                Text("Cards").frame(width: 150, alignment: .leading)
-                Text("Progress").frame(width: 170, alignment: .leading)
-                Color.clear.frame(width: 76)
+                Text("Slides").frame(width: 52, alignment: .leading)
+                Text("Cards").frame(width: 128, alignment: .leading)
+                Text("Progress").frame(width: 176, alignment: .leading)
+                Color.clear.frame(width: 80, height: 1)
             }
             .eyebrow()
             .padding(.horizontal, 20).padding(.vertical, 12)
             Divider().overlay(Theme.border)
-            if lectures.isEmpty && (module?.plannedLectureCount ?? 0) == 0 {
-                Text("No lectures yet. Drop lecture PDFs here or use Import PDFs….")
-                    .font(Theme.body).foregroundStyle(Theme.quiet).padding(24)
-            }
             ForEach(allSlots.prefix(visibleCount)) { slot in
                 if let lectureID = slot.lectureID, let lecture = lectures.first(where: { $0.id == lectureID }) {
                     LectureRow(slotNumber: slot.id.index, lecture: lecture,
@@ -220,13 +219,22 @@ struct ModuleView: View {
             }
             if dropCount > 0 && dropLectureID == nil && dropSlot == nil {
                 dropTarget
-            } else if visibleCount < allSlots.count || showAll && lastOccupied + 2 < allSlots.count {
+            } else if !empty && visibleCount < allSlots.count || showAll && lastOccupied + 2 < allSlots.count {
                 HStack {
                     Text(showAll ? "All planned lectures" : "\(String(format: "%02d", visibleCount + 1)) to \(allSlots.count) planned · drop PDFs anywhere on the list")
                         .font(Theme.small).foregroundStyle(Theme.quiet)
                     Spacer()
                     Button(showAll ? "Show fewer" : "Show all") { showAll.toggle() }.buttonStyle(LinkButtonStyle())
                 }.padding(.horizontal, 20).padding(.vertical, 12)
+            }
+            if !archived {
+                HStack {
+                    Text("Drop PDFs here to add lectures").font(Theme.body).foregroundStyle(Theme.quiet)
+                    Spacer()
+                    Button("Choose files") {
+                        Task { importing = true; await model.chooseAndImportPDFs(into: moduleID); importing = false }
+                    }.buttonStyle(QuietButtonStyle(color: Theme.accentText)).disabled(importing)
+                }.padding(.horizontal, 20).frame(height: 46)
             }
         }
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
@@ -307,7 +315,7 @@ struct ModuleView: View {
     }
 
     private func emptySlotRow(_ slot: LectureSlot) -> some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 12) {
             HStack(spacing: 6) {
                 Text(String(format: "%02d", slot.id.index)).font(.system(size: 13, weight: .semibold))
                 Text("Not imported").italic().foregroundStyle(Theme.quiet)
@@ -316,15 +324,15 @@ struct ModuleView: View {
             Text(slot.statusOverride.map { "\(Format.statusLabel($0.cardMakingStatus)) · Manual" } ?? "Drop a PDF on this row")
                 .font(Theme.small).foregroundStyle(Theme.quiet)
             Button("Import") { Task { await model.chooseAndImportPDFs(into: moduleID, slot: slot.id.index) } }
-                .buttonStyle(LinkButtonStyle()).disabled(archived || importing)
-                .frame(width: 76, alignment: .trailing)
+                .buttonStyle(SecondaryButtonStyle(size: .sm)).disabled(archived || importing)
+                .frame(width: 80, alignment: .trailing)
                 .accessibilityLabel("Import PDF for lecture \(slot.id.index)")
             Button("Open") { openSlot(slot) }
-                .buttonStyle(LinkButtonStyle()).disabled(archived || importing)
-                .frame(width: 76, alignment: .trailing)
+                .buttonStyle(SecondaryButtonStyle(size: .sm)).disabled(archived || importing)
+                .frame(width: 80, alignment: .trailing)
         }
         .font(Theme.body)
-        .padding(.horizontal, 20).padding(.vertical, 14)
+        .padding(.horizontal, 20).frame(height: 46)
         .background(dropSlot == slot.id.index && dropCount > 0 ? Theme.goodWash : Color.clear)
     }
 
@@ -333,7 +341,7 @@ struct ModuleView: View {
 
 /// File drops on the lecture list. Reports how many files hover so the next slot can say
 /// "Drop to import 3 PDFs as lecture 05"; one PDF imports directly, several open the import sheet.
-private struct PDFDropDelegate: DropDelegate {
+struct PDFDropDelegate: DropDelegate {
     @Binding var count: Int
     /// Set while the cursor is over a lecture that can take more pages.
     @Binding var lectureID: UUID?
@@ -369,16 +377,21 @@ private struct PDFDropDelegate: DropDelegate {
         guard enabled else { return false }
         let providers = info.itemProviders(for: [.fileURL])
         Task {
-            var urls: [URL] = []
-            for provider in providers {
-                let url: URL? = await withCheckedContinuation { continuation in
-                    _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
-                }
-                if let url { urls.append(url) }
-            }
+            let urls = await Self.urls(from: providers)
             if !urls.isEmpty { perform(urls, target, targetSlot) }
         }
         return true
+    }
+
+    static func urls(from providers: [NSItemProvider]) async -> [URL] {
+        var urls: [URL] = []
+        for provider in providers {
+            let url: URL? = await withCheckedContinuation { continuation in
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
+            }
+            if let url { urls.append(url) }
+        }
+        return urls
     }
 }
 
@@ -398,20 +411,26 @@ private struct LectureRow: View {
     private var lectureName: String { Format.lectureName(lecture.name, slotNumber: slotNumber) }
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 12) {
             Button { open(nil) } label: {
-                Text(lectureName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                HStack(spacing: 10) {
+                    // Names that already start with a number keep their own numbering.
+                    if lectureName.first?.isNumber != true {
+                        Text(String(format: "%02d", slotNumber)).font(.system(size: 13, weight: .semibold))
+                    }
+                    Text(lectureName).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                }
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(lecture.pageCount > 0 ? "\(lecture.progress.selectedPageCount) / \(lecture.pageCount)" : "No slides")
-                .foregroundStyle(Theme.quiet).frame(width: 75, alignment: .leading)
-            Text(Format.moduleLectureCardCount(lecture)).frame(width: 150, alignment: .leading)
-            status.frame(width: 170, alignment: .leading)
-            rowAction.frame(width: 76, alignment: .trailing)
+            Text(lecture.pageCount > 0 ? "\(lecture.pageCount)" : "No slides")
+                .foregroundStyle(Theme.quiet).frame(width: 52, alignment: .leading)
+            Text(Format.moduleLectureCardCount(lecture)).frame(width: 128, alignment: .leading)
+            status.frame(width: 176, alignment: .leading)
+            rowAction.frame(width: 80, alignment: .trailing)
         }
         .font(Theme.body)
-        .padding(.horizontal, 20).padding(.vertical, 14)
+        .padding(.horizontal, 20).frame(height: 46)
         .contentShape(Rectangle())
         .overlay { if dropCount > 0 { dropTarget } }
         .contextMenu {
@@ -459,8 +478,7 @@ private struct LectureRow: View {
             if let progress { LectureDestination.open(progress, in: lecture.moduleID, model: model) }
             else { open(nil) }
         }
-        if progress?.status == .toReview { button.buttonStyle(PrimaryButtonStyle()) }
-        else { button.buttonStyle(SecondaryButtonStyle()) }
+        button.buttonStyle(SecondaryButtonStyle(size: .sm))
     }
 
     @ViewBuilder private var status: some View {

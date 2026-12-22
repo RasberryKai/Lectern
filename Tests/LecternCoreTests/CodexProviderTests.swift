@@ -356,7 +356,7 @@ import Testing
         #expect(result.read == [.card(card.id)])
         #expect(result.searchedLecture)
         let log = try String(contentsOf: root.appendingPathComponent("solveCaseLookup/requests.jsonl"), encoding: .utf8)
-        #expect(log.contains("get_solve_cases"))
+        #expect(!log.contains("get_solve_cases"))
         #expect(log.contains("Frozen second case"))
         #expect(log.contains(ChatSolveCaseEdit.contentHash(variant)))
         #expect(log.contains("\\\"editable\\\":true"))

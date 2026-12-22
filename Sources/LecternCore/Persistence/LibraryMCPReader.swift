@@ -165,7 +165,7 @@ public struct LibraryMCPReader {
             guard Self.containedRegularFile(candidate, in: root) else { return nil }
             return candidate
         }
-        return try body(settings, modules, lectures, .files(directories), pdf)
+        return try body(settings, modules, lectures.map(Self.visibleLecture), .files(directories), pdf)
     }
 
     private func withSQLiteSnapshot<T>(settings: LibraryMCPSettings, moduleID: UUID?,
@@ -191,11 +191,17 @@ public struct LibraryMCPReader {
             }
         }
         let active = Set(lectures.filter { !$0.isArchived }.map { "\($0.moduleID)/\($0.id)" })
-        return try body(settings, modules, lectures, .sqlite(db)) { requestedModule, requestedLecture in
+        return try body(settings, modules, lectures.map(Self.visibleLecture), .sqlite(db)) { requestedModule, requestedLecture in
             guard active.contains("\(requestedModule)/\(requestedLecture)") else { return nil }
             let candidate = LibraryLayout.source(in: root, moduleID: requestedModule, lectureID: requestedLecture)
             return Self.containedRegularFile(candidate, in: root) ? candidate : nil
         }
+    }
+
+    private static func visibleLecture(_ lecture: Lecture) -> Lecture {
+        var visible = lecture
+        visible.cards.removeAll { $0.solve != nil }
+        return visible
     }
 
     private func acquireReadLock() throws -> Int32 {

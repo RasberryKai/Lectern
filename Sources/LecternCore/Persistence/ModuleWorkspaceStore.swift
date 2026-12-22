@@ -1,0 +1,155 @@
+import Foundation
+import PDFKit
+
+extension LibrarySQLite {
+    static let workspaceSchema = """
+        CREATE TABLE IF NOT EXISTS module_workspace (
+            module_id TEXT PRIMARY KEY REFERENCES modules(id) ON DELETE CASCADE,
+            appearance BLOB NOT NULL,
+            workspace BLOB
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS practice_pdfs (
+            module_id TEXT NOT NULL REFERENCES module_workspace(module_id) ON DELETE CASCADE,
+            id TEXT NOT NULL,
+            pdf BLOB NOT NULL,
+            PRIMARY KEY(module_id,id)
+        ) STRICT;
+        """
+
+    func saveLook(_ look: ModuleLook, id: UUID) throws {
+        try execute("""
+            INSERT INTO module_workspace(module_id,appearance) VALUES (?,?)
+            ON CONFLICT(module_id) DO UPDATE SET appearance=excluded.appearance
+            """, [.text(id.uuidString), .blob(try JSONEncoder().encode(look))])
+    }
+}
+
+extension LibraryStore {
+    private func workspaceUnlocked(_ id: UUID) throws -> ModuleWorkspace {
+        _ = try moduleUnlocked(id)
+        guard let sqlite else { throw LibraryError.invalid("Upgrade this library to SQLite to use practice material and topic maps.") }
+        return try sqlite.rows("SELECT workspace FROM module_workspace WHERE module_id=? AND workspace IS NOT NULL",
+                               [.text(id.uuidString)]) { try JSONDecoder().decode(ModuleWorkspace.self, from: $0.data(0)) }.first ?? ModuleWorkspace()
+    }
+
+    public func workspace(_ id: UUID) throws -> ModuleWorkspace {
+        try locked { try workspaceUnlocked(id) }
+    }
+
+    @discardableResult
+    func changeWorkspace(_ id: UUID, expected: Int? = nil,
+                         _ change: (inout ModuleWorkspace, LibrarySQLite) throws -> Void) throws -> ModuleWorkspace {
+        try locked {
+            try requireEditable(moduleUnlocked(id))
+            var value = try workspaceUnlocked(id)
+            guard let sqlite, expected == nil || value.revision == expected else { throw LectureError.staleSnapshot }
+            try change(&value, sqlite)
+            value.revision += 1
+            try sqlite.execute("UPDATE module_workspace SET workspace=? WHERE module_id=?",
+                               [.blob(try JSONEncoder().encode(value)), .text(id.uuidString)])
+            guard try workspaceUnlocked(id) == value else { throw LectureError.staleSnapshot }
+            return value
+        }
+    }
+
+    public func practicePDF(moduleID: UUID, file: PracticeFile) throws -> Data {
+        try locked {
+            guard let pdf = try sqlite?.rows("SELECT pdf FROM practice_pdfs WHERE module_id=? AND id=?",
+                [.text(moduleID.uuidString), .text(file.id.uuidString)], map: { try $0.data(0) }).first,
+                  PromptBuilder.hash(pdf) == file.digest else { throw LibraryError.invalid("Practice PDF missing or changed.") }
+            return pdf
+        }
+    }
+
+    public func setPracticeKind(_ kind: PracticeFile.Kind?, moduleID: UUID, fileID: UUID) throws -> ModuleWorkspace {
+        try changeWorkspace(moduleID) { value, db in
+            guard let index = value.files.firstIndex(where: { $0.id == fileID }) else { throw LectureError.staleSnapshot }
+            if let kind {
+                value.files[index].kind = kind
+            } else {
+                value.files.remove(at: index)
+                try db.execute("DELETE FROM practice_pdfs WHERE module_id=? AND id=?",
+                               [.text(moduleID.uuidString), .text(fileID.uuidString)])
+            }
+        }
+    }
+
+    func addPractice(_ batch: [(PracticeFile, Data)], moduleID: UUID) throws -> ModuleWorkspace {
+        try changeWorkspace(moduleID) { value, db in
+            for (file, pdf) in batch {
+                guard !value.files.contains(where: { $0.digest == file.digest }),
+                      PromptBuilder.hash(pdf) == file.digest,
+                      let document = PDFDocument(data: pdf), !document.isLocked, document.pageCount == file.pageCount,
+                      file.pageCount > 0, file.questions.allSatisfy({ (1...file.pageCount).contains($0.page) && !$0.text.isEmpty })
+                else { throw LibraryError.invalid("Duplicate or unreadable practice file, or invalid page reference in \(file.name).") }
+                try db.execute("INSERT INTO practice_pdfs VALUES (?,?,?)",
+                               [.text(moduleID.uuidString), .text(file.id.uuidString), .blob(pdf)])
+                value.files.insert(file, at: 0)
+            }
+        }
+    }
+}
+
+extension LibraryStore {
+    /// Undo reverts the latest change: the Ask AI change if there is one, else the upload.
+    /// "Got it" only dismisses the upload notice, so an Ask AI change stays undoable.
+    public func acknowledgeMap(_ id: UUID, revision: Int, undo: Bool) throws -> ModuleWorkspace {
+        try changeWorkspace(id, expected: revision) { workspace, _ in
+            guard var map = workspace.map else { throw LectureError.staleSnapshot }
+            if undo, let prior = map.previous {
+                map.contents = prior
+                let available = Set(workspace.files.map(\.id))
+                map.contents.evidence.removeAll { !available.contains($0.fileID) }
+                for i in map.contents.topics.indices {
+                    for j in map.contents.topics[i].parts.indices {
+                        map.contents.topics[i].parts[j].sources.removeAll { map.readings[$0.lectureID] == nil }
+                    }
+                }
+                map.prune()
+            }
+            let chatChange = !map.changes.isEmpty
+            if !undo || !chatChange {
+                map.notice = nil
+                map.changedFileID = nil
+            }
+            if undo || !chatChange {
+                map.changes = []
+                map.changedMessage = nil
+                map.previous = nil
+            }
+            workspace.map = map
+        }
+    }
+
+    /// Starts an empty Ask AI chat. Its last change stays on the map and can no longer be undone.
+    public func newMapChat(_ id: UUID, revision: Int) throws -> ModuleWorkspace {
+        try changeWorkspace(id, expected: revision) { workspace, _ in
+            guard var map = workspace.map else { throw LectureError.staleSnapshot }
+            map.messages = []
+            if !map.changes.isEmpty {
+                map.changes = []
+                map.changedMessage = nil
+                map.previous = nil
+            }
+            workspace.map = map
+        }
+    }
+
+    func publish(_ map: TopicMap, moduleID: UUID, revision: Int) throws -> ModuleWorkspace {
+        try Task.checkCancellation()
+        return try changeWorkspace(moduleID, expected: revision) { value, _ in
+            let module = try moduleUnlocked(moduleID)
+            let lectures = try lectureListUnlocked(in: module).filter { !$0.isArchived && $0.pageCount > 0 }
+            let pages = Dictionary(uniqueKeysWithValues: lectures.map { ($0.id, $0.pageCount) })
+            guard Set(pages.keys) == Set(map.readings.keys),
+                  map.topics.flatMap(\.parts).flatMap(\.sources).allSatisfy({ $0.page > 0 && $0.page <= pages[$0.lectureID, default: 0] })
+            else { throw LectureError.staleSnapshot }
+            for lecture in lectures {
+                let url = sourceURL(moduleID: moduleID, lectureID: lecture.id)
+                guard try LibraryLayout.assetHash(url) == map.readings[lecture.id]?.digest else { throw LectureError.staleSnapshot }
+            }
+            try Task.checkCancellation()
+            value.map = map
+        }
+    }
+}

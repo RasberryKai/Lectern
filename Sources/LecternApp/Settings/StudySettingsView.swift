@@ -30,9 +30,6 @@ struct StudySettingsTab: View {
                 if let error = error ?? model.studyPreferencesAutosave.error {
                     ErrorBanner(message: error)
                 }
-                studyBlock("Screen-facing reminder") {
-                    StudyReminderSetting()
-                }
                 studyBlock("Daily workload") {
                     studyRow("New cards per module per day") {
                         StudyNumber(value: preferences.defaults.newCardLimit, range: 0...Int.max, unit: "cards", label: "New cards per module per day")
@@ -59,9 +56,7 @@ struct StudySettingsTab: View {
                 studyBlock("Timing") {
                     retention(preferences.defaults.desiredRetention)
                     Divider()
-                    firstCorrect("First correct answer, flip card", preferences.defaults.flipFirstCorrect)
-                    Divider()
-                    firstCorrect("First correct answer, solve card", preferences.defaults.solveFirstCorrect)
+                    firstCorrect("First correct answer", preferences.defaults.flipFirstCorrect)
                     Divider()
                     retryPicker(preferences.defaults.retryAfterMiss)
                     Divider()
@@ -146,61 +141,59 @@ struct ModuleStudySettings: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 if let reloadError { ErrorBanner(message: reloadError) }
-            } else if autosave.hasPendingChanges {
-                Text("Saving…").font(Theme.small).foregroundStyle(Theme.quiet)
             }
-            studyBlock("Daily workload") {
-                override("New cards per day", \.newCardLimit, default: defaults.newCardLimit, describe: { "\($0) cards" }) {
-                    StudyNumber(value: $0, range: 0...Int.max, unit: "cards", label: "New cards per day")
+            HStack(alignment: .top, spacing: 20) {
+                VStack(spacing: 20) {
+                    studyBlock("Daily workload") {
+                        override("New cards per day", \.newCardLimit, default: defaults.newCardLimit, describe: { "\($0) cards" }) {
+                            StudyNumber(value: $0, range: 0...Int.max, unit: "cards", label: "New cards per day")
+                        }
+                    }
+                    studyBlock("Timing") {
+                        override("Desired retention", \.desiredRetention, default: defaults.desiredRetention, describe: { "\($0)%" }) {
+                            StudyNumber(value: $0, range: 80...97, unit: "%", label: "Desired retention")
+                        }
+                        Divider()
+                        override("First correct answer", \.flipFirstCorrect, default: defaults.flipFirstCorrect, describe: firstCorrectDescription) {
+                            firstCorrectControl($0, label: "First correct answer")
+                        }
+                        Divider()
+                        override("Retry after a miss", \.retryAfterMiss, default: defaults.retryAfterMiss,
+                                 describe: { $0 ? "Within 15 cards" : "Wait until due" }, control: retryControl)
+                        Divider()
+                        override("Retry delay, new card", \.newRetryMinutes, default: defaults.newRetryMinutes, describe: { "\($0) min" }) {
+                            StudyNumber(value: $0, range: 1...60, unit: "min", label: "Retry delay, new card")
+                        }
+                        Divider()
+                        override("Retry delay, established card", \.establishedRetryMinutes, default: defaults.establishedRetryMinutes, describe: { "\($0) min" }) {
+                            StudyNumber(value: $0, range: 1...60, unit: "min", label: "Retry delay, established card")
+                        }
+                        timingFlow(effective)
+                    }
                 }
-            }
-            studyBlock("Timing") {
-                override("Desired retention", \.desiredRetention, default: defaults.desiredRetention, describe: { "\($0)%" }) {
-                    StudyNumber(value: $0, range: 80...97, unit: "%", label: "Desired retention")
+                VStack(spacing: 20) {
+                    studyBlock("Session defaults") {
+                        override("Queue order", \.queueOrder, default: defaults.session.queueOrder, describe: \.title, control: queueOrder)
+                        Divider()
+                        override("New card order", \.newCardOrder, default: defaults.session.newCardOrder, describe: \.title, control: newCardOrder)
+                        Divider()
+                        override("Space related cards apart", \.spaceRelatedCards, default: defaults.session.spaceRelatedCards,
+                                 describe: { $0 ? "On" : "Off" }, help: relatedCardsSpacingHelp, control: relatedCardsSpacingToggle)
+                        Divider()
+                        override("Stop after", \.stop, default: defaults.session.stop, describe: \.summary, control: stopControl)
+                    }
+                    studyBlock("Advanced") {
+                        override("Maximum review interval", \.maximumInterval, default: defaults.maximumInterval, describe: \.summary, control: maximumInterval)
+                        Divider()
+                        override("Spread review dates", \.spreadReviewDates, default: defaults.spreadReviewDates,
+                                 describe: { $0 ? "On" : "Off" }, help: reviewDateSpreadHelp, control: reviewDateSpreadToggle)
+                        Divider()
+                        StudyRescheduleControls(moduleID: moduleID, recordCount: model.studyCatalog.decks.first { $0.id == moduleID }?.seenCount ?? 0,
+                                                settingsChanged: !sameSchedule(effective, initial.applying(to: defaults)),
+                                                hasUnsavedSettings: autosave.hasPendingChanges, moduleSaveFailed: autosave.error != nil,
+                                                expectedConfiguration: effective)
+                    }
                 }
-                Divider()
-                override("First correct answer, flip card", \.flipFirstCorrect, default: defaults.flipFirstCorrect, describe: firstCorrectDescription) {
-                    firstCorrectControl($0, label: "First correct answer, flip card")
-                }
-                Divider()
-                override("First correct answer, solve card", \.solveFirstCorrect, default: defaults.solveFirstCorrect, describe: firstCorrectDescription) {
-                    firstCorrectControl($0, label: "First correct answer, solve card")
-                }
-                Divider()
-                override("Retry after a miss", \.retryAfterMiss, default: defaults.retryAfterMiss,
-                         describe: { $0 ? "Within 15 cards" : "Wait until due" }, control: retryControl)
-                Divider()
-                override("Retry delay, new card", \.newRetryMinutes, default: defaults.newRetryMinutes, describe: { "\($0) min" }) {
-                    StudyNumber(value: $0, range: 1...60, unit: "min", label: "Retry delay, new card")
-                }
-                Divider()
-                override("Retry delay, established card", \.establishedRetryMinutes, default: defaults.establishedRetryMinutes, describe: { "\($0) min" }) {
-                    StudyNumber(value: $0, range: 1...60, unit: "min", label: "Retry delay, established card")
-                }
-                timingFlow(effective)
-            }
-            studyBlock("Session defaults") {
-                override("Card types", \.cardTypes, default: defaults.session.cardTypes, describe: \.title, control: cardTypes)
-                Divider()
-                override("Queue order", \.queueOrder, default: defaults.session.queueOrder, describe: \.title, control: queueOrder)
-                Divider()
-                override("New card order", \.newCardOrder, default: defaults.session.newCardOrder, describe: \.title, control: newCardOrder)
-                Divider()
-                override("Space related cards apart", \.spaceRelatedCards, default: defaults.session.spaceRelatedCards,
-                         describe: { $0 ? "On" : "Off" }, help: relatedCardsSpacingHelp, control: relatedCardsSpacingToggle)
-                Divider()
-                override("Stop after", \.stop, default: defaults.session.stop, describe: \.summary, control: stopControl)
-            }
-            studyBlock("Advanced") {
-                override("Maximum review interval", \.maximumInterval, default: defaults.maximumInterval, describe: \.summary, control: maximumInterval)
-                Divider()
-                override("Spread review dates", \.spreadReviewDates, default: defaults.spreadReviewDates,
-                         describe: { $0 ? "On" : "Off" }, help: reviewDateSpreadHelp, control: reviewDateSpreadToggle)
-                Divider()
-                StudyRescheduleControls(moduleID: moduleID, recordCount: model.studyCatalog.decks.first { $0.id == moduleID }?.seenCount ?? 0,
-                                        settingsChanged: !sameSchedule(effective, initial.applying(to: defaults)),
-                                        hasUnsavedSettings: autosave.hasPendingChanges, moduleSaveFailed: autosave.error != nil,
-                                        expectedConfiguration: effective)
             }
         }
         .disabled(archived || reloading)
@@ -250,8 +243,6 @@ struct StudySessionControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            studyRow("Card types") { cardTypes($options.cardTypes) }
-            Divider()
             studyRow("Queue order") { queueOrder($options.queueOrder) }
             Divider()
             studyRow("New card order") { newCardOrder($options.newCardOrder) }
@@ -324,7 +315,8 @@ private struct StudyRescheduleControls: View {
         if moduleID == nil, model.studyPreferencesAutosave.error != nil {
             return "Study settings must be saved before previewing updated due dates."
         }
-        return "Saving study settings…"
+        // A line here while autosave runs would resize the card on every change.
+        return nil
     }
 
     private func loadPreview() async {
@@ -473,11 +465,6 @@ private func retryMinutes(_ title: String, _ value: Binding<Int>) -> some View {
     studyRow(title) { StudyNumber(value: value, range: 1...60, unit: "min", label: title) }
 }
 
-private func cardTypes(_ value: Binding<StudyCardTypes>) -> some View {
-    SegmentedControl(options: StudyCardTypes.allCases.map { ($0, $0.title) },
-                     selection: value, size: .sm, label: "Card types").fixedSize()
-}
-
 private func queueOrder(_ value: Binding<StudyQueueOrder>) -> some View {
     SegmentedControl(options: StudyQueueOrder.allCases.map { ($0, $0.title) },
                      selection: value, size: .sm, label: "Queue order").fixedSize()
@@ -573,16 +560,6 @@ private func sameSchedule(_ lhs: StudyConfiguration, _ rhs: StudyConfiguration) 
     left.newCardLimit = rhs.newCardLimit
     left.session = rhs.session
     return left == rhs
-}
-
-private extension StudyCardTypes {
-    var title: String {
-        switch self {
-        case .all: "Flip and solve"
-        case .flip: "Flip only"
-        case .solve: "Solve only"
-        }
-    }
 }
 
 private extension StudyQueueOrder {

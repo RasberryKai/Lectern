@@ -75,18 +75,18 @@ public extension Lecture {
         } else if ![card.front, card.back].allSatisfy({ (try? FlashcardMathFormatter.formatForAnki($0, interpretations: card.mathInterpretations)) != nil }) { result.append(CardIssue(kind: .unresolvedMath, message: "Choose how to interpret ambiguous or unbalanced math.")) }
         return result
     }
-    func coverage(page: Int) -> Int { cards.filter { !$0.isSuperseded && $0.verdict != .bad && $0.sourcePages.contains(page) }.count }
+    func coverage(page: Int) -> Int { cards.filter { $0.isVisibleFlashcard && $0.verdict != .bad && $0.sourcePages.contains(page) }.count }
     var uncoveredSelectedPages: [Int] { slides.filter { $0.isSelected && coverage(page: $0.pageIndex + 1) == 0 }.map { $0.pageIndex + 1 } }
     func generationPages(includeCovered: Bool) -> [Int] {
         includeCovered ? slides.filter(\.isSelected).map { $0.pageIndex + 1 } : uncoveredSelectedPages
     }
     func needsReview(_ card: Card) -> Bool {
-        card.verdict.isAwaitingReview || card.proposal != nil || (card.verdict == .good && !issues(for: card).isEmpty)
+        card.isVisibleFlashcard && (card.verdict.isAwaitingReview || card.proposal != nil || (card.verdict == .good && !issues(for: card).isEmpty))
     }
 
     var visibleCards: [Card] {
         cards.filter { card in
-            guard !card.isSuperseded else { return false }
+            guard card.isVisibleFlashcard else { return false }
             switch viewPreferences.reviewFilter {
             case .all: return true
             case .aiFlagged: return card.flag != nil
@@ -279,7 +279,7 @@ public enum LectureReducer {
             let indices = try ids.map { try index($0, in: lecture) }
             guard indices.allSatisfy({ i in
                 let card = lecture.cards[i]
-                return card.creationRunID == jobID && !card.isSuperseded && card.verdict == .unreviewed
+                return card.creationRunID == jobID && card.isVisibleFlashcard && card.verdict == .unreviewed
                     && card.history.count == 1 && card.proposal == nil && card.exported == nil
             }) else { throw LectureError.invalidMetadata("These cards changed since creation. Your changes were kept.") }
             deleteCards(at: indices, ids: Set(ids), in: &lecture)

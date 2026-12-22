@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240" fill="none" role="img" aria-label="code scene">
+  <defs><pattern id="dots-d-teal-code-scene" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.1" fill="#5A968F" opacity=".35"></circle></pattern></defs>
+  <rect width="400" height="240" fill="#1C2F2D"></rect><rect width="400" height="240" fill="url(#dots-d-teal-code-scene)"></rect><g>
+  <rect x="70" y="40" width="264" height="230" rx="12" fill="#182220" stroke="#8FCBC3" stroke-width="3"></rect>
+  <path d="M70 52a12 12 0 0 1 12-12h240a12 12 0 0 1 12 12v22H70z" fill="#8FCBC3"></path>
+  <circle cx="90" cy="57" r="4.5" fill="#182220"></circle><circle cx="106" cy="57" r="4.5" fill="#182220" opacity=".7"></circle><circle cx="122" cy="57" r="4.5" fill="#182220" opacity=".45"></circle>
+  <path d="M94 100H148M160 100H220M114 124H176M188 124H260M114 148H150M162 148H230M94 172H120M114 196H200M94 220H134" stroke="#365A56" stroke-width="7" stroke-linecap="round"></path>
+  <path d="M94 100H148M114 148H150M114 196H140" stroke="#5A968F" stroke-width="7" stroke-linecap="round"></path>
+  <path d="M188 124H226" stroke="#8FCBC3" stroke-width="7" stroke-linecap="round"></path>
+  <rect x="146" y="211" width="4" height="20" fill="#8FCBC3"></rect></g></svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="0 0 400 240" fill="none" role="img" aria-label="chart scene">
+  <defs><pattern id="dots-d-teal-chart-scene" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.1" fill="#5A968F" opacity=".35"></circle></pattern></defs>
+  <rect width="400" height="240" fill="#1C2F2D"></rect><rect width="400" height="240" fill="url(#dots-d-teal-chart-scene)"></rect><g>
+  <rect x="92" y="138" width="40" height="64" rx="4" fill="#365A56" stroke="#8FCBC3" stroke-width="2.5"></rect>
+  <rect x="150" y="104" width="40" height="98" rx="4" fill="#365A56" stroke="#8FCBC3" stroke-width="2.5"></rect>
+  <rect x="208" y="122" width="40" height="80" rx="4" fill="#365A56" stroke="#8FCBC3" stroke-width="2.5"></rect>
+  <rect x="266" y="66" width="40" height="136" rx="4" fill="#8FCBC3" stroke="#8FCBC3" stroke-width="2.5"></rect>
+  <path d="M72 202H330" stroke="#8FCBC3" stroke-width="3" stroke-linecap="round"></path>
+  <path d="M100 118L170 84L228 100L300 40" stroke="#5A968F" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"></path>
+  <path d="M284 38L302 38L300 56" stroke="#5A968F" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"></path></g></svg>

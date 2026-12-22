@@ -10,7 +10,7 @@ enum LibraryMCPAppInfo {
                 ["area": "Overview", "purpose": "Plan lecture slots and optional module exam dates; distinguish empty slots, imported lectures and card-making progress."],
                 ["area": "Prepare", "purpose": "Import a lecture PDF, select relevant slides and use them as the main source when generating draft cards. Supporting sources can add context without replacing the current lecture."],
                 ["area": "Review", "purpose": "Edit and approve draft cards before studying. Preparation marked Done is not proof that the material has been learned."],
-                ["area": "Study", "purpose": "Recall flip-card answers before revealing them, or attempt solve cards before checking the answer. Study can cover a lecture or a larger selection. Lectern schedules approved, eligible cards from past review outcomes."],
+                ["area": "Study", "purpose": "Recall flip-card answers before revealing them. Study can cover a lecture or a larger selection. Lectern schedules approved, eligible cards from past review outcomes."],
                 ["area": "Ask AI", "purpose": "Use the sidebar to explain a slide, card or solution, then try recall or a fresh problem without help."],
                 ["area": "Module settings", "purpose": "Set a date-only exam date, module instructions that steer card generation, and per-module study overrides. Unset study overrides inherit global defaults. Changing module instructions affects future generation, not saved cards. Module Anki export is separate and does not transfer study history."]
             ],

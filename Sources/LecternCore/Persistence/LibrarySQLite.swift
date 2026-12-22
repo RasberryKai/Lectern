@@ -6,7 +6,7 @@ import SQLite3
 final class LibrarySQLite {
     private static let applicationID: Int32 = 0x4C435452 // LCTR
     static let filename = "library.sqlite"
-    static let schemaVersion = 4
+    static let schemaVersion = 5
     // Only used to diff a read-modify-write on this operation's connection.
     var lastLecture: Lecture?
 
@@ -49,13 +49,14 @@ final class LibrarySQLite {
                     try execute(Self.schema)
                     try execute(Self.entitySchema)
                     try execute(Self.contentSchema)
+                    try execute(Self.workspaceSchema)
                 }
             } else {
                 guard try rows("PRAGMA application_id", map: { $0.int(0) }).first == Int(Self.applicationID) else {
                     throw LibraryError.invalid("This file is not a Lectern library database.")
                 }
                 let version = try rows("PRAGMA user_version", map: { $0.int(0) }).first ?? 0
-                guard version == Self.schemaVersion || ([1,2,3].contains(version) && access == .upgrade) else { throw LibraryError.unsupportedSchema(version) }
+                guard version == Self.schemaVersion || ([1,2,3,4].contains(version) && access == .upgrade) else { throw LibraryError.unsupportedSchema(version) }
             }
             guard try rows("PRAGMA journal_mode", map: { try $0.text(0) }).first == "delete" else {
                 throw LibraryError.invalid("The Lectern library database has an unsupported journal mode.")

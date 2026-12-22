@@ -21,6 +21,7 @@ struct ModuleSettingsSheet: View {
     @State private var minimum = 0
     @State private var hasExam = false
     @State private var examDate = Date()
+    @State private var examValid = true
     @State private var archived = false
     @State private var error: String?
     @State private var saving = false
@@ -29,19 +30,25 @@ struct ModuleSettingsSheet: View {
     @State private var section: Section = .general
     @State private var studyDraft: StudyOverrides?
     @State private var initialStudy = StudyOverrides()
-    @State private var exportAnki = false
+    @State private var look = ModuleLook(name: "")
     @State private var exportContents: ModuleExportContents = .lectures
     @State private var exportStatus: ExportStatus?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text("Module settings").font(Theme.heading(32)).tracking(-1)
+                HStack(spacing: 20) {
+                    Text("Module settings").font(Theme.heading(32)).tracking(-1)
+                    Spacer()
+                    if loaded {
+                        SegmentedControl(options: [(Section.general, "General"), (Section.study, "Study"), (Section.export, "Export")],
+                                         selection: $section, size: .md, fillsWidth: true, label: "Module settings section")
+                            .frame(width: 330)
+                    }
+                }
                 if !loaded {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 } else {
-                    SegmentedControl(options: [(Section.general, "General"), (Section.study, "Study"), (Section.export, "Export")],
-                                     selection: $section, size: .md, fillsWidth: true, label: "Module settings section")
                     switch section {
                     case .general: form
                     case .study:
@@ -51,13 +58,18 @@ struct ModuleSettingsSheet: View {
                         } else {
                             ErrorBanner(message: error ?? "This module’s study settings couldn't be loaded.")
                         }
-                        Button("Back", action: close).buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+                        Divider()
+                        HStack {
+                            Text("Changes here save by themselves.").font(Theme.body).foregroundStyle(Theme.quiet)
+                            Spacer()
+                            Button("Back", action: close).buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+                        }
                     case .export: exportForm
                     }
                 }
             }
-            .padding(36)
-            .frame(maxWidth: 560, alignment: .leading)
+            .padding(.horizontal, 36).padding(.vertical, 32)
+            .frame(maxWidth: 1040, alignment: .leading)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
             .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border))
             .frame(maxWidth: .infinity)
@@ -77,17 +89,49 @@ struct ModuleSettingsSheet: View {
     }
 
     @ViewBuilder private var form: some View {
+        let date = hasExam ? try? ExamDate(date: examDate, timeZone: .current) : nil
+        ModuleHeader(name: name, exam: Format.examLine(date, now: model.studyNow), look: look)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.l))
+            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border))
+        HStack(alignment: .top, spacing: 44) {
+            VStack(alignment: .leading, spacing: 22) {
+                generalFields
+            }
+            ModuleAppearancePicker(look: $look).frame(width: 448).disabled(archived)
+        }
+
+        Divider().overlay(Theme.border)
+        if let error { ErrorBanner(message: error) }
+        HStack(spacing: 10) {
+            if archived {
+                Button("Unarchive module") { Task { await unarchive() } }.buttonStyle(LinkButtonStyle())
+            } else {
+                Button("Archive module") { Task { await startArchive() } }.buttonStyle(QuietButtonStyle())
+            }
+            Spacer()
+            Button(archived ? "Close" : "Cancel", action: close)
+                .buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+            if !archived {
+                Button(saving ? "Saving…" : "Save") { Task { await save() } }
+                    .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
+                    .disabled(saving || !examValid || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder private var generalFields: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Name").font(.system(size: 14, weight: .semibold))
+            Text("Name").font(Theme.heading(14, weight: .semibold))
             TextField("Module name", text: $name)
                 .textFieldStyle(.plain).lecternField(size: .lg)
                 .accessibilityLabel("Module name")
         }
         .disabled(archived)
 
-        HStack(alignment: .top, spacing: 32) {
+        HStack(alignment: .top, spacing: 24) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Lectures planned").font(.system(size: 14, weight: .semibold))
+                Text("Lectures planned").font(Theme.heading(14, weight: .semibold))
                 HStack(spacing: 8) {
                     Button { planned = max(minimum, planned - 1) } label: {
                         Image(systemName: "minus").frame(width: 16, height: 26)
@@ -111,26 +155,13 @@ struct ModuleSettingsSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 5) {
-                    Text("Exam date").font(.system(size: 14, weight: .semibold))
+                    Text("Exam date").font(Theme.heading(14, weight: .semibold))
                     Text("optional").font(Theme.body).foregroundStyle(Theme.quiet)
                 }
-                if hasExam {
-                    HStack {
-                        DatePicker("Exam date", selection: $examDate, displayedComponents: .date)
-                            .labelsHidden().datePickerStyle(.field)
-                        Spacer(minLength: 0)
-                        Button("Clear") { hasExam = false }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
-                    }
-                    .frame(minHeight: 20).lecternField(size: .lg)
-                } else {
-                    Button { hasExam = true } label: {
-                        Label("Add exam date", systemImage: "calendar")
-                            .frame(maxWidth: .infinity, minHeight: 26)
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                }
-                Text("Sets the pace: lectures per week to finish in time.")
-                    .font(Theme.small).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
+                ExamDateField(date: Binding(get: { hasExam ? examDate : nil }, set: { value in
+                    hasExam = value != nil
+                    if let value { examDate = value }
+                }), valid: $examValid, today: model.studyNow)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -138,35 +169,16 @@ struct ModuleSettingsSheet: View {
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 5) {
-                Text("Module instructions").font(.system(size: 14, weight: .semibold))
+                Text("Module instructions").font(Theme.heading(14, weight: .semibold))
                 Text("optional").font(Theme.body).foregroundStyle(Theme.quiet)
             }
             TextEditor(text: $instructions)
                 .font(Theme.body).scrollContentBackground(.hidden)
-                .lecternField(size: .lg, height: 84)
+                .lecternField(size: .lg, height: 163)
                 .accessibilityLabel("Module instructions").disabled(archived)
             Text("Added after your global card rules, before slide notes.")
                 .font(Theme.small).foregroundStyle(Theme.quiet)
         }
-
-        Divider().overlay(Theme.border)
-        if let error { ErrorBanner(message: error) }
-        HStack(spacing: 10) {
-            if archived {
-                Button("Unarchive module") { Task { await unarchive() } }.buttonStyle(LinkButtonStyle())
-            } else {
-                Button("Archive module") { Task { await startArchive() } }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
-            }
-            Spacer()
-            Button(archived ? "Close" : "Cancel", action: close)
-                .buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
-            if !archived {
-                Button(saving ? "Saving…" : "Save") { Task { await save() } }
-                    .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
-                    .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(.top, 8)
     }
 
     @ViewBuilder private var exportForm: some View {
@@ -174,29 +186,28 @@ struct ModuleSettingsSheet: View {
         let hasLectures = module?.lectureIDs.isEmpty == false
 
         if hasLectures {
-            SegmentedControl(options: [(false, "Lecture ZIP"), (true, "Anki deck (.apkg)")],
-                             selection: $exportAnki, size: .sm, fillsWidth: true, label: "Format")
-            .onChange(of: exportAnki) { exportStatus = nil }
-
-            if exportAnki {
-                Text("Save approved front and back cards from each active lecture, just like Flashcards. Each lecture gets its own subdeck. Solve cards and study progress are excluded.")
-                    .font(Theme.body).foregroundStyle(Theme.quiet)
-            } else {
-                Text("Save lecture PDFs, including archived lectures, in a single ZIP file.")
-                    .font(Theme.body).foregroundStyle(Theme.quiet)
-
-                VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 20) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Lecture ZIP").font(Theme.heading(20))
+                    Text("Your lecture PDFs in one ZIP file, including archived lectures.")
+                        .font(Theme.body).foregroundStyle(Theme.quiet)
                     Picker("Include in export", selection: $exportContents) {
                         Text("Lectures only").tag(ModuleExportContents.lectures)
                         Text("Lectures and notes").tag(ModuleExportContents.lecturesAndNotes)
-                        Text("Lectures, notes, and flashcards").tag(ModuleExportContents.lecturesNotesAndFlashcards)
-                    }
-                    .pickerStyle(.radioGroup)
-                    .labelsHidden()
+                        Text("Lectures, notes and flashcards").tag(ModuleExportContents.lecturesNotesAndFlashcards)
+                    }.pickerStyle(.radioGroup).labelsHidden().tint(Theme.accent)
                     Text("Notes go in the PDFs. If there are approved flashcards, the last option adds an Anki text file.")
                         .font(Theme.small).foregroundStyle(Theme.quiet)
-                }
-            }
+                    Button("Export ZIP…") { Task { await exportModule(anki: false) } }.buttonStyle(SecondaryButtonStyle())
+                }.frame(maxWidth: .infinity, alignment: .leading).panel()
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Anki deck").font(Theme.heading(20))
+                    Text("Approved cards from each active lecture as an .apkg file. Each lecture gets its own subdeck. Study progress is not included.")
+                        .font(Theme.body).foregroundStyle(Theme.quiet)
+                    Spacer()
+                    Button("Export Anki…") { Task { await exportModule(anki: true) } }.buttonStyle(SecondaryButtonStyle())
+                }.frame(maxWidth: .infinity, alignment: .leading).panel()
+            }.fixedSize(horizontal: false, vertical: true)
         } else if module != nil {
             Text("Import a lecture to export this module.")
                 .font(Theme.body).foregroundStyle(Theme.quiet)
@@ -225,17 +236,14 @@ struct ModuleSettingsSheet: View {
             Spacer()
             Button("Back", action: close)
                 .buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
-            Button(exportAnki ? "Export Anki…" : "Export ZIP…") { Task { await exportModule() } }
-                .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
-                .disabled(!hasLectures)
+
         }
     }
 
-    private func exportModule() async {
+    private func exportModule(anki: Bool) async {
         guard exportStatus != .exporting, let module = model.module(moduleID), !module.lectureIDs.isEmpty else { return }
         let contents = exportContents
         let panel = NSSavePanel()
-        let anki = exportAnki
         let suffix = anki ? "apkg" : "zip"
         if let type = UTType(filenameExtension: suffix) { panel.allowedContentTypes = [type] }
         let filename = module.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
@@ -292,6 +300,7 @@ struct ModuleSettingsSheet: View {
     private func load() async {
         do {
             let module = try await model.store.loadModule(moduleID: moduleID)
+            look = module.look
             name = module.name
             instructions = module.instructions
             originalInstructions = module.instructions
@@ -315,7 +324,7 @@ struct ModuleSettingsSheet: View {
             try await model.store.updateModuleSettings(moduleID: moduleID, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                                                        plannedLectureCount: planned, examDate: exam,
                                                        instructions: instructions == originalInstructions ? nil : instructions,
-                                                       expectedInstructions: originalInstructions)
+                                                       expectedInstructions: originalInstructions, look: look)
             try await model.reloadNow()
             dismissSettings()
         } catch {

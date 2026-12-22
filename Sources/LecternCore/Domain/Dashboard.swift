@@ -141,13 +141,13 @@ public enum DashboardBuilder {
     }
 
     static func lectureProgress(_ lecture: Lecture) -> LectureProgress {
-        let cards = lecture.cards.filter { !$0.isSuperseded }
+        let cards = lecture.cards.filter { $0.isVisibleFlashcard }
         let cardIDs = Set(cards.map(\.id))
         let review = cards.count(where: lecture.needsReview)
         let proposals = cards.count { $0.proposal != nil }
         var ready = 0, changed = 0, hasExportableCardInScope = false
         // Export actions still operate on the entire lecture.
-        for card in lecture.cards where !card.isSuperseded && card.verdict == .good
+        for card in lecture.cards where card.isVisibleFlashcard && card.verdict == .good
             && (card.solve == nil || card.verifiedSolveExample != nil) && card.currentRevisionID != nil
             && (card.exported == nil || card.changedSinceExport) && lecture.issues(for: card).isEmpty {
             ready += 1

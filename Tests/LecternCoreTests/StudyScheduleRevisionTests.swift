@@ -7,7 +7,7 @@ struct StudyScheduleRevisionTests {
     private let start = Date(timeIntervalSince1970: 1_767_312_000)
     private let utc = TimeZone(secondsFromGMT: 0)!
 
-    @Test func confirmedSolveRevisionGetsFreshScheduleAndKeepsFlipHistory() async throws {
+    @Test func hiddenSolveRevisionKeepsFlipHistory() async throws {
         let fixture = try await makeFixture(newCardLimit: 1)
         defer { try? FileManager.default.removeItem(at: fixture.root) }
 
@@ -17,122 +17,11 @@ struct StudyScheduleRevisionTests {
         let flipMemory = try await grade(.good, flip, id: flipGradeID, at: start, in: fixture.store)
         #expect(try await fixture.store.studyCatalog(now: start, timeZone: utc).introducedToday == 1)
 
-        let solve = try await convert(flip, in: fixture.store)
-        #expect(solve.id == flip.id)
-        #expect(solve.card.history.count == flip.card.history.count + 1)
-        #expect(solve.card.studyScheduleID == solve.card.currentRevisionID)
-        #expect(solve.memory == nil)
-
-        // The old session cannot spend or grade its stale flip attempt after conversion.
-        await #expect(throws: LibraryError.self) {
-            try await fixture.store.presentSolveCase(flip, presentationID: UUID(), now: start, timeZone: utc)
-        }
-        await #expect(throws: LibraryError.self) {
-            try await grade(.again, flip, at: start, in: fixture.store)
-        }
-
-        let firstPresentation = UUID()
-        let exercise = try #require(try await fixture.store.presentSolveCase(
-            solve, presentationID: firstPresentation, now: start, timeZone: utc))
-        let firstResponse = response(for: exercise, presentationID: firstPresentation)
-        // The replacement is unseen and spends the module's one new-card allowance.
-        await #expect(throws: LibraryError.self) {
-            try await grade(.good, solve, at: start, in: fixture.store, response: firstResponse)
-        }
-        #expect(try await fixture.store.studyCatalog(now: start, timeZone: utc).introducedToday == 1)
-
-        let tomorrow = start.addingTimeInterval(86_400)
-        let current = try #require(try await fixture.store.studyCatalog(now: tomorrow, timeZone: utc)
-            .decks.first?.approvedCards.first)
-        #expect(current.id == flip.id && current.memory == nil)
-        let secondPresentation = UUID()
-        let secondExercise = try #require(try await fixture.store.presentSolveCase(
-            current, presentationID: secondPresentation, now: tomorrow, timeZone: utc))
-        let solveGradeID = UUID()
-        let solveMemory = try await grade(.good, current, id: solveGradeID, at: tomorrow, in: fixture.store,
-                                          response: response(for: secondExercise, presentationID: secondPresentation))
-        #expect(solveMemory.reps == 1)
-        #expect(try await fixture.store.studyCatalog(now: tomorrow, timeZone: utc).introducedToday == 1)
-        #expect(try await fixture.store.studyCatalog(now: tomorrow, timeZone: utc)
-            .decks.first?.memory[flip.id] == solveMemory)
-
-        var journal = try StudyJournal(directory: fixture.store.moduleDirectory(fixture.module.id))
+        try await convert(flip, in: fixture.store)
+        let catalog = try await fixture.store.studyCatalog(now: start, timeZone: utc)
+        #expect(catalog.plan(now: start).cards.isEmpty)
+        let journal = try StudyJournal(directory: fixture.store.moduleDirectory(fixture.module.id))
         #expect(journal.state.memory(for: flip.id, studyScheduleID: nil) == flipMemory)
-        #expect(journal.state.memory(for: flip.id, studyScheduleID: solve.card.studyScheduleID) == solveMemory)
-
-        // Undo buttons left over from the flip session cannot mutate that inactive projection.
-        await #expect(throws: LibraryError.self) {
-            try await fixture.store.undoStudyGrade(moduleID: fixture.module.id, eventID: flipGradeID)
-        }
-        #expect(try await fixture.store.studyCatalog(now: tomorrow, timeZone: utc)
-            .decks.first?.memory[flip.id] == solveMemory)
-
-        try await fixture.store.undoStudyGrade(moduleID: fixture.module.id, eventID: solveGradeID)
-        #expect(try await fixture.store.studyCatalog(now: tomorrow, timeZone: utc)
-            .decks.first?.memory[flip.id] == nil)
-        #expect(try await fixture.store.studyCatalog(now: tomorrow, timeZone: utc).introducedToday == 0)
-        journal = try StudyJournal(directory: fixture.store.moduleDirectory(fixture.module.id))
-        #expect(journal.state.memory(for: flip.id, studyScheduleID: nil) == flipMemory)
-        #expect(journal.state.memory(for: flip.id, studyScheduleID: solve.card.studyScheduleID) == nil)
-    }
-
-    @Test(arguments: [false, true])
-    func rescheduleUsesTheActiveSolveScheduleAndReplaysAfterCacheLoss(sqlite: Bool) async throws {
-        let fixture = try await makeFixture()
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        var preferences = StudyPreferences()
-        preferences.defaults.solveFirstCorrect = .repeatAfter(10)
-        try await fixture.store.saveStudyPreferences(preferences)
-
-        let flip = try #require(try await fixture.store.studyCatalog(now: start, timeZone: utc)
-            .decks.first?.approvedCards.first)
-        let solve = try await convert(flip, in: fixture.store)
-        let presentationID = UUID()
-        let exercise = try #require(try await fixture.store.presentSolveCase(
-            solve, presentationID: presentationID, now: start, timeZone: utc))
-        let gradeID = UUID()
-        let first = try await grade(.good, solve, id: gradeID, at: start, in: fixture.store,
-                                    response: response(for: exercise, presentationID: presentationID))
-        #expect(first.awaitingLearningRepeat == true)
-        #expect(first.due == start.addingTimeInterval(600))
-
-        let before = try await fixture.store.studyCatalog(now: start, timeZone: utc)
-        if sqlite {
-            _ = try await LibraryMigrationRehearsal.cutOver(from: fixture.store.rootURL,
-                                                              retainingAt: fixture.root.appendingPathComponent("Previous"))
-            #expect(try await fixture.store.studyCatalog(now: start, timeZone: utc) == before)
-        }
-
-        var overrides = StudyOverrides()
-        overrides.solveFirstCorrect = .repeatAfter(20)
-        try await fixture.store.saveStudyOverrides(moduleID: fixture.module.id, overrides)
-        let preview = try await fixture.store.previewStudyReschedule(moduleID: fixture.module.id)
-        #expect(preview.count == 1)
-        try await fixture.store.applyStudyReschedule(preview)
-
-        let rescheduled = try #require(try await fixture.store.studyCatalog(now: start, timeZone: utc)
-            .decks.first?.approvedCards.first?.memory)
-        #expect(rescheduled.due == start.addingTimeInterval(1_200))
-        let history: Data
-        if sqlite {
-            let db = try LibrarySQLite(url: LibraryLayout.database(in: fixture.store.rootURL), access: .readWrite)
-            history = try db.committedReviewHistory(moduleID: fixture.module.id)
-            try db.execute("DELETE FROM study_projection")
-        } else {
-            let directory = fixture.store.moduleDirectory(fixture.module.id)
-            history = try Data(contentsOf: directory.appendingPathComponent(StudyJournal.journalName))
-            try FileManager.default.removeItem(at: directory.appendingPathComponent(StudyJournal.snapshotName))
-        }
-        let events = try StudyJournal.records(in: history)
-        #expect(events.contains { $0.event.schemaVersion == 2 })
-
-        let reopened = LibraryStore(rootURL: fixture.store.rootURL)
-        let restored = try #require(try await reopened.studyCatalog(now: start, timeZone: utc)
-            .decks.first?.approvedCards.first?.memory)
-        #expect(restored == rescheduled)
-        await #expect(throws: LibraryError.self) {
-            try await reopened.undoStudyGrade(moduleID: fixture.module.id, eventID: gradeID)
-        }
     }
 
     @Test func legacyScheduleEventsAndOldSnapshotAreReplayed() async throws {
@@ -195,7 +84,7 @@ struct StudyScheduleRevisionTests {
         return Fixture(root: root, store: store, module: module, lecture: lecture)
     }
 
-    private func convert(_ entry: StudyCard, in store: LibraryStore) async throws -> StudyCard {
+    private func convert(_ entry: StudyCard, in store: LibraryStore) async throws {
         let sample = SolveCaseContent(prompt: "Put the closing stages in order.", fields: [
             SolveField(prompt: "Closing stages", order: SolveOrder(items: ["Adjust", "Close", "Verify"],
                                                                      sequences: [["Adjust", "Close", "Verify"]]))
@@ -216,8 +105,6 @@ struct StudyScheduleRevisionTests {
             lecture.cards[index] = card
             try LectureReducer.reduce(&lecture, action: .setVerdict(cardID: entry.id, .good))
         }
-        return try #require(try await store.studyCatalog(now: start, timeZone: utc)
-            .decks.first(where: { $0.id == entry.moduleID })?.approvedCards.first(where: { $0.id == entry.id }))
     }
 
     private func grade(_ rating: StudyRating, _ entry: StudyCard, id: UUID = UUID(), at: Date,

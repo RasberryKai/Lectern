@@ -8,7 +8,7 @@ import WebKit
 
 @MainActor
 struct StudySessionTests {
-    @Test func studyUsesMathPreviewForSolveChoiceQuestionAndAnswers() async throws {
+    @Test func studyExcludesLegacySolveChoices() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = LibraryStore(rootURL: root)
@@ -40,31 +40,8 @@ struct StudySessionTests {
         options.stop = .complete
         await app.startStudy(scope: .module(module.id), options: options)
         let session = try #require(app.studySession)
-        await session.prepareCurrentSolveCase()
-        try #require(session.currentSolveCase != nil)
-
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: StudySessionView(session: session, isSettingsOpen: false))
-        window.contentView = host
-        defer { window.contentView = nil }
-        host.layoutSubtreeIfNeeded()
-
-        func mathViewCount(in view: NSView) -> Int {
-            if view is WKWebView { return 1 }
-            return view.subviews.reduce(0) { $0 + mathViewCount(in: $1) }
-        }
-        // The intro, field question, and two formula choices use WebKit. The plain choice stays native.
-        #expect(mathViewCount(in: host) == 4)
-
-        let answers: [SolveAnswer] = [.choice([correct], none: false)]
-        #expect(SolveChecker.check(content, answers: answers).isCorrect)
-        session.checkSolve(answers: answers)
-        #expect(session.currentSolveAnswers == answers)
-        #expect(session.revealed)
-        await session.grade(.good)
-        #expect(session.gradeCount == 1)
+        #expect(session.current == nil)
+        #expect(session.currentSolveCase == nil)
     }
 
     @Test func escapeLeavesActiveStudyOpenAndStillCancelsEditingAndOrdering() async throws {
@@ -83,7 +60,7 @@ struct StudySessionTests {
         let application = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
                               styleMask: [.borderless], backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: StudySessionView(session: session, isSettingsOpen: false))
+        let host = NSHostingView(rootView: StudySessionView(session: session))
         window.contentView = host
         defer { window.contentView = nil }
         host.layoutSubtreeIfNeeded()

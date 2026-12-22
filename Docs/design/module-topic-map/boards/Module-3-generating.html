@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Module-3-generating</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&amp;family=Newsreader:opsz,wght@6..72,600&amp;family=STIX+Two+Text:ital,wght@0,700;1,700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-pm.css">
+<style>body{margin:0}
+.lrow{display:grid;grid-template-columns:minmax(0,1fr) 52px 128px 176px 80px;gap:12px;align-items:center;padding:0 20px;height:46px;border-top:1px solid var(--line);font-size:13px}
+.lrow.lec-eyebrow{font-size:10.5px}
+.lec-srow__detail{margin-left:auto}
+.step{display:inline-flex;align-items:center;gap:6px;margin-right:12px;vertical-align:middle}
+.dot{width:15px;height:15px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.slot{flex:1;height:44px;border-radius:var(--radius-4);display:flex;align-items:flex-end;padding:0 0 6px 8px;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
+.mrow{display:flex;align-items:center;gap:11px;padding:9px 0;border-top:1px solid var(--line)}
+.mbtn{width:28px;height:28px;border:0;background:transparent;border-radius:var(--radius-8);color:var(--quiet);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none}
+.mbtn:hover,.mbtn:focus-visible,.mbtn[aria-expanded=true]{background:var(--inset);color:var(--ink)}
+.menu{position:absolute;right:0;top:50px;z-index:5;width:268px;padding:6px;border:1px solid var(--line2);border-radius:var(--radius-12);background:var(--surface);box-shadow:0 8px 24px rgb(0 0 0/.12);display:flex;flex-direction:column}
+.mi{display:grid;grid-template-columns:16px minmax(0,1fr);gap:0 8px;align-items:center;text-align:left;border:0;background:transparent;padding:8px;border-radius:var(--radius-8);cursor:pointer;font-size:13px}
+.mi:hover,.mi:focus-visible{background:var(--inset)}
+.mi small{grid-column:2;font-size:12.5px;color:var(--quiet)}
+.msep{height:1px;background:var(--line);margin:6px 8px}
+.ftile{width:30px;height:36px;border-radius:var(--radius-4);border:1px solid var(--line2);background:var(--surface);display:inline-flex;align-items:flex-end;justify-content:center;padding-bottom:4px;font-size:10.5px;font-weight:700;color:var(--quiet);flex:none}
+</style>
+</head>
+<body style="margin:0">
+<div class="w " style="width: 1440px; height: 1190px;">
+  <div class="tb" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="app">
+    <nav class="side" aria-label="Library">
+      <div class="wm"><svg width="24" height="24" viewBox="0 0 256 256" aria-hidden="true"><path d="M50 32h44v114.4l90.5-52.2 22 38.1L50 222.6z" fill="var(--pri)"></path></svg>Lectern</div>
+      <span class="lec-srow"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"></path></svg>Overview</span>
+      <p class="lec-eyebrow">Study</p>
+      <span class="lec-srow"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 7h13v12H7zM4 4h13v3M4 4v12h3"></path></svg>Flashcards<span class="lec-srow__detail">46</span></span>
+      <span class="lec-srow is-muted" style="cursor: default;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"></path></svg>Practice<span class="lec-tag lec-tag--good" style="margin-left: auto;">Soon</span></span>
+      <p class="lec-eyebrow">Modules</p>
+      
+        <a class="lec-srow is-selected" href="Module-4-ready.html"><span class="tile" style="width: 20px; height: 20px; background: rgb(227, 240, 238); color: rgb(36, 95, 90);"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 9.5h16M11 9.5V19"></path></svg></span><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><span class="sc-interp">Financial Accounting &amp; Financial Statements</span></span><span class="lec-srow__detail"><span class="sc-interp">0 / 12</span></span></a>
+      
+        <a class="lec-srow" href="Module-4-ready.html"><span class="tile" style="width: 20px; height: 20px; background: rgb(242, 234, 245); color: rgb(106, 65, 128);"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0M10.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0"></path></svg></span><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><span class="sc-interp">Psychology &amp; Organizational Behavior</span></span><span class="lec-srow__detail"><span class="sc-interp">0 / 13</span></span></a>
+      
+      <span class="lec-srow" style="margin-top: 8px; color: var(--accent-text);">+ New module</span>
+      <span style="flex: 1 1 0%;"></span>
+      <span class="lec-srow is-muted" style="cursor: default;"><span style="width: 7px; height: 7px; border-radius: 50%; background: var(--good);"></span>Claude Code ready</span>
+      <span class="lec-srow"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"></path></svg>Settings<span class="lec-srow__detail">⌘ ,</span></span>
+    </nav>
+
+    <main class="lec-canvas" style="flex: 1 1 0%; min-width: 0px; padding: 32px 40px; display: flex; flex-direction: column; gap: 24px;">
+      <section aria-label="Module" style="border-radius: var(--radius-12); overflow: hidden; border: 1px solid rgb(201, 224, 220); background: var(--surface); flex: 0 0 auto;">
+        <div style="display: flex; align-items: stretch; background: rgb(227, 240, 238); height: 236px;">
+          <div style="flex: 1 1 0%; padding: 24px 28px; display: flex; flex-direction: column; gap: 10px;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span class="tile" style="width: 28px; height: 28px; border-radius: var(--radius-8); background: var(--surface); color: rgb(36, 95, 90);"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 9.5h16M11 9.5V19"></path></svg></span>
+              <p class="lec-eyebrow" style="color: rgb(36, 95, 90);">Exam 29 Jan · 5 weeks</p>
+              <span class="lec-tag lec-tag--outline">2.2 lectures a week</span>
+            </div>
+            <h1 class="hd" style="font-size: 48px; max-width: 700px; letter-spacing: -1.9px;">Financial Accounting &amp; Financial Statements</h1>
+            <span style="flex: 1 1 0%;"></span>
+            <div><a class="lec-btn lec-btn--secondary lec-btn--md" href="Settings-general.html">Module settings</a></div>
+          </div>
+          <div style="width: 393px; flex: 0 0 auto; overflow: hidden;"><div style="display:contents"><svg viewBox="0 0 400 240" fill="none" role="img" aria-label="ledger scene" style="display: block; width: 393px; height: 236px;">
+  <defs><pattern id="dots-teal-ledger-scene" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.1" fill="#5A968F" opacity=".35"></circle></pattern></defs>
+  <rect width="400" height="240" fill="#E3F0EE"></rect><rect width="400" height="240" fill="url(#dots-teal-ledger-scene)"></rect><g transform="rotate(-3 200 150)">
+  <rect x="88" y="42" width="236" height="230" rx="9" fill="#FFFCF3" stroke="#245F5A" stroke-width="3"></rect>
+  <path d="M88 51a9 9 0 0 1 9-9h218a9 9 0 0 1 9 9v31H88z" fill="#245F5A"></path>
+  <text x="236" y="72" text-anchor="middle" fill="#FFFCF3" font-family="Inter,system-ui,sans-serif" font-weight="600" font-size="19">Dr</text>
+  <text x="290" y="72" text-anchor="middle" fill="#FFFCF3" font-family="Inter,system-ui,sans-serif" font-weight="600" font-size="19">Cr</text>
+  <path d="M208 82V272M264 82V272M88 130H324M88 176H324M88 222H324" stroke="#245F5A" stroke-width="1.6" opacity=".55"></path>
+  <path d="M106 106H180M106 152H190M120 198H176M222 106H250M276 152H310M222 198H246M276 198H304" stroke="#245F5A" stroke-width="5" stroke-linecap="round"></path></g></svg></div></div>
+        </div>
+        <div aria-live="polite" style="border-top: 1px solid rgb(201, 224, 220); padding: 20px 28px 24px;">
+          
+          
+          
+            <div style="display: flex; align-items: center; gap: 32px;">
+              <div style="flex: 1 1 0%; display: flex; flex-direction: column; gap: 6px;"><h2 class="hd" style="font-size: 20px;">Topic map</h2><p class="q" style="font-size: 13.5px; line-height: 1.5;"><span class="sc-interp">Reading FS 2.</span> You can keep working.</p></div>
+              <div style="width: 260px; display: flex; flex-direction: column; gap: 8px;"><span class="q" style="font-size: 12.5px; font-variant-numeric: tabular-nums;"><span class="sc-interp">7 of 12 lectures read</span></span><span class="lec-progress lec-progress--ai" role="progressbar" aria-label="Generating the topic map" aria-valuemin="0" aria-valuemax="12" aria-valuenow="7"><span class="lec-progress__fill" style="width: 58%; transition: width 0.15s ease-out;"></span></span></div>
+              <button type="button" class="lec-btn lec-btn--secondary lec-btn--md">Stop</button>
+            </div>
+          
+          
+        </div>
+      </section>
+
+      <div style="display: grid; grid-template-columns: minmax(0px, 1fr) 316px; gap: 24px; align-items: start;">
+        <section aria-label="Lectures" style="min-width: 0px; display: flex; flex-direction: column; gap: 14px;">
+          <div style="display: flex; align-items: center; gap: 14px; height: 30px;">
+            <h2 class="hd" style="font-size: 20px;">Lectures</h2>
+            <span class="q" style="flex: 1 1 0%;"><span class="sc-interp">0 of 12 done · 31 cards to review</span></span>
+            <a class="lec-btn lec-btn--link lec-btn--md" href="#flashcards" style="text-decoration: none; font-weight: 600;">46 approved cards are in Flashcards<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></a>
+          </div>
+          <div aria-label="Lecture slots" style="display: flex; gap: 6px;">
+            <span class="slot" style="background: var(--stage-preparing); color: var(--on-stage-preparing);"><span class="sc-interp">01</span></span><span class="slot" style="background: var(--stage-preparing); color: var(--on-stage-preparing);"><span class="sc-interp">02</span></span><span class="slot" style="background: var(--stage-preparing); color: var(--on-stage-preparing);"><span class="sc-interp">03</span></span><span class="slot" style="background: var(--stage-to-review); color: var(--on-stage-to-review);"><span class="sc-interp">04</span></span><span class="slot" style="background: var(--stage-preparing); color: var(--on-stage-preparing);"><span class="sc-interp">05</span></span><span class="slot" style="background: var(--stage-preparing); color: var(--on-stage-preparing);"><span class="sc-interp">06</span></span><span class="slot" style="background: var(--stage-preparing); color: var(--on-stage-preparing);"><span class="sc-interp">07</span></span><span class="slot" style="background: var(--stage-to-review); color: var(--on-stage-to-review);"><span class="sc-interp">08</span></span><span class="slot" style="background: var(--stage-preparing); color: var(--on-stage-preparing);"><span class="sc-interp">09</span></span><span class="slot" style="background: var(--stage-preparing); color: var(--on-stage-preparing);"><span class="sc-interp">10</span></span><span class="slot" style="background: var(--stage-preparing); color: var(--on-stage-preparing);"><span class="sc-interp">11</span></span><span class="slot" style="background: var(--stage-preparing); color: var(--on-stage-preparing);"><span class="sc-interp">12</span></span>
+          </div>
+          <div class="lec-panel" style="overflow: hidden;">
+            <div class="lrow lec-eyebrow" style="border-top: 0px; height: 36px;"><span>Lecture</span><span>Slides</span><span>Cards</span><span>Progress</span><span></span></div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">01</span></b><span><span class="sc-interp">FA 1</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">91</span></span>
+                <span class="q"><span class="sc-interp">No cards yet</span></span>
+                <span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="box-shadow: inset 0 0 0 1.5px var(--line2);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Prepare</span></button></span>
+              </div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">02</span></b><span><span class="sc-interp">FA 2</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">87</span></span>
+                <span class="q"><span class="sc-interp">No cards yet</span></span>
+                <span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="box-shadow: inset 0 0 0 1.5px var(--line2);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Prepare</span></button></span>
+              </div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">03</span></b><span><span class="sc-interp">FA 3</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">98</span></span>
+                <span class="q"><span class="sc-interp">No cards yet</span></span>
+                <span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="box-shadow: inset 0 0 0 1.5px var(--line2);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Prepare</span></button></span>
+              </div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">04</span></b><span><span class="sc-interp">FA 4</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">34</span></span>
+                <span class="q"><span class="sc-interp">12 to review</span></span>
+                <span><span class="step"><span class="dot" style="background: var(--pri);"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Review</span></button></span>
+              </div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">05</span></b><span><span class="sc-interp">FA 5</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">24</span></span>
+                <span class="q"><span class="sc-interp">No cards yet</span></span>
+                <span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="box-shadow: inset 0 0 0 1.5px var(--line2);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Prepare</span></button></span>
+              </div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">06</span></b><span><span class="sc-interp">FA 6</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">6</span></span>
+                <span class="q"><span class="sc-interp">No cards yet</span></span>
+                <span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="box-shadow: inset 0 0 0 1.5px var(--line2);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Prepare</span></button></span>
+              </div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">07</span></b><span><span class="sc-interp">FS 1</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">75</span></span>
+                <span class="q"><span class="sc-interp">No cards yet</span></span>
+                <span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="box-shadow: inset 0 0 0 1.5px var(--line2);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Prepare</span></button></span>
+              </div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">08</span></b><span><span class="sc-interp">FS 2</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">70</span></span>
+                <span class="q"><span class="sc-interp">19 to review</span></span>
+                <span><span class="step"><span class="dot" style="background: var(--pri);"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Review</span></button></span>
+              </div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">09</span></b><span><span class="sc-interp">FS 3</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">53</span></span>
+                <span class="q"><span class="sc-interp">No cards yet</span></span>
+                <span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="box-shadow: inset 0 0 0 1.5px var(--line2);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Prepare</span></button></span>
+              </div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">10</span></b><span><span class="sc-interp">FS 4</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">40</span></span>
+                <span class="q"><span class="sc-interp">No cards yet</span></span>
+                <span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="box-shadow: inset 0 0 0 1.5px var(--line2);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Prepare</span></button></span>
+              </div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">11</span></b><span><span class="sc-interp">FS 5</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">65</span></span>
+                <span class="q"><span class="sc-interp">No cards yet</span></span>
+                <span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="box-shadow: inset 0 0 0 1.5px var(--line2);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Prepare</span></button></span>
+              </div>
+            
+              <div class="lrow">
+                <span style="display: flex; gap: 10px; min-width: 0px;"><b style="font-weight: 600; font-variant-numeric: tabular-nums;"><span class="sc-interp">12</span></b><span><span class="sc-interp">FS 6</span></span></span>
+                <span class="q" style="font-variant-numeric: tabular-nums;"><span class="sc-interp">40</span></span>
+                <span class="q"><span class="sc-interp">No cards yet</span></span>
+                <span><span class="step"><span class="dot" style="background: linear-gradient(90deg,var(--pri) 50%,transparent 50%); box-shadow: inset 0 0 0 1.5px var(--pri);"></span><span class="sc-interp">Prepare</span></span><span class="step"><span class="dot" style="box-shadow: inset 0 0 0 1.5px var(--line2);"></span><span class="sc-interp">Review</span></span></span>
+                <span style="text-align: right;"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm"><span class="sc-interp">Prepare</span></button></span>
+              </div>
+            
+            <div style="display: flex; align-items: center; padding: 0px 20px; height: 46px; border-top: 1px solid var(--line);"><span class="q" style="flex: 1 1 0%;">Drop PDFs here to add lectures</span><button type="button" class="lec-btn lec-btn--link lec-btn--md">Choose files</button></div>
+          </div>
+        </section>
+        <section aria-label="Practice material" style="min-width: 0px; display: flex; flex-direction: column; gap: 14px;">
+          <div style="display: flex; align-items: center; gap: 14px; height: 30px;"><h2 class="hd" style="font-size: 20px; flex: 1 1 0%;">Practice material</h2></div>
+          
+          
+            <div style="border: 1px dashed var(--line2); border-radius: var(--radius-12); background: var(--surface); padding: 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 14px;"><p class="q" style="font-size: 13.5px; line-height: 1.5;">Drop old exams, mock exams or tutorials here. They show which topics get asked.</p><button type="button" class="lec-btn lec-btn--secondary lec-btn--md"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Add material</button></div>
+          
+        </section>
+      </div>
+    </main>
+  </div></div>
+</body>
+</html>

@@ -192,13 +192,14 @@ struct SourceSearchServiceTests {
         #expect(try service.read(refs: [hit.ref]).first?.card?.id == card.id)
     }
 
-    @Test func searchesOnlyGoodCurrentCardsIncludesSolveSampleAndReadsLinkedSlideImage() throws {
+    @Test func searchesOnlyGoodCurrentCardsExcludesSolveSampleAndReadsLinkedSlideImage() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-source-cards-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let moduleID = UUID()
         let index = SourceSearchIndex(rootURL: root)
         let lectureID = UUID()
 
+        let flip = Card(sourcePages: [2], front: "What is copper?", back: "Metal", verdict: .good)
         var sampleCard = Card(id: UUID(), sourcePages: [2], front: "What is a risk premium?",
                               back: "The return above the risk-free rate.", verdict: .good)
         sampleCard.solve = SolveCard(draft: SolveDraft(
@@ -211,7 +212,7 @@ struct SourceSearchServiceTests {
         let needsWork = Card(front: "needswork amber phrase", back: "Never search this.", verdict: .needsAdjustment)
         let superseded = Card(front: "superseded jade phrase", back: "Never search this.", verdict: .good, supersededBy: [UUID()])
         var lecture = Lecture(id: lectureID, moduleID: moduleID, name: "Accounting", pageCount: 2,
-                              cards: [sampleCard, unreviewed, bad, needsWork, superseded])
+                              cards: [flip, sampleCard, unreviewed, bad, needsWork, superseded])
         lecture.pdfLayoutRevision = UUID()
         let pdfURL = root.appendingPathComponent("Modules/\(moduleID.uuidString)/Lectures/\(lectureID.uuidString)/source.pdf")
         try FileManager.default.createDirectory(at: pdfURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -229,18 +230,19 @@ struct SourceSearchServiceTests {
             ChatSourceSearchGroup(idea: "Bad", terms: ["bad cobalt"]),
             ChatSourceSearchGroup(idea: "Needs work", terms: ["needswork amber"]),
             ChatSourceSearchGroup(idea: "Superseded", terms: ["superseded jade"]),
+            ChatSourceSearchGroup(idea: "Metal", terms: ["copper"]),
             ChatSourceSearchGroup(idea: "Solve sample", terms: ["dormant salvage reserve"])
         ])
         #expect(hits.count == 1)
         let hit = try #require(hits.first)
-        #expect(hit.idea == "Solve sample")
+        #expect(hit.idea == "Metal")
         #expect(hit.reference.kind == .card)
-        #expect(hit.reference.cardID == sampleCard.id)
+        #expect(hit.reference.cardID == flip.id)
         #expect(hit.reference.sourcePages == [2])
 
         let cardReads = try service.read(refs: [hit.ref])
         let cardRead = try #require(cardReads.first)
-        #expect(cardRead.card?.solveSample?.prompt.contains("dormant salvage reserve") == true)
+        #expect(cardRead.card?.solveSample == nil)
         #expect(cardRead.sourceSlideRefs == ["L6 S2"])
         let slideRead = try service.read(refs: cardRead.sourceSlideRefs)
         #expect(slideRead.count == 1)

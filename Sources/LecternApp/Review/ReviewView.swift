@@ -477,7 +477,6 @@ private struct CardDetail: View {
     let card: Card
     var focus: FocusState<EditorField?>.Binding
     @State private var editingSide: EditorField?
-    @State private var showSolveRequest = false
 
     var body: some View {
         let issues = model.lecture.issues(for: card)
@@ -509,10 +508,6 @@ private struct CardDetail: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
             .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border))
             .clipShape(RoundedRectangle(cornerRadius: Radius.l))
-            if !model.testMode, card.proposal == nil, !model.readOnly {
-                Button("Add solve card…") { showSolveRequest = true }
-                    .buttonStyle(LinkButtonStyle(color: Theme.ai))
-            }
             if !hidden { MathChoices(model: model, card: card) }
             hints(hidden: hidden)
             if !hidden { history }
@@ -522,11 +517,6 @@ private struct CardDetail: View {
         }
         .onChange(of: editingSide) { old, _ in
             if old != nil { Task { await model.run { try await model.session.flushEdits() } } }
-        }
-        .sheet(isPresented: $showSolveRequest) {
-            SolveRevisionRequest(addsCard: true) { feedback in
-                Task { await model.requestSolveRevision(feedback) }
-            }
         }
     }
 
