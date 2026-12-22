@@ -6,11 +6,11 @@ Follow the Lectern design system: https://claude.ai/artifact/Qy1QgQHqu5tUtF2ZxWP
 
 Open `boards/*.html` in a browser (static). `screens/*.png` are the same boards as stills. Lectures and topics are real; exams, tutorials, counts and the exam date are sample data.
 
-## Build order: one draft PR to `dev` per step, stop after each one
+## Build all four parts in one go: one branch, at least one commit per part, one draft PR to `dev`
 1. **Remove solve cards** from Generate / Make cards, Review, Study, both study settings, exports, counts and AI prompts. Existing solve cards are hidden everywhere, never deleted. Keep the answer-field code (`SolveCard`, `SolveChecker`, `SolveExerciseView`, `SolveOptionPicker`, `SolveOrderingView`) for Practice.
-2. **Practice material**: store files per module, the box on the module page, type detection. The Topic map line stays out until step 3.
-3. **Topic map**: `TOPIC-MAP-RULES.md` is the spec. First Generate and the screen, then **stop so Kai can judge the topics** on Financial Accounting. After that: updates on upload, then changes through Ask AI.
-4. **Module look**: palette, pictures, module page header, wider module settings. Independent of 1 to 3, can run in parallel.
+2. **Practice material**: store files per module, the box on the module page, type detection.
+3. **Topic map**: `TOPIC-MAP-RULES.md` is the spec. Generate and the screen, updates on upload, changes through Ask AI. Keep the topic prompt in one file, because Kai will judge the topics on Financial Accounting and tune it.
+4. **Module look**: palette, pictures, module page header, wider module settings.
 
 ## Boards
 - `Module-1-no-lectures`: new module, no button for the topic map yet.
@@ -31,7 +31,7 @@ Open `boards/*.html` in a browser (static). `screens/*.png` are the same boards 
 - General is a draft with Save / Cancel, and the header on top previews name, exam date, colour, icon and picture live. Study keeps saving by itself.
 - New modules get colour, icon and picture from their name (`defaults_from_name` in `art/palette.json`). Existing modules get them on upgrade.
 - Row buttons in the lecture list are all secondary: one green button per page.
-- Steps 2 to 4 store new data. Back up the library before any schema change, as the schema 4 upgrade does.
+- Parts 2 to 4 store new data. Use one schema upgrade for all of them and back up the library first, as the schema 4 upgrade does.
 
 ## Animations
 Only two, both 0.15 s ease-out: the progress fill (`.lec-progress__fill`, width) and the part chevron (`.gpart svg`, 0 to 90°). Reduce Motion: none.
@@ -50,6 +50,6 @@ Only two, both 0.15 s ease-out: the progress fill (`.lec-progress__fill`, width)
 - Objects carry the module's icon. `ModuleArt.source.html` holds the code that draws them (`build`, `glyphOn`). It is a source file and does not open on its own.
 
 ## SwiftUI views touched
-`Library/ModuleView.swift` (header, topic map line, practice material, list footer), `Library/ModuleSettingsSheet.swift`, `Library/LibraryWindow.swift` (sidebar tiles, module creation, topic map route), `Settings/StudySettingsView.swift`, `Lecture/AskPanel.swift` (pane on the topic map), `Design/Theme.swift`, `LecternCore/AI/ChatSourceToolContract.swift` (Read map, Change map, practice material as a source), `LecternCore/AI/JobRunner.swift`, `LecternCore/Persistence/LibrarySQLite.swift` + `LibraryStore.swift`. Step 1 also: `Review/SolveVariationsView.swift`, `Lecture/ChatSolveCardPreview.swift`, `Resources/rules-v2-solve.md`, `LibraryMCPReader.swift`. `AskPanel` and Review just changed with chat card creation, so check open PRs before step 1.
+`Library/ModuleView.swift` (header, topic map line, practice material, list footer), `Library/ModuleSettingsSheet.swift`, `Library/LibraryWindow.swift` (sidebar tiles, module creation, topic map route), `Settings/StudySettingsView.swift`, `Lecture/AskPanel.swift` (pane on the topic map), `Design/Theme.swift`, `LecternCore/AI/ChatSourceToolContract.swift` (Read map, Change map, practice material as a source), `LecternCore/AI/JobRunner.swift`, `LecternCore/Persistence/LibrarySQLite.swift` + `LibraryStore.swift`. Part 1 also: `Review/SolveVariationsView.swift`, `Lecture/ChatSolveCardPreview.swift`, `Resources/rules-v2-solve.md`, `LibraryMCPReader.swift`. `AskPanel` and Review just changed with chat card creation, so check open PRs before part 1.
 
 `css/lectern-pm.css` = module page and settings, `css/lectern-map.css` = topic map, `css/lectern-ds.css` = design system components, `css/tokens.json` + `lectern-tokens.css` = tokens. Board-only styles sit in each board's `<style>`.
