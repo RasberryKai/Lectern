@@ -54,11 +54,11 @@ struct PrepareView: View {
             if case .reading(.slide(let page)) = step { return page }
             return nil
         })
-        return CenteredThumbnailList(pageIndices: model.filteredSlides.map(\.pageIndex), focusedPageIndex: model.focusedPageIndex) { pageIndex in
+        return CenteredThumbnailList(pageIndices: model.filteredSlides.map(\.pageIndex), focusedPageIndex: model.focusedPageIndex,
+                                     thumbnailSize: model.thumbnailSize) { pageIndex in
             if let slide = model.slide(pageIndex) {
                 SlideCell(model: model, slide: slide, width: 320, sourceURL: sourceURL,
                           aiReading: readingPage == pageIndex + 1, aiRead: readPages.contains(pageIndex + 1))
-                    .frame(maxWidth: thumbnailWidth)
             }
         }
         .overlay {
@@ -66,14 +66,6 @@ struct PrepareView: View {
                 Text(model.prepareFilter == .noCards ? "Every slide has cards." : "No slides match this filter.")
                     .font(Theme.small).foregroundStyle(Theme.quiet).padding(10)
             }
-        }
-    }
-
-    private var thumbnailWidth: CGFloat {
-        switch model.thumbnailSize {
-        case .compact: 105
-        case .regular: 180
-        case .large: .infinity
         }
     }
 
