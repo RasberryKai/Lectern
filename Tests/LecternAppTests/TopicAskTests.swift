@@ -61,6 +61,48 @@ struct TopicAskTests {
         try #require(!controller.working && !controller.generating)
     }
 
+    @Test func lecturePickerReconcilesOnlyIncludedLecturesOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Accounting")
+        var lectures: [UUID] = []
+        for number in 4...6 {
+            let pdf = PDFDocument(), page = PDFPage()
+            page.setBounds(CGRect(x: 0, y: 0, width: 640 + number, height: 480), for: .mediaBox)
+            pdf.insert(page, at: 0)
+            let url = root.appendingPathComponent("FS\(number).pdf")
+            try #require(pdf.write(to: url))
+            lectures.append(try await store.importPDF(from: url, moduleID: module.id).id)
+        }
+        let providers = AIBackend.allCases.map { backend in
+            FakeAIProvider(responses: [
+                .init(content: #"{"skills":[{"topic":"Measure leases","part":"Initial liability","pages":[1]}]}"#),
+                .init(content: #"{"skills":[{"topic":"Lease recognition","part":"Initial liability","pages":[1]}]}"#),
+                .init(content: #"{"topics":[[1,2]],"parts":[[2,1]]}"#)
+            ], backend: backend)
+        }
+        let app = AppModel(store: store, fixtureProviders: providers)
+        try await app.reloadNow()
+        let controller = app.topics(module.id)
+        controller.choose(app, excluding: [lectures[2]])
+        try await settle(controller)
+        let map = try #require(controller.workspace.map)
+        #expect(map.topics.count == 1)
+        #expect(map.topics.first?.parts.count == 1)
+        #expect(map.topics.first?.parts.first?.sources == lectures.prefix(2).map { TopicMap.Page(lectureID: $0, page: 1) })
+        controller.generate(app)
+        try await settle(controller)
+        let provider = try #require(providers.first { $0.backend == app.settings.backend })
+        let requests = await provider.requests
+        try #require(requests.count == 3)
+        #expect(requests.compactMap(\.pdf).count == 2)
+        #expect(requests[2].pdf == nil)
+        #expect(!requests[2].prompt.contains(lectures[2].uuidString))
+        #expect(try await LibraryStore(rootURL: root).workspace(module.id).map == map)
+    }
+
     @Test func deleteStopAndUndoFromModule() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }

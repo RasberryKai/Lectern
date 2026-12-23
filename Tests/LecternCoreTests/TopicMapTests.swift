@@ -118,6 +118,7 @@ struct TopicMapTests {
         let lecture = try await store.importPDF(from: url, moduleID: module.id)
         let provider = FakeAIProvider(responses: [
             .init(content: #"{"skills":[{"topic":"Revenue","part":"Price","pages":[1]},{"topic":"Revenue","part":"Timing","pages":[1]},{"topic":"Revenue","part":"Allocation","pages":[1]}]}"#),
+            .init(content: #"{"topics":[],"parts":[]}"#),
             .init(content: #"{"explanation":"A","question":"B","answer":"C"}"#),
             .init(content: #"{"pages":[{"lectureID":"\#(lecture.id)","page":1}]}"#),
             .init(content: #"{"message":"Done","edits":[{"action":"hide","topic":"Revenue","part":"Price","value":"","sources":[]},{"action":"rename","topic":"Revenue","part":"Timing","value":"When to post","sources":[]}]}"#)
@@ -143,7 +144,7 @@ struct TopicMapTests {
         let cleared = try await store.newMapChat(module.id, revision: restored.revision)
         #expect(cleared.map?.messages.isEmpty == true)
         #expect(cleared.map?.topics == restored.map?.topics)
-        #expect(await provider.requests.count == 4)
+        #expect(await provider.requests.count == 5)
         for request in await provider.requests {
             _ = try JSONSerialization.jsonObject(with: Data(try #require(request.outputSchema).utf8))
         }
@@ -202,20 +203,22 @@ struct TopicMapTests {
         let first = Task { try await generate() }
         try await provider.started(1)
         try await provider.answer("Read this lecture only", skills)
+        try await provider.started(2)
+        try await provider.answer("Review the module", #"{"topics":[],"parts":[]}"#)
         let parts = try #require(try await first.value.map).topics[0].parts
 
         // The update holds the background slot until the end of the test.
         try await upload("Psych 2.pdf", width: 641)
         let update = Task { try await generate() }
-        try await provider.started(2)
+        try await provider.started(3)
 
         let drafts = Drafts()
         let theory = Task { try await runner.explainPart(parts[0].id, in: module.id, backend: .claudeCLI, model: "opus") { draft in
             Task { await drafts.add(draft) }
         } }
-        try await provider.started(3)
-        let hypothesis = Task { try await runner.explainPart(parts[1].id, in: module.id, backend: .claudeCLI, model: "opus") }
         try await provider.started(4)
+        let hypothesis = Task { try await runner.explainPart(parts[1].id, in: module.id, backend: .claudeCLI, model: "opus") }
+        try await provider.started(5)
         for _ in 0..<1000 where await drafts.last?.question != "Q" { try await Task.sleep(for: .milliseconds(5)) }
         #expect(await drafts.last == .init(explanation: "First half", question: "Q", answer: ""))
 

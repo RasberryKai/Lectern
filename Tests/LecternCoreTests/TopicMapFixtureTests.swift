@@ -33,7 +33,8 @@ struct TopicMapFixtureTests {
             let skills = titles.map { TopicMap.Skill(topic: title, part: $0, pages: [1]) }
             return AIResponse(content: try PromptBuilder.json(["skills": skills]))
         }
-        let provider = FakeAIProvider(responses: responses)
+        let noMerges = AIResponse(content: #"{"topics":[],"parts":[]}"#)
+        let provider = FakeAIProvider(responses: responses.flatMap { [$0, noMerges] })
         let runner = JobRunner(store: store, providers: [provider])
         for number in 1...6 {
             let url = folder.appendingPathComponent("FS \(number).pdf")
@@ -42,12 +43,12 @@ struct TopicMapFixtureTests {
             _ = try await store.importPDF(from: url, moduleID: pending.id)
             _ = try await runner.generateMap(ready.id, backend: .claudeCLI, model: "opus") { _,_,_ in }
         }
-        let batchRunner = JobRunner(store: store, providers: [FakeAIProvider(responses: responses)])
+        let batchRunner = JobRunner(store: store, providers: [FakeAIProvider(responses: responses + [noMerges])])
         let batch = try await batchRunner.generateMap(pending.id, backend: .claudeCLI, model: "opus") { _,_,_ in }
         let current = try await store.workspace(ready.id)
         #expect(current.map?.topics.map(\.title) == topics)
         #expect(batch.map?.topics.map(\.title) == topics)
-        #expect(await provider.requests.count == 6)
+        #expect(await provider.requests.count == 12)
         _ = try await store.changeWorkspace(pending.id) { workspace, _ in workspace = ModuleWorkspace() }
         var map = try #require(current.map)
         let first = map.topics[1].parts[1].id
@@ -128,7 +129,7 @@ struct TopicMapFixtureTests {
         let responses = (1...2).map { n in
             AIResponse(content: #"{"skills":[{"topic":"Topic \#(n)","part":"Test","pages":[1]},{"topic":"Other \#(n)","part":"More","pages":[1]}]}"#)
         }
-        let provider = FakeAIProvider(responses: responses)
+        let provider = FakeAIProvider(responses: responses + [.init(content: "{}"), .init(content: #"{"topics":[],"parts":[]}"#)])
         let runner = JobRunner(store: store, providers: [provider])
         let generated = try await runner.generateMap(id, backend: .claudeCLI, model: "opus") { _, _, _ in }
         var original = try #require(generated.map)
@@ -150,7 +151,7 @@ struct TopicMapFixtureTests {
         _ = try await store.selectMapLectures(id, revision: restored.revision, excluding: [first])
         let included = try await runner.generateMap(id, backend: .claudeCLI, model: "opus", excluding: []) { _, _, _ in }
         #expect(included.map?.lectureCount == 2)
-        #expect(await provider.requests.count == 2)
+        #expect(await provider.requests.count == 4)
         let again = try await store.acknowledgeMap(id, revision: included.revision, undo: true)
         #expect(again.excluded == [first] && again.map?.lectureCount == 1)
         let deleted = try await store.deleteMap(id, revision: again.revision)

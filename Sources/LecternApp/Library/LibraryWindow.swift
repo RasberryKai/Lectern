@@ -136,7 +136,7 @@ private struct Sidebar: View {
                 .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 6)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    let active = (model.dashboard?.modules ?? []).filter { !examHasPassed($0.module) }
+                    let active = model.dashboard?.modules ?? []
                     ForEach(active) { progress in
                         SidebarRow(title: progress.module.name,
                                    detail: "\(progress.cardMakingDoneCount) / \(progress.totals.plannedLectureCount)",
@@ -205,13 +205,9 @@ private struct Sidebar: View {
         }
     }
 
-    private func examHasPassed(_ module: Module) -> Bool {
-        (module.examDate?.daysRemaining(from: model.studyNow) ?? 0) < 0
-    }
-
     @ViewBuilder private var archived: some View {
-        // An exam date changes navigation, while manual archiving controls editability.
-        let archived = model.archivedModules + model.activeModules.filter(examHasPassed)
+        // Both lists follow the same saved archive state, even after the exam.
+        let archived = model.archivedModules
         if !archived.isEmpty {
             Button { withAnimation(.easeOut(duration: 0.15)) { archivedExpanded.toggle() } } label: {
                 HStack {

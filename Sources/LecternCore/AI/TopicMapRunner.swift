@@ -131,6 +131,15 @@ extension JobRunner {
         if excluding == nil, let prior = workspace.map, prior.readings == map.readings, prior.material == map.material {
             return workspace
         }
+        // One optional text-only review after all readings, splits and question matches.
+        // Never retry on ordinary sync, exclusion alone or a practice-only change.
+        if changed {
+            try await map.reconcile(before: before, files: files) { review in
+                try await self.moduleRequest(TopicMap.Reconciliation.self, backend: backend, model: model,
+                    prompt: TopicMapPrompt.reconcile + "\n" + PromptBuilder.json(review),
+                    schema: TopicMapPrompt.reconciliation)
+            }
+        }
         if let original = workspace.map, excluding != nil {
             map.recordSelection(from: original, excluded: workspace.excluded, notice: "Lectures updated")
         } else if workspace.map != nil {
