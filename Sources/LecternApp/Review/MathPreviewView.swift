@@ -103,7 +103,7 @@ struct RenderedCardText: View {
     }
 }
 
-private struct MathPreviewWebView: NSViewRepresentable {
+struct MathPreviewWebView: NSViewRepresentable {
     struct Appearance: Equatable {
         let size: CGFloat
         let emphasized: Bool
@@ -326,8 +326,9 @@ private struct MathPreviewWebView: NSViewRepresentable {
     }
 }
 
-private struct MathPreviewAnalysis {
+struct MathPreviewAnalysis {
     let previewText: String
+    let mathText: String?
     let shouldShow: Bool
     let warning: String?
 
@@ -409,6 +410,7 @@ private struct MathPreviewAnalysis {
         }
 
         previewText = String(previewCharacters)
+        mathText = foundMath ? previewText : nil
         shouldShow = foundMath || !messages.isEmpty
         warning = messages.sorted().joined(separator: " ").nilIfEmpty
     }

@@ -1,0 +1,102 @@
+import AppKit
+import SwiftUI
+import Testing
+import WebKit
+@testable import LecternApp
+@testable import LecternCore
+
+@MainActor
+struct TopicExampleTests {
+    private let prose = "Differentiate the composite function using the chain rule, then verify the result independently. "
+    private let question = "Given z = x² + eʸ for x = t³ and y = 2t, find the rate of change with respect to time."
+    private let answer = "Combine the contributions to obtain 6t⁵ + 2e^(2t). As a check, substituting first gives the same derivative."
+
+    @Test func cachedExampleWrapsAllThreeFields() throws {
+        let detail = TopicMap.Explanation(explanation: prose + prose, question: prose + question, answer: prose + answer)
+        let data = try JSONEncoder().encode(detail)
+        let saved = try JSONDecoder().decode(TopicExplanationResponse.self, from: data).mapped(to: [], requested: [])
+        #expect(saved == detail)
+        #expect(MathPreviewAnalysis(text: saved.answer).mathText == nil)
+        #expect(MathPreviewAnalysis(text: "From $5 to $10, including tax.").mathText == nil)
+        for scheme in [ColorScheme.light, .dark] {
+            for width in [CGFloat(280), 720] {
+                func render(_ detail: TopicMap.Explanation) throws -> CGImage {
+                    let content = VStack(alignment: .leading, spacing: 14) {
+                        ExplanationContent(detail: detail, writing: false)
+                    }.frame(width: width).lineLimit(1).environment(\.colorScheme, scheme)
+                    return try #require(ImageRenderer(content: content).cgImage)
+                }
+                let full = try render(saved)
+                #expect(full.width == Int(width))
+                for field in 0..<3 {
+                    let shorter = TopicMap.Explanation(explanation: field == 0 ? "Idea" : saved.explanation,
+                                                       question: field == 1 ? "Find" : saved.question,
+                                                       answer: field == 2 ? "Check" : saved.answer)
+                    #expect(try render(shorter).height < full.height)
+                }
+                // A changed final glyph must change the rendered pixels, even under a one-line ancestor.
+                let changed = TopicMap.Explanation(explanation: saved.explanation, question: saved.question,
+                                                   answer: String(saved.answer.dropLast()) + "!")
+                let other = try render(changed)
+                #expect((full.dataProvider?.data as Data?) != (other.dataProvider?.data as Data?))
+            }
+        }
+    }
+
+    @Test func savedMathUsesLocalPreview() async throws {
+        #expect(TopicMapPrompt.explain.contains(#"\(...\)"#))
+        #expect(TopicMapPrompt.explain.contains(#"\[...\]"#))
+        #expect(MathPreviewAnalysis(text: "$x$ and $$y^2$$").mathText != nil)
+        let detail = TopicMap.Explanation(explanation: #"Consider \(z=x^2+e^y\)."#,
+            question: prose + #"Find \(dz/dt\) for \(x=t^3,\ y=2t\)."#,
+            answer: prose + #"\[\frac{dz}{dt}=6t^5+2e^{2t}\]"# + "\n" + answer)
+        func previews(_ view: NSView) -> [WKWebView] {
+            if let web = view as? WKWebView { return [web] }
+            return view.subviews.flatMap { previews($0) }
+        }
+        for (width, scheme) in [(CGFloat(280), ColorScheme.dark), (720, .light)] {
+            let view = VStack(alignment: .leading, spacing: 14) {
+                ExplanationContent(detail: detail, writing: false)
+            }.frame(width: width).environment(\.colorScheme, scheme)
+            let host = NSHostingView(rootView: view)
+            host.frame.size = host.fittingSize
+            host.layoutSubtreeIfNeeded()
+            let webViews = previews(host)
+            try #require(webViews.count == 3)
+            var foundAnswer = false
+            for web in webViews {
+                let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+                while ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(50))
+                    host.frame.size = host.fittingSize
+                    host.layoutSubtreeIfNeeded()
+                    if (try? await web.evaluateJavaScript("!!document.querySelector('mjx-container svg') && innerHeight >= document.getElementById('card').offsetHeight") as? Bool) == true { break }
+                }
+                let result = try await web.evaluateJavaScript("""
+                    (() => {
+                      const node = document.querySelector('#content');
+                      // MathJax also inserts offscreen accessibility nodes. Measure visible SVGs
+                      // and the surrounding text runs, including the final sentence.
+                      const boxes = [...node.querySelectorAll('mjx-container > svg')].map(svg => svg.getBoundingClientRect());
+                      for (const child of node.childNodes) {
+                        if (child.nodeType !== Node.TEXT_NODE) continue;
+                        const range = document.createRange();
+                        range.selectNodeContents(child);
+                        boxes.push(range.getBoundingClientRect());
+                      }
+                      return [!!node.querySelector('mjx-container > svg'), boxes.every(b => b.bottom <= innerHeight + 1),
+                              boxes.every(b => b.right <= innerWidth + 1), !!node.querySelector('mjx-container[display=true]'),
+                              node.textContent.endsWith('substituting first gives the same derivative.')];
+                    })()
+                    """)
+                let checks = try #require(result as? [Bool])
+                if checks.prefix(3).contains(false) {
+                    let info = try await web.evaluateJavaScript("[innerWidth,innerHeight,...Array.from(document.querySelectorAll('mjx-container > svg'),svg=>svg.getBoundingClientRect().toJSON())]")
+                    Issue.record("Failed geometry or math: \(checks) \(info)")
+                }
+                if checks[3] && checks[4] { foundAnswer = true }
+            }
+            #expect(foundAnswer)
+        }
+    }
+}
