@@ -141,7 +141,7 @@ const C={bg:'#121311',grid:'#1D1E1C',line:'#2E2F2C',line2:'#41423E',ink:'#ECECE8
 const SUBC=[C.green,C.blue,C.sand],JC=[C.ink,C.green,C.blue,C.red];
 
 const set = {diff:1, mode:0, spd:2.5, off:0};
-let song=null,charts=[],notes=[],mode='setup',R=null,t0=0,evI=0,timer=null,players=[],fx=[],flash=0,lastSec='',previewStart=0,attractLast=0,shakeT=-9;
+let song=null,charts=[],notes=[],mode='setup',R=null,t0=0,timer=null,players=[],fx=[],flash=0,lastSec='',previewStart=0,attractLast=0,shakeT=-9;
 const KEYS={KeyA:[0,0],KeyS:[0,1],KeyD:[0,2],KeyF:[0,3],ArrowLeft:[1,0],ArrowUp:[1,1],ArrowDown:[1,2],ArrowRight:[1,3],Space:[0,4],Enter:[1,4],NumpadEnter:[1,4]};
 const mkP=i=>({i,score:0,combo:0,max:0,c:[0,0,0,0],head:0,jd:-1,jt:-9,cb:-9,press:[-9,-9,-9,-9,-9],held:[0,0,0,0,0],sl:0,st:0,sT:-999,hold:null,jtxt:'',jcol:''});
 const fmtT=s=>Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0');
@@ -361,6 +361,51 @@ function configure({track, difficulty, duel, speed, offset}) {
   flash = 0;
   shakeT = -9;
 }
+// Preview and gameplay share the same chart events, instruments and master output.
+function schedule(run, events, startTime, firstStep) {
+  let index = 0;
+  function pump() {
+    const horizon = AC.currentTime + .2;
+    while (index < events.length) {
+      const event = events[index];
+      const time = startTime + (event.s - firstStep)*STEP;
+      if (time >= horizon) break;
+      INS[event.k](run, Math.max(AC.currentTime, time), event);
+      index++;
+    }
+  }
+  pump();
+  return setInterval(() => { if (mode !== 'pause') pump(); }, 25);
+}
+
+let stopClip = null;
+function stopPreview() {
+  if (stopClip) stopClip();
+}
+function playPreview({track}) {
+  stopPreview();
+  if (mode !== 'setup') return;
+  ensureAudio();
+  AC.resume();
+  const run = newRun();
+  const first = SECS.find(section => section[0] === 'Theme')[1]*16;
+  const length = 4*16;
+  const events = tracks[track].song.ev.filter(e => e.s >= first && e.s < first+length);
+  const begin = AC.currentTime + .05, end = begin + length*STEP;
+  run.bus.gain.setValueAtTime(1, end-.4);
+  run.bus.gain.linearRampToValueAtTime(0, end);
+  const interval = schedule(run, events, begin, first);
+  return new Promise(resolve => {
+    const timeout = setTimeout(stopPreview, (end-AC.currentTime)*1000);
+    stopClip = () => {
+      clearTimeout(timeout);
+      clearInterval(interval);
+      run.bus.disconnect();
+      stopClip = null;
+      resolve();
+    };
+  });
+}
 function stopRun(){
   clearInterval(timer);
   timer = null;
@@ -368,6 +413,7 @@ function stopRun(){
   R = null;
 }
 async function start(settings) {
+  stopPreview();
   configure(settings);
   ensureAudio();
   const running = AC.resume();
@@ -378,16 +424,8 @@ async function start(settings) {
   lastSec = '';
   R = newRun();
   t0 = AC.currentTime + .3 + 4*SPB;
-  evI = 0;
   for (let i = 0; i < 4; i++) INS.tick(R, t0 - (4-i)*SPB, {hi:i===0});
-  timer = setInterval(() => {
-    if (mode !== 'play') return;
-    const horizon = AC.currentTime + .2;
-    while (evI < song.ev.length && t0 + song.ev[evI].s*STEP < horizon) {
-      const event = song.ev[evI++];
-      INS[event.k](R, Math.max(AC.currentTime, t0 + event.s*STEP), event);
-    }
-  }, 25);
+  timer = schedule(R, song.ev, t0, 0);
   await running;
 }
 function pause() {
@@ -429,10 +467,11 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('keyup',e=>{const m=KEYS[e.code];if(!m)return;const pi=set.mode?m[0]:0;if(m[1]===4)release(pi);else if(players[pi])players[pi].held[m[1]]=0});
 cv.addEventListener('pointerdown',e=>{if(mode!=='play')return;const F=fields();F.forEach((f,pi)=>{let l=Math.floor((e.clientX-f.x)/f.lw);if(l>=0&&l<4&&e.clientY>hitYf()+f.lw*.55)l=4;if(l>=0&&l<5){press(pi,l,songTime());cv.dataset['l'+e.pointerId]=pi+','+l}})});
 cv.addEventListener('pointerup',e=>{const v=cv.dataset['l'+e.pointerId];if(!v)return;const[pi,l]=v.split(',').map(Number);if(l===4)release(pi);else if(players[pi])players[pi].held[l]=0;delete cv.dataset['l'+e.pointerId]});
+window.addEventListener('pagehide',stopPreview);
 window.addEventListener('blur',pause);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
 
-window.interlude = {catalog, configure, start, pause, resume, get results() {return results;}};
+window.interlude = {catalog, configure, playPreview, stopPreview, start, pause, resume, get results() {return results;}};
 configure({track:0, difficulty:1, duel:false, speed:2.5, offset:0});
 requestAnimationFrame(frame);
 })();

@@ -47,6 +47,86 @@ struct InterludeTests {
         }
     }
 
+    @Test func resultsFitTheAvailableWidth() {
+        typealias Layout = InterludeView.ResultLayout
+        #expect(Layout(width: 2048, duel: false).cardWidth == 456)
+        let duel = Layout(width: 2048, duel: true)
+        #expect(duel.columns && duel.cardWidth == 680)
+        #expect(!Layout(width: 700, duel: true).columns)
+        #expect(Layout(width: 400, duel: false).stackActions)
+    }
+
+    @Test func previewsUseEachTracksThemeAndStopWithTheMenu() async throws {
+        let session = InterludeSession()
+        try await wait(session, for: .setup)
+        func evaluate(_ script: String) async throws -> Any? {
+            try await session.canvas.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .defaultClient)
+        }
+        // Keep the actual synth, silence its destination and inspect the first
+        // square-wave lead pitch at the start of each song's Theme section.
+        _ = try await evaluate("""
+            window.leads = [];
+            window.AudioContext = class extends AudioContext {
+                get destination() { return this.createGain(); }
+                get currentTime() { return 0; }
+                createOscillator() {
+                    const o = super.createOscillator();
+                    const set = o.frequency.setValueAtTime.bind(o.frequency);
+                    o.frequency.setValueAtTime = (f, t) => {
+                        if (o.type === 'square') leads.push(Math.round(69 + 12*Math.log2(f/440)));
+                        return set(f, t);
+                    };
+                    return o;
+                }
+            };
+            window.active = new Set();
+            window.setInterval = fn => { active.add(fn); return fn; };
+            window.clearInterval = fn => active.delete(fn);
+            window.setTimeout = (fn, delay) => { window.expire = fn; window.duration = delay; };
+            """)
+        for (index, pitch) in [96, 65, 82, 81].enumerated() {
+            session.togglePreview(index)
+            session.preview() // SwiftUI refreshes the playfield after selection.
+            let notes = try await evaluate("return leads.splice(0)") as? [Int]
+            #expect(notes?.first == pitch)
+            #expect(session.previewTrack == index && session.settings.track == index)
+            let active = try await evaluate("return active.size") as? Int
+            #expect(active == 1)
+        }
+        session.togglePreview(3)
+        let stopped = try await evaluate("return active.size") as? Int
+        #expect(stopped == 0 && session.previewTrack == nil)
+        session.togglePreview(1)
+        let duration = try await evaluate("expire(); return duration") as? Double
+        #expect((7000...9000).contains(duration ?? 0))
+        for _ in 0..<50 where session.previewTrack != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(session.previewTrack == nil)
+        session.togglePreview(1)
+        session.settings.track = 0
+        #expect(session.previewTrack == nil)
+        for duel in [true, false] {
+            session.togglePreview(0)
+            #expect(session.previewTrack == 0)
+            session.settings.duel = duel
+            session.preview()
+            let remaining = try await evaluate("return active.size") as? Int
+            #expect(remaining == 0 && session.previewTrack == nil)
+        }
+        session.togglePreview(0)
+        session.pause() // App or window loses focus.
+        let paused = try await evaluate("return active.size") as? Int
+        #expect(paused == 0 && session.previewTrack == nil)
+        session.togglePreview(2)
+        let hidden = try await evaluate("window.dispatchEvent(new Event('pagehide')); return active.size") as? Int
+        #expect(hidden == 0)
+        session.togglePreview(3)
+        session.start()
+        let gameplay = try await evaluate("return active.size") as? Int
+        #expect(gameplay == 1 && session.previewTrack == nil && session.phase == .playing)
+    }
+
     @Test(arguments: [false, true])
     func completedChartsProduceNativeResults(duel: Bool) async throws {
         let session = InterludeSession()
