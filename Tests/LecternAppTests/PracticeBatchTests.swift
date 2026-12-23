@@ -1,5 +1,6 @@
 import Foundation
 import PDFKit
+import SwiftUI
 import Testing
 @testable import LecternApp
 @testable import LecternCore
@@ -112,6 +113,9 @@ struct PracticeBatchTests {
             #expect(rows.filter { $0.started != nil }.map(\.id) == [ids[index]])
             #expect(rows.prefix(index).allSatisfy { $0.file != nil && $0.detail == "Exercises, 0 tasks" })
             #expect(rows[index + 1].detail == "Queued")
+            let preview = PracticePDFWindow(controller: controller, selection: existing)
+            #expect(preview.neighbor(-1) == (index == 0 ? nil : ids[index - 1]))
+            #expect(preview.neighbor(1) == nil)
             await provider.allow(index + 2)
         }
         for _ in 0..<1000 where controller.working { try await Task.sleep(for: .milliseconds(5)) }
@@ -119,6 +123,27 @@ struct PracticeBatchTests {
         #expect(box.rows.map(\.id) == expected)
         #expect(try await LibraryStore(rootURL: root).workspace(id).files.map(\.id) == expected)
         #expect(await provider.calls == 4)
+        for (index, row) in box.rows.enumerated() {
+            let preview = PracticePDFWindow(controller: controller, selection: row.id)
+            #expect(preview.neighbor(-1) == (index == 0 ? nil : expected[index - 1]))
+            #expect(preview.neighbor(1) == (index == 3 ? nil : expected[index + 1]))
+        }
+        let file = try #require(box.rows.first?.file)
+        let source = PracticeDocument(store: store, moduleID: id, file: file)
+        let document = try #require(try await source.load())
+        let view = MapPDFPage(page: 1, fullPDF: true) { document }.makePDFView()
+        #expect(view.displayMode == .singlePageContinuous)
+        #expect(view.document?.page(at: 0)?.bounds(for: .mediaBox).width == 403)
+        let preview = PracticePDFWindow(controller: controller, selection: file.id)
+        for scheme in [ColorScheme.light, .dark] {
+            let list = NSHostingView(rootView: box.environment(app).environment(\.colorScheme, scheme).frame(width: 316))
+            #expect(list.fittingSize.height > 100)
+            let sheet = NSHostingView(rootView: preview.environment(app).environment(\.colorScheme, scheme))
+            #expect(sheet.fittingSize.width >= 480)
+        }
+        controller.workspace = try await store.setPracticeKind(nil, moduleID: id, fileID: file.id)
+        #expect(preview.index == nil && preview.neighbor(1) == nil)
+        await #expect(throws: LibraryError.self) { _ = try await source.load() }
     }
 
     @Test func stoppingRelabelLeavesOriginalFileIntact() async throws {

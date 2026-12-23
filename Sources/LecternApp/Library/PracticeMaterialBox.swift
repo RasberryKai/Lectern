@@ -8,6 +8,7 @@ struct PracticeMaterialBox: View {
     let controller: TopicController
     private var workspace: ModuleWorkspace { controller.workspace }
     let archived: Bool
+    @State private var preview: PracticeFile?
     @State private var choosing = false
     /// What hovers over the box, nil when nothing does.
     @State private var dropping: String?
@@ -58,6 +59,9 @@ struct PracticeMaterialBox: View {
             .onDrop(of: [.fileURL], delegate: PracticeDropDelegate(dropping: $dropping, enabled: canAdd, perform: add))
             if let error = controller.practiceError { Text(error).font(Theme.body).foregroundStyle(Theme.bad) }
         }
+        .sheet(item: $preview) { file in
+            PracticePDFWindow(controller: controller, selection: file.id)
+        }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
             do { add(try result.get()) } catch { controller.practiceError = error.localizedDescription }
         }
@@ -101,23 +105,18 @@ struct PracticeMaterialBox: View {
     }
 
     private func row(_ item: MaterialRow, divider: Bool) -> some View {
-        let name = item.name, started = item.started
+        let name = item.name
         return VStack(spacing: 0) {
             if divider { Divider() }
             HStack(spacing: 11) {
-                PDFTile(alignment: .bottom)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(Theme.body.weight(.semibold)).lineLimit(1)
-                    HStack(spacing: 6) {
-                        Text(started == nil ? item.detail : "Reading…")
-                        if let started { Text(started, style: .timer).monospacedDigit() }
-                    }.font(Theme.small).foregroundStyle(Theme.quiet)
-                    if started != nil {
-                        ProgressView().progressViewStyle(.linear).tint(Theme.ai).controlSize(.small)
-                            .accessibilityLabel("Reading \(name)")
-                    }
+                if let file = item.file {
+                    Button { preview = file } label: { rowLabel(item) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Open PDF")
+                        .help("Open PDF")
+                } else {
+                    rowLabel(item)
                 }
-                Spacer()
                 if let file = item.file, !archived {
                     Menu {
                         ForEach(PracticeFile.Kind.allCases, id: \.self) { kind in
@@ -135,8 +134,27 @@ struct PracticeMaterialBox: View {
                     } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28) }
                     .disabled(!canAdd).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Options for \(name)")
                 }
-            }.padding(.vertical, 9)
+            }
         }
+    }
+
+    private func rowLabel(_ item: MaterialRow) -> some View {
+        let name = item.name, started = item.started
+        return HStack(spacing: 11) {
+            PDFTile(alignment: .bottom)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(Theme.body.weight(.semibold)).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(started == nil ? item.detail : "Reading…")
+                    if let started { Text(started, style: .timer).monospacedDigit() }
+                }.font(Theme.small).foregroundStyle(Theme.quiet)
+                if started != nil {
+                    ProgressView().progressViewStyle(.linear).tint(Theme.ai).controlSize(.small)
+                        .accessibilityLabel("Reading \(name)")
+                }
+            }
+            Spacer()
+        }.padding(.vertical, 9).contentShape(Rectangle())
     }
 
     private func add(_ urls: [URL]) {
