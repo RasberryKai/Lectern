@@ -1,6 +1,14 @@
 import Foundation
 import PDFKit
 
+/// One selection attempt, including repeated URLs. A successful save keeps this ID.
+package struct PracticeImportItem: Identifiable, Sendable {
+    package let id = UUID()
+    package let url: URL
+
+    package init(url: URL) { self.url = url }
+}
+
 public enum PracticeImportEvent: Sendable {
     case reading, duplicate, failed
     case saved(ModuleWorkspace)
@@ -77,10 +85,18 @@ extension JobRunner {
 
     public func importPractice(_ urls: [URL], moduleID: UUID, backend: AIBackend, model: String,
                                progress: @Sendable (PracticeImportEvent) async -> Void = { _ in }) async throws -> ModuleWorkspace {
+        try await importPractice(items: urls.map(PracticeImportItem.init), moduleID: moduleID,
+                                 backend: backend, model: model, progress: progress)
+    }
+
+    package func importPractice(items: [PracticeImportItem], moduleID: UUID, backend: AIBackend, model: String,
+                                progress: @Sendable (PracticeImportEvent) async -> Void) async throws -> ModuleWorkspace {
         var workspace = try await store.workspace(moduleID)
+        var previousID: UUID?
         var known = Set(workspace.files.map(\.digest))
         var failures: [String] = []
-        for (index, url) in urls.enumerated() {
+        for (index, item) in items.enumerated() {
+            let url = item.url
             try Task.checkCancellation()
             do {
                 let pdf = try practiceData(url)
@@ -95,7 +111,7 @@ extension JobRunner {
                 let count = document.pageCount
                 let reading = try await practiceIndex(pdf, backend: backend, model: model, kind: nil,
                                                       onStart: { await progress(.reading) })
-                let file = PracticeFile(name: url.deletingPathExtension().lastPathComponent, kind: reading.kind,
+                let file = PracticeFile(id: item.id, name: url.deletingPathExtension().lastPathComponent, kind: reading.kind,
                                         questions: reading.kind == .other ? [] : reading.questions, pageCount: count,
                                         digest: digest, notes: reading.kind == .other ? reading.notes : nil)
                 guard file.validIndex else {
@@ -103,7 +119,8 @@ extension JobRunner {
                 }
                 try Task.checkCancellation()
                 // Commit metadata and its PDF together before starting the next request.
-                workspace = try await store.addPractice([(file, pdf)], moduleID: moduleID)
+                workspace = try await store.addPractice([(file, pdf)], moduleID: moduleID, after: previousID)
+                previousID = file.id
                 known.insert(digest)
                 await progress(.saved(workspace))
             } catch {
@@ -117,7 +134,7 @@ extension JobRunner {
                 default:
                     // Provider limits, timeouts, configuration and store errors can affect every
                     // remaining file. Stop here instead of spending more requests.
-                    throw PracticeImportFailure(failures: failures, unattempted: urls.count - index - 1, stopped: true)
+                    throw PracticeImportFailure(failures: failures, unattempted: items.count - index - 1, stopped: true)
                 }
             }
         }

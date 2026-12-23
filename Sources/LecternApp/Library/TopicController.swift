@@ -18,14 +18,14 @@ import SwiftUI
     var working = false
     /// Keep imports attached to their module when the student navigates away.
     struct PracticeBatch {
-        let urls: [URL]
+        let items: [PracticeImportItem]
         var saved = 0
         var skipped = 0
         var failed = 0
         var readingSince: Date?
         var stopping = false
         var done: Int { saved + skipped + failed }
-        var pending: ArraySlice<URL> { urls.dropFirst(done) }
+        var pending: ArraySlice<PracticeImportItem> { items.dropFirst(done) }
         func started(at index: Int) -> Date? {
             index == done && !stopping ? readingSince : nil
         }
@@ -75,7 +75,8 @@ import SwiftUI
         guard !urls.isEmpty, !working, !generating, !app.isArchived(moduleID) else { return }
         working = true
         practiceError = nil
-        practiceBatch = PracticeBatch(urls: urls)
+        let items = urls.map(PracticeImportItem.init)
+        practiceBatch = PracticeBatch(items: items)
         practiceTask = Task {
             var refresh = true
             defer {
@@ -87,7 +88,7 @@ import SwiftUI
                 resume(app)
             }
             do {
-                let value = try await app.runner.importPractice(urls, moduleID: moduleID,
+                let value = try await app.runner.importPractice(items: items, moduleID: moduleID,
                     backend: app.settings.backend, model: app.settings.selectedModel) { event in
                         await self.recordPractice(event)
                     }

@@ -11,7 +11,6 @@ struct PracticeMaterialBox: View {
     @State private var choosing = false
     /// What hovers over the box, nil when nothing does.
     @State private var dropping: String?
-    private var pending: ArraySlice<URL> { controller.practiceBatch?.pending ?? [] }
     private var canAdd: Bool { !archived && !controller.working && !controller.generating }
 
     var body: some View {
@@ -20,7 +19,7 @@ struct PracticeMaterialBox: View {
                 Text("Practice material").font(Theme.heading(20))
                 Spacer()
                 if let batch = controller.practiceBatch {
-                    Text("\(batch.done) of \(batch.urls.count) processed · \(batch.saved) saved")
+                    Text("\(batch.done) of \(batch.items.count) processed · \(batch.saved) saved")
                         .font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
                     Button("Stop") { controller.stopPractice() }
                         .buttonStyle(SecondaryButtonStyle()).disabled(batch.stopping)
@@ -47,18 +46,8 @@ struct PracticeMaterialBox: View {
                             .buttonStyle(SecondaryButtonStyle()).disabled(!canAdd).padding(.top, 14)
                     }
                 }
-                if let batch = controller.practiceBatch {
-                    ForEach(batch.pending.indices, id: \.self) { index in
-                        row(batch.urls[index].deletingPathExtension().lastPathComponent,
-                            detail: batch.label(at: index), file: nil,
-                            started: batch.started(at: index))
-                    }
-                }
-                ForEach(workspace.files) { file in
-                    let type = file.kind == .exam ? "question" : "task"
-                    let count = file.kind == .other ? Format.count(file.pageCount, "page") : Format.count(file.questions.count, type)
-                    row(file.name, detail: "\(file.kind.rawValue), \(count)", file: file,
-                        started: controller.reclassifying == file.id ? controller.reclassifyingSince : nil)
+                ForEach(rows.enumerated(), id: \.element.id) { index, item in
+                    row(item, divider: index > 0 || dropping != nil)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -77,21 +66,50 @@ struct PracticeMaterialBox: View {
         }
     }
 
-    private var empty: Bool { pending.isEmpty && workspace.files.isEmpty }
+    private var empty: Bool { controller.practiceBatch?.pending.isEmpty != false && workspace.files.isEmpty }
 
-    private var firstPending: String? { pending.first?.deletingPathExtension().lastPathComponent }
+    struct MaterialRow: Identifiable {
+        let id: UUID
+        let name: String
+        let detail: String
+        let file: PracticeFile?
+        let started: Date?
+    }
 
-    private func row(_ name: String, detail: String, file: PracticeFile?, started: Date? = nil) -> some View {
-        VStack(spacing: 0) {
-            if file.map({ $0.id != workspace.files.first?.id || !pending.isEmpty || dropping != nil }) ?? (name != firstPending || dropping != nil) {
-                Divider()
+    var rows: [MaterialRow] {
+        func saved(_ file: PracticeFile) -> MaterialRow {
+            let type = file.kind == .exam ? "question" : "task"
+            let count = file.kind == .other ? Format.count(file.pageCount, "page") : Format.count(file.questions.count, type)
+            return MaterialRow(id: file.id, name: file.name, detail: "\(file.kind.rawValue), \(count)", file: file,
+                               started: controller.reclassifying == file.id ? controller.reclassifyingSince : nil)
+        }
+
+        guard let batch = controller.practiceBatch else { return workspace.files.map(saved) }
+        // A workspace refresh can expose a save before its progress event arrives.
+        var remaining = Dictionary(uniqueKeysWithValues: workspace.files.map { ($0.id, $0) })
+        var result: [MaterialRow] = []
+        for (index, item) in batch.items.enumerated() {
+            if let file = remaining.removeValue(forKey: item.id) {
+                result.append(saved(file))
+            } else if index >= batch.done {
+                result.append(MaterialRow(id: item.id, name: item.url.deletingPathExtension().lastPathComponent,
+                                          detail: batch.label(at: index), file: nil, started: batch.started(at: index)))
             }
+        }
+        result += workspace.files.filter { remaining[$0.id] != nil }.map(saved)
+        return result
+    }
+
+    private func row(_ item: MaterialRow, divider: Bool) -> some View {
+        let name = item.name, started = item.started
+        return VStack(spacing: 0) {
+            if divider { Divider() }
             HStack(spacing: 11) {
                 PDFTile(alignment: .bottom)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name).font(Theme.body.weight(.semibold)).lineLimit(1)
                     HStack(spacing: 6) {
-                        Text(started == nil ? detail : "Reading…")
+                        Text(started == nil ? item.detail : "Reading…")
                         if let started { Text(started, style: .timer).monospacedDigit() }
                     }.font(Theme.small).foregroundStyle(Theme.quiet)
                     if started != nil {
@@ -100,7 +118,7 @@ struct PracticeMaterialBox: View {
                     }
                 }
                 Spacer()
-                if let file, !archived {
+                if let file = item.file, !archived {
                     Menu {
                         ForEach(PracticeFile.Kind.allCases, id: \.self) { kind in
                             Button { change(file, to: kind) } label: {

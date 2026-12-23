@@ -99,10 +99,12 @@ extension LibraryStore {
         }
     }
 
-    func addPractice(_ batch: [(PracticeFile, Data)], moduleID: UUID) throws -> ModuleWorkspace {
+    func addPractice(_ batch: [(PracticeFile, Data)], moduleID: UUID, after previousID: UUID? = nil) throws -> ModuleWorkspace {
         try changeWorkspace(moduleID) { value, db in
             try Task.checkCancellation()
             value.map?.discardRedo()
+            // New batches lead the list. Keep each incremental save beside its predecessor.
+            var insertion = previousID.flatMap { id in value.files.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
             for (file, pdf) in batch {
                 guard !value.files.contains(where: { $0.digest == file.digest }),
                       PromptBuilder.hash(pdf) == file.digest,
@@ -111,7 +113,8 @@ extension LibraryStore {
                 else { throw LibraryError.invalid("Duplicate or unreadable practice file, or invalid page reference in \(file.name).") }
                 try db.execute("INSERT INTO practice_pdfs VALUES (?,?,?)",
                                [.text(moduleID.uuidString), .text(file.id.uuidString), .blob(pdf)])
-                value.files.insert(file, at: 0)
+                value.files.insert(file, at: insertion)
+                insertion += 1
             }
         }
     }
