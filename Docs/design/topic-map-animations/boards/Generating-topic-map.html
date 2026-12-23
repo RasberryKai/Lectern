@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Generating the topic map</title>
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-pm.css">
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,600&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}
+.lrow{display:grid;grid-template-columns:minmax(0,1fr) 52px 128px 176px 80px;gap:12px;align-items:center;padding:0 20px;height:46px;border-top:1px solid var(--line);font-size:13px}
+.lrow.lec-eyebrow{font-size:10.5px}
+.lec-srow__detail{margin-left:auto}
+.step{display:inline-flex;align-items:center;gap:6px;margin-right:12px;vertical-align:middle}
+.dot{width:15px;height:15px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.slot{flex:1;height:44px;border-radius:var(--radius-4);display:flex;align-items:flex-end;padding:0 0 6px 8px;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
+.deck{position:relative;width:108px;height:72px}
+.sl,.under{position:absolute;left:0;top:0;width:96px;height:60px;border:1px solid var(--line2);border-radius:var(--radius-4);background:var(--surface);color:var(--faint);overflow:hidden}
+.bm{position:absolute;left:0;top:-5px;width:2px;height:70px;border-radius:1px;background:var(--ai)}
+.li i{position:absolute;left:0;top:0;height:3px;border-radius:2px;background:var(--faint)}
+.li u{position:absolute;left:12px;width:1px;height:16px;background:var(--line2);opacity:0}
+.tl{position:relative;width:24px;height:30px;border:1px solid var(--line2);border-radius:var(--radius-4);display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--faint);flex:none}
+.tl .pp{position:absolute;left:5px;top:7px;width:12px;height:14px;background:linear-gradient(currentColor 2px,transparent 2px) 0 0/12px 6px}
+.tl b{position:relative;font-size:12px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums;color:var(--canvas)}
+.tl u{position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--ai);opacity:0}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<template id="board">
+<div class="w {{theme}}" ref="{{setRoot}}" style="width:1440px;height:760px">
+  <div class="tb" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="app">
+    <nav class="side" aria-label="Library">
+      <div class="wm"><svg width="24" height="24" viewBox="0 0 256 256" aria-hidden="true"><path d="M50 32h44v114.4l90.5-52.2 22 38.1L50 222.6z" fill="var(--pri)"></path></svg>Lectern</div>
+      <span class="lec-srow"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"></path></svg>Overview</span>
+      <p class="lec-eyebrow">Study</p>
+      <span class="lec-srow"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 7h13v12H7zM4 4h13v3M4 4v12h3"></path></svg>Flashcards<span class="lec-srow__detail">46</span></span>
+      <span class="lec-srow is-muted" style="cursor:default"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"></path></svg>Practice<span class="lec-tag lec-tag--good" style="margin-left:auto">Soon</span></span>
+      <p class="lec-eyebrow">Modules</p>
+      <sc-for list="{{mods}}" as="m" hint-placeholder-count="4">
+        <a class="{{m.cls}}" href="#"><span class="tile" style="width:20px;height:20px;background:{{m.wash}};color:{{m.ink}}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{m.glyph}}"></path></svg></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{m.name}}</span><span class="lec-srow__detail">{{m.lec}}</span></a>
+      </sc-for>
+      <span class="lec-srow" style="margin-top:8px;color:var(--accent-text)">+ New module</span>
+      <span style="flex:1"></span>
+      <span class="lec-srow is-muted" style="cursor:default"><span style="width:7px;height:7px;border-radius:50%;background:var(--good)"></span>Claude Code ready</span>
+      <span class="lec-srow"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"></path></svg>Settings<span class="lec-srow__detail">⌘ ,</span></span>
+    </nav>
+    <main class="lec-canvas" style="flex:1;min-width:0;padding:32px 40px;display:flex;flex-direction:column;gap:24px">
+      <section aria-label="Module" style="border-radius:var(--radius-12);overflow:hidden;border:1px solid {{edge}};background:var(--surface);flex:none">
+        <div style="display:flex;align-items:stretch;background:{{wash}};height:236px">
+          <div style="flex:1;padding:24px 28px;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;align-items:center;gap:10px">
+              <span class="tile" style="width:28px;height:28px;border-radius:var(--radius-8);background:var(--surface);color:{{ink}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0M10.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0"></path></svg></span>
+              <p class="lec-eyebrow" style="color:{{ink}}">Exam 2 Feb · 6 weeks</p>
+            </div>
+            <h1 class="hd" style="font-size:48px;max-width:700px;letter-spacing:-1.9px">Psychology &amp; Organizational Behavior</h1>
+            <span style="flex:1"></span>
+            <div><button type="button" class="lec-btn lec-btn--secondary lec-btn--md">Module settings</button></div>
+          </div>
+          <div style="width:393px;flex:none;overflow:hidden"><sc-if value="{{light}}" hint-placeholder-val="{{ true }}"><svg xmlns="http://www.w3.org/2000/svg" style="display:block;width:393px;height:236px" viewBox="0 0 400 240" fill="none" aria-hidden="true">
+  
+  <rect width="400" height="240" fill="#F2EAF5"></rect><g>
+  <circle cx="166" cy="126" r="80" fill="#D8C4E2" stroke="#6A4180" stroke-width="3"></circle>
+  <circle cx="244" cy="126" r="80" fill="#9C77AF" fill-opacity=".32" stroke="#6A4180" stroke-width="3"></circle>
+  <path d="M205 56.5A80 80 0 0 1 205 195.5A80 80 0 0 1 205 56.5Z" fill="#9C77AF" fill-opacity=".55"></path>
+  <circle cx="132" cy="104" r="8" fill="#6A4180"></circle><circle cx="140" cy="156" r="8" fill="#FFFCF3" stroke="#6A4180" stroke-width="3"></circle>
+  <circle cx="205" cy="112" r="8" fill="#6A4180"></circle><circle cx="198" cy="150" r="8" fill="#6A4180"></circle>
+  <circle cx="276" cy="98" r="8" fill="#FFFCF3" stroke="#6A4180" stroke-width="3"></circle><circle cx="280" cy="152" r="8" fill="#6A4180"></circle></g></svg>
+</sc-if><sc-if value="{{dark}}" hint-placeholder-val="{{ false }}"><svg xmlns="http://www.w3.org/2000/svg" style="display:block;width:393px;height:236px" viewBox="0 0 400 240" fill="none" aria-hidden="true">
+  
+  <rect width="400" height="240" fill="#2F2337"></rect><g>
+  <circle cx="166" cy="126" r="80" fill="#5D4669" stroke="#CDA8DF" stroke-width="3"></circle>
+  <circle cx="244" cy="126" r="80" fill="#9C77AF" fill-opacity=".32" stroke="#CDA8DF" stroke-width="3"></circle>
+  <path d="M205 56.5A80 80 0 0 1 205 195.5A80 80 0 0 1 205 56.5Z" fill="#9C77AF" fill-opacity=".55"></path>
+  <circle cx="132" cy="104" r="8" fill="#CDA8DF"></circle><circle cx="140" cy="156" r="8" fill="#221B26" stroke="#CDA8DF" stroke-width="3"></circle>
+  <circle cx="205" cy="112" r="8" fill="#CDA8DF"></circle><circle cx="198" cy="150" r="8" fill="#CDA8DF"></circle>
+  <circle cx="276" cy="98" r="8" fill="#221B26" stroke="#CDA8DF" stroke-width="3"></circle><circle cx="280" cy="152" r="8" fill="#CDA8DF"></circle></g></svg>
+</sc-if></div>
+        </div>
+        <div style="border-top:1px solid {{edge}};padding:0 28px;height:100px;display:flex;align-items:center">
+          <div data-a="view" aria-hidden="true" style="flex:none;overflow:hidden;padding:6px 0;{{first.view}}"><div class="deck">
+            <span class="under" style="transform:translate(8px,8px);opacity:.45"></span><span class="under" style="transform:translate(4px,4px)"></span>
+            <sc-for list="{{slides}}" as="p" hint-placeholder-count="5"><span data-a="slide" class="sl" style="{{p.css}}"><svg width="94" height="58" viewBox="0 0 81 50" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{p.d}}"></path></svg></span></sc-for>
+            <span data-a="list" class="sl li" style="opacity:0"><u data-a="rail"></u><u data-a="rail"></u><sc-for list="{{lines}}" as="l" hint-placeholder-count="8"><i data-a="line" style="{{l.css}}"></i></sc-for></span>
+            <span data-a="beam" class="bm" style="{{first.beam}}"></span>
+          </div></div>
+          <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px"><h2 class="hd" style="font-size:20px">Topic map</h2><p class="q" data-a="sub" style="font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums">{{first.sub}}</p></div>
+          <div data-a="busy" style="width:260px;margin:0 32px;display:flex;flex-direction:column;gap:8px"><span class="q" data-a="count" style="font-size:12px;font-variant-numeric:tabular-nums">{{first.count}}</span><span class="lec-progress lec-progress--ai" role="progressbar" aria-label="Generating the topic map"><span class="lec-progress__fill" data-a="bar" style="{{first.bar}}"></span></span></div>
+          <button type="button" data-a="busy" class="lec-btn lec-btn--secondary lec-btn--md">Stop</button><button type="button" data-a="ready" class="lec-btn lec-btn--primary lec-btn--lg" style="display:none">Open topic map</button>
+        </div>
+      </section>
+      <section aria-label="Lectures" style="min-width:0;display:flex;flex-direction:column;gap:14px">
+        <h2 class="hd" style="font-size:20px">Lectures</h2>
+        <div style="display:flex;gap:6px" aria-label="Lecture slots"><sc-for list="{{slots}}" as="s" hint-placeholder-count="12"><span class="slot" style="background:var(--stage-preparing);color:var(--on-stage-preparing)">{{s.n}}</span></sc-for></div>
+        <div class="lec-panel" style="overflow:hidden">
+          <div class="lrow lec-eyebrow" style="border-top:0;height:36px"><span>Lecture</span><span></span><span>Cards</span><span>Progress</span><span></span></div>
+          <sc-for list="{{slots}}" as="l" hint-placeholder-count="12"><div class="lrow"><span style="display:flex;gap:10px"><b style="font-weight:600;font-variant-numeric:tabular-nums">{{l.n}}</b><span>{{l.name}}</span></span><span></span><span class="q">No cards yet</span><span><span class="step"><span class="dot" style="background:linear-gradient(90deg,var(--pri) 50%,transparent 50%);box-shadow:inset 0 0 0 1.5px var(--pri)"></span>Prepare</span><span class="step"><span class="dot" style="box-shadow:inset 0 0 0 1.5px var(--line2)"></span>Review</span></span><span style="text-align:right"><button type="button" class="lec-btn lec-btn--secondary lec-btn--sm">Prepare</button></span></div></sc-for>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+</template>
+<script>
+// Small renderer for this board only. Nothing here belongs in the app.
+class DCLogic { constructor(p) { this.props = p; } }
+</script>
+<script>
+// The animation: frame(t) returns every style at t seconds. This is the spec.
+const cl = (x) => Math.min(1, Math.max(0, x)), out = (x) => 1 - Math.pow(1 - cl(x), 3), io = (x) => { x = cl(x); return x * x * (3 - 2 * x); };
+const mix = (a, b, p) => 'color-mix(in srgb,var(' + a + ') ' + (cl(p) * 100).toFixed(0) + '%,var(' + b + '))';
+class Clock extends DCLogic {
+  constructor(props) { super(props); this.state = {}; this.setRoot = (el) => { if (el) this.root = el; }; }
+  componentDidMount() {
+    this.mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this.go = () => { cancelAnimationFrame(this.raf); clearInterval(this.iv); this.start = performance.now();
+      if (this.mq.matches) { let n = 0; const st = this.stills(); const f = () => this.paint(st[n++ % st.length], true); f(); this.iv = setInterval(f, 2500); }
+      else { const f = (now) => { this.paint(((now - this.start) / 1000) % this.total(), false); this.raf = requestAnimationFrame(f); }; this.raf = requestAnimationFrame(f); } };
+    this.mq.addEventListener('change', this.go); this.go();
+  }
+  componentWillUnmount() { cancelAnimationFrame(this.raf); clearInterval(this.iv); this.mq && this.mq.removeEventListener('change', this.go); }
+  paint(t, still) { if (!this.root) return; const f = this.frame(t, still);
+    for (const k in f) { const els = (this.els = this.els || {})[k] || (this.els[k] = this.root.querySelectorAll('[data-a="' + k + '"]')); const v = f[k];
+      els.forEach((el, i) => { const s = Array.isArray(v) ? v[i] : v; if (!s) return; if (s.text != null) { if (el.textContent !== s.text) el.textContent = s.text; } for (const p in s) if (p !== 'text') el.style.setProperty(p, s[p]); }); } }
+  css(s) { return Object.entries(s || {}).filter(([k]) => k !== 'text').map(([k, v]) => k + ':' + v).join(';'); }
+}
+const LECS = ["Psych 1","Psych 2","Psych 3","Psych 4","Psych 5","Psych 6","OB 1","OB 2","OB 3","OB 4","OB 5","OB 6"];
+const FOUND = [7,6,7,9,9,4,10,8,6,6,5,3]; // new topics per lecture
+const SUM = FOUND.map((_, i) => FOUND.slice(0, i + 1).reduce((a, b) => a + b, 0));
+const L = 1.9, READ = L * 12, SORT = 4.6, DONE = READ + SORT, END = DONE + 3.2; // a real lecture takes much longer than 1.9 s
+const say = (k, t) => t >= DONE ? '77 topics from 12 lectures.' : t >= READ ? 'Merging duplicates and sorting 80 topics into themes. You can keep working.' : 'Reading ' + LECS[k] + (k ? '. ' + SUM[k - 1] + ' topics so far' : '') + '. You can keep working.';
+const SLIDES = ['M8 9h30M8 19h52M8 27h44M8 35h48', 'M8 9h24M10 40V26M22 40V20M34 40V30M46 40V16M8 42h60', 'M8 9h38M8 20h24M8 28h20M8 36h24M44 20h28v18H44z', 'M8 9h28M14 22h16v12H14zM50 22h16v12H50zM32 28h16', 'M8 9h34M10 40C24 38 34 34 44 26S62 16 70 15M8 42h64'];
+const S = L * 2 / 3; // one slide
+// Eight topic lines: loose order while sorting, then two themes with their topics. x, y, width.
+const LOOSE = [[10, 7, 58], [10, 13, 42], [10, 19, 66], [10, 25, 50], [10, 31, 62], [10, 37, 38], [10, 43, 54], [10, 49, 46]];
+const THEMED = [[10, 7, 44], [18, 37, 44], [18, 14, 56], [18, 43, 50], [18, 20, 48], [10, 30, 36], [18, 49, 40], [18, 49, 40]];
+const ORDER = [[0, 3, 1, 5, 2, 7, 4, 6], [4, 1, 6, 2, 0, 5, 3, 7], [2, 6, 0, 7, 3, 1, 5, 4], [0, 1, 2, 3, 4, 5, 6, 7]];
+class Component extends Clock {
+  total() { return END; }
+  stills() { return [L * 2 + .5, L * 8 + .5, READ + .5, DONE + 1]; }
+  frame(t, still) {
+    const k = Math.min(11, Math.floor(t / L)), read = t < READ, sort = !read && t < DONE, n = Math.floor(t / S), u = (t - n * S) / S;
+    const move = io((u - .74) / .26), f = cl(u / .72), q = t - READ, step = Math.min(3, Math.floor(q / .85)), sp = still ? 1 : io((q - step * .85) / .5);
+    const at = (i, s) => LOOSE[s < 0 ? i : ORDER[s][i]], fin = still ? 0 : io((q - 3.1) / .6), into = still ? (read ? 0 : 1) : io(q / .3);
+    return {
+      sub: { text: say(k, t) }, count: { text: (read ? k : 12) + ' of 12 lectures read' }, bar: { width: ((read ? k : 12) / 12 * 100).toFixed(1) + '%', transition: still ? 'none' : 'width .15s ease-out' },
+      busy: { display: t >= DONE ? 'none' : 'flex' }, ready: { display: t >= DONE ? 'inline-flex' : 'none' },
+      view: { width: (132 * (still ? (t >= DONE ? 0 : 1) : 1 - io((t - DONE) / .3))).toFixed(1) + 'px', opacity: still ? (t >= DONE ? 0 : 1) : 1 - io((t - DONE) / .2) },
+      slide: SLIDES.map((_, i) => { const cur = n % 5 === i, nxt = (n + 1) % 5 === i;
+        if (still || !read && into >= 1) return { opacity: read && cur ? 1 : 0, transform: 'none', 'z-index': 1 };
+        if (cur) return { opacity: ((1 - move) * (1 - into)).toFixed(2), transform: 'translateX(' + (-16 * move).toFixed(1) + 'px)', 'z-index': 2 };
+        return { opacity: nxt ? (cl(move * 2) * (1 - into)).toFixed(2) : 0, transform: 'translate(' + (4 * (1 - move)).toFixed(1) + 'px,' + (4 * (1 - move)).toFixed(1) + 'px)', 'z-index': 1 }; }),
+      beam: { opacity: still || !read ? 0 : Math.min(cl(f / .06), cl((1 - f) / .06)).toFixed(2), transform: 'translateX(' + (f * 94).toFixed(1) + 'px)' , 'z-index': 3 },
+      list: { opacity: into, 'z-index': 2 },
+      rail: [[13, 11], [36, 17]].map((y) => ({ opacity: fin, top: y[0] + 'px', height: y[1] + 'px' })),
+      line: LOOSE.map((l, i) => { const a = at(i, step - 1), b = at(i, step), z = THEMED[i], y = a[1] + (b[1] - a[1]) * sp, go = !still && step < 3 && a[1] !== b[1] ? Math.sin(Math.PI * sp) : 0;
+        return { width: (l[2] + (z[2] - l[2]) * fin).toFixed(1) + 'px', transform: 'translate(' + (l[0] + (z[0] - l[0]) * fin + 5 * go * (i % 2 ? 1 : -1)).toFixed(1) + 'px,' + (y + (z[1] - y) * fin).toFixed(1) + 'px)', background: i === 0 || i === 5 ? mix('--ink', '--faint', fin) : mix('--ai', '--faint', go) }; })
+    };
+  }
+  renderVals() {
+    const dark = !!this.props.dark, c = (s) => this.css(s);
+    const mods = [['Financial Accounting & Financial Statements', '0 / 12', 'M4 5h16v14H4zM4 9.5h16M11 9.5V19', dark ? '#1C2F2D' : '#E3F0EE', dark ? '#8FCBC3' : '#245F5A', 'lec-srow'], ['Psychology & Organizational Behavior', '0 / 12', 'M3.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0M10.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0', dark ? '#2F2337' : '#F2EAF5', dark ? '#CDA8DF' : '#6A4180', 'lec-srow is-selected']].map((m) => ({ name: m[0], lec: m[1], glyph: m[2], wash: m[3], ink: m[4], cls: m[5] }));
+    const base = { setRoot: this.setRoot, dark, light: !dark, theme: dark ? 'dark' : '', wash: dark ? '#2F2337' : '#F2EAF5', ink: dark ? '#CDA8DF' : '#6A4180', edge: dark ? '#493656' : '#DFD0E6', mods, slots: LECS.map((name, i) => ({ n: String(i + 1).padStart(2, '0'), name })) };
+    const f = this.frame(L * 7 + .5, false);
+    return { ...base, first: { sub: f.sub.text, count: f.count.text, bar: c(f.bar), beam: c(f.beam), view: c(f.view) }, slides: f.slide.map((s, i) => ({ css: c(s), d: SLIDES[i] })), lines: f.line.map((s) => ({ css: c(s) })) };
+  }
+}
+</script>
+<script>
+// Renderer again. ?dark = dark mode, ?t=5 = freeze at 5 seconds.
+const look = (path, scope) => path.trim() === 'true' ? true : path.trim() === 'false' ? false : path.trim().split('.').reduce((o, k) => o == null ? o : o[k], scope);
+const fill = (text, scope) => text.replace(/\{\{(.*?)\}\}/g, (_, p) => look(p, scope) ?? '');
+function build(node, scope, into) {
+  if (node.nodeType === 3) return into.append(fill(node.data, scope));
+  if (node.nodeType !== 1) return;
+  const tag = node.localName, inner = (sc, to) => node.childNodes.forEach((n) => build(n, sc, to));
+  const hole = (a) => look(node.getAttribute(a).slice(2, -2), scope);
+  if (tag === 'sc-if') { if (hole('value')) inner(scope, into); return; }
+  if (tag === 'sc-for') { hole('list').forEach((x) => inner({ ...scope, [node.getAttribute('as')]: x }, into)); return; }
+  const el = node.cloneNode(false);
+  for (const { name, value } of [...node.attributes]) {
+    const one = /^\{\{(.*)\}\}$/.exec(value);
+    if (name === 'ref') { el.removeAttribute(name); look(one[1], scope)(el); }
+    else if (/^on(click|change)$/.test(name)) { el.removeAttribute(name); el.addEventListener(name === 'onchange' ? 'input' : 'click', look(one[1], scope)); }
+    else if (name === 'disabled' && one) el.toggleAttribute('disabled', !!look(one[1], scope));
+    else if (value.includes('{{')) el.setAttribute(name, fill(value, scope));
+  }
+  inner(scope, el); into.append(el);
+}
+
+const query = new URLSearchParams(location.search), board = new Component({ dark: query.has('dark') });
+const page = document.createDocumentFragment(), values = board.renderVals();
+document.getElementById('board').content.childNodes.forEach((n) => build(n, values, page));
+document.getElementById('root').append(page);
+if (query.has('t')) { board.paint(+query.get('t'), false); board.paint(+query.get('t'), false); } else board.componentDidMount();
+</script>
+</body>
+</html>

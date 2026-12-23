@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Writing the topic explanation</title>
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-map.css">
+<style>body{margin:0}
+.w.dark{color-scheme:dark}
+.tmback{width:28px;height:28px;border-radius:var(--radius-8);border:1px solid var(--line2);background:var(--surface);color:var(--ink);display:inline-flex;align-items:center;justify-content:center}
+.tmtile{width:24px;height:24px;border-radius:var(--radius-4);background:#F2EAF5;color:#6A4180;display:inline-flex;align-items:center;justify-content:center}
+.w.dark .tmtile{background:#2F2337;color:#CDA8DF}
+.toc{width:310px;gap:0}
+.find{display:flex;align-items:center;gap:8px;height:34px;flex:none;padding:0 10px;margin:1px 1px 12px;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);color:var(--quiet)}
+.find:focus-within{border-color:var(--pri)}
+.find input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:inherit;font-size:13.5px;color:var(--ink)}
+.find input::placeholder{color:var(--quiet);opacity:1}
+.find input::-webkit-search-cancel-button{display:none}
+.tlist{flex:1;min-height:0;overflow:auto;padding:1px;display:flex;flex-direction:column;gap:2px}
+.tocsec{font-size:12.5px;color:var(--quiet);margin:0 12px 4px}
+.thm{display:flex;align-items:center;gap:8px;width:100%;min-height:40px;flex:none;padding:8px 12px 8px 8px;border:0;border-radius:var(--radius-8);background:transparent;font:inherit;font-size:14px;font-weight:600;line-height:1.3;color:var(--ink);text-align:left;cursor:pointer}
+.w .thm:hover,.w .thm:hover b,.w .thm:hover svg{color:var(--priT)}
+.thm:hover{background:var(--hover)}
+.thm svg{flex:none;color:var(--quiet);transition:transform .15s}
+.kids{display:flex;flex-direction:column;gap:2px;flex:none;margin:0 0 6px 15px;padding-left:7px;border-left:1px solid var(--line2)}
+.thm.open svg{transform:rotate(90deg)}
+.thm b{flex:1;font-weight:600;color:var(--ink)}
+.thm .n{font-size:12.5px;font-weight:400;color:var(--quiet);font-variant-numeric:tabular-nums}
+.tp{display:flex;flex-direction:column;gap:2px;flex:none;width:100%;border:0;border-radius:var(--radius-8);background:transparent;font:inherit;font-size:13.5px;line-height:1.35;color:var(--quiet);text-align:left;padding:8px 12px 8px 10px;cursor:pointer}
+.tp.fo{padding-left:12px}
+.w .tp.on{color:var(--ink);background:var(--surface);font-weight:600;box-shadow:0 0 0 1px var(--line2)}
+.w .tp:hover{color:var(--priT)}
+.tp:not(.on):hover{background:var(--hover)}
+.tp small{font-size:12.5px;font-weight:400;color:var(--quiet)}
+.sheet{padding:34px 40px 44px}
+.tg{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:30px 56px;grid-template-areas:"a s" "k s";grid-template-rows:auto 1fr;align-items:start}
+.tg.nar{grid-template-columns:minmax(0,1fr);grid-template-areas:"a" "s" "k"}
+.tg .a{grid-area:a;max-width:720px;display:flex;flex-direction:column;gap:14px}
+.tg .s{grid-area:s;display:flex;flex-direction:column;gap:20px}
+.tg .k{grid-area:k;max-width:720px}
+.tg p{margin:0;font-size:14.5px;line-height:1.6}
+.exbox{padding:16px 18px;display:flex;flex-direction:column;gap:6px}
+.exbox p+p{margin-top:0}
+.sh{font-size:15px;font-weight:600;margin:0 0 10px}
+.sk{list-style:none;margin:0;padding:0}
+.sk li{padding:11px 0;border-top:1px solid var(--line);font-size:14.5px;line-height:1.55}
+.docs{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.nar .docs{grid-template-columns:repeat(2,minmax(0,1fr))}
+.infb{border:0;background:transparent;color:inherit;font:inherit;font-size:12.5px;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:5px 4px}
+.chrow{display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:12px 0;border-top:1px solid var(--line)}
+.chrow:first-child{border-top:0}
+.br{width:94%;height:90%;padding:0;gap:0;flex-direction:row;overflow:hidden;outline:0}
+.rail{width:280px;flex:none;display:flex;flex-direction:column;background:var(--side);border-right:1px solid var(--line)}
+.srcs{flex:0 1 auto;max-height:55%;overflow:auto;padding:18px 12px 14px;display:flex;flex-direction:column;gap:14px;border-bottom:1px solid var(--line)}
+.rg{display:flex;flex-direction:column;gap:2px}
+.rg h3{margin:0 10px 4px;font-size:12.5px;font-weight:400;color:var(--quiet)}
+.sn{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:6px 10px;border:0;border-radius:var(--radius-8);background:transparent;font:inherit;font-size:14px;color:var(--quiet);text-align:left;cursor:pointer}
+.sn .c{margin-left:auto;font-size:12.5px;font-weight:400;color:var(--quiet);white-space:nowrap;font-variant-numeric:tabular-nums}
+.w .sn.on{color:var(--ink);font-weight:600;background:var(--surface);box-shadow:0 0 0 1px var(--line2)}
+.w .sn:hover{color:var(--priT)}
+.sn:not(.on):hover{background:var(--hover)}
+.rl{flex:1;min-height:0;overflow:auto;padding:18px 18px 24px}
+.ths{display:grid;grid-template-columns:1fr 1fr;gap:12px 10px;align-items:start}
+.th{display:flex;flex-direction:column;gap:4px;padding:0;border:0;background:transparent;font:inherit;font-size:12.5px;color:var(--quiet);text-align:center;cursor:pointer;font-variant-numeric:tabular-nums}
+.th img{display:block;width:100%;height:auto;border-radius:var(--radius-4);box-shadow:0 0 0 1px var(--line2)}
+.w .th:hover{color:var(--priT)}
+.th:hover img{box-shadow:0 0 0 1px var(--priT)}
+.w .th.on{color:var(--priT);font-weight:600}
+.w .th.on img{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--priT)}
+.keys{display:flex;gap:16px;padding:12px 18px;border-top:1px solid var(--line);font-size:12.5px;color:var(--quiet)}
+.keys span{display:inline-flex;align-items:center;gap:4px}
+.bm{flex:1;min-width:0;padding:20px 24px 24px;display:flex;flex-direction:column;gap:16px}
+.stagep{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:var(--sunk);border-radius:var(--radius-8);padding:20px}
+.stagep img{display:block;max-width:100%;max-height:100%;border-radius:var(--radius-4);box-shadow:0 0 0 1px var(--line)}
+.det{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 250px;gap:8px 36px;flex:none;height:200px;overflow:auto;align-content:start;font-size:14.5px;line-height:1.5}
+.det h3{margin:0 0 6px;font-size:15px;font-weight:600}
+.det p{margin:0}
+.lks{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px}
+.lks>span{width:100%;font-size:13px;color:var(--quiet);line-height:1.3}
+.lk{height:28px;padding:0 9px;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);color:var(--ink);font:inherit;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer}
+.w .lk:hover{color:var(--priT);border-color:var(--priT)}
+.det ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.doc:focus-visible,.thm:focus-visible,.tp:focus-visible,.th:focus-visible,.sn:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.thm svg{transition:none}}
+.page{position:absolute;left:0;top:34px;width:113px;height:71px;border:1px solid var(--line2);border-radius:var(--radius-4);background:var(--surface);color:var(--line2);overflow:hidden}
+.beam{position:absolute;left:0;top:28px;width:2px;height:83px;border-radius:1px;background:var(--ai)}
+.caret{display:none;width:7px;height:14px;margin-left:3px;border-radius:2px;background:var(--ai);vertical-align:-2px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<template id="board">
+<div class="w {{theme}}" ref="{{setRoot}}" style="width:1600px;height:1000px">
+  <header class="bar">
+    <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    <span style="font-weight:600">Lectern</span>
+  </header>
+  <div class="body">
+    <main class="main gridbg">
+      <div style="display:flex;align-items:flex-end;gap:10px">
+        <div style="flex:1;display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;align-items:center;gap:10px"><a href="#" class="tmback" aria-label="Back to the module"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></a><span class="tmtile" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0M10.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0"></path></svg></span><p class="ey" style="margin:0">Psychology &amp; Organizational Behavior</p></div>
+          <h1 class="h hl">Topic map</h1>
+        </div>
+        <button type="button" class="btn" style="width:34px;padding:0" aria-label="Topic map options"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg></button>
+        <button type="button" class="btn" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 256 256" aria-hidden="true"><polygon points="50,32 94,32 94,146.4 184.5,94.2 206.5,132.3 50,222.6" fill="none" stroke="currentColor" stroke-width="20" stroke-linejoin="round"></polygon></svg>Ask AI<span class="kbd">⌘⇧A</span></button>
+      </div>
+
+      <div style="display:flex;gap:20px;flex:1;min-height:0">
+        <nav class="toc" aria-label="Topics">
+          <label class="find"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14M16.2 16.2L20 20"></path></svg><input type="search" aria-label="Find a topic, skill or lecture" placeholder="Find a topic, skill or lecture"></label>
+          <div class="tlist" style="overflow:hidden">
+            <sc-for list="{{themes}}" as="t" hint-placeholder-count="11">
+              <button type="button" class="{{t.cls}}" aria-expanded="{{t.open}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg><b>{{t.name}}</b><span class="n">{{t.n}}</span></button>
+              <sc-if value="{{t.open}}" hint-placeholder-val="{{ false }}"><div class="kids"><sc-for list="{{t.items}}" as="i" hint-placeholder-count="0"><button type="button" class="{{i.cls}}"><span>{{i.name}}</span></button></sc-for></div></sc-if>
+            </sc-for>
+          </div>
+        </nav>
+        <article class="sheet" style="overflow:hidden">
+          <h2 class="h" style="font-size:26px;margin-bottom:20px;line-height:1.2">Diagnose motivation through expectations and fairness</h2>
+          <div class="tg">
+            <section class="a" aria-label="Explanation" aria-busy="true" style="position:relative;display:block;min-height:113px">
+              <div style="position:absolute;inset:0">
+                <p data-a="status" style="font-size:13px;line-height:20px;font-weight:600">Reading 16 pages from OB 2, OB 3 and OB 4</p>
+                <div aria-hidden="true">
+                  <sc-for list="{{pages}}" as="p" hint-placeholder-count="16"><span data-a="page" class="page" style="{{p.css}}"><svg width="111" height="69" viewBox="0 0 81 50" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{p.d}}"></path></svg></span></sc-for>
+                  <span data-a="beam" class="beam" style="{{first.beam}}"></span>
+                </div>
+              </div>
+              <div data-a="text" style="display:none;flex-direction:column;gap:14px">
+                <p><sc-for list="{{x1}}" as="w" hint-placeholder-count="0"><span data-a="tx">{{w}}</span></sc-for><span data-a="c0" class="caret"></span></p>
+                <p data-a="p1"><sc-for list="{{x2}}" as="w" hint-placeholder-count="0"><span data-a="tx">{{w}}</span></sc-for><span data-a="c1" class="caret"></span></p>
+                <div class="exbox" data-a="box"><p class="q" style="font-size:12.5px">Example</p><p style="font-weight:600"><sc-for list="{{q}}" as="w" hint-placeholder-count="0"><span data-a="tx">{{w}}</span></sc-for><span data-a="c2" class="caret"></span></p><p data-a="p3"><sc-for list="{{ans}}" as="w" hint-placeholder-count="0"><span data-a="tx">{{w}}</span></sc-for><span data-a="c3" class="caret"></span></p></div>
+              </div>
+            </section>
+            <section class="s" aria-label="Sources"><div><h3 class="sh">Lectures</h3><div class="docs">
+              <sc-for list="{{docs}}" as="dc" hint-placeholder-count="3"><button type="button" class="doc"><span class="dico" aria-hidden="true">PDF</span><span style="display:flex;flex-direction:column;gap:1px;min-width:0"><b style="font-size:13.5px">{{dc.name}}</b><span class="q" style="font-size:12.5px;line-height:1.4">{{dc.desc}}</span></span></button></sc-for>
+            </div></div></section>
+            <section class="k"><h3 class="sh">What you should be able to do</h3><ul class="sk"><sc-for list="{{skills}}" as="s" hint-placeholder-count="8"><li>{{s}}</li></sc-for></ul></section>
+          </div>
+        </article>
+      </div>
+    </main>
+  </div>
+</div>
+</template>
+<script>
+// Small renderer for this board only. Nothing here belongs in the app.
+class DCLogic { constructor(p) { this.props = p; } }
+</script>
+<script>
+// The animation: frame(t) returns every style at t seconds. This is the spec.
+const cl = (x) => Math.min(1, Math.max(0, x)), out = (x) => 1 - Math.pow(1 - cl(x), 3), io = (x) => { x = cl(x); return x * x * (3 - 2 * x); };
+const mix = (a, b, p) => 'color-mix(in srgb,var(' + a + ') ' + (cl(p) * 100).toFixed(0) + '%,var(' + b + '))';
+class Clock extends DCLogic {
+  constructor(props) { super(props); this.state = {}; this.setRoot = (el) => { if (el) this.root = el; }; }
+  componentDidMount() {
+    this.mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this.go = () => { cancelAnimationFrame(this.raf); clearInterval(this.iv); this.start = performance.now();
+      if (this.mq.matches) { let n = 0; const st = this.stills(); const f = () => this.paint(st[n++ % st.length], true); f(); this.iv = setInterval(f, 2500); }
+      else { const f = (now) => { this.paint(((now - this.start) / 1000) % this.total(), false); this.raf = requestAnimationFrame(f); }; this.raf = requestAnimationFrame(f); } };
+    this.mq.addEventListener('change', this.go); this.go();
+  }
+  componentWillUnmount() { cancelAnimationFrame(this.raf); clearInterval(this.iv); this.mq && this.mq.removeEventListener('change', this.go); }
+  paint(t, still) { if (!this.root) return; const f = this.frame(t, still);
+    for (const k in f) { const els = (this.els = this.els || {})[k] || (this.els[k] = this.root.querySelectorAll('[data-a="' + k + '"]')); const v = f[k];
+      els.forEach((el, i) => { const s = Array.isArray(v) ? v[i] : v; if (!s) return; if (s.text != null) { if (el.textContent !== s.text) el.textContent = s.text; } for (const p in s) if (p !== 'text') el.style.setProperty(p, s[p]); }); } }
+  css(s) { return Object.entries(s || {}).filter(([k]) => k !== 'text').map(([k, v]) => k + ':' + v).join(';'); }
+}
+const DOCS = [["OB 2",12,"12 pages"],["OB 3",3,"3 pages"],["OB 4",1,"Page 72"]];
+const PAGES = [0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,2]; // which lecture each page is from
+const THEMES = [{"name":"Research and evidence","n":10,"items":[]},{"name":"Personality","n":4,"items":[]},{"name":"Perception and judgment","n":6,"items":[]},{"name":"Influence and relationships","n":5,"items":[]},{"name":"Group performance and decisions","n":7,"items":[]},{"name":"Prejudice and diversity","n":8,"items":[]},{"name":"Learning, careers and talent","n":8,"items":[]},{"name":"Emotions, stress and well-being","n":9,"items":[]},{"name":"Motivation and rewards","n":7,"items":["Choose and refine goals for learning","Choose and frame learning and performance goals","Diagnose work motivation","Evaluate performance incentives","Apply needs theories to workplace decisions","Diagnose motivation through expectations and fairness","Design motivating jobs and feedback"]},{"name":"Team development and remote work","n":7,"items":[]},{"name":"Leadership and status","n":9,"items":[]}];
+const SKILLS = ["Diagnose weak effort–performance beliefs, weak performance–reward beliefs, or low reward value","Calculate motivational force from expectancy, instrumentality, and valence","Explain why relative pay can matter more than absolute pay","Compare outcome-to-input ratios to diagnose equity, under-reward, or over-reward","Predict emotional and behavioral responses to perceived inequity","Identify whether an equity comparison uses the self or others inside or outside the organization","Interpret equity preferences from an equity-sensitivity questionnaire","Distinguish fairness of outcomes, procedures, and interpersonal treatment"];
+const TEXT = ["Expectancy theory looks ahead. Will my effort lead to a good result? Will the result be rewarded? Do I want that reward? If one answer is no, motivation collapses, however strong the other two are.","Equity theory looks sideways. People compare what they put in and get out with someone else’s. If the comparison feels unfair, they put in less, ask for more, pick someone else to compare with, or leave.","A salesperson is sure that more calls bring more sales (0.8), but doubts that sales bring the bonus (0.2). They want the bonus a lot (10). What do you fix?","Motivation is 0.8 × 0.2 × 10 = 1.6. The weak link is from performance to reward. Doubling the bonus only gives 3.2. A clear bonus rule that lifts 0.2 to 0.8 gives 6.4."].map((s) => s.split(' ').map((w) => w + ' '));
+const SLIDES = ['M8 9h30M8 19h52M8 27h44M8 35h48', 'M8 9h24M10 40V26M22 40V20M34 40V30M46 40V16M8 42h60', 'M8 9h38M8 20h24M8 28h20M8 36h24M44 20h28v18H44z', 'M8 9h28M14 22h16v12H14zM50 22h16v12H50zM32 28h16', 'M8 9h34M10 40C24 38 34 34 44 26S62 16 70 15M8 42h64'];
+const N = 6, PW = 113, GAP = 8.4;
+const PERIOD = 3.2, SWEEP = 2.2, READ = PERIOD * 3, RATE = 1 / 21;
+const SETS = Math.ceil(PAGES.length / N);
+const ENDS = TEXT.reduce((a, s) => a.concat((a[a.length - 1] || 0) + s.length), []), WORDS = ENDS[3];
+const WRITTEN = READ + .25 + WORDS * RATE, END = WRITTEN + 4;
+class Component extends Clock {
+  total() { return END; }
+  stills() { return [PERIOD - .6, READ - .6, WRITTEN + 1, WRITTEN + 1]; }
+  frame(t, still) {
+    const n = Math.min(READ / PERIOD - 1, Math.floor(t / PERIOD)), u = Math.min(PERIOD, t - n * PERIOD), set = n % SETS, wait = t < READ, f = cl((u - .4) / SWEEP);
+    const count = (s) => Math.min(N, PAGES.length - s * N), wide = count(set) * PW + (count(set) - 1) * GAP, bx = f * wide;
+    const page = PAGES.map((d, i) => {
+      const s = Math.floor(i / N), c = i % N, x = c * (PW + GAP), here = s === set, d1 = Math.abs(bx - x - PW / 2);
+      const lit = still || !here ? 0 : f > 0 && f < 1 ? 1 - io((d1 - 46) / 40) : 0;
+      const come = still ? 1 : SETS > 1 || n === 0 ? out((u - c * .025) / .35) : 1, go = still || SETS < 2 || n === READ / PERIOD - 1 ? 0 : io((u - PERIOD + .35 - c * .02) / .22);
+      return { transform: 'translate(' + (x + (1 - come) * 14).toFixed(1) + 'px,' + (-3 * lit - 6 * go).toFixed(1) + 'px)', opacity: !wait ? (s === SETS - 1 && !still ? 1 - io((t - READ) / .2) : 0) : here ? (come * (1 - (n === READ / PERIOD - 1 ? 0 : go))).toFixed(2) : 0, color: mix('--ai', '--line2', lit), 'border-color': mix('--ai', '--line2', lit) };
+    });
+    const w = Math.floor((t - READ - .25) / RATE), part = ENDS.findIndex((e) => w < e), writing = w >= 0 && w < WORDS, blink = still ? 1 : .625 + .375 * Math.cos(2 * Math.PI * t);
+    const out2 = { page, beam: { transform: 'translateX(' + bx.toFixed(1) + 'px)', opacity: still ? 0 : Math.min(cl(f / .04), cl((1 - f) / .04)).toFixed(2) },
+      status: { opacity: still ? (wait ? 1 : 0) : 1 - io((t - READ) / .2) }, text: { display: w >= 0 ? 'flex' : 'none' },
+      tx: Array.from({ length: WORDS }, (_, i) => ({ display: i <= w ? 'inline' : 'none' })),
+      p1: { display: w >= ENDS[0] ? 'block' : 'none' }, box: { display: w >= ENDS[1] ? 'flex' : 'none' }, p3: { display: w >= ENDS[2] ? 'block' : 'none' } };
+    [0, 1, 2, 3].forEach((i) => { out2['c' + i] = { display: writing && part === i ? 'inline-block' : 'none', opacity: blink.toFixed(2) }; });
+    return out2;
+  }
+  renderVals() {
+    const dark = !!this.props.dark, f = this.frame(1.7, false), c = (s) => this.css(s);
+    return { setRoot: this.setRoot, theme: dark ? 'dark' : '', skills: SKILLS, x1: TEXT[0], x2: TEXT[1], q: TEXT[2], ans: TEXT[3],
+      themes: THEMES.map((t) => ({ name: t.name, n: t.n, open: t.items.length > 0, cls: 'thm' + (t.items.length ? ' open' : ''), items: t.items.map((name) => ({ name, cls: 'tp' + (name.startsWith('Diagnose motivation') ? ' on' : '') })) })),
+      first: { beam: c(f.beam) }, pages: f.page.map((s, i) => ({ css: c(s), d: SLIDES[(i * 3 + (i >> 2)) % 5] })), docs: DOCS.map((d, i) => ({ name: d[0], desc: d[2] })) };
+  }
+}
+</script>
+<script>
+// Renderer again. ?dark = dark mode, ?t=5 = freeze at 5 seconds.
+const look = (path, scope) => path.trim() === 'true' ? true : path.trim() === 'false' ? false : path.trim().split('.').reduce((o, k) => o == null ? o : o[k], scope);
+const fill = (text, scope) => text.replace(/\{\{(.*?)\}\}/g, (_, p) => look(p, scope) ?? '');
+function build(node, scope, into) {
+  if (node.nodeType === 3) return into.append(fill(node.data, scope));
+  if (node.nodeType !== 1) return;
+  const tag = node.localName, inner = (sc, to) => node.childNodes.forEach((n) => build(n, sc, to));
+  const hole = (a) => look(node.getAttribute(a).slice(2, -2), scope);
+  if (tag === 'sc-if') { if (hole('value')) inner(scope, into); return; }
+  if (tag === 'sc-for') { hole('list').forEach((x) => inner({ ...scope, [node.getAttribute('as')]: x }, into)); return; }
+  const el = node.cloneNode(false);
+  for (const { name, value } of [...node.attributes]) {
+    const one = /^\{\{(.*)\}\}$/.exec(value);
+    if (name === 'ref') { el.removeAttribute(name); look(one[1], scope)(el); }
+    else if (/^on(click|change)$/.test(name)) { el.removeAttribute(name); el.addEventListener(name === 'onchange' ? 'input' : 'click', look(one[1], scope)); }
+    else if (name === 'disabled' && one) el.toggleAttribute('disabled', !!look(one[1], scope));
+    else if (value.includes('{{')) el.setAttribute(name, fill(value, scope));
+  }
+  inner(scope, el); into.append(el);
+}
+
+const query = new URLSearchParams(location.search), board = new Component({ dark: query.has('dark') });
+const page = document.createDocumentFragment(), values = board.renderVals();
+document.getElementById('board').content.childNodes.forEach((n) => build(n, values, page));
+document.getElementById('root').append(page);
+if (query.has('t')) { board.paint(+query.get('t'), false); board.paint(+query.get('t'), false); } else board.componentDidMount();
+</script>
+</body>
+</html>
