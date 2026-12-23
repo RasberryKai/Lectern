@@ -1,3 +1,4 @@
+import LecternCore
 import SwiftUI
 
 /// Keep native text metrics for prose. Only explicitly delimited math needs WebKit.

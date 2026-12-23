@@ -46,7 +46,7 @@ struct ExerciseStatement {
         return #"\("# + tex + #"\)"#
     }
 
-    private static func scriptedSymbols(_ text: String) -> String {
+    static func scriptedSymbols(_ text: String) -> String {
         guard !text.contains("\\"), !text.contains("$") else { return text }
         let subs = Array("ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ₀₁₂₃₄₅₆₇₈₉")
         let supers = Array("ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ⁰¹²³⁴⁵⁶⁷⁸⁹")

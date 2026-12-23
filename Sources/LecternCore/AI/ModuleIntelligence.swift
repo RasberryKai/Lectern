@@ -124,7 +124,8 @@ extension JobRunner {
                                                       onStart: { await progress(.reading) })
                 let file = PracticeFile(id: item.id, name: url.deletingPathExtension().lastPathComponent, kind: reading.kind,
                                         questions: reading.kind == .other ? [] : reading.questions, pageCount: count,
-                                        digest: digest, notes: reading.kind == .other ? reading.notes : nil)
+                                        digest: digest, notes: reading.kind == .other ? reading.notes : nil,
+                                        layouts: reading.layouts)
                 guard file.validIndex else {
                     throw AIError.invalidResponse("The reading was empty or contained an invalid page reference.")
                 }
@@ -155,13 +156,31 @@ extension JobRunner {
 
     private struct PracticeIndex: Decodable {
         let kind: PracticeFile.Kind
-        let questions: [PracticeFile.Question]
+        private struct Indexed: Decodable {
+            let question: PracticeFile.Question
+            let layout: ExerciseLayout?
+            init(from decoder: Decoder) throws {
+                question = try PracticeFile.Question(from: decoder)
+                layout = try? ExerciseLayout(from: decoder)
+            }
+        }
+        private let questionsWithLayout: [Indexed]
         let notes: [PracticeFile.Note]?
+        enum CodingKeys: String, CodingKey { case kind, questionsWithLayout = "questions", notes }
+        var questions: [PracticeFile.Question] { questionsWithLayout.map(\.question) }
+        var layouts: [Int: ExerciseLayout]? {
+            guard kind == .exercises else { return nil }
+            var result = [Int: ExerciseLayout]()
+            for (index, item) in questionsWithLayout.enumerated() {
+                if let layout = item.layout, layout.project(item.question) != nil { result[index] = layout }
+            }
+            return result
+        }
     }
 
     private func practiceIndex(_ pdf: Data, backend: AIBackend, model: String, kind: PracticeFile.Kind?,
                                onStart: @Sendable () async -> Void) async throws -> PracticeIndex {
-        let schema = #"{"type":"object","additionalProperties":false,"required":["kind","questions","notes"],"properties":{"kind":{"type":"string","enum":["Exam","Exercises","Other"]},"questions":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["page","text","type","marks"],"properties":{"page":{"type":"integer"},"text":{"type":"string"},"type":{"type":"string"},"marks":{"type":["integer","null"]}}}},"notes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["page","text"],"properties":{"page":{"type":"integer"},"text":{"type":"string"}}}}}}"#
+        let schema = #"{"type":"object","additionalProperties":false,"required":["kind","questions","notes"],"properties":{"kind":{"type":"string","enum":["Exam","Exercises","Other"]},"questions":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["page","text","type","marks","partStarts","mathSpans"],"properties":{"page":{"type":"integer"},"text":{"type":"string"},"type":{"type":"string"},"marks":{"type":["integer","null"]},"partStarts":{"type":"array","items":{"type":"string"}},"mathSpans":{"type":"array","items":{"type":"string"}}}}},"notes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["page","text"],"properties":{"page":{"type":"integer"},"text":{"type":"string"}}}}}}"#
         let instruction = kind.map { "The student chose \($0.rawValue). Use that exact kind." } ??
             "Classify the PDF by its main purpose. Exam means a past or mock exam, Exercises means a task sheet or tutorial, Other means supplemental information such as summaries, notes or mind maps."
         let prompt = """
@@ -173,6 +192,9 @@ extension JobRunner {
         Delimit each complete formula and domain condition separately, including powers, fractions and
         named functions. Check balanced delimiters and braces. Keep prose, prices and references outside.
         Preserve unclear notation literally instead of guessing.
+        For every Exercises question, after transcribing its complete text, apply this formatting step:
+        \(Self.formatInstructions)
+        For Exam use empty partStarts and mathSpans arrays.
         For Other return questions=[] even if there are example questions. Inspect text AND visual pages,
         including diagrams and handwritten mind maps. Give a concise factual note for each informative
         one-based PDF page, preserving key concepts and relationships. Do not invent illegible content.
@@ -197,7 +219,8 @@ extension JobRunner {
         }
         try Task.checkCancellation()
         return try await store.setPracticeKind(kind, moduleID: moduleID, fileID: file.id,
-                                               expected: workspace.revision, notes: index?.notes, questions: index?.questions)
+                                               expected: workspace.revision, notes: index?.notes, questions: index?.questions,
+                                               layouts: index?.layouts)
     }
 
     private func practiceData(_ url: URL) throws -> Data {

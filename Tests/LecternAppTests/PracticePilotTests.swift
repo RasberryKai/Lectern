@@ -96,6 +96,22 @@ struct PracticePilotTests {
         }
         let bytes = try JSONEncoder().encode(template)
         if path != nil {
+            let draw = "A jar holds 8 green and 4 blue tiles. (a) Count all tiles. (b) Find the blue fraction. (c) Draw twice without replacement. (d) Contrast your estimate with (a) and explain."
+            let data = try Self.qaPDF(draw)
+            let sheet = PracticeFile(name: "Tiles", kind: .exercises,
+                                     questions: [.init(page: 1, text: draw, type: "Calculation")],
+                                     pageCount: 1, digest: PromptBuilder.hash(data))
+            _ = try await store.addPractice([(sheet, data)], moduleID: module.id)
+            let draws = TopicMap.Topic(title: "Random draws", parts: [.init(title: "Count outcomes", sources: skill.sources)])
+            let target = draws.parts[0].id
+            _ = try await store.changeWorkspace(module.id) { @Sendable value, _ in
+                value.map?.contents.topics.append(draws)
+                value.map?.contents.evidence.append(.init(fileID: sheet.id, question: 1, partID: target))
+                value.map?.material = Dictionary(uniqueKeysWithValues: value.files.map { ($0.id, $0.kind) })
+            }
+            let fresh = "An urn contains 9 amber beads. (a) Count the beads. (b) Evaluate t² + 1 for t = 3."
+            try Self.qaPDF(fresh).write(to: root.deletingLastPathComponent().appendingPathComponent("Beads.pdf"))
+            try Data(target.uuidString.utf8).write(to: root.appendingPathComponent("lectern-format-target"))
             try Data().write(to: root.appendingPathComponent("lectern-ask-fixture"), options: .withoutOverwriting)
             try bytes.write(to: root.deletingLastPathComponent().appendingPathComponent("Pilot.json"), options: .withoutOverwriting)
             return
@@ -329,5 +345,16 @@ extension PracticePilotTests {
         await pending.value
         #expect(pending.isCancelled && comparison.state(for: third) == .ready)
         #expect(session.finished.isEmpty && session.ended)
+    }
+
+    private static func qaPDF(_ text: String) throws -> Data {
+        let pdf = PDFDocument(), page = PDFPage()
+        let note = PDFAnnotation(bounds: CGRect(x: 40, y: 360, width: 500, height: 300),
+                                 forType: .freeText, withProperties: nil)
+        note.contents = text
+        note.font = .systemFont(ofSize: 17)
+        page.addAnnotation(note)
+        pdf.insert(page, at: 0)
+        return try #require(pdf.dataRepresentation())
     }
 }

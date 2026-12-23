@@ -46,6 +46,9 @@ public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
     // Optional indexes keep old workspaces readable and make switching back local.
     var notes: [Note]?
     var savedQuestions: [Question]?
+    // Zero-based positions in the immutable question index. Kept out of question prompts and digests.
+    var layouts: [Int: ExerciseLayout]?
+    public var formattedCount: Int { layouts?.count ?? 0 }
 
     public var supplementalNotes: [Note] { kind == .other ? notes ?? [] : [] }
     var validIndex: Bool {

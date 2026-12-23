@@ -15,6 +15,7 @@ extension ChatSourceToolContract {
         var visible = files
         for i in visible.indices {
             visible[i].savedQuestions = nil
+            visible[i].layouts = nil
             if visible[i].kind != .other { visible[i].notes = nil }
         }
         return try PromptBuilder.json(map.readings) + "\n" + PromptBuilder.json(visible)

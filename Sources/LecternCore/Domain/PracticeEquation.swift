@@ -1,9 +1,8 @@
 import Foundation
-import LecternCore
 
 /// Display only. Consume complete arithmetic clauses only. Never substitute inside words or TeX.
-enum PracticeEquation {
-    static func display(_ text: String) -> String {
+package enum PracticeEquation {
+    package static func display(_ text: String) -> String {
         guard text.contains(where: { "=<>≤≥≠^/+−-(".contains($0) || powers[$0] != nil || greek[$0] != nil })
                 || ["ln ", "log ", "sin ", "cos ", "tan ", "exp "].contains(where: text.contains) else { return text }
         // A single currency prefix can otherwise hide every subsequent line as unmatched math.
@@ -33,13 +32,13 @@ enum PracticeEquation {
         return result as String
     }
 
-    private static let clauseBoundary = #/
+    private static var clauseBoundary: Regex<Substring> { #/
         (?:^|[,:;]\s+|\s+)(?:for|where|if|when|with)\s+
         |[,:;]\s+
         |^(?:Part\s)?[A-Z]?\s?·\s
         |^(?:Find|Calculate|Evaluate|Solve|Simplify|Differentiate|Use|Given|Let)\s+
         |[.?]$
-        /#
+        /# }
 
     private static let greek = Dictionary(uniqueKeysWithValues: zip(
         "αβγδεζηθικλμνξοπρστυφχψωΓΔΘΛΞΠΣΥΦΨΩ",

@@ -1,3 +1,4 @@
+import LecternCore
 import SwiftUI
 import WebKit
 import Testing
