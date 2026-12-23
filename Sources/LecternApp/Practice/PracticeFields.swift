@@ -28,7 +28,9 @@ struct PracticeFields: View {
         case .formula(let fields):
             ForEach(fields.indices, id: \.self) { index in
                 HStack(spacing: 12) {
-                    PracticeText(fields[index].label, alignment: .trailing).font(Theme.serif(21)).italic().frame(width: 84, alignment: .trailing)
+                    PracticeText(fields[index].label, alignment: .trailing)
+                        .font(Theme.serif(21)).italic()
+                        .frame(minWidth: 84, idealWidth: 108, maxWidth: 108, alignment: .trailing)
                     VStack(spacing: 8) {
                         input(index, fields[index].label).frame(width: 240)
                         Rectangle().frame(height: 1.5)
