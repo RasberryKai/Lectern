@@ -29,16 +29,34 @@ struct TopicMapScreen: View {
     @State private var preview: PagePreview?
 
     private var files: [PracticeFile] { controller.workspace.files }
-    private var focus: [TopicMap.Topic] { map.focus(files: files) }
+    @State private var openTheme: UUID?
+    @State private var session: PracticeSession?
+
+    private var start: ((PracticeScope) -> Void)? {
+        guard QAFixture.isQA, !app.isArchived(controller.moduleID) else { return nil }
+        return { scope in
+            session = PracticeSession.fixture(scope: scope, workspace: controller.workspace)
+        }
+    }
     private var topics: [TopicMap.Topic] { map.topics.filter { !$0.hidden }.sorted { $0.pinned && !$1.pinned } }
     private var extra: [TopicMap.Evidence] { map.evidence.filter { $0.partID == nil && file($0)?.kind == .exam } }
     private var busy: Bool { controller.working || controller.generating }
     private func file(_ item: TopicMap.Evidence) -> PracticeFile? { files.first { $0.id == item.fileID } }
 
     var body: some View {
+        if let session {
+            PracticeScreen(session: session, controller: controller, restart: start) { self.session = nil }
+                .id(session.id)
+        } else {
+            mapBody
+        }
+    }
+
+    @ViewBuilder private var mapBody: some View {
+        let progress = PracticeProgress(workspace: controller.workspace)
         // Worked out once per update. Large maps have hundreds of parts.
-        let focus = focus, topics = topics, extra = extra
-        let topic = topics.first { $0.id == selected } ?? focus.first ?? topics.first
+        let topics = topics, extra = extra
+        let topic = topics.first { $0.id == selected } ?? topics.first
         HStack(spacing: 0) {
             VStack(spacing: 16) {
                 HStack(alignment: .bottom, spacing: 10) {
@@ -74,9 +92,9 @@ struct TopicMapScreen: View {
                 }
                 if let error = controller.error { ErrorBanner(message: error) }
                 HStack(alignment: .top, spacing: 20) {
-                    TopicIndex(topics: topics, groups: map.themes, focus: focus,
+                    TopicIndex(topics: topics, groups: map.themes, progress: progress, practice: start,
                                names: Dictionary(uniqueKeysWithValues: app.lectureRows(in: controller.moduleID).map { ($0.id, $0.name) }),
-                               current: unmatched && !extra.isEmpty ? nil : topic?.id, extra: extra.count) { id in
+                               current: unmatched && !extra.isEmpty ? nil : topic?.id, extra: extra.count, open: $openTheme) { id in
                         rememberedPages = [:]
                         selected = id
                         unmatched = id == nil
@@ -105,7 +123,17 @@ struct TopicMapScreen: View {
                                     }
                                 }
                             } else if let topic {
-                                Text(topic.title).font(Theme.heading(26)).padding(.bottom, 20)
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(alignment: .top, spacing: 16) {
+                                        Text(topic.title).font(Theme.heading(26))
+                                            .frame(minWidth: 200, idealWidth: 240, maxWidth: .infinity, alignment: .leading)
+                                        controls(topic.id, progress)
+                                    }
+                                    VStack(alignment: .leading, spacing: 12) {
+                                        Text(topic.title).font(Theme.heading(26))
+                                        controls(topic.id, progress)
+                                    }
+                                }.padding(.bottom, 20)
                                 topicPage(topic).id(topic.id)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 40).padding(.top, 34).padding(.bottom, 44)
@@ -151,6 +179,17 @@ struct TopicMapScreen: View {
         .sheet(item: $preview) { item in
             TopicPageWindow(item: item, memory: $rememberedPages)
                 .frame(width: screenWidth * 0.94, height: screenHeight * 0.90)
+        }
+    }
+
+    @ViewBuilder private func controls(_ id: UUID, _ progress: PracticeProgress) -> some View {
+        if let level = progress.levels[id] {
+            HStack(spacing: 16) {
+                HStack(spacing: 7) { PracticeRing(level: level); Text(level.label) }
+                Text(Format.count(progress.summary([id]).taskIDs.count, "task"))
+                Button("Practice topic") { start?(.topic(id)) }
+                    .buttonStyle(PrimaryButtonStyle()).disabled(start == nil)
+            }.font(Theme.selectionLabel).foregroundStyle(Theme.quiet).fixedSize()
         }
     }
 

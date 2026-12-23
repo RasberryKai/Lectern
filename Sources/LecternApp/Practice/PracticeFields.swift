@@ -1,0 +1,111 @@
+import LecternCore
+import SwiftUI
+
+struct PracticeFields: View {
+    @Bindable var session: PracticeSession
+
+    @ViewBuilder var body: some View {
+        switch session.part.field {
+        case .written:
+            let answer = text(0)
+            Group {
+                if session.feedback != nil || session.checking {
+                    ScrollView {
+                        Text(answer.wrappedValue).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 5)
+                    }
+                } else {
+                    TextEditor(text: answer).scrollContentBackground(.hidden)
+                        .overlay(alignment: .topLeading) {
+                            if answer.wrappedValue.isEmpty {
+                                Text("Your answer").foregroundStyle(Theme.faint).padding(.leading, 5)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                }
+            }.padding(.vertical, 12).font(Theme.selectionLabel).lineSpacing(6)
+                .lecternField(height: 190).accessibilityLabel("Your answer")
+        case .formula(let fields):
+            ForEach(fields.indices, id: \.self) { index in
+                HStack(spacing: 12) {
+                    Text(fields[index].label).font(Theme.serif(21)).italic().frame(width: 84, alignment: .trailing)
+                    VStack(spacing: 8) {
+                        input(index, fields[index].label).frame(width: 240)
+                        Rectangle().frame(height: 1.5)
+                        Text(fields[index].denominator).font(Theme.serif(21)).italic()
+                    }.frame(width: 252)
+                }
+            }
+        case .solve(let content):
+            if content.fields.allSatisfy({ $0.input != nil }) {
+                ForEach(content.fields.indices, id: \.self) { index in
+                    let field = content.fields[index]
+                    if field.input?.kind == .number {
+                        HStack(spacing: 14) {
+                            Text(field.prompt).fontWeight(.semibold).frame(minWidth: 44, alignment: .leading)
+                            input(index, field.prompt).frame(width: 140)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text(field.prompt)
+                            input(index, field.prompt).frame(maxWidth: 320)
+                        }
+                    }
+                }
+            } else {
+                SolveExerciseView(content: content, practiceAnswers: $session.answers)
+            }
+        case .matching(let rows, let columns, let key):
+            Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+                GridRow {
+                    Color.clear.frame(width: 80, height: 1)
+                    ForEach(columns, id: \.self) { Text($0).font(Theme.body).foregroundStyle(Theme.quiet) }
+                }
+                ForEach(rows.indices, id: \.self) { i in
+                    GridRow {
+                        Text(rows[i]).font(Theme.topicSection).gridColumnAlignment(.leading)
+                        ForEach(columns.indices, id: \.self) { j in
+                            let on = text(i).wrappedValue == String(j)
+                            let checked = session.feedback != nil
+                            let correct = key.indices.contains(i) && key[i] == j
+                            Button { text(i).wrappedValue = String(j) } label: {
+                                Text(on ? "●" : "").frame(maxWidth: 136).frame(height: 40)
+                                    .foregroundStyle(checked ? (correct ? Theme.good : Theme.bad) : Theme.canvas)
+                                    .background(on ? (checked ? (correct ? Theme.goodWash : Theme.surface) : Theme.ink) : Theme.surface,
+                                                in: RoundedRectangle(cornerRadius: Radius.m))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: Radius.m)
+                                            .strokeBorder(checked && correct ? Theme.solveGreen : checked && on ? Theme.bad :
+                                                            on ? Theme.ink : Theme.borderStrong, lineWidth: checked && on ? 2 : 1)
+                                    }
+                            }.buttonStyle(.plain).accessibilityLabel("\(rows[i]), \(columns[j])")
+                                .accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func input(_ index: Int, _ label: String) -> some View {
+        TextField("", text: text(index)).textFieldStyle(.plain).font(Theme.topicRow)
+            .lecternField(size: .lg, height: 44, accentFocus: true)
+            .accessibilityLabel(label)
+            .overlay {
+                if let marks = session.feedback?.marks, marks.indices.contains(index) {
+                    RoundedRectangle(cornerRadius: Radius.m)
+                        .strokeBorder(marks[index] ? Theme.solveGreen : Theme.bad, lineWidth: 2)
+                }
+            }
+    }
+
+    private func text(_ index: Int) -> Binding<String> {
+        Binding {
+            guard session.answers.indices.contains(index), case .text(let value) = session.answers[index] else { return "" }
+            return value
+        } set: { value in
+            guard !session.checking, session.feedback == nil, session.answers.indices.contains(index) else { return }
+            session.answers[index] = .text(value)
+        }
+    }
+}

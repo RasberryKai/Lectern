@@ -63,6 +63,7 @@ public struct ModuleWorkspace: Codable, Equatable, Sendable {
     public internal(set) var revision = 0
     public internal(set) var files: [PracticeFile] = []
     public internal(set) var map: TopicMap?
+    public internal(set) var practice: PracticeRecord?
     var cache: [String: [TopicMap.Skill]] = [:]
     // Exclusions keep future uploads selected without migrating existing libraries.
     var excludedLectures: Set<UUID>?
