@@ -99,6 +99,17 @@ extension LibraryStore {
         }
     }
 
+    /// Reorder metadata only. The PDF and all references retain their original ID.
+    func movePractice(_ fileID: UUID, moduleID: UUID, to position: Int, expected: Int) throws -> ModuleWorkspace {
+        try changeWorkspace(moduleID, expected: expected) { value, _ in
+            try Task.checkCancellation()
+            guard let index = value.files.firstIndex(where: { $0.id == fileID }),
+                  value.files.indices.contains(position) else { throw LectureError.staleSnapshot }
+            let file = value.files.remove(at: index)
+            value.files.insert(file, at: position)
+        }
+    }
+
     func addPractice(_ batch: [(PracticeFile, Data)], moduleID: UUID, after previousID: UUID? = nil) throws -> ModuleWorkspace {
         try changeWorkspace(moduleID) { value, db in
             try Task.checkCancellation()

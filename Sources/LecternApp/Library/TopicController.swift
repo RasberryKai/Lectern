@@ -19,6 +19,7 @@ import SwiftUI
     /// Keep imports attached to their module when the student navigates away.
     struct PracticeBatch {
         let items: [PracticeImportItem]
+        var existingIDs: [Int: UUID] = [:]
         var saved = 0
         var skipped = 0
         var failed = 0
@@ -36,6 +37,8 @@ import SwiftUI
     }
     private(set) var practiceBatch: PracticeBatch?
     var practiceError: String?
+    // Avoid flashing a second copy on retry while the runner verifies each digest.
+    private var retryIDs: [URL: UUID] = [:]
     private var practiceTask: Task<Void, Never>?
     private(set) var reclassifying: UUID?
     private(set) var reclassifyingSince: Date?
@@ -76,11 +79,23 @@ import SwiftUI
         working = true
         practiceError = nil
         let items = urls.map(PracticeImportItem.init)
-        practiceBatch = PracticeBatch(items: items)
+        var batch = PracticeBatch(items: items)
+        for (index, url) in urls.enumerated() {
+            batch.existingIDs[index] = retryIDs.removeValue(forKey: url)
+        }
+        retryIDs.removeAll()
+        practiceBatch = batch
         practiceTask = Task {
             var refresh = true
             defer {
                 let saved = practiceBatch?.saved ?? 0
+                if practiceError != nil, let batch = practiceBatch {
+                    let savedIDs = Set(workspace.files.map(\.id))
+                    for (index, item) in items.enumerated() {
+                        let id = batch.existingIDs[index] ?? item.id
+                        if savedIDs.contains(id) { retryIDs[item.url] = id }
+                    }
+                }
                 practiceBatch = nil
                 practiceTask = nil
                 working = false
@@ -104,10 +119,15 @@ import SwiftUI
     }
 
     private func recordPractice(_ event: PracticeImportEvent) {
+        guard let index = practiceBatch?.done else { return }
+        practiceBatch?.existingIDs[index] = nil
         practiceBatch?.readingSince = nil
         switch event {
         case .reading: practiceBatch?.readingSince = Date()
-        case .duplicate: practiceBatch?.skipped += 1
+        case .duplicate(let id, let value):
+            practiceBatch?.existingIDs[index] = id
+            practiceBatch?.skipped += 1
+            if value.revision >= workspace.revision { workspace = value }
         case .failed: practiceBatch?.failed += 1
         case .saved(let value):
             practiceBatch?.saved += 1

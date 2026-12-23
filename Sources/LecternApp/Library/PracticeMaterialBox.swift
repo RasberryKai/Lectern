@@ -93,7 +93,7 @@ struct PracticeMaterialBox: View {
         var remaining = Dictionary(uniqueKeysWithValues: workspace.files.map { ($0.id, $0) })
         var result: [MaterialRow] = []
         for (index, item) in batch.items.enumerated() {
-            if let file = remaining.removeValue(forKey: item.id) {
+            if let file = remaining.removeValue(forKey: batch.existingIDs[index] ?? item.id) {
                 result.append(saved(file))
             } else if index >= batch.done {
                 result.append(MaterialRow(id: item.id, name: item.url.deletingPathExtension().lastPathComponent,

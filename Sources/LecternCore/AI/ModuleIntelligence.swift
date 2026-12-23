@@ -10,7 +10,8 @@ package struct PracticeImportItem: Identifiable, Sendable {
 }
 
 public enum PracticeImportEvent: Sendable {
-    case reading, duplicate, failed
+    case reading, failed
+    case duplicate(UUID, ModuleWorkspace)
     case saved(ModuleWorkspace)
 }
 
@@ -93,7 +94,7 @@ extension JobRunner {
                                 progress: @Sendable (PracticeImportEvent) async -> Void) async throws -> ModuleWorkspace {
         var workspace = try await store.workspace(moduleID)
         var previousID: UUID?
-        var known = Set(workspace.files.map(\.digest))
+        var selected = Set<UUID>()
         var failures: [String] = []
         for (index, item) in items.enumerated() {
             let url = item.url
@@ -101,8 +102,18 @@ extension JobRunner {
             do {
                 let pdf = try practiceData(url)
                 let digest = PromptBuilder.hash(pdf)
-                guard !known.contains(digest) else {
-                    await progress(.duplicate)
+                if let index = workspace.files.firstIndex(where: { $0.digest == digest }) {
+                    let existing = workspace.files[index]
+                    // Only the first occurrence owns a slot. Retried files anchor later saves.
+                    if selected.insert(existing.id).inserted {
+                        let position = selected.count - 1
+                        if index != position {
+                            workspace = try await store.movePractice(existing.id, moduleID: moduleID,
+                                                                     to: position, expected: workspace.revision)
+                        }
+                        previousID = existing.id
+                    }
+                    await progress(.duplicate(existing.id, workspace))
                     continue
                 }
                 guard let document = PDFDocument(data: pdf), !document.isLocked, document.pageCount > 0 else {
@@ -121,7 +132,7 @@ extension JobRunner {
                 // Commit metadata and its PDF together before starting the next request.
                 workspace = try await store.addPractice([(file, pdf)], moduleID: moduleID, after: previousID)
                 previousID = file.id
-                known.insert(digest)
+                selected.insert(file.id)
                 await progress(.saved(workspace))
             } catch {
                 if Task.isCancelled || error is CancellationError { throw CancellationError() }

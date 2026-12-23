@@ -65,15 +65,31 @@ struct PracticeBatchTests {
         b.stopPractice()
         for _ in 0..<1000 where b.working { try await Task.sleep(for: .milliseconds(5)) }
         #expect(b.practiceBatch == nil && b.workspace.files.isEmpty)
+        await provider.allow(4)
+        for _ in 0..<1000 where await provider.calls < 5 { try await Task.sleep(for: .milliseconds(5)) }
+        let prefix = a.workspace.files
+        try #require(prefix.count == 4)
         a.stopPractice()
         for _ in 0..<1000 where a.working { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(a.practiceBatch == nil && a.workspace.files.count == 1)
+        #expect(a.practiceBatch == nil && a.workspace.files == prefix)
         #expect(a.practiceError?.contains("Stopped") == true)
-        #expect(await provider.calls == 2)
-        await provider.allow(12)
+        #expect(await provider.calls == 5)
+        let box = PracticeMaterialBox(moduleID: first, controller: a, archived: false)
+        let names = urls.map { $0.deletingPathExtension().lastPathComponent }
         a.importPractice(urls, app: app)
+        #expect(box.rows.map(\.name) == names)
+        for _ in 0..<1000 where await provider.calls < 6 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(a.practiceBatch?.skipped == 4 && a.practiceBatch?.saved == 0)
+        #expect(box.rows.map(\.name) == names)
+        #expect(box.rows.prefix(4).compactMap(\.file) == prefix)
+        #expect(box.rows.filter { $0.started != nil }.map(\.name) == [names[4]])
+        await provider.allow(12)
         for _ in 0..<1000 where a.working { try await Task.sleep(for: .milliseconds(5)) }
         #expect(a.workspace.files.count == 11 && a.practiceError == nil)
+        #expect(box.rows.map(\.name) == names)
+        let reopened = try await LibraryStore(rootURL: root).workspace(first)
+        #expect(reopened.files.map(\.name) == names)
+        #expect(Array(reopened.files.prefix(4)) == prefix)
         #expect(await provider.calls == 12)
         #expect(await provider.peak == 1)
     }
