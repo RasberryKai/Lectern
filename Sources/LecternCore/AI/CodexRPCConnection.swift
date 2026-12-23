@@ -42,7 +42,7 @@ final class CodexRPCConnection: @unchecked Sendable {
 
     struct QueueMetrics {
         var enqueued = 0
-        var peakPending = 0
+        var peakPendingAtEnqueue = 0
         var dropped = 0
         var processed = 0
         var compact = Timing()
@@ -52,11 +52,19 @@ final class CodexRPCConnection: @unchecked Sendable {
         var turnHandling = Timing()
         var pending: Int { enqueued - queueWait.count }
 
+        var counts: [String: Int] {
+            ["capacity": capacity, "enqueued": enqueued, "pending": pending,
+             "peakPendingAtEnqueue": peakPendingAtEnqueue, "dropped": dropped, "processed": processed]
+        }
+
         var fields: [String: Any] {
-            ["capacity": capacity, "enqueued": enqueued, "pending": pending, "peakPending": peakPending,
-             "dropped": dropped, "processed": processed, "wireCompaction": compact.fields,
-             "offerToDequeue": queueWait.fields, "jsonDecode": decode.fields,
-             "receivedTrace": traceWrite.fields, "turnHandling": turnHandling.fields]
+            var result: [String: Any] = counts
+            result["wireCompaction"] = compact.fields
+            result["offerToDequeue"] = queueWait.fields
+            result["jsonDecode"] = decode.fields
+            result["receivedTrace"] = traceWrite.fields
+            result["turnHandling"] = turnHandling.fields
+            return result
         }
     }
 
@@ -289,7 +297,7 @@ final class CodexRPCConnection: @unchecked Sendable {
     }
 
     private func fail(_ error: Error, reason: String) {
-        trace?.record("codex_connection_stopped", ["reason": reason, "queue": queueMetrics.fields])
+        trace?.record("codex_connection_stopped", ["reason": reason, "queue": queueMetrics.counts])
         continuation.finish(throwing: error)
         stop()
     }
@@ -367,7 +375,7 @@ final class CodexRPCConnection: @unchecked Sendable {
             switch result {
             case .enqueued(let remaining):
                 metrics.enqueued += 1
-                metrics.peakPending = max(metrics.peakPending, Self.capacity - remaining)
+                metrics.peakPendingAtEnqueue = max(metrics.peakPendingAtEnqueue, Self.capacity - remaining)
             case .dropped: metrics.dropped += 1
             case .terminated: break
             @unknown default: break

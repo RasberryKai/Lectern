@@ -20,7 +20,7 @@ import Testing
         connection.receive(Data((messages.joined(separator: "\n") + "\n").utf8))
         let queued = connection.queueMetrics
         #expect(queued.pending == 1_025)
-        #expect(queued.peakPending == 1_025)
+        #expect(queued.peakPendingAtEnqueue == 1_025)
         await connection.shutdown()
         for id in 0..<1_024 {
             let message = try await connection.next()
@@ -47,7 +47,7 @@ import Testing
         let connection = unstartedConnection()
         connection.receive(Data(String(repeating: "{}\n", count: 2_050).utf8))
         let metrics = connection.queueMetrics
-        #expect(metrics.peakPending == 2_048)
+        #expect(metrics.peakPendingAtEnqueue == 2_048)
         #expect(metrics.pending == 2_048)
         #expect(metrics.dropped == 1)
         #expect(metrics.compact.count == 2_049)
