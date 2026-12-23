@@ -117,15 +117,20 @@ actor PDFThumbnailProvider {
         guard let document = PDFDocument(url: sourceURL), let page = document.page(at: pageIndex) else {
             throw PDFThumbnailError.unreadableSource
         }
+        let image = try render(page, maxPixels: maxPixels)
+        let png = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            .flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+        return RenderedThumbnail(preview: PDFThumbnail(image: image), newPNG: png)
+    }
+
+    /// Explanation attachments are already assembled in memory, including practice PDFs.
+    nonisolated static func render(_ page: PDFPage, maxPixels: CGFloat) throws -> NSImage {
         let bounds = page.bounds(for: .cropBox)
         let longestSide = max(bounds.width, bounds.height)
         guard longestSide.isFinite, longestSide > 0 else { throw PDFThumbnailError.unreadableSource }
         let scale = maxPixels / longestSide
         let size = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
-        let image = page.thumbnail(of: size, for: .cropBox)
-        let png = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-            .flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
-        return RenderedThumbnail(preview: PDFThumbnail(image: image), newPNG: png)
+        return page.thumbnail(of: size, for: .cropBox)
     }
 
     private func remember(_ thumbnail: PDFThumbnail, key: String) {

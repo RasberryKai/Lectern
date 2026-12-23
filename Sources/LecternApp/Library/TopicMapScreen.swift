@@ -12,18 +12,20 @@ private nonisolated struct TopicOptionsAnchor: PreferenceKey {
 
 struct TopicMapScreen: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: TopicController
     let map: TopicMap
+    @State private var attemptedMigration = false
     @State private var selected: UUID?
     @State private var unmatched = false
-    @State private var expanded: UUID?
     @State private var openQuestion: Int?
     @State private var hidden = false
     @State private var asking = false
     @State private var options = false
+    @State private var hoveredSource: String?
+    @State private var screenHeight: CGFloat = 0
     @State private var screenWidth: CGFloat = 0
     @AppStorage("v2.topics.right") private var sidebarWidth = 360.0
+    @State private var rememberedPages: [UUID: Int] = [:]
     @State private var preview: PagePreview?
 
     private var files: [PracticeFile] { controller.workspace.files }
@@ -72,20 +74,15 @@ struct TopicMapScreen: View {
                 }
                 if let error = controller.error { ErrorBanner(message: error) }
                 HStack(alignment: .top, spacing: 20) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
-                            if !focus.isEmpty { section("Focus next", items: focus, current: topic?.id) }
-                            section("All topics", items: topics.filter { !focus.contains($0) }, current: topic?.id)
-                            if !extra.isEmpty {
-                                section("Asked, but not in your lectures", items: [], current: nil)
-                                tocRow(Format.count(extra.count, "question"), current: unmatched) {
-                                    unmatched = true
-                                    expanded = nil
-                                    openQuestion = nil
-                                }
-                            }
-                        }.padding(1)
-                    }.frame(width: 270)
+                    TopicIndex(topics: topics, groups: map.themes, focus: focus,
+                               names: Dictionary(uniqueKeysWithValues: app.lectureRows(in: controller.moduleID).map { ($0.id, $0.name) }),
+                               current: unmatched && !extra.isEmpty ? nil : topic?.id, extra: extra.count) { id in
+                        rememberedPages = [:]
+                        selected = id
+                        unmatched = id == nil
+                        hidden = false
+                        openQuestion = nil
+                    }
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             if controller.generating && !controller.reading.isEmpty {
@@ -109,18 +106,10 @@ struct TopicMapScreen: View {
                                 }
                             } else if let topic {
                                 Text(topic.title).font(Theme.heading(26)).padding(.bottom, 20)
-                                ForEach(topic.parts.filter { hidden || !$0.hidden }.sorted { $0.pinned && !$1.pinned }) { part in
-                                    partRow(part)
-                                }
-                                let count = topic.parts.filter(\.hidden).count
-                                if count > 0 {
-                                    Divider()
-                                    Button(hidden ? "Hide again" : Format.count(count, "hidden part")) { hidden.toggle() }
-                                        .buttonStyle(LinkButtonStyle(color: Theme.quiet)).padding(.vertical, 14)
-                                }
+                                topicPage(topic).id(topic.id)
                             }
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 40).padding(.vertical, 34)
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity).panel(padding: 0)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 40).padding(.top, 34).padding(.bottom, 44)
+                    }.id(unmatched ? nil : topic?.id).frame(maxWidth: .infinity, maxHeight: .infinity).panel(padding: 0)
                 }
             }.padding(.horizontal, 44).padding(.vertical, 30)
             if asking {
@@ -132,6 +121,14 @@ struct TopicMapScreen: View {
                 } focusChanged: { _ in
                 } collapse: { asking = false }
                 TopicAskPanel(controller: controller, map: map).frame(width: width)
+            }
+        }
+        .task(id: map.needsThemeMigration && !busy) {
+            if map.needsThemeMigration && !busy && !attemptedMigration {
+                attemptedMigration = true
+                controller.update(app) {
+                    try await app.runner.sortLegacyMap(controller.moduleID, backend: app.settings.backend, model: app.settings.selectedModel)
+                }
             }
         }
         .overlayPreferenceValue(TopicOptionsAnchor.self) { anchor in
@@ -149,11 +146,11 @@ struct TopicMapScreen: View {
             }
         }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { screenWidth = $0 }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { screenHeight = $0 }
+        .onChange(of: topic?.id) { rememberedPages = [:] }
         .sheet(item: $preview) { item in
-            VStack {
-                HStack { Text(item.title).font(Theme.heading(18)); Spacer(); Button("Done") { preview = nil }.buttonStyle(SecondaryButtonStyle()) }
-                MapPDFPage(item: item)
-            }.padding(20).frame(width: 780, height: 680)
+            TopicPageWindow(item: item, memory: $rememberedPages)
+                .frame(width: screenWidth * 0.94, height: screenHeight * 0.90)
         }
     }
 
@@ -202,187 +199,163 @@ struct TopicMapScreen: View {
             }
             ForEach(affected) { part in
                 Rectangle().fill(Theme.accentText.opacity(0.14)).frame(height: 1)
-                Button {
-                    expanded = part.id
-                } label: {
-                    HStack {
-                        Text(part.title)
-                        Spacer()
-                        if let source = added, let evidence = matches.first(where: { $0.partID == part.id }),
-                           let marks = source.questions[evidence.question - 1].marks {
-                            Text("Asked for \(Format.count(marks, "mark"))").font(Theme.small)
-                        }
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain).padding(.bottom, 2)
+                HStack {
+                    Text(part.title)
+                    Spacer()
+                    if let source = added, let evidence = matches.first(where: { $0.partID == part.id }),
+                       let marks = source.questions[evidence.question - 1].marks {
+                        Text("Asked for \(Format.count(marks, "mark"))").font(Theme.small)
+                    }
+                }.padding(.bottom, 2)
             }
         }.foregroundStyle(Theme.accentText)
             .panel(padding: affected.isEmpty ? 0 : 14, fill: Theme.goodWash, stroke: Theme.goodWash)
             .padding(.bottom, 24)
     }
 
-    private func section(_ title: String, items: [TopicMap.Topic], current: UUID?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(Theme.small.weight(.semibold)).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.bottom, 4)
-            ForEach(items) { item in
-                tocRow(item.title, count: item.parts.filter { !$0.hidden }.count, current: !unmatched && item.id == current) {
-                    selected = item.id
-                    unmatched = false
-                    hidden = false
-                    expanded = nil
-                }
-            }
-        }.padding(.bottom, items.isEmpty ? 0 : 14)
-    }
-
-    private func tocRow(_ title: String, count: Int? = nil, current: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Text(title).font(Theme.body.weight(.semibold)).multilineTextAlignment(.leading)
-                    .foregroundStyle(current ? Theme.ink : Theme.quiet)
-                Spacer(minLength: 0)
-                if let count { Text("\(count)").font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet) }
-            }.padding(.horizontal, 12).padding(.vertical, 10)
-                .background(current ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
-                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(current ? Theme.borderStrong : .clear))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(current ? .isSelected : [])
-    }
-
-    private func line(_ title: String, type: String?, open: Bool, hidden: Bool = false, action: @escaping () -> Void) -> some View {
+    private func line(_ title: String, type: String?, open: Bool, action: @escaping () -> Void) -> some View {
         VStack(spacing: 0) {
             Divider()
             Button(action: action) {
                 HStack(spacing: 16) {
-                    Text(title).font(.system(size: 14, weight: open ? .semibold : .regular)).strikethrough(hidden)
-                        .foregroundStyle(hidden ? Theme.faint : Theme.ink).multilineTextAlignment(.leading)
+                    Text(title).font(.system(size: 14, weight: open ? .semibold : .regular))
+                        .foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
                     Spacer()
                     if let type { Text(type).font(Theme.small).foregroundStyle(Theme.quiet) }
                     Image(systemName: "chevron.right").font(Theme.caption.weight(.semibold)).foregroundStyle(Theme.quiet).frame(width: 14)
-                        .rotationEffect(.degrees(open ? 90 : 0)).animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: open)
+                        .rotationEffect(.degrees(open ? 90 : 0))
                 }.padding(.vertical, 14).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityValue(open ? "Open" : "Closed")
         }
     }
 
-    private func sources<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(Theme.small.weight(.semibold)).foregroundStyle(Theme.quiet)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), alignment: .leading, spacing: 8, content: content)
+    private func sources<Content: View>(_ title: String, columns: Int = 2, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(Theme.topicSection)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), alignment: .leading, spacing: 8, content: content)
         }
     }
 
     private func source(_ name: String, detail: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let key = name + detail
+        return Button(action: action) {
             HStack(spacing: 10) {
                 PDFTile()
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(name).font(Theme.body.bold()).lineLimit(1)
-                    Text(detail).font(Theme.small).foregroundStyle(Theme.quiet)
+                    Text(name).font(Theme.body.weight(.semibold)).lineLimit(1)
+                    Text(detail).font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
                 }
                 Spacer(minLength: 0)
             }.padding(.horizontal, 10).padding(.vertical, 8)
-                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(hoveredSource == key ? Theme.ink : Theme.border))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).onHover { hoveredSource = $0 ? key : nil }
     }
 
-    private func practiceSource(_ file: PracticeFile, question number: Int) -> some View {
-        let question = file.questions[number - 1]
-        let marks = question.marks.map { ", " + Format.count($0, "mark") } ?? ""
-        return source(file.name, detail: "Question \(number)\(marks)") { show(file, page: question.page) }
-    }
-
-    @ViewBuilder private func partRow(_ part: TopicMap.Part) -> some View {
-        let open = part.id == expanded
-        let evidence = map.evidence.filter { $0.partID == part.id }
-        let exam = evidence.first { file($0)?.kind == .exam }
-        line(part.title, type: part.questionType ?? exam.flatMap { item in file(item)?.questions[item.question - 1].type },
-             open: open, hidden: part.hidden) {
-            expanded = open ? nil : part.id
+    @ViewBuilder private func practiceSource(_ file: PracticeFile, question number: Int) -> some View {
+        if let single = TopicSource.practice(file, numbers: [number]) {
+            source(single.name, detail: single.tileDetail) {
+                preview = PagePreview(moduleID: controller.moduleID, sources: [single], sourceIndex: 0)
+            }
         }
-        if open {
-            VStack(alignment: .leading, spacing: 14) {
-                PartExplanation(controller: controller, part: part)
-                if !part.sources.isEmpty {
-                    sources("Lectures") {
-                        ForEach(part.sources, id: \.self) { item in
-                            if let row = app.lectureRows(in: controller.moduleID).first(where: { $0.id == item.lectureID }) {
-                                source(row.name, detail: "Page \(item.page)") {
-                                    let url = app.store.sourceURL(moduleID: controller.moduleID, lectureID: row.id)
-                                    preview = PagePreview(title: row.name, page: item.page, url: url)
-                                }
+    }
+
+    private func topicPage(_ topic: TopicMap.Topic) -> some View {
+        let narrow = asking || screenWidth < 1170
+        let skills = topic.visibleSkills
+        let list = TopicSource.list(topic: topic, lectures: app.lectureRows(in: controller.moduleID),
+                                    files: files, evidence: map.evidence)
+        let hasSources = !list.isEmpty
+        let tiles = VStack(alignment: .leading, spacing: 20) {
+            ForEach(TopicSource.Group.allCases, id: \.self) { group in
+                let indices = list.indices.filter { list[$0].group == group }
+                if !indices.isEmpty {
+                    sources(group.rawValue, columns: narrow ? 2 : 1) {
+                        ForEach(indices, id: \.self) { index in
+                            source(list[index].name, detail: list[index].tileDetail) {
+                                preview = PagePreview(moduleID: controller.moduleID, sources: list, sourceIndex: index)
                             }
                         }
                     }
                 }
-                if !evidence.isEmpty {
-                    sources("Practice material") {
-                        ForEach(evidence.indices, id: \.self) { index in
-                            if let source = file(evidence[index]) { practiceSource(source, question: evidence[index].question) }
-                        }
-                    }
-                }
-            }.padding(.bottom, 18)
+            }
         }
-    }
-
-    private func show(_ file: PracticeFile, page: Int) {
-        Task {
-            do {
-                let bytes = try await app.store.practicePDF(moduleID: controller.moduleID, file: file)
-                preview = PagePreview(title: file.name, page: page, data: bytes)
-            } catch { controller.error = error.localizedDescription }
+        return HStack(alignment: .top, spacing: 56) {
+            VStack(alignment: .leading, spacing: 30) {
+                if hasSources { TopicExplanation(controller: controller, topic: topic) }
+                if narrow && hasSources { tiles }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("What you should be able to do").font(Theme.topicSection).padding(.bottom, 10)
+                    ForEach(skills + (hidden ? topic.parts.filter(\.hidden) : [])) { skill in
+                        Rectangle().fill(Theme.border).frame(height: 1)
+                        Text(skill.title).font(Theme.topicBody).lineSpacing(5).strikethrough(skill.hidden)
+                            .foregroundStyle(skill.hidden ? Theme.faint : Theme.ink).padding(.vertical, 11)
+                    }
+                    let count = topic.parts.filter(\.hidden).count
+                    if count > 0 {
+                        Button(hidden ? "Hide again" : Format.count(count, "hidden part")) { hidden.toggle() }
+                            .buttonStyle(LinkButtonStyle(color: Theme.quiet)).padding(.vertical, 14)
+                    }
+                }.frame(maxWidth: 720, alignment: .leading)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if !narrow && hasSources { tiles.frame(width: 300) }
         }
     }
 }
 
-/// Shows the text while it is being written. Its own view, so arriving text redraws only this part.
-private struct PartExplanation: View {
+/// Shows the text while it is being written. Its own view, so arriving text redraws only this topic.
+private struct TopicExplanation: View {
     @Environment(AppModel.self) private var app
     let controller: TopicController
-    let part: TopicMap.Part
+    let topic: TopicMap.Topic
+
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var scan: ExplanationAttachment?
+    @State private var fading = false
 
     var body: some View {
+        let detail = topic.detail ?? controller.explaining[topic.id].flatMap { $0 }
+        let attachment = controller.attachments[topic.id]
+        let writing = topic.detail == nil
         VStack(alignment: .leading, spacing: 14) {
-            if let detail = part.detail ?? controller.explaining[part.id].flatMap({ $0 }) {
-                Text(detail.explanation).font(Theme.body).lineSpacing(5)
+            if let error = controller.explainErrors[topic.id], detail == nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(error).font(Theme.selectionDetail).foregroundStyle(Theme.bad)
+                    Button("Try again") { controller.explain(topic, app: app) }.buttonStyle(LinkButtonStyle())
+                }
+            } else if let scan, detail == nil || !still {
+                ExplanationScan(attachment: scan).id(scan.id).opacity(fading ? 0 : 1)
+            } else if let detail {
+                let paragraphs = detail.explanation.components(separatedBy: "\n\n")
+                ForEach(Array(paragraphs.enumerated()), id: \.offset) { i, text in
+                    ExplanationText(text: text, writing: writing && detail.question.isEmpty && i == paragraphs.count - 1)
+                }
                 if !detail.question.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Example").font(Theme.small).foregroundStyle(Theme.quiet)
-                        Text(detail.question).font(Theme.body.bold())
-                        if !detail.answer.isEmpty { Text(detail.answer).font(Theme.body) }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14).padding(.horizontal, 16)
+                        Text("Example").font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
+                        ExplanationText(text: detail.question, writing: writing && detail.answer.isEmpty, emphasized: true)
+                        if !detail.answer.isEmpty { ExplanationText(text: detail.answer, writing: writing) }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 16).padding(.horizontal, 18)
                         .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
                 }
-            } else if let error = controller.explainErrors[part.id] {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(error).font(Theme.small).foregroundStyle(Theme.bad)
-                    Button("Try again") { controller.explain(part, app: app) }.buttonStyle(LinkButtonStyle())
-                }
             } else {
-                Text("Reading…").foregroundStyle(Theme.quiet)
+                Color.clear.frame(height: 113)
             }
-        }.task(id: part.detail == nil) { controller.explain(part, app: app) }
+        }
+        .frame(maxWidth: 720, alignment: .leading)
+        .onChange(of: attachment?.id, initial: true) {
+            if let attachment { scan = attachment; fading = false }
+        }
+        .task(id: detail != nil) {
+            guard scan != nil, detail != nil else { return }
+            if !still {
+                withAnimation(.timingCurve(1.0 / 3, 0, 2.0 / 3, 1, duration: 0.2)) { fading = true }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            if !Task.isCancelled { scan = nil }
+        }
+        .onChange(of: controller.explainErrors[topic.id]) { scan = nil }
+        .onDisappear { scan = nil }
+        .task(id: topic.detail == nil) { controller.explain(topic, app: app) }
     }
-}
-
-private struct PagePreview: Identifiable {
-    let id = UUID()
-    let title: String
-    let page: Int
-    var url: URL?
-    var data: Data?
-}
-
-private struct MapPDFPage: NSViewRepresentable {
-    let item: PagePreview
-    func makeNSView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePage
-        view.document = item.url.flatMap(PDFDocument.init(url:)) ?? item.data.flatMap(PDFDocument.init(data:))
-        if let page = view.document?.page(at: item.page - 1) { view.go(to: page) }
-        return view
-    }
-    func updateNSView(_ view: PDFView, context: Context) {}
 }

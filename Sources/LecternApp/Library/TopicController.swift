@@ -11,13 +11,42 @@ import SwiftUI
     let moduleID: UUID
     var workspace = ModuleWorkspace()
     var error: String?
-    var reading = ""
+    private(set) var scan: TopicScan?
+    var reading: String { generating && scan?.sorting == nil ? scan?.lecture?.name ?? "" : "" }
     var done = 0
     var total = 0
     var generating = false
     var working = false
-    /// Parts being explained, with the text written so far. Independent of `working` and `generating`.
+    /// Keep imports attached to their module when the student navigates away.
+    struct PracticeBatch {
+        let items: [PracticeImportItem]
+        var existingIDs: [Int: UUID] = [:]
+        var saved = 0
+        var skipped = 0
+        var failed = 0
+        var readingSince: Date?
+        var stopping = false
+        var done: Int { saved + skipped + failed }
+        var pending: ArraySlice<PracticeImportItem> { items.dropFirst(done) }
+        func started(at index: Int) -> Date? {
+            index == done && !stopping ? readingSince : nil
+        }
+        func label(at index: Int) -> String {
+            if stopping { return "Stopping…" }
+            return started(at: index) != nil ? "Reading…" : "Queued"
+        }
+    }
+    private(set) var practiceBatch: PracticeBatch?
+    var practiceError: String?
+    // Avoid flashing a second copy on retry while the runner verifies each digest.
+    private var retryIDs: [URL: UUID] = [:]
+    private var practiceTask: Task<Void, Never>?
+    private(set) var reclassifying: UUID?
+    private(set) var reclassifyingSince: Date?
+    /// Topics being explained, with the text written so far. Independent of `working` and `generating`.
     private(set) var explaining: [UUID: TopicMap.Explanation?] = [:]
+    private(set) var attachments: [UUID: ExplanationAttachment] = [:]
+    private var explanationRuns: [UUID: UUID] = [:]
     private(set) var explainErrors: [UUID: String] = [:]
     /// Ask AI outlives the sidebar, so closing it keeps the draft, the running question and a failure.
     var askDraft = ""
@@ -46,6 +75,102 @@ import SwiftUI
     func changed(_ value: ModuleWorkspace, app: AppModel) {
         if value.revision >= workspace.revision { workspace = value }
         if workspace.map != nil || generating { generate(app) }
+    }
+
+    func importPractice(_ urls: [URL], app: AppModel) {
+        guard !urls.isEmpty, !working, !generating, !app.isArchived(moduleID) else { return }
+        working = true
+        practiceError = nil
+        let items = urls.map(PracticeImportItem.init)
+        var batch = PracticeBatch(items: items)
+        for (index, url) in urls.enumerated() {
+            batch.existingIDs[index] = retryIDs.removeValue(forKey: url)
+        }
+        retryIDs.removeAll()
+        practiceBatch = batch
+        practiceTask = Task {
+            var refresh = true
+            defer {
+                let saved = practiceBatch?.saved ?? 0
+                if practiceError != nil, let batch = practiceBatch {
+                    let savedIDs = Set(workspace.files.map(\.id))
+                    for (index, item) in items.enumerated() {
+                        let id = batch.existingIDs[index] ?? item.id
+                        if savedIDs.contains(id) { retryIDs[item.url] = id }
+                    }
+                }
+                practiceBatch = nil
+                practiceTask = nil
+                working = false
+                if refresh && saved > 0 && workspace.map != nil { refreshPending = true }
+                resume(app)
+            }
+            do {
+                let value = try await app.runner.importPractice(items: items, moduleID: moduleID,
+                    backend: app.settings.backend, model: app.settings.selectedModel) { event in
+                        await self.recordPractice(event)
+                    }
+                if value.revision > workspace.revision { workspace = value }
+            } catch is CancellationError {
+                refresh = false
+                practiceError = "Stopped. \(practiceBatch?.saved ?? 0) of \(urls.count) files saved. Add the batch again to finish."
+            } catch {
+                refresh = (error as? PracticeImportFailure)?.stopped == false
+                practiceError = error.localizedDescription
+            }
+        }
+    }
+
+    private func recordPractice(_ event: PracticeImportEvent) {
+        guard let index = practiceBatch?.done else { return }
+        practiceBatch?.existingIDs[index] = nil
+        practiceBatch?.readingSince = nil
+        switch event {
+        case .reading: practiceBatch?.readingSince = Date()
+        case .duplicate(let id, let value):
+            practiceBatch?.existingIDs[index] = id
+            practiceBatch?.skipped += 1
+            if value.revision >= workspace.revision { workspace = value }
+        case .failed: practiceBatch?.failed += 1
+        case .saved(let value):
+            practiceBatch?.saved += 1
+            if value.revision >= workspace.revision { workspace = value }
+        }
+    }
+
+    func stopPractice() {
+        practiceBatch?.stopping = true
+        practiceTask?.cancel()
+    }
+
+    func changePractice(_ file: PracticeFile, to kind: PracticeFile.Kind?, app: AppModel) {
+        guard !working, !generating, file.kind != kind else { return }
+        practiceError = nil
+        working = true
+        reclassifying = file.id
+        practiceTask = Task {
+            defer {
+                reclassifying = nil
+                reclassifyingSince = nil
+                practiceTask = nil
+                working = false
+                resume(app)
+            }
+            do {
+                let value: ModuleWorkspace
+                if let kind {
+                    value = try await app.runner.reclassifyPractice(file, as: kind, moduleID: moduleID,
+                        backend: app.settings.backend, model: app.settings.selectedModel) {
+                            await MainActor.run { self.reclassifyingSince = Date() }
+                        }
+                } else {
+                    value = try await app.store.setPracticeKind(nil, moduleID: moduleID, fileID: file.id)
+                }
+                changed(value, app: app)
+            } catch is CancellationError {
+                practiceError = "Stopped. The material type is unchanged."
+            } catch { practiceError = error.localizedDescription }
+        }
     }
 
     func delete(_ app: AppModel) {
@@ -85,7 +210,7 @@ import SwiftUI
         generating = true
         error = nil
         done = 0
-        reading = ""
+        scan = nil
         let excluded = selection ?? workspace.excluded
         total = app.lectureRows(in: moduleID).filter { !$0.isArchived && $0.pageCount > 0 && !excluded.contains($0.id) }.count
         task = Task {
@@ -101,15 +226,23 @@ import SwiftUI
                 }
                 try Task.checkCancellation()
                 let result = try await app.runner.generateMap(moduleID, backend: app.settings.backend,
-                    model: app.settings.selectedModel, automatic: !creating, excluding: creating ? nil : selection) { name, done, total in
+                    model: app.settings.selectedModel, automatic: !creating, excluding: creating ? nil : selection) { step, done, total in
                     await MainActor.run {
-                        self.reading = name
+                        guard !Task.isCancelled else { return }
+                        if let lecture = step.lecture {
+                            self.scan = TopicScan(lecture: lecture, topics: step.topics)
+                        } else {
+                            self.scan = TopicScan(lecture: self.scan?.lecture, started: self.scan?.started ?? .now,
+                                                  topics: step.topics, sorting: .now)
+                        }
                         self.done = done
                         self.total = total
                     }
                 }
                 if result.revision >= workspace.revision { workspace = result }
+                scan?.finished = .now
             } catch {
+                scan = nil
                 // Each completed PDF can have advanced the revision even if generation stopped.
                 if let saved = try? await app.store.workspace(moduleID), saved.revision >= workspace.revision {
                     workspace = saved
@@ -119,7 +252,11 @@ import SwiftUI
         }
     }
 
-    func stop() { refreshPending = false; task?.cancel() }
+    func stop() { refreshPending = false; scan = nil; task?.cancel() }
+
+    func dismissScan(_ finished: Date) {
+        if scan?.finished == finished { scan = nil }
+    }
 
     private func resume(_ app: AppModel) {
         if refreshPending { refreshPending = false; generate(app) }
@@ -136,28 +273,42 @@ import SwiftUI
         }
     }
 
-    func explain(_ part: TopicMap.Part, app: AppModel) {
-        let id = part.id
-        guard part.detail == nil, explaining[id] == nil else { return }
+    func explain(_ topic: TopicMap.Topic, app: AppModel) {
+        let id = topic.id
+        guard topic.detail == nil, explaining[id] == nil else { return }
+        let run = UUID()
+        explanationRuns[id] = run
         explaining[id] = .some(nil)
         explainErrors[id] = nil
         Task {
-            defer { explaining[id] = nil }
+            defer {
+                explanationRuns[id] = nil
+                attachments[id] = nil
+                explaining[id] = nil
+            }
             do {
-                let result = try await app.runner.explainPart(id, in: moduleID, backend: app.settings.backend,
-                                                              model: app.settings.selectedModel) { draft in
-                    Task { @MainActor in self.show(draft, for: id) }
+                let result = try await app.runner.explainTopic(id, in: moduleID, backend: app.settings.backend,
+                    model: app.settings.selectedModel, reading: { pages, pdf in
+                        await MainActor.run {
+                            let rows = app.lectureRows(in: self.moduleID)
+                            let names = rows.map { ($0.id, $0.name) } + self.workspace.files.map { ($0.id, $0.name) }
+                            self.attachments[id] = ExplanationAttachment(pages: pages, pdf: pdf,
+                                names: Dictionary(names, uniquingKeysWith: { a, _ in a }))
+                        }
+                    }) { draft in
+                    Task { @MainActor in
+                        guard self.explanationRuns[id] == run else { return }
+                        self.show(draft, for: id)
+                    }
                 }
-                // Another part may have been saved in the meantime, so take over only this one.
-                if let detail = result.map?.topics.flatMap(\.parts).first(where: { $0.id == id })?.detail {
-                    workspace.setExplanation(detail, partID: id)
-                }
+                workspace.takeExplanation(for: id, from: result)
             } catch { explainErrors[id] = error.localizedDescription }
         }
     }
 
     private func show(_ draft: TopicMap.Explanation, for id: UUID) {
         guard let shown = explaining[id], draft.length > (shown?.length ?? 0) else { return }
+        attachments[id] = nil
         explaining[id] = draft
     }
 
@@ -217,6 +368,11 @@ import SwiftUI
         update(app) { try await app.store.deleteMapChat(self.moduleID, chatID: chatID, revision: revision) }
     }
 
+    func redo(_ app: AppModel) {
+        let revision = workspace.revision
+        update(app) { try await app.store.redoMapChange(self.moduleID, revision: revision) }
+    }
+
     func acknowledge(_ app: AppModel, undo: Bool) {
         let revision = workspace.revision
         update(app) { try await app.store.acknowledgeMap(self.moduleID, revision: revision, undo: undo) }
@@ -231,7 +387,11 @@ struct TopicMapLine: View {
 
     private var subtitle: String {
         if controller.generating {
-            return controller.reading.isEmpty ? "Updating the topic map. You can keep working." : "Reading \(controller.reading). You can keep working."
+            guard let scan = controller.scan else { return "Updating the topic map. You can keep working." }
+            let topics = Format.count(scan.topics, "topic")
+            if scan.sorting != nil { return "Merging duplicates and sorting \(topics) into themes. You can keep working." }
+            let found = controller.done > 0 || scan.topics > 0 ? " \(topics) so far." : ""
+            return "Reading \(controller.reading).\(found) You can keep working."
         }
         if let map = controller.workspace.map {
             let source = map.lectureCount < count ? "\(map.lectureCount) of \(Format.count(count, "lecture"))" : Format.count(map.lectureCount, "lecture")
@@ -242,7 +402,17 @@ struct TopicMapLine: View {
     }
 
     var body: some View {
-        HStack(spacing: 32) {
+        HStack(spacing: 0) {
+            if let scan = controller.scan {
+                TopicMapViewer(scan: scan, store: app.store)
+                    .task(id: scan.finished) {
+                        guard let end = scan.finished else { return }
+                        if !reduceMotion {
+                            try? await Task.sleep(for: .seconds(max(0, 0.9 + end.timeIntervalSinceNow)))
+                        }
+                        if !Task.isCancelled { controller.dismissScan(end) }
+                    }
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Topic map").font(Theme.heading(20))
                 if controller.workspace.canRestoreMap && !controller.generating {
@@ -251,7 +421,7 @@ struct TopicMapLine: View {
                         Button("Undo") { controller.restore(app) }.buttonStyle(LinkButtonStyle()).disabled(controller.working)
                     }
                 } else {
-                    Text(subtitle).font(Theme.body).foregroundStyle(Theme.quiet)
+                    Text(subtitle).font(Theme.body).monospacedDigit().lineSpacing(4).foregroundStyle(Theme.quiet)
                 }
                 if let error = controller.error {
                     Text(error).font(Theme.small).foregroundStyle(Theme.bad)
@@ -265,7 +435,7 @@ struct TopicMapLine: View {
                     Text("\(controller.done) of \(controller.total) lectures read").font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
                     ProgressBar(value: Double(controller.done), total: Double(controller.total), tone: .ai)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: controller.done)
-                }.frame(width: 260)
+                }.frame(width: 260).padding(.horizontal, 32)
                 Button("Stop") { controller.stop() }.buttonStyle(SecondaryButtonStyle())
             } else if controller.workspace.map != nil {
                 Button("Open topic map") { app.topicModuleID = controller.moduleID }.buttonStyle(PrimaryButtonStyle(size: .lg))
@@ -273,7 +443,7 @@ struct TopicMapLine: View {
                 Button("Generate topic map") { app.choosingTopicLectures = controller.moduleID }
                     .buttonStyle(PrimaryButtonStyle(size: .lg)).disabled(controller.working)
             }
-        }.padding(.horizontal, 28).padding(.top, 20).padding(.bottom, 24)
+        }.padding(.horizontal, 28).padding(.vertical, 8).frame(minHeight: 100)
             .disabled(app.isArchived(controller.moduleID))
     }
 }

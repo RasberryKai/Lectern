@@ -7,7 +7,16 @@ public struct TopicMap: Codable, Equatable, Sendable {
     }
     public struct Explanation: Codable, Equatable, Sendable {
         public let explanation, question, answer: String
+        public struct PageSentence: Codable, Equatable, Sendable {
+            public let source: Page
+            public let text: String
+        }
+        public var sentences: [PageSentence]?
         public var length: Int { explanation.count + question.count + answer.count }
+    }
+    public struct Supplement: Codable, Hashable, Sendable {
+        public let fileID: UUID
+        public let page: Int
     }
     public struct Part: Codable, Equatable, Identifiable, Sendable {
         public var id = UUID()
@@ -18,11 +27,28 @@ public struct TopicMap: Codable, Equatable, Sendable {
         public var pinned = false
         public var questionType: String?
         public var detail: Explanation?
+        var supplements: [Supplement]?
+        public var supportingPages: [Supplement] { supplements ?? [] }
+        mutating func attach(_ pages: [Supplement]) {
+            var seen = Set(supportingPages)
+            let added = pages.filter { seen.insert($0).inserted }
+            if !added.isEmpty { supplements = supportingPages + added }
+        }
+        var canRegroup: Bool { !edited && !pinned && !hidden && questionType == nil }
     }
     public struct Topic: Codable, Equatable, Identifiable, Sendable {
         public var id = UUID()
         public var title: String
         public var parts: [Part] = []
+        public var detail: Explanation?
+        public var visibleSkills: [Part] { parts.filter { !$0.hidden }.sorted { $0.pinned && !$1.pinned } }
+        public var lectures: [(id: UUID, pages: [Int])] {
+            let groups = Dictionary(grouping: visibleSkills.flatMap(\.sources), by: \.lectureID)
+            return groups.map { (id: $0.key, pages: Set($0.value.map(\.page)).sorted()) }.sorted {
+                $0.pages.count == $1.pages.count ? $0.id.uuidString < $1.id.uuidString : $0.pages.count > $1.pages.count
+            }
+        }
+        var canRegroup: Bool { !edited && !pinned && !hidden }
         public var edited = false
         public var pinned = false
         public var hidden = false
@@ -41,11 +67,23 @@ public struct TopicMap: Codable, Equatable, Sendable {
         let skills: [Skill]
     }
     struct Contents: Codable, Equatable, Sendable {
+        var themes: [Group]?
         var topics: [Topic] = []
         var evidence: [Evidence] = []
     }
     var contents = Contents()
     var previous: Contents?
+    /// Only the most recent Ask AI change can be redone.
+    var redo: Contents?
+    public var canRedo: Bool { redo != nil && previous == nil && !changes.isEmpty }
+
+    mutating func discardRedo() {
+        guard redo != nil else { return }
+        redo = nil
+        changes = []
+        changedMessage = nil
+    }
+
     struct Selection: Codable, Equatable, Sendable {
         let excluded: Set<UUID>
         let readings: [UUID: Reading]
@@ -60,10 +98,12 @@ public struct TopicMap: Codable, Equatable, Sendable {
         var next = self
         for id in ids { next.removeLecture(id) }
         next.prune()
+        next.refreshDetails(from: self)
         return next
     }
 
     mutating func recordSelection(from original: TopicMap, excluded: Set<UUID>, notice: String) {
+        discardRedo()
         previous = original.contents
         previousSelection = Selection(excluded: excluded, readings: original.readings)
         changes = []
@@ -111,6 +151,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
         savedChats = chats
         messages = chat?.messages ?? []
         chatUpdatedAt = chat?.updatedAt
+        discardRedo()
         if !changes.isEmpty {
             changes = []
             changedMessage = nil
@@ -136,12 +177,29 @@ public struct TopicMap: Codable, Equatable, Sendable {
         }
     }
 
+    /// The file picker can change independently of a running map update or its Undo snapshot.
+    mutating func removeStaleMaterial(_ files: [PracticeFile]) {
+        let questionFiles = Set(files.filter { $0.kind != .other }.map(\.id))
+        let available = Set(files.flatMap { file in
+            file.supplementalNotes.map { Supplement(fileID: file.id, page: $0.page) }
+        })
+        let old = self
+        contents.evidence.removeAll { !questionFiles.contains($0.fileID) }
+        for i in topics.indices {
+            for j in topics[i].parts.indices {
+                contents.topics[i].parts[j].supplements?.removeAll { !available.contains($0) }
+            }
+        }
+        if contents != old.contents { refreshDetails(from: old) }
+    }
+
     mutating func prune() {
         let asked = Set(evidence.filter { material[$0.fileID] == .exam }.compactMap(\.partID))
         for index in contents.topics.indices {
             contents.topics[index].parts.removeAll { $0.sources.isEmpty && !$0.edited && !asked.contains($0.id) }
         }
         contents.topics.removeAll { $0.parts.isEmpty }
+        trimThemes()
         let ids = Set(topics.flatMap(\.parts).map(\.id))
         for index in contents.evidence.indices {
             if let id = contents.evidence[index].partID, !ids.contains(id) { contents.evidence[index].partID = nil }
@@ -151,7 +209,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
 
 extension TopicMap {
     struct Edit: Codable, Sendable {
-        enum Action: String, Codable, Sendable { case add, rename, move, split, merge, hide, show, pin, unpin, questionType }
+        enum Action: String, Codable, Sendable { case add, rename, move, split, merge, hide, show, pin, unpin, questionType, renameTheme, moveTopic }
         let action: Action
         let topic, part, value: String
         let sources: [Page]
@@ -167,6 +225,7 @@ extension TopicMap {
         guard next.topics.allSatisfy({ $0.parts.count <= 8 }) else {
             throw LibraryError.invalid("Split topics with more than eight parts.")
         }
+        next.trimThemes()
         self = next
     }
 
@@ -183,8 +242,10 @@ extension TopicMap {
             guard edit.action == .add else { throw LectureError.staleSnapshot }
             var split: Split?
             if let topic = next.topics.first(where: { $0.title == edit.topic }),
-               topic.parts.count == 8, !topic.edited, !topic.parts.contains(where: { $0.title == edit.part }) {
-                split = try? await choose(topic.title, topic.parts.map { $0.edited ? $0.title + " (edited)" : $0.title } + [edit.part])
+               topic.parts.count == 8, topic.canRegroup,
+               topic.parts.filter(\.canRegroup).count >= 2,
+               !topic.parts.contains(where: { $0.title == edit.part }) {
+                split = try? await choose(topic.title, topic.parts.map { $0.canRegroup ? $0.title : $0.title + " (edited)" } + [edit.part])
                 try Task.checkCancellation()
             }
             try next.perform(edit, read: read, automatic: true, split: split)
@@ -197,6 +258,10 @@ extension TopicMap {
         let pageSet = Set(edit.sources)
         if edit.action == .add || edit.action == .split {
             guard !pageSet.isEmpty, pageSet.isSubset(of: read), !edit.part.isEmpty, !edit.topic.isEmpty else { throw invalid }
+        }
+        if edit.action == .renameTheme || edit.action == .moveTopic {
+            try editTheme(edit)
+            return
         }
         var index = topics.firstIndex { $0.title == edit.topic }
         if edit.action == .add && index == nil {
@@ -212,8 +277,8 @@ extension TopicMap {
                 if !automatic { contents.topics[i].parts[j].edited = true }
             } else {
                 if automatic && topics[i].parts.count == 8 {
-                    let movable = topics[i].parts.filter { !$0.edited }
-                    guard !topics[i].edited, movable.count >= 2 else {
+                    let movable = topics[i].parts.filter(\.canRegroup)
+                    guard topics[i].canRegroup, movable.count >= 2 else {
                         // What the student changed stays put, so new parts collect in a follow-on topic.
                         let next = Edit(action: .add, topic: topics[i].title + " 2", part: edit.part, value: "", sources: edit.sources)
                         return try perform(next, read: read, automatic: true)
@@ -232,7 +297,7 @@ extension TopicMap {
                         let picks = Set(split.indices)
                         if !name.isEmpty, !topics.contains(where: { $0.title == name }),
                            (3...6).contains(picks.count), picks.count == split.indices.count,
-                           picks.allSatisfy({ (1...9).contains($0) && !parts[$0 - 1].edited }) {
+                           picks.allSatisfy({ (1...9).contains($0) && parts[$0 - 1].canRegroup }) {
                             title = name
                             ids = Set(picks.map { parts[$0 - 1].id })
                         }
@@ -283,6 +348,7 @@ extension TopicMap {
             guard let other = topics[i].parts.firstIndex(where: { $0.title == edit.value }), other != j else { throw invalid }
             let target = topics[i].parts[other]
             contents.topics[i].parts[other].sources += part.sources.filter { !target.sources.contains($0) }
+            contents.topics[i].parts[other].attach(part.supportingPages)
             contents.topics[i].parts[other].edited = true
             contents.topics[i].parts[other].detail = nil
             for k in contents.evidence.indices where contents.evidence[k].partID == part.id {
@@ -304,6 +370,8 @@ extension TopicMap.Change {
         for edit in edits {
             let name = edit.part.isEmpty ? edit.topic : edit.part
             switch edit.action {
+            case .renameTheme: result.append(.init(title: "Theme renamed", before: name, after: [edit.value]))
+            case .moveTopic: result.append(.init(title: "Topic moved to \(edit.value)", after: [name]))
             case .rename:
                 if let i = result.lastIndex(where: { $0.after.contains(name) }), let j = result[i].after.firstIndex(of: name) {
                     result[i].after[j] = edit.value
