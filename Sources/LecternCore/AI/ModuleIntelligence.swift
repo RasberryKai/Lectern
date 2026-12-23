@@ -170,6 +170,9 @@ extension JobRunner {
         question type such as Calculation, and marks (null if unspecified). Return notes=[].
         For Exercises keep each shared stem and its subparts together in one question. Preserve existing
         lettered subparts on separate lines as (a), (b), etc. Use \\( ... \\) for inline LaTeX math.
+        Delimit each complete formula and domain condition separately, including powers, fractions and
+        named functions. Check balanced delimiters and braces. Keep prose, prices and references outside.
+        Preserve unclear notation literally instead of guessing.
         For Other return questions=[] even if there are example questions. Inspect text AND visual pages,
         including diagrams and handwritten mind maps. Give a concise factual note for each informative
         one-based PDF page, preserving key concepts and relationships. Do not invent illegible content.

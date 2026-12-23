@@ -1,10 +1,11 @@
 import Foundation
 import LecternCore
 
-/// Display only. Consume a whole equation line or leave the original line intact.
+/// Display only. Consume complete arithmetic clauses only. Never substitute inside words or TeX.
 enum PracticeEquation {
     static func display(_ text: String) -> String {
-        guard text.contains("=") || text.contains("/") else { return text }
+        guard text.contains(where: { "=<>≤≥≠^/+−-(".contains($0) || powers[$0] != nil || greek[$0] != nil })
+                || ["ln ", "log ", "sin ", "cos ", "tan ", "exp "].contains(where: text.contains) else { return text }
         // A single currency prefix can otherwise hide every subsequent line as unmatched math.
         // Preserve UTF-16 offsets and keep display-math pairs intact.
         let scan = text.replacingOccurrences(of: #"(?m)(?<!\$)\$(?=\d[\d,.]*[ \t]*$)"#,
@@ -13,13 +14,32 @@ enum PracticeEquation {
         let result = NSMutableString(string: text)
         let lines = text.matches(of: /[^\r\n]+/)
         for line in lines.reversed() {
-            let range = NSRange(line.range, in: text)
-            guard range.length <= 512, !protected.contains(where: { $0.rangeUTF16.overlaps(range.location..<NSMaxRange(range)) }),
-                  let tex = typeset(String(line.output)) else { continue }
-            result.replaceCharacters(in: range, with: tex)
+            guard line.output.utf16.count <= 512, !line.output.contains("://") else { continue }
+            // Keep labels, connective prose and punctuation outside the math spans.
+            let separators = line.output.matches(of: clauseBoundary)
+            var end = line.range.upperBound
+            let boundaries = [line.range.lowerBound..<line.range.lowerBound] + separators.map(\.range)
+            for start in boundaries.reversed() {
+                let clause = text[start.upperBound..<end]
+                defer { end = start.lowerBound }
+                guard let first = clause.firstIndex(where: { !$0.isWhitespace }),
+                      let last = clause.lastIndex(where: { !$0.isWhitespace }) else { continue }
+                let range = NSRange(first...last, in: text)
+                guard !protected.contains(where: { $0.rangeUTF16.overlaps(range.location..<NSMaxRange(range)) }),
+                      let tex = typeset(String(text[first...last])) else { continue }
+                result.replaceCharacters(in: range, with: tex)
+            }
         }
         return result as String
     }
+
+    private static let clauseBoundary = #/
+        (?:^|[,:;]\s+|\s+)(?:for|where|if|when|with)\s+
+        |[,:;]\s+
+        |^(?:Part\s)?[A-Z]?\s?·\s
+        |^(?:Find|Calculate|Evaluate|Solve|Simplify|Differentiate|Use|Given|Let)\s+
+        |[.?]$
+        /#
 
     private static let greek = Dictionary(uniqueKeysWithValues: zip(
         "αβγδεζηθικλμνξοπρστυφχψωΓΔΘΛΞΠΣΥΦΨΩ",
@@ -33,28 +53,32 @@ enum PracticeEquation {
     }
 
     private static func typeset(_ line: String) -> String? {
-        let sides = line.split(separator: "=", omittingEmptySubsequences: false)
-        if sides.count == 1 {
-            let value = line.trimmingCharacters(in: .whitespaces)
-            guard value.first == "(", value.last == ")", value.contains(where: { symbol($0) != nil }),
-                  value.range(of: #"\)\s*/\s*\("#, options: .regularExpression) != nil else { return nil }
-            var reader = Reader(input: Array(value))
-            guard let fraction = reader.product(depth: 0), reader.peek == nil, fraction.hasPrefix(#"\frac{"#) else { return nil }
-            return #"\("# + fraction + #"\)"#
+        let arithmetic = line.contains("=") && line.contains(where: { "+*×−".contains($0) })
+        guard arithmetic || line.contains(where: { symbol($0) != nil }),
+              line.firstMatch(of: /\b\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4}\b/) == nil else { return nil }
+        var reader = Reader(input: Array(line))
+        guard var value = reader.sum(depth: 0) else { return nil }
+        var relations = 0
+        while let op = reader.peek {
+            guard let relation = ["=": "=", "<": "<", ">": ">", "≤": "\\le", "≥": "\\ge", "≠": "\\ne"][String(op)]
+            else { return nil }
+            reader.i += 1
+            var token = relation
+            if (op == "<" || op == ">"), reader.peek == "=" {
+                reader.i += 1
+                token = op == "<" ? "\\le" : "\\ge"
+            }
+            guard let next = reader.sum(depth: 0) else { return nil }
+            value += " " + token + " " + next
+            relations += 1
         }
-        guard sides.count == 2 else { return nil }
-        let lhs = Array(sides[0].filter { !$0.isWhitespace })
-        guard let first = lhs.first, var left = symbol(first) else { return nil }
-        if lhs.count == 4, lhs[1] == "(", lhs[3] == ")", let variable = symbol(lhs[2]) {
-            left += "(" + variable + ")"
-        } else if lhs.count != 1 { return nil }
-        let right = sides[1].trimmingCharacters(in: .whitespaces)
-        guard right.contains(where: { symbol($0) != nil }),
-              lhs.count == 4 || right.contains(where: { "+−-*/·×^(".contains($0) || powers[$0] != nil || greek[$0] != nil })
-        else { return nil }
-        var reader = Reader(input: Array(right))
-        guard let value = reader.sum(depth: 0), reader.peek == nil else { return nil }
-        return #"\("# + left + " = " + value + #"\)"#
+        if relations == 0 {
+            guard value.contains("^{") || value.contains("\\") || line.contains("+")
+                    || line.contains("−") || line.contains(" - ") else { return nil }
+            // Don't infer fractions from abbreviations like A/B.
+            if line.contains("/"), !line.contains("("), !line.contains("^") { return nil }
+        }
+        return #"\("# + value + #"\)"#
     }
 
     /// Small arithmetic grammar. No arbitrary commands, prose tokens or guessed slash precedence.
@@ -90,7 +114,7 @@ enum PracticeEquation {
             spaces()
             if peek == "/" {
                 i += 1
-                guard let denominator = factor(depth: depth) else { return nil }
+                guard let denominator = factor(depth: depth), denominator != "0" else { return nil }
                 spaces()
                 func ungroup(_ s: String) -> String {
                     s.first == "(" && s.last == ")" ? String(s.dropFirst().dropLast()) : s
@@ -109,7 +133,16 @@ enum PracticeEquation {
 
         mutating func factor(depth: Int) -> String? {
             spaces()
-            guard let c = peek else { return nil }
+            guard depth < 16, let c = peek else { return nil }
+            if c.isASCII && c.isLetter {
+                let word = String(input[i...].prefix { $0.isASCII && $0.isLetter })
+                if ["ln", "log", "sin", "cos", "tan", "exp"].contains(word) {
+                    i += word.count
+                    guard peek == "(" || peek?.isWhitespace == true,
+                          let argument = factor(depth: depth + 1) else { return nil }
+                    return "\\" + word + " " + argument
+                }
+            }
             var value: String
             if c == "(" {
                 i += 1
@@ -139,6 +172,13 @@ enum PracticeEquation {
                 value += "^{" + sign + exponent + "}"
             } else if peek == "^" {
                 i += 1
+                spaces()
+                if peek == "(" {
+                    i += 1
+                    guard let exponent = sum(depth: depth + 1), peek == ")" else { return nil }
+                    i += 1
+                    return value + "^{" + exponent + "}"
+                }
                 let negative = peek == "-" || peek == "−"
                 if negative { i += 1 }
                 if let n = digits() { value += "^{" + (negative ? "-" : "") + n + "}" }
@@ -146,6 +186,7 @@ enum PracticeEquation {
                     i += 1
                     value += "^{" + (negative ? "-" : "") + name + "}"
                 } else { return nil }
+                if let next = peek, symbol(next) != nil { return nil }
             }
             return value
         }

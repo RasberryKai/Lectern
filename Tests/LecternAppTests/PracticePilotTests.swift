@@ -26,10 +26,10 @@ struct PracticePilotTests {
         Reference 12/04/2025
         r(u) = u² − 3u
         Compare these functions:
-        (a) k(v) = v(v − 2)(v + 5)
+        (a) z = e^t + e^(−3t)
         (b) m(u) = (4u − 3)/(u² + 7)
-        (c) ψ(t) = αt⁻¹² + βt³
-        (d) p(x) = (x − 4)²(x + 2)
+        (c) w = ln u − 7u, for u > 0
+        (d) ψ(t) = αt⁻¹² + βt³
         """
         let single = "q(s) = (s² + 9)/(s − 4)"
         let pdf = PDFDocument()
@@ -92,7 +92,7 @@ struct PracticePilotTests {
             template.entries[index].verified = true
             template.entries[index].numbers = [.init(label: "Result", answer: answer)]
             template.entries[index].solutionPage = 3
-            template.entries[index].solution = "Verified value is \(answer)."
+            template.entries[index].solution = "Verified value is \(answer).\n" + (index == 0 ? "2 + 3 = 5" : "2 × 4 = 8")
         }
         let bytes = try JSONEncoder().encode(template)
         if path != nil {

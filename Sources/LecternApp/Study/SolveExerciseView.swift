@@ -145,7 +145,7 @@ struct SolveExerciseView: View {
         let cloze = field.input?.kind == .term ? inlinePrompt ?? SolveTermCloze(field.prompt) : nil
         VStack(alignment: .leading, spacing: 8) {
             if cloze == nil && showsFieldLabel(field.prompt) {
-                RenderedCardText(text: field.prompt, size: 14, emphasized: true, style: .label(Theme.ink), inlineEmphasis: true)
+                RenderedCardText(text: practiceAnswers == nil ? field.prompt : PracticeEquation.display(field.prompt), size: 14, emphasized: true, style: .label(Theme.ink), inlineEmphasis: true)
             }
             if let input = field.input {
                 scalarField(input, label: field.prompt, index: index, cloze: cloze,
@@ -213,7 +213,7 @@ struct SolveExerciseView: View {
             }
             if cue != nil || !gradingHint.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    if let cue { SolveLabelEmphasis.nativeText(cue) }
+                    if let cue { PracticeText(cue, ink: Theme.quiet, inlineEmphasis: true, enabled: practiceAnswers != nil) }
                     if !gradingHint.isEmpty { Text(gradingHint) }
                 }
                 .font(.system(size: 15))
@@ -232,9 +232,13 @@ struct SolveExerciseView: View {
         }
     }
 
-    private func clozeWords(_ text: String) -> some View {
-        ForEach(Array(text.split(whereSeparator: \.isWhitespace).enumerated()), id: \.offset) { _, word in
-            Text(verbatim: String(word)).accessibilityHidden(true)
+    @ViewBuilder private func clozeWords(_ text: String) -> some View {
+        if practiceAnswers != nil, PracticeText(text).preview != nil {
+            PracticeText(text)
+        } else {
+            ForEach(Array(text.split(whereSeparator: \.isWhitespace).enumerated()), id: \.offset) { _, word in
+                Text(verbatim: String(word)).accessibilityHidden(true)
+            }
         }
     }
 
@@ -367,7 +371,7 @@ struct SolveExerciseView: View {
             Group {
                 if binary {
                     HStack(spacing: 8) {
-                        SolveLabelEmphasis.nativeText(label).font(.system(size: 15, weight: .semibold))
+                        PracticeText(label, ink: appearance.ink, emphasized: true, inlineEmphasis: true, enabled: practiceAnswers != nil).font(.system(size: 15, weight: .semibold))
                         if isLocked, let symbol = appearance.symbol {
                             Image(systemName: symbol).font(Theme.small).accessibilityHidden(true)
                         } else if usesChoiceKeys, let key = binaryShortcut(label), key != "t" || !canReveal {
@@ -385,7 +389,7 @@ struct SolveExerciseView: View {
                             .accessibilityHidden(true)
                         choiceIndicator(multiple: choice.multiple, selected: selected, appearance: appearance)
                         VStack(alignment: .leading, spacing: 4) {
-                            RenderedCardText(text: label, size: 15, emphasized: false, style: .label(appearance.ink), inlineEmphasis: true)
+                            RenderedCardText(text: practiceAnswers == nil ? label : PracticeEquation.display(label), size: 15, emphasized: false, style: .label(appearance.ink), inlineEmphasis: true)
                             if appearance == .incorrect || appearance == .missed {
                                 Text(appearance == .missed ? "Missed" : "Wrongly selected")
                                     .font(Theme.caption.weight(.semibold))
@@ -534,7 +538,7 @@ struct SolveExerciseView: View {
                 .foregroundStyle(Theme.faint)
                 .frame(minWidth: 18, alignment: .leading)
                 .accessibilityHidden(true)
-            RenderedCardText(text: item, size: 15, emphasized: false,
+            RenderedCardText(text: practiceAnswers == nil ? item : PracticeEquation.display(item), size: 15, emphasized: false,
                              style: .label(appearance.ink), inlineEmphasis: true)
             if isLocked {
                 if let symbol = appearance.symbol {

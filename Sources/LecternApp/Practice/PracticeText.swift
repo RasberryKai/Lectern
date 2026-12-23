@@ -18,7 +18,7 @@ struct PracticeText: View {
         self.emphasized = emphasized
         self.alignment = alignment
         self.inlineEmphasis = inlineEmphasis
-        preview = enabled ? MathPreviewAnalysis(text: text).mathText : nil
+        preview = enabled ? MathPreviewAnalysis(text: PracticeEquation.display(text)).mathText : nil
     }
 
     var body: some View {
