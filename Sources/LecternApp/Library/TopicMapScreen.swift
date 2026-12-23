@@ -203,7 +203,7 @@ struct TopicMapScreen: View {
                 Button("Practice topic") { practiceTopic(id) }
                     .buttonStyle(PrimaryButtonStyle()).disabled(opening || busy)
                 Menu {
-                    Button("Open local pilot…") { choosePilot(id) }
+                    Button("Open local answer key…") { choosePilot(id) }
                     Menu("Save pilot template") {
                         ForEach(eligible) { file in
                             Button(file.name) { saveTemplate(id, file: file) }
@@ -233,7 +233,7 @@ struct TopicMapScreen: View {
         Task {
             defer { opening = false }
             do {
-                guard let next = try await PracticeSession.openTopic(id, store: app.store, controller: controller) else {
+                guard let next = try await PracticeSession.openTopic(id, store: app.store, controller: controller, supplied: activeSheets) else {
                     pilotError = "No indexed exercises link to this topic. Update the topic map and try again."
                     return
                 }

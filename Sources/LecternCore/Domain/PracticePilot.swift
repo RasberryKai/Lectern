@@ -102,6 +102,10 @@ public struct PracticePilot: Codable, Sendable {
         }
     }
 
+    public func hasVerifiedSolution(at index: Int) -> Bool {
+        entries.indices.contains(index) && entries[index].verified
+    }
+
     public func pages(at index: Int) -> (question: Int, solution: Int?)? {
         guard entries.indices.contains(index) else { return nil }
         let entry = entries[index]

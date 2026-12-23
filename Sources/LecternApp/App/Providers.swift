@@ -103,6 +103,7 @@ nonisolated struct PerformanceFixtureProvider: AIProvider {
 actor AskFixtureProvider: AIProvider {
     nonisolated let backend: AIBackend
     private var failed = Set<UUID>()
+    private var failedPractice = false
     private let motionFixture = QAFixture.root.map {
         FileManager.default.fileExists(atPath: $0.appendingPathComponent("Library/lectern-topic-motion").path)
     } ?? false
@@ -111,6 +112,20 @@ actor AskFixtureProvider: AIProvider {
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         if let schema = request.outputSchemaOverride {
+            if schema.contains(#""workedAnswer""#) {
+                try await Task.sleep(for: .seconds(2))
+                if request.prompt.contains("Double 4"), !failedPractice {
+                    failedPractice = true
+                    throw AIError.transport("Synthetic failure")
+                }
+                let answer: String
+                if request.prompt.contains("Add 2 and 3") { answer = #"Add the two values. \(2 + 3 = 5\)."# }
+                else if request.prompt.contains("Double 4") { answer = #"Double by adding. \(4 + 4 = 8\)."# }
+                else if request.prompt.contains("e^{bt}") { answer = #"Use the chain rule. The derivative of \(e^{bt}\) is \(b e^{bt}\)."# }
+                else { answer = "" }
+                let result: [String: Any] = ["sufficientContext": !answer.isEmpty, "workedAnswer": answer]
+                return AIResponse(content: String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
+            }
             if motionFixture {
                 if schema.contains(#""skills""#) {
                     try await Task.sleep(for: .seconds(5))

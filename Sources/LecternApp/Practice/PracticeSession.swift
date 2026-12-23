@@ -10,6 +10,7 @@ import SwiftUI
         }
     }
 
+    let comparison = PracticeComparison()
     let id = UUID()
     let scope: PracticeScope
     let name: String
@@ -51,6 +52,14 @@ import SwiftUI
         let responses: [Int: PracticeAttempt.Response]
         let index: Int
         let fileID: UUID?
+        let supplied: Bool
+        var key: PracticeComparison.Key { .init(taskID: task.id, part: index) }
+        var question: PracticeWorkedQuestion? {
+            guard fileID != nil, !supplied else { return nil }
+            // Multipart tasks put the page label before the shared stem.
+            let stem = task.parts.count > 1 ? String(task.facts.drop(while: { $0 != "\n" })).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            return .init(stem: stem, question: part.prompt)
+        }
         let pages: (question: Int, solution: Int?)?
     }
 
@@ -60,7 +69,7 @@ import SwiftUI
         guard task.parts.indices.contains(partIndex) else { return nil }
         let source = sources[task.id]
         return Item(task: task, part: task.parts[partIndex], responses: responses, index: partIndex,
-                    fileID: source?.sheet.fileID, pages: source.flatMap { $0.sheet.pages(at: $0.index) })
+                    fileID: source?.sheet.fileID, supplied: source.map { $0.sheet.hasVerifiedSolution(at: $0.index) } ?? false, pages: source.flatMap { $0.sheet.pages(at: $0.index) })
     }
 
     func isCurrent(_ item: Item) -> Bool {
@@ -116,6 +125,7 @@ import SwiftUI
     }
 
     func revise() {
+        comparison.cancel()
         responses[partIndex] = nil
         feedback = nil
         helped = true
@@ -148,6 +158,7 @@ import SwiftUI
 
     func advance(save: (PracticeAttempt) async throws -> Void) async {
         guard let item = current, let verdict, !checking, !saving, feedback != nil else { return }
+        comparison.cancel()
         let task = item.task
         let response = PracticeAttempt.Response(answers: answers, verdict: verdict, helped: helped)
         var completed = responses
@@ -186,6 +197,7 @@ import SwiftUI
     }
 
     private func resetPart() {
+        comparison.cancel()
         feedback = nil
         self.verdict = nil
         hint = false
@@ -209,10 +221,15 @@ import SwiftUI
         try makeSession([pilot], topicID: topicID, workspace: workspace)
     }
 
-    static func openTopic(_ topicID: UUID, store: LibraryStore, controller: TopicController) async throws -> PracticeSession? {
+    static func openTopic(_ topicID: UUID, store: LibraryStore, controller: TopicController,
+                          supplied: [PracticePilot] = []) async throws -> PracticeSession? {
         let workspace = try await store.workspace(controller.moduleID)
-        let sheets = workspace.files.compactMap {
-            PracticePilot.template(topicID: topicID, file: $0, workspace: workspace)
+        let sheets = workspace.files.compactMap { file -> PracticePilot? in
+            guard let blank = PracticePilot.template(topicID: topicID, file: file, workspace: workspace) else { return nil }
+            // Reuse a deliberately opened local key only while the exact original still matches.
+            if let loaded = supplied.first(where: { $0.fileID == file.id && $0.topicID == topicID }),
+               (try? loaded.material(in: workspace)) != nil { return loaded }
+            return blank
         }
         guard !sheets.isEmpty else { return nil }
         for sheet in sheets {
@@ -242,7 +259,7 @@ import SwiftUI
         return session
     }
 
-    func end() { if !saving { stopped = true } }
+    func end() { if !saving { comparison.cancel(); stopped = true } }
 }
 
 /// Only slot bundles can play the synthetic examples in the app.
