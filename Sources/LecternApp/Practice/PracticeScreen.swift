@@ -84,7 +84,7 @@ struct PracticeScreen: View {
                     topic.visibleSkills.contains { $0.id == item.part.skillID }
                 }) { PracticeText(topic.title, ink: Theme.quiet).font(Theme.body).foregroundStyle(Theme.quiet) }
             }
-            PracticeText(task.facts).lineSpacing(6)
+            PracticeText(item.fileID == nil ? task.facts : PracticeEquation.display(task.facts)).lineSpacing(6)
             if let fileID = item.fileID, let pages = item.pages,
                let file = controller.workspace.files.first(where: { $0.id == fileID }) {
                 if let source = TopicSource.practice(file, numbers: [pages.question]) {
@@ -130,8 +130,11 @@ struct PracticeScreen: View {
                                 Circle().strokeBorder(current ? Theme.ink : Theme.borderStrong, lineWidth: 2)
                                     .frame(width: 18, height: 18)
                             }
-                            let name = task.parts[index].name
-                            let label = name.count > 58 && !session.sheets.isEmpty ? "Part " + letter(index) : letter(index) + " · " + name
+                            let original = task.parts[index].name
+                            let name = item.fileID == nil ? original : PracticeEquation.display(original)
+                            let abbreviate = name.count > 58 && !session.sheets.isEmpty
+                                && MathPreviewAnalysis(text: name).mathText == nil
+                            let label = abbreviate ? "Part " + letter(index) : letter(index) + " · " + name
                             PracticeText(label, emphasized: true).fontWeight(.semibold)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12).padding(.vertical, 11)
@@ -158,7 +161,8 @@ struct PracticeScreen: View {
             PracticeText(item.task.parts.count > 1 ? "Part " + letter(item.index) + suffix : "Your answer",
                          ink: Theme.quiet, emphasized: true)
                 .eyebrow()
-            PracticeText(part.prompt, emphasized: true).font(Theme.heading(20, weight: .semibold)).lineSpacing(3)
+            PracticeText(item.fileID == nil ? part.prompt : PracticeEquation.display(part.prompt), emphasized: true)
+                .font(Theme.heading(20, weight: .semibold)).lineSpacing(3)
             if let given = part.given { PracticeText(given).panel(padding: 10, fill: Theme.inset) }
             PracticeFields(session: session, item: item).padding(.top, 6)
                 .disabled(session.checking || session.feedback != nil)

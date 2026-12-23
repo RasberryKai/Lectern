@@ -21,8 +21,19 @@ struct PracticePilotTests {
         try await store.initializeEmptyLibrary()
         let module = try await store.createModule(name: "Math Pilot")
         let functions = "Compare the rates ηₓʸ for these models: (a) z = e^(bt) (b) z = ln t (c) z = t^q e^(bt) (d) z = t^q ln t"
+        let models = """
+        Algebra workshop
+        Reference 12/04/2025
+        r(u) = u² − 3u
+        Compare these functions:
+        (a) k(v) = v(v − 2)(v + 5)
+        (b) m(u) = (4u − 3)/(u² + 7)
+        (c) ψ(t) = αt⁻¹² + βt³
+        (d) p(x) = (x − 4)²(x + 2)
+        """
+        let single = "q(s) = (s² + 9)/(s − 4)"
         let pdf = PDFDocument()
-        for (index, text) in ["A. Add 2 and 3.   B. Explain your method.\n" + functions, "C. Double 4.", "A. Five.   C. Eight."].enumerated() {
+        for (index, text) in ["A. Add 2 and 3.   B. Explain your method.\n" + functions, "C. Double 4.", "A. Five.   C. Eight.", models, single].enumerated() {
             let page = PDFPage()
             let annotation = PDFAnnotation(bounds: CGRect(x: 50, y: 450, width: 480, height: 100),
                                            forType: .freeText, withProperties: nil)
@@ -40,10 +51,11 @@ struct PracticePilotTests {
         let topic = TopicMap.Topic(title: "Arithmetic", parts: [skill, secondSkill])
         let other = TopicMap.Topic(title: "Growth models", parts: [.init(title: "Read", sources: skill.sources)])
         let empty = TopicMap.Topic(title: "Reading", parts: [.init(title: "Review", sources: skill.sources)])
-        let questions = ["A. Add 2 and 3.", functions, "B. Explain your method.", "C. Double 4."]
+        let algebra = TopicMap.Topic(title: "Algebra workshop", parts: [.init(title: "Factor", sources: skill.sources)])
+        let questions = ["A. Add 2 and 3.", functions, "B. Explain your method.", "C. Double 4.", models, single]
         let file = PracticeFile(name: "Sheet.pdf", kind: .exercises, questions: questions.enumerated().map {
-            .init(page: $0.offset == 3 ? 2 : 1, text: $0.element, type: "Exercise")
-        }, pageCount: 3, digest: PromptBuilder.hash(data))
+            .init(page: [1, 1, 1, 2, 4, 5][$0.offset], text: $0.element, type: "Exercise")
+        }, pageCount: 5, digest: PromptBuilder.hash(data))
         let extra = PDFDocument()
         let page = PDFPage()
         let note = PDFAnnotation(bounds: CGRect(x: 50, y: 450, width: 480, height: 100), forType: .freeText, withProperties: nil)
@@ -62,9 +74,11 @@ struct PracticePilotTests {
         var workspace = try await store.changeWorkspace(module.id) { @Sendable workspace, _ in
             var map = TopicMap()
             map.readings[lecture.id] = .init(digest: file.digest, skills: [])
-            map.contents.topics = [topic, other, empty]
+            map.contents.topics = [topic, other, empty, algebra]
             map.contents.evidence = [4, 1, 3].map { .init(fileID: file.id, question: $0, partID: skill.id) }
             map.contents.evidence += [
+                .init(fileID: file.id, question: 5, partID: algebra.parts[0].id),
+                .init(fileID: file.id, question: 6, partID: algebra.parts[0].id),
                 .init(fileID: second.id, question: 1, partID: secondSkill.id),
                 .init(fileID: exam.id, question: 1, partID: skill.id),
                 .init(fileID: file.id, question: 2, partID: other.parts[0].id),
@@ -89,6 +103,22 @@ struct PracticePilotTests {
         let pilot = try JSONDecoder().decode(PracticePilot.self, from: bytes)
         let controller = TopicController(moduleID: module.id)
         controller.workspace = workspace
+        let exercise = try await PracticeSession.openTopic(algebra.id, store: store, controller: controller)
+        let math = try #require(exercise)
+        let firstMath = try #require(math.current)
+        #expect(firstMath.pages?.question == 5 && firstMath.task.parts.count == 4)
+        #expect(PracticeEquation.display(firstMath.task.facts).contains(#"\(r(u) = u^{2} - 3u\)"#))
+        for i in 0..<4 {
+            math.selectPart(i)
+            let item = try #require(math.current)
+            let heading = PracticeEquation.display(item.part.prompt)
+            #expect(heading == PracticeEquation.display(item.task.parts[i].name))
+            #expect(MathPreviewAnalysis(text: heading).mathText != nil)
+        }
+        math.skip()
+        #expect(math.current?.part.prompt == single)
+        #expect(PracticeEquation.display(single).contains(#"\frac{s^{2} + 9}{s - 4}"#))
+        #expect(try await store.workspace(module.id) == workspace)
         let direct = try await PracticeSession.openTopic(topic.id, store: store, controller: controller)
         let linked = try #require(direct)
         #expect(linked.tasks.map(\.parts[0].prompt) == [questions[0], questions[2], questions[3], second.questions[0].text])
