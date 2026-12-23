@@ -11,19 +11,27 @@ struct PracticeMaterialBox: View {
     @State private var choosing = false
     /// What hovers over the box, nil when nothing does.
     @State private var dropping: String?
-    @State private var pending: [URL] = []
-    @State private var error: String?
+    private var pending: ArraySlice<URL> { controller.practiceBatch?.pending ?? [] }
+    private var canAdd: Bool { !archived && !controller.working && !controller.generating }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Practice material").font(Theme.heading(20))
                 Spacer()
-                if !empty && !archived {
+                if let batch = controller.practiceBatch {
+                    Text("\(batch.done) of \(batch.urls.count) processed · \(batch.saved) saved")
+                        .font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
+                    Button("Stop") { controller.stopPractice() }
+                        .buttonStyle(SecondaryButtonStyle()).disabled(batch.stopping)
+                } else if !empty && !archived {
                     Button { choosing = true } label: { Label("Add", systemImage: "plus") }
-                        .buttonStyle(SecondaryButtonStyle()).disabled(!pending.isEmpty)
+                        .buttonStyle(SecondaryButtonStyle()).disabled(!canAdd)
                 }
             }.frame(height: 30)
+            if let batch = controller.practiceBatch {
+                ProgressBar(value: Double(batch.done), total: Double(batch.urls.count), tone: .ai)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 if let dropping {
                     Text("Drop to add \(dropping)").font(Theme.body.weight(.semibold)).foregroundStyle(Theme.accentText)
@@ -40,8 +48,12 @@ struct PracticeMaterialBox: View {
                             .buttonStyle(SecondaryButtonStyle()).padding(.top, 14)
                     }
                 }
-                ForEach(pending, id: \.self) { url in
-                    row(url.deletingPathExtension().lastPathComponent, detail: "Reading…", file: nil)
+                if let batch = controller.practiceBatch {
+                    ForEach(batch.pending.indices, id: \.self) { index in
+                        row(batch.urls[index].deletingPathExtension().lastPathComponent,
+                            detail: batch.label(at: index), file: nil,
+                            started: index == batch.done && !batch.stopping ? batch.readingSince : nil)
+                    }
                 }
                 ForEach(workspace.files) { file in
                     let type = file.kind == .exam ? "question" : "task"
@@ -53,12 +65,12 @@ struct PracticeMaterialBox: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
             .overlay(RoundedRectangle(cornerRadius: Radius.l)
                 .strokeBorder(empty ? Theme.borderStrong : Theme.border, style: StrokeStyle(lineWidth: 1, dash: empty ? [4, 3] : [])))
-            .disabled(!pending.isEmpty || archived)
-            .onDrop(of: [.fileURL], delegate: PracticeDropDelegate(dropping: $dropping, enabled: !archived && pending.isEmpty, perform: add))
-            if let error { Text(error).font(Theme.body).foregroundStyle(Theme.bad) }
+            .disabled(!canAdd)
+            .onDrop(of: [.fileURL], delegate: PracticeDropDelegate(dropping: $dropping, enabled: canAdd, perform: add))
+            if let error = controller.practiceError { Text(error).font(Theme.body).foregroundStyle(Theme.bad) }
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
-            do { add(try result.get()) } catch { self.error = error.localizedDescription }
+            do { add(try result.get()) } catch { controller.practiceError = error.localizedDescription }
         }
         .task(id: moduleID) {
             controller.sync(model, rows: model.lectureRows(in: moduleID))
@@ -69,7 +81,7 @@ struct PracticeMaterialBox: View {
 
     private var firstPending: String? { pending.first?.deletingPathExtension().lastPathComponent }
 
-    private func row(_ name: String, detail: String, file: PracticeFile?) -> some View {
+    private func row(_ name: String, detail: String, file: PracticeFile?, started: Date? = nil) -> some View {
         VStack(spacing: 0) {
             if file.map({ $0.id != workspace.files.first?.id || !pending.isEmpty || dropping != nil }) ?? (name != firstPending || dropping != nil) {
                 Divider()
@@ -78,9 +90,10 @@ struct PracticeMaterialBox: View {
                 PDFTile(alignment: .bottom)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name).font(Theme.body.weight(.semibold)).lineLimit(1)
-                    Text(detail).font(Theme.small).foregroundStyle(Theme.quiet)
-                    // One request reads the whole file, so there is no finer progress to report.
-                    if file == nil { ProgressBar(value: 0.45, total: 1, tone: .ai).padding(.top, 4) }
+                    HStack(spacing: 6) {
+                        Text(detail)
+                        if let started { Text(started, style: .timer).monospacedDigit() }
+                    }.font(Theme.small).foregroundStyle(Theme.quiet)
                 }
                 Spacer()
                 if let file, !archived {
@@ -101,27 +114,18 @@ struct PracticeMaterialBox: View {
     }
 
     private func add(_ urls: [URL]) {
-        guard pending.isEmpty, !archived else { return }
-        pending = urls
-        error = nil
-        Task {
-            defer { pending = [] }
-            do {
-                let updated = try await model.runner.importPractice(urls, moduleID: moduleID,
-                    backend: model.settings.backend, model: model.settings.selectedModel)
-                controller.changed(updated, app: model)
-            } catch { self.error = error.localizedDescription }
-        }
+        guard !archived else { return }
+        controller.importPractice(urls, app: model)
     }
 
     private func change(_ file: PracticeFile, to kind: PracticeFile.Kind?) {
-        error = nil
+        controller.practiceError = nil
         Task {
             do {
                 let updated = try await model.store.setPracticeKind(kind, moduleID: moduleID, fileID: file.id)
                 controller.changed(updated, app: model)
             }
-            catch { self.error = error.localizedDescription }
+            catch { controller.practiceError = error.localizedDescription }
         }
     }
 }

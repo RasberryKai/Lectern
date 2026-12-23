@@ -77,6 +77,7 @@ extension LibraryStore {
 
     func addPractice(_ batch: [(PracticeFile, Data)], moduleID: UUID) throws -> ModuleWorkspace {
         try changeWorkspace(moduleID) { value, db in
+            try Task.checkCancellation()
             value.map?.discardRedo()
             for (file, pdf) in batch {
                 guard !value.files.contains(where: { $0.digest == file.digest }),

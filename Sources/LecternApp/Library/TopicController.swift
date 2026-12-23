@@ -16,6 +16,24 @@ import SwiftUI
     var total = 0
     var generating = false
     var working = false
+    /// Keep imports attached to their module when the student navigates away.
+    struct PracticeBatch {
+        let urls: [URL]
+        var saved = 0
+        var skipped = 0
+        var failed = 0
+        var readingSince: Date?
+        var stopping = false
+        var done: Int { saved + skipped + failed }
+        var pending: ArraySlice<URL> { urls.dropFirst(done) }
+        func label(at index: Int) -> String {
+            if stopping { return "Stopping…" }
+            return index == done && readingSince != nil ? "Reading…" : "Queued"
+        }
+    }
+    private(set) var practiceBatch: PracticeBatch?
+    var practiceError: String?
+    private var practiceTask: Task<Void, Never>?
     /// Topics being explained, with the text written so far. Independent of `working` and `generating`.
     private(set) var explaining: [UUID: TopicMap.Explanation?] = [:]
     private(set) var explainErrors: [UUID: String] = [:]
@@ -46,6 +64,54 @@ import SwiftUI
     func changed(_ value: ModuleWorkspace, app: AppModel) {
         if value.revision >= workspace.revision { workspace = value }
         if workspace.map != nil || generating { generate(app) }
+    }
+
+    func importPractice(_ urls: [URL], app: AppModel) {
+        guard !urls.isEmpty, !working, !generating, !app.isArchived(moduleID) else { return }
+        working = true
+        practiceError = nil
+        practiceBatch = PracticeBatch(urls: urls)
+        practiceTask = Task {
+            var refresh = true
+            defer {
+                let saved = practiceBatch?.saved ?? 0
+                practiceBatch = nil
+                practiceTask = nil
+                working = false
+                if refresh && saved > 0 && workspace.map != nil { refreshPending = true }
+                resume(app)
+            }
+            do {
+                let value = try await app.runner.importPractice(urls, moduleID: moduleID,
+                    backend: app.settings.backend, model: app.settings.selectedModel) { event in
+                        await self.recordPractice(event)
+                    }
+                if value.revision > workspace.revision { workspace = value }
+            } catch is CancellationError {
+                refresh = false
+                practiceError = "Stopped. \(practiceBatch?.saved ?? 0) of \(urls.count) files saved. Add the batch again to finish."
+            } catch {
+                refresh = (error as? PracticeImportFailure)?.stopped == false
+                practiceError = error.localizedDescription
+            }
+        }
+    }
+
+    private func recordPractice(_ event: PracticeImportEvent) {
+        practiceBatch?.readingSince = nil
+        switch event {
+        case .reading: practiceBatch?.readingSince = Date()
+        case .duplicate: practiceBatch?.skipped += 1
+        case .failed: practiceBatch?.failed += 1
+        case .saved(let value):
+            practiceBatch?.saved += 1
+            if value.revision >= workspace.revision { workspace = value }
+        }
+    }
+
+    func stopPractice() {
+        practiceBatch?.stopping = true
+        practiceTask?.cancel()
     }
 
     func delete(_ app: AppModel) {
