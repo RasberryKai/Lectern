@@ -40,7 +40,13 @@ final class InterludeSession: NSObject, WKNavigationDelegate {
     private(set) var tracks: [Track] = []
     private(set) var results: [Result] = []
     private var records: [Int: [Int: Int]] = [:]
-    var settings = Settings()
+    private(set) var previewTrack: Int?
+    private var previewGeneration = 0
+    var settings = Settings() {
+        didSet {
+            if oldValue.track != settings.track { stopPreview() }
+        }
+    }
     var best: Int? { records[settings.track]?[settings.difficulty] }
 
     override init() {
@@ -117,14 +123,38 @@ final class InterludeSession: NSObject, WKNavigationDelegate {
         run("window.interlude.configure(settings)")
     }
 
+    func togglePreview(_ index: Int) {
+        guard phase == .setup, tracks.indices.contains(index) else { return }
+        if previewTrack == index {
+            stopPreview()
+            return
+        }
+        settings.track = index
+        previewGeneration += 1
+        let generation = previewGeneration
+        previewTrack = index
+        run("await window.interlude.playPreview(settings)") { [weak self] _ in
+            // A stopped clip may finish after another click on the same row.
+            if self?.previewGeneration == generation { self?.previewTrack = nil }
+        }
+    }
+
+    func stopPreview() {
+        guard previewTrack != nil else { return }
+        previewTrack = nil
+        run("window.interlude.stopPreview()")
+    }
+
     func start() {
         guard [.setup, .paused, .results].contains(phase) else { return }
+        stopPreview()
         phase = .playing
         canvas.window?.makeFirstResponder(canvas)
         run("await window.interlude.start(settings)")
     }
 
     func pause() {
+        stopPreview()
         if phase == .playing { run("window.interlude.pause()") }
         if case .countdown = phase { phase = .paused }
     }
