@@ -18,7 +18,7 @@ struct PracticeScreen: View {
             } else {
                 ScrollView {
                     PracticeSummary(session: session, look: app.module(controller.moduleID)?.look,
-                                    workspace: controller.workspace, restart: session.pilot == nil ? restart : nil, close: close)
+                                    workspace: controller.workspace, restart: session.sheets.isEmpty ? restart : nil, close: close)
                         .frame(maxWidth: 760).padding(.horizontal, 32).padding(.vertical, 40)
                         .frame(maxWidth: .infinity)
                 }
@@ -83,8 +83,8 @@ struct PracticeScreen: View {
                 }) { PracticeText(topic.title, ink: Theme.quiet).font(Theme.body).foregroundStyle(Theme.quiet) }
             }
             PracticeText(task.facts).lineSpacing(6)
-            if let pilot = session.pilot, let pages = item.pages,
-               let file = controller.workspace.files.first(where: { $0.id == pilot.fileID }) {
+            if let fileID = item.fileID, let pages = item.pages,
+               let file = controller.workspace.files.first(where: { $0.id == fileID }) {
                 if let source = TopicSource.practice(file, numbers: [pages.question]) {
                     Button("Open original page") { show(source) }.buttonStyle(SecondaryButtonStyle())
                 }
@@ -158,7 +158,7 @@ struct PracticeScreen: View {
                 case .gotIt: "Right"
                 case .partly: "Partly right"
                 case .missed: "Not right"
-                case nil: session.pilot == nil ? "Compare with the solution" : "Check your work"
+                case nil: session.sheets.isEmpty ? "Compare with the solution" : "Check your work"
                 }
                 note(title, part.solution, feedback.suggestion.map { $0 == .gotIt ? Theme.good : Theme.bad })
             } else if session.hint {
@@ -183,7 +183,7 @@ struct PracticeScreen: View {
                 Button(action: session.revise) { HStack { Text("Revise"); ShortcutKey(text: "R") } }
                     .buttonStyle(QuietButtonStyle()).keyboardShortcut("r", modifiers: [])
                 Spacer(minLength: 0)
-                PracticeVerdicts(selection: $session.verdict, binary: session.pilot != nil)
+                PracticeVerdicts(selection: $session.verdict, binary: !session.sheets.isEmpty)
                 Button { Task { if session.isCurrent(item) { await advance() } } } label: {
                     HStack { Text("Continue"); ShortcutKey(text: "↩", primary: true) }
                 }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
@@ -214,7 +214,7 @@ struct PracticeScreen: View {
     private func advance() async {
         await session.advance { attempt in
             let saved = try await app.store.savePracticeAttempt(attempt, moduleID: controller.moduleID,
-                                                               revision: controller.workspace.revision, pilot: session.pilot)
+                                                               revision: controller.workspace.revision, pilot: session.source(for: attempt.taskID))
             if saved.revision >= controller.workspace.revision { controller.workspace = saved }
         }
     }

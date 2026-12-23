@@ -16,7 +16,9 @@ import SwiftUI
     let topics: [TopicMap.Topic]
     let tasks: [PracticeTask]
     private(set) var position = 0
-    private(set) var pilot: PracticePilot?
+    private(set) var sheets: [PracticePilot] = []
+    private var sources: [UUID: (sheet: PracticePilot, index: Int)] = [:]
+    func source(for taskID: UUID) -> PracticePilot? { sources[taskID]?.sheet }
     let before: PracticeProgress
     let check: (PracticeTask.Part, [SolveAnswer]) async -> Feedback
     private(set) var finished: [PracticeAttempt] = []
@@ -39,6 +41,7 @@ import SwiftUI
         let task: PracticeTask
         let part: PracticeTask.Part
         let responses: [PracticeAttempt.Response]
+        let fileID: UUID?
         let pages: (question: Int, solution: Int?)?
     }
 
@@ -46,8 +49,9 @@ import SwiftUI
         guard !ended else { return nil }
         let task = tasks[position]
         guard task.parts.indices.contains(responses.count) else { return nil }
+        let source = sources[task.id]
         return Item(task: task, part: task.parts[responses.count], responses: responses,
-                    pages: pilot?.pages(at: position))
+                    fileID: source?.sheet.fileID, pages: source.flatMap { $0.sheet.pages(at: $0.index) })
     }
 
     func isCurrent(_ item: Item) -> Bool {
@@ -163,12 +167,39 @@ import SwiftUI
     }
 
     static func sheet(_ pilot: PracticePilot, topicID: UUID, workspace: ModuleWorkspace) throws -> PracticeSession {
-        let tasks = try pilot.material(in: workspace)
-        guard pilot.topicID == topicID, let topic = workspace.map?.topics.first(where: { $0.id == topicID }),
+        try makeSession([pilot], topicID: topicID, workspace: workspace)
+    }
+
+    static func openTopic(_ topicID: UUID, store: LibraryStore, controller: TopicController) async throws -> PracticeSession? {
+        let workspace = try await store.workspace(controller.moduleID)
+        let sheets = workspace.files.compactMap {
+            PracticePilot.template(topicID: topicID, file: $0, workspace: workspace)
+        }
+        guard !sheets.isEmpty else { return nil }
+        for sheet in sheets {
+            guard let file = workspace.files.first(where: { $0.id == sheet.fileID }) else { throw LectureError.staleSnapshot }
+            _ = try await store.practicePDF(moduleID: controller.moduleID, file: file)
+        }
+        guard controller.workspace.revision == workspace.revision else { throw LectureError.staleSnapshot }
+        return try makeSession(sheets, topicID: topicID, workspace: workspace)
+    }
+
+    private static func makeSession(_ sheets: [PracticePilot], topicID: UUID, workspace: ModuleWorkspace) throws -> PracticeSession {
+        var tasks = [PracticeTask]()
+        var sources = [UUID: (sheet: PracticePilot, index: Int)]()
+        for sheet in sheets {
+            guard sheet.topicID == topicID else { throw LectureError.staleSnapshot }
+            for (index, task) in try sheet.material(in: workspace).enumerated() {
+                tasks.append(task)
+                sources[task.id] = (sheet, index)
+            }
+        }
+        guard let topic = workspace.map?.topics.first(where: { $0.id == topicID }),
               let session = PracticeSession(scope: .topic(topicID), name: topic.title, topics: [topic],
                                             tasks: tasks, before: PracticeProgress(workspace: workspace, material: tasks),
                                             check: Feedback.deterministic) else { throw LectureError.staleSnapshot }
-        session.pilot = pilot
+        session.sheets = sheets
+        session.sources = sources
         return session
     }
 
