@@ -11,7 +11,7 @@ struct PracticeFields: View {
             Group {
                 if session.feedback != nil || session.checking {
                     ScrollView {
-                        Text(answer.wrappedValue).frame(maxWidth: .infinity, alignment: .leading)
+                        PracticeText(answer.wrappedValue).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 5)
                     }
                 } else {
@@ -28,11 +28,13 @@ struct PracticeFields: View {
         case .formula(let fields):
             ForEach(fields.indices, id: \.self) { index in
                 HStack(spacing: 12) {
-                    Text(fields[index].label).font(Theme.serif(21)).italic().frame(width: 84, alignment: .trailing)
+                    PracticeText(fields[index].label, alignment: .trailing)
+                        .font(Theme.serif(21)).italic()
+                        .frame(minWidth: 84, idealWidth: 108, maxWidth: 108, alignment: .trailing)
                     VStack(spacing: 8) {
                         input(index, fields[index].label).frame(width: 240)
                         Rectangle().frame(height: 1.5)
-                        Text(fields[index].denominator).font(Theme.serif(21)).italic()
+                        PracticeText(fields[index].denominator, alignment: .center).font(Theme.serif(21)).italic()
                     }.frame(width: 252)
                 }
             }
@@ -42,12 +44,12 @@ struct PracticeFields: View {
                     let field = content.fields[index]
                     if field.input?.kind == .number {
                         HStack(spacing: 14) {
-                            Text(field.prompt).fontWeight(.semibold).frame(minWidth: 44, alignment: .leading)
+                            PracticeText(field.prompt, emphasized: true).fontWeight(.semibold).frame(minWidth: 44, alignment: .leading)
                             input(index, field.prompt).frame(width: 140)
                         }
                     } else {
                         VStack(alignment: .leading, spacing: 7) {
-                            Text(field.prompt)
+                            PracticeText(field.prompt)
                             input(index, field.prompt).frame(maxWidth: 320)
                         }
                     }
@@ -61,11 +63,11 @@ struct PracticeFields: View {
             Grid(horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
                     Color.clear.frame(width: 80, height: 1)
-                    ForEach(columns.indices, id: \.self) { Text(columns[$0]).font(Theme.body).foregroundStyle(Theme.quiet) }
+                    ForEach(columns.indices, id: \.self) { PracticeText(columns[$0], ink: Theme.quiet, alignment: .center).font(Theme.body).foregroundStyle(Theme.quiet) }
                 }
                 ForEach(rows.indices, id: \.self) { i in
                     GridRow {
-                        Text(rows[i]).font(Theme.topicSection).gridColumnAlignment(.leading)
+                        PracticeText(rows[i], emphasized: true).font(Theme.topicSection).gridColumnAlignment(.leading)
                         ForEach(columns.indices, id: \.self) { j in
                             let on = text(i).wrappedValue == String(j)
                             let checked = session.feedback?.marks.indices.contains(i) == true

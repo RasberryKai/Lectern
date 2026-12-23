@@ -1,4 +1,5 @@
-import Foundation
+import SwiftUI
+import WebKit
 import Testing
 @testable import LecternApp
 @testable import LecternCore
@@ -58,6 +59,73 @@ extension PracticeSessionTests {
 
     private func solve(_ fields: SolveField...) -> PracticeTask.Field {
         .solve(.init(prompt: "Prompt", fields: fields, explanation: "Explanation"))
+    }
+
+    @Test func formulaLabelsRenderWithoutRewritingTheDraft() async throws {
+        _ = NSApplication.shared
+        let first = PracticeTask.Formula(label: #"\(f'(x)=\)"#, denominator: #"\((x^2+3)^2\)"#,
+                                         numeratorExamples: ["4x^2 - 12"])
+        let second = PracticeTask.Formula(label: #"\(f''(x)=\)"#, denominator: #"\((x^2+3)^3\)"#,
+                                          numeratorExamples: ["8x(9-x^2)"])
+        var long = second
+        long.label = #"Use the second derivative \(f''(x)\) for this expression."#
+        let session = try fixture([.formula([first, second, long])])
+        let draft = [SolveAnswer.text(#"\(4x^2-12\)"#), .text("8x(9-x^2)"), .text("")]
+        session.answers = draft
+        func previews(_ view: NSView) -> [WKWebView] {
+            if let web = view as? WKWebView { return [web] }
+            return view.subviews.flatMap { previews($0) }
+        }
+        // Give the hosted previews read access only to the disposable MathJax copy.
+        let resources = try #require(Bundle.appResources.resourceURL).appendingPathComponent("MathJax")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.copyItem(at: resources, to: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for scheme in [ColorScheme.light, .dark] {
+            let host = NSHostingView(rootView: PracticeFields(session: session)
+                .frame(width: 380).environment(\.colorScheme, scheme))
+            host.frame.size = host.fittingSize
+            host.layoutSubtreeIfNeeded()
+            let views = previews(host)
+            try #require(views.count == 6)
+            let labels = views.filter { $0.frame.width < 200 }
+            try #require(labels.count == 3)
+            var wrapped = 0
+            for web in labels {
+                let coordinator = try #require(web.navigationDelegate as? MathPreviewWebView.Coordinator)
+                let html = try #require(coordinator.documentHTML)
+                let file = root.appendingPathComponent(UUID().uuidString + ".html")
+                try html.write(to: file, atomically: true, encoding: .utf8)
+                web.loadFileURL(file, allowingReadAccessTo: root)
+                let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+                while ContinuousClock.now < deadline {
+                    host.frame.size = host.fittingSize
+                    host.layoutSubtreeIfNeeded()
+                    if !web.isLoading,
+                       (try? await web.evaluateJavaScript("!!document.querySelector('mjx-container > svg')") as? Bool) == true { break }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                // A wrapped equals sign adds another line at the label's 26 pt line height.
+                let metrics = try await web.evaluateJavaScript("""
+                    [innerWidth, document.getElementById('content').offsetHeight,
+                     document.getElementById('content').scrollWidth, Number(document.getElementById('content').textContent.includes('Use the second derivative'))]
+                    """)
+                let values = try #require(metrics as? [Int])
+                #expect(values[0] > 0 && values[2] <= values[0])
+                #expect(values[0] <= 108)
+                if values[3] == 0 {
+                    #expect(values[1] > 0 && values[1] < 40)
+                } else {
+                    #expect(values[1] >= 40)
+                    wrapped += 1
+                }
+            }
+            #expect(wrapped == 1)
+        }
+        await session.submit()
+        #expect(session.feedback?.marks == [])
+        session.revise()
+        #expect(session.answers == draft)
     }
 
     @Test func checkRequiresASeparateVerdictAndFinalContinue() async throws {
