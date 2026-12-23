@@ -309,28 +309,53 @@ private struct TopicExplanation: View {
     let controller: TopicController
     let topic: TopicMap.Topic
 
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var scan: ExplanationAttachment?
+    @State private var fading = false
+
     var body: some View {
+        let detail = topic.detail ?? controller.explaining[topic.id].flatMap { $0 }
+        let attachment = controller.attachments[topic.id]
+        let writing = topic.detail == nil
         VStack(alignment: .leading, spacing: 14) {
-            if let detail = topic.detail ?? controller.explaining[topic.id].flatMap({ $0 }) {
-                ForEach(Array(detail.explanation.components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, text in
-                    Text(text).font(Theme.topicBody).lineSpacing(6)
-                }
-                if !detail.question.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Example").font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
-                        Text(detail.question).font(Theme.topicBody.weight(.semibold)).lineSpacing(6)
-                        if !detail.answer.isEmpty { Text(detail.answer).font(Theme.topicBody).lineSpacing(6) }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 16).padding(.horizontal, 18)
-                        .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
-                }
-            } else if let error = controller.explainErrors[topic.id] {
+            if let error = controller.explainErrors[topic.id], detail == nil {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(error).font(Theme.selectionDetail).foregroundStyle(Theme.bad)
                     Button("Try again") { controller.explain(topic, app: app) }.buttonStyle(LinkButtonStyle())
                 }
+            } else if let scan, detail == nil || !still {
+                ExplanationScan(attachment: scan).id(scan.id).opacity(fading ? 0 : 1)
+            } else if let detail {
+                let paragraphs = detail.explanation.components(separatedBy: "\n\n")
+                ForEach(Array(paragraphs.enumerated()), id: \.offset) { i, text in
+                    ExplanationText(text: text, writing: writing && detail.question.isEmpty && i == paragraphs.count - 1)
+                }
+                if !detail.question.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Example").font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
+                        ExplanationText(text: detail.question, writing: writing && detail.answer.isEmpty, emphasized: true)
+                        if !detail.answer.isEmpty { ExplanationText(text: detail.answer, writing: writing) }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 16).padding(.horizontal, 18)
+                        .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
+                }
             } else {
-                Text("Reading…").foregroundStyle(Theme.quiet)
+                Color.clear.frame(height: 113)
             }
-        }.frame(maxWidth: 720, alignment: .leading).task(id: topic.detail == nil) { controller.explain(topic, app: app) }
+        }
+        .frame(maxWidth: 720, alignment: .leading)
+        .onChange(of: attachment?.id, initial: true) {
+            if let attachment { scan = attachment; fading = false }
+        }
+        .task(id: detail != nil) {
+            guard scan != nil, detail != nil else { return }
+            if !still {
+                withAnimation(.timingCurve(1.0 / 3, 0, 2.0 / 3, 1, duration: 0.2)) { fading = true }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            if !Task.isCancelled { scan = nil }
+        }
+        .onChange(of: controller.explainErrors[topic.id]) { scan = nil }
+        .onDisappear { scan = nil }
+        .task(id: topic.detail == nil) { controller.explain(topic, app: app) }
     }
 }

@@ -103,11 +103,27 @@ nonisolated struct PerformanceFixtureProvider: AIProvider {
 actor AskFixtureProvider: AIProvider {
     nonisolated let backend: AIBackend
     private var failed = Set<UUID>()
+    private let motionFixture = QAFixture.root.map {
+        FileManager.default.fileExists(atPath: $0.appendingPathComponent("Library/lectern-topic-motion").path)
+    } ?? false
 
     init(backend: AIBackend) { self.backend = backend }
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         if let schema = request.outputSchemaOverride {
+            if motionFixture {
+                if schema.contains(#""skills""#) {
+                    try await Task.sleep(for: .seconds(5))
+                    return AIResponse(content: #"{"skills":[{"topic":"Recognise revenue","part":"Identify obligations","pages":[1,2,3,4,5,6]},{"topic":"Allocate the price","part":"Compare methods","pages":[1]}]}"#)
+                }
+                if schema.contains(#""support""#) {
+                    try await Task.sleep(for: .seconds(6))
+                    return AIResponse(content: #"{"topics":[],"parts":[],"themes":[],"support":[]}"#)
+                }
+                if schema.contains(#""explanation","question","answer""#) {
+                    try await Task.sleep(for: .seconds(9))
+                }
+            }
             if schema.contains(#""skills""#) {
                 try await Task.sleep(for: .seconds(1))
                 return AIResponse(content: #"{"skills":[{"topic":"Recognise revenue","part":"Identify obligations","pages":[1]},{"topic":"Recognise revenue","part":"Allocate the price","pages":[1]},{"topic":"Recognise revenue","part":"Determine timing","pages":[1]}]}"#)
