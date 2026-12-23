@@ -16,7 +16,30 @@ import SwiftUI
     var total = 0
     var generating = false
     var working = false
-    /// Parts being explained, with the text written so far. Independent of `working` and `generating`.
+    /// Keep imports attached to their module when the student navigates away.
+    struct PracticeBatch {
+        let urls: [URL]
+        var saved = 0
+        var skipped = 0
+        var failed = 0
+        var readingSince: Date?
+        var stopping = false
+        var done: Int { saved + skipped + failed }
+        var pending: ArraySlice<URL> { urls.dropFirst(done) }
+        func started(at index: Int) -> Date? {
+            index == done && !stopping ? readingSince : nil
+        }
+        func label(at index: Int) -> String {
+            if stopping { return "Stopping…" }
+            return started(at: index) != nil ? "Reading…" : "Queued"
+        }
+    }
+    private(set) var practiceBatch: PracticeBatch?
+    var practiceError: String?
+    private var practiceTask: Task<Void, Never>?
+    private(set) var reclassifying: UUID?
+    private(set) var reclassifyingSince: Date?
+    /// Topics being explained, with the text written so far. Independent of `working` and `generating`.
     private(set) var explaining: [UUID: TopicMap.Explanation?] = [:]
     private(set) var explainErrors: [UUID: String] = [:]
     /// Ask AI outlives the sidebar, so closing it keeps the draft, the running question and a failure.
@@ -46,6 +69,84 @@ import SwiftUI
     func changed(_ value: ModuleWorkspace, app: AppModel) {
         if value.revision >= workspace.revision { workspace = value }
         if workspace.map != nil || generating { generate(app) }
+    }
+
+    func importPractice(_ urls: [URL], app: AppModel) {
+        guard !urls.isEmpty, !working, !generating, !app.isArchived(moduleID) else { return }
+        working = true
+        practiceError = nil
+        practiceBatch = PracticeBatch(urls: urls)
+        practiceTask = Task {
+            var refresh = true
+            defer {
+                let saved = practiceBatch?.saved ?? 0
+                practiceBatch = nil
+                practiceTask = nil
+                working = false
+                if refresh && saved > 0 && workspace.map != nil { refreshPending = true }
+                resume(app)
+            }
+            do {
+                let value = try await app.runner.importPractice(urls, moduleID: moduleID,
+                    backend: app.settings.backend, model: app.settings.selectedModel) { event in
+                        await self.recordPractice(event)
+                    }
+                if value.revision > workspace.revision { workspace = value }
+            } catch is CancellationError {
+                refresh = false
+                practiceError = "Stopped. \(practiceBatch?.saved ?? 0) of \(urls.count) files saved. Add the batch again to finish."
+            } catch {
+                refresh = (error as? PracticeImportFailure)?.stopped == false
+                practiceError = error.localizedDescription
+            }
+        }
+    }
+
+    private func recordPractice(_ event: PracticeImportEvent) {
+        practiceBatch?.readingSince = nil
+        switch event {
+        case .reading: practiceBatch?.readingSince = Date()
+        case .duplicate: practiceBatch?.skipped += 1
+        case .failed: practiceBatch?.failed += 1
+        case .saved(let value):
+            practiceBatch?.saved += 1
+            if value.revision >= workspace.revision { workspace = value }
+        }
+    }
+
+    func stopPractice() {
+        practiceBatch?.stopping = true
+        practiceTask?.cancel()
+    }
+
+    func changePractice(_ file: PracticeFile, to kind: PracticeFile.Kind?, app: AppModel) {
+        guard !working, !generating, file.kind != kind else { return }
+        practiceError = nil
+        working = true
+        reclassifying = file.id
+        practiceTask = Task {
+            defer {
+                reclassifying = nil
+                reclassifyingSince = nil
+                practiceTask = nil
+                working = false
+                resume(app)
+            }
+            do {
+                let value: ModuleWorkspace
+                if let kind {
+                    value = try await app.runner.reclassifyPractice(file, as: kind, moduleID: moduleID,
+                        backend: app.settings.backend, model: app.settings.selectedModel) {
+                            await MainActor.run { self.reclassifyingSince = Date() }
+                        }
+                } else {
+                    value = try await app.store.setPracticeKind(nil, moduleID: moduleID, fileID: file.id)
+                }
+                changed(value, app: app)
+            } catch is CancellationError {
+                practiceError = "Stopped. The material type is unchanged."
+            } catch { practiceError = error.localizedDescription }
+        }
     }
 
     func delete(_ app: AppModel) {
@@ -136,22 +237,19 @@ import SwiftUI
         }
     }
 
-    func explain(_ part: TopicMap.Part, app: AppModel) {
-        let id = part.id
-        guard part.detail == nil, explaining[id] == nil else { return }
+    func explain(_ topic: TopicMap.Topic, app: AppModel) {
+        let id = topic.id
+        guard topic.detail == nil, explaining[id] == nil else { return }
         explaining[id] = .some(nil)
         explainErrors[id] = nil
         Task {
             defer { explaining[id] = nil }
             do {
-                let result = try await app.runner.explainPart(id, in: moduleID, backend: app.settings.backend,
+                let result = try await app.runner.explainTopic(id, in: moduleID, backend: app.settings.backend,
                                                               model: app.settings.selectedModel) { draft in
                     Task { @MainActor in self.show(draft, for: id) }
                 }
-                // Another part may have been saved in the meantime, so take over only this one.
-                if let detail = result.map?.topics.flatMap(\.parts).first(where: { $0.id == id })?.detail {
-                    workspace.setExplanation(detail, partID: id)
-                }
+                workspace.takeExplanation(for: id, from: result)
             } catch { explainErrors[id] = error.localizedDescription }
         }
     }
@@ -215,6 +313,11 @@ import SwiftUI
     func deleteChat(_ app: AppModel, _ chatID: UUID) {
         let revision = workspace.revision
         update(app) { try await app.store.deleteMapChat(self.moduleID, chatID: chatID, revision: revision) }
+    }
+
+    func redo(_ app: AppModel) {
+        let revision = workspace.revision
+        update(app) { try await app.store.redoMapChange(self.moduleID, revision: revision) }
     }
 
     func acknowledge(_ app: AppModel, undo: Bool) {

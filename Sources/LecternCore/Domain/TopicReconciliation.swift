@@ -2,10 +2,17 @@ import Foundation
 
 extension TopicMap {
     /// Temporary, one-based references into a single generation. No provider-authored
-    /// IDs, titles, pages or question links are ever written back.
+    /// IDs, topic or skill titles, pages or question links are ever written back.
+    struct Support: Decodable, Sendable {
+        let note: Int
+        let parts: [Int]
+    }
+
     struct Reconciliation: Decodable, Sendable {
         let topics: [[Int]]
         let parts: [[Int]]
+        var themes: [Placement] = []
+        var support: [Support] = []
     }
 
     // Only the optional provider step can fail open. Publishing and cancellation
@@ -24,7 +31,30 @@ extension TopicMap {
             return
         }
         try Task.checkCancellation()
+        // Validate the two proposals independently against the same snapshot. A failed
+        // merge leaves every original number live. A failed grouping never undoes a merge.
+        let numbered = Dictionary(uniqueKeysWithValues: topics.enumerated().map { ($0.offset + 1, $0.element.id) })
+        let originalParts = topics.flatMap(\.parts)
         if let reviewed = review.applying(plan) { contents = reviewed }
+        // Resolve only valid references to surviving lecture-backed skills. The provider
+        // cannot supply file IDs, page numbers or edits through these associations.
+        if !review.notes.isEmpty {
+            var links: [UUID: [Supplement]] = [:]
+            let eligible = Set(review.supportIndex.map(\.number))
+            for link in plan.support where link.note > 0 && link.note <= review.notes.count {
+                let note = review.notes[link.note - 1]
+                for number in link.parts where eligible.contains(number) {
+                    links[originalParts[number - 1].id, default: []].append(.init(fileID: note.fileID, page: note.page))
+                }
+            }
+            for i in topics.indices {
+                for j in topics[i].parts.indices {
+                    let id = topics[i].parts[j].id
+                    if let pages = links[id] { contents.topics[i].parts[j].attach(pages) }
+                }
+            }
+        }
+        if !unplaced.isEmpty { _ = place(plan.themes, numbered: numbered) }
     }
 
     struct Review: Encodable, Sendable {
@@ -47,7 +77,34 @@ extension TopicMap {
             let existing: Bool
             let parts: [Item]
         }
-        private enum CodingKeys: CodingKey { case sections }
+        struct ThemeEntry: Encodable {
+            let number: Int
+            let title: String
+            let theme: String?
+        }
+        struct Note: Encodable {
+            let number: Int
+            let fileID: UUID
+            let page: Int
+            let text: String
+        }
+        struct SupportedPart: Encodable {
+            let number: Int
+            let topic, part: String
+        }
+        static func notes(in files: [PracticeFile]) -> [Note] {
+            var result: [Note] = []
+            for file in files {
+                for note in file.supplementalNotes where note.page > 0 && note.page <= file.pageCount {
+                    result.append(Note(number: result.count + 1, fileID: file.id, page: note.page, text: note.text))
+                }
+            }
+            return result
+        }
+        private enum CodingKeys: CodingKey { case sections, themeIndex, notes, supportIndex }
+        let notes: [Note]
+        let supportIndex: [SupportedPart]
+        let themeIndex: [ThemeEntry]
         private let contents: Contents
         let sections: [Section]
 
@@ -65,10 +122,17 @@ extension TopicMap {
                 practice[id, default: []].append(.init(file: file.id, question: link.question,
                     kind: file.kind, task: file.questions[link.question - 1]))
             }
+            notes = Self.notes(in: files)
+            var eligible: [SupportedPart] = []
             var result: [Section] = []
             var offset = 0
             for (index, topic) in map.topics.enumerated() {
                 defer { offset += topic.parts.count }
+                if !notes.isEmpty && !topic.hidden {
+                    for (j, part) in topic.parts.enumerated() where !part.hidden && !part.sources.isEmpty {
+                        eligible.append(.init(number: offset + j + 1, topic: topic.title, part: part.title))
+                    }
+                }
                 // Omit the whole section if regrouping could disturb student work.
                 guard topic.canRegroup,
                       topic.parts.allSatisfy({ $0.canRegroup && $0.detail == nil && !$0.sources.isEmpty }) else { continue }
@@ -79,7 +143,15 @@ extension TopicMap {
                 result.append(Section(number: index + 1, title: topic.title, existing: oldTopics.contains(topic.id), parts: items))
             }
             let candidates = result.flatMap(\.parts)
-            guard candidates.count > 1, candidates.contains(where: { !$0.existing }) else { return nil }
+            let needsPlacement = !map.unplaced.isEmpty
+            supportIndex = eligible
+            guard !eligible.isEmpty || needsPlacement || (candidates.count > 1 && candidates.contains(where: { !$0.existing })) else { return nil }
+            let groups = map.contents.themes ?? []
+            themeIndex = needsPlacement ? map.topics.enumerated().compactMap { i, topic in
+                guard !topic.hidden else { return nil }
+                return ThemeEntry(number: i + 1, title: topic.title,
+                                  theme: groups.first { $0.topicIDs.contains(topic.id) }?.name)
+            } : []
             contents = map.contents
             sections = result
         }
@@ -119,6 +191,7 @@ extension TopicMap {
                 let part = flat[source - 1]
                 redirects[part.id] = flat[target - 1].id
                 var seen = Set(flat[target - 1].sources)
+                flat[target - 1].attach(part.supportingPages)
                 flat[target - 1].sources += part.sources.filter { seen.insert($0).inserted }
             }
             for i in result.evidence.indices {
@@ -139,11 +212,29 @@ extension TopicMap {
 
 // Reject extra operations even when a provider does not enforce the output schema.
 extension TopicMap.Reconciliation {
-    init(from decoder: Decoder) throws {
-        let reply = try [String: [[Int]]](from: decoder)
-        guard reply.count == 2, let topics = reply["topics"], let parts = reply["parts"] else {
-            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid merge plan"))
+    private struct Field: Decodable {
+        let merges: [[Int]]?
+        let placements: [TopicMap.Placement]?
+        let support: [TopicMap.Support]?
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            merges = try? value.decode([[Int]].self)
+            placements = try? value.decode([TopicMap.Placement].self)
+            support = try? value.decode([TopicMap.Support].self)
         }
-        self.init(topics: topics, parts: parts)
+    }
+
+    init(from decoder: Decoder) throws {
+        let reply = try [String: Field](from: decoder)
+        guard Set(reply.keys).isSubset(of: ["topics", "parts", "themes", "support"]) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown review operation"))
+        }
+        let placements = reply["themes"]?.placements ?? []
+        if let topics = reply["topics"]?.merges, let parts = reply["parts"]?.merges {
+            self.init(topics: topics, parts: parts, themes: placements, support: reply["support"]?.support ?? [])
+        } else {
+            self.init(topics: [], parts: [], themes: placements, support: reply["support"]?.support ?? [])
+        }
     }
 }

@@ -114,7 +114,14 @@ actor AskFixtureProvider: AIProvider {
             }
             if schema.contains(#""questions""#) {
                 try await Task.sleep(for: .seconds(2))
-                return AIResponse(content: #"{"kind":"Exam","questions":[{"text":"Explain hedge accounting","type":"Explanation","page":1}]}"#)
+                if request.prompt.contains("student chose Other") {
+                    return AIResponse(content: #"{"kind":"Other","notes":[{"page":1,"text":"Set useful life and residual value."}],"questions":[]}"#)
+                }
+                let kind = request.prompt.contains("student chose Exercises") ? "Exercises" : "Exam"
+                return AIResponse(content: #"{"kind":"\#(kind)","questions":[{"text":"Explain hedge accounting","type":"Explanation","page":1}],"notes":[]}"#)
+            }
+            if schema.contains(#""support""#) {
+                return AIResponse(content: #"{"topics":[],"parts":[],"themes":[],"support":[{"note":1,"parts":[1]}]}"#)
             }
             if schema.contains(#""matches""#) {
                 let questions = request.prompt.split(separator: "\n").compactMap { line -> Int? in
@@ -136,6 +143,9 @@ actor AskFixtureProvider: AIProvider {
                 try await Task.sleep(for: .seconds(2))
                 if request.prompt.contains("Student: qa-fail") {
                     throw AIError.configuration("Sign in to your AI provider to continue.")
+                }
+                if request.prompt.contains("Student: qa-theme") {
+                    return AIResponse(content: #"{"message":"Done. I made two changes.","edits":[{"action":"renameTheme","topic":"Theme 2","part":"","value":"Applications","sources":[]},{"action":"moveTopic","topic":"Topic 1","part":"","value":"Applications","sources":[]}]}"#)
                 }
                 if request.prompt.contains("qa-hide") {
                     return AIResponse(content: #"{"message":"I hid Compare depreciation methods.","edits":[{"action":"hide","topic":"Write an asset down","part":"Compare depreciation methods","value":"","sources":[]}]}"#)

@@ -104,6 +104,9 @@ enum Theme {
         }
         return .system(size: size, weight: weight, design: .serif)
     }
+    static let topicGroup = Font.system(size: 14, weight: .semibold)
+    static let topicSection = Font.system(size: 15, weight: .semibold)
+    static let topicBody = Font.system(size: 14.5)
     static let body = Font.system(size: 13)
     static let small = Font.system(size: 12)
     static let caption = Font.system(size: 11)
@@ -367,6 +370,7 @@ private struct LecternField: ViewModifier {
     let size: FieldSize
     let height: CGFloat?
     let focus: FocusState<Bool>.Binding?
+    let accentFocus: Bool
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
@@ -380,8 +384,8 @@ private struct LecternField: ViewModifier {
             .frame(minHeight: height ?? (size == .md ? 30 : 44), maxHeight: height)
             .background(Theme.surface, in: shape)
             .overlay {
-                shape.strokeBorder(binding.wrappedValue ? Theme.ai : Theme.borderStrong).allowsHitTesting(false)
-                if binding.wrappedValue {
+                shape.strokeBorder(binding.wrappedValue ? (accentFocus ? Theme.accent : Theme.ai) : Theme.borderStrong).allowsHitTesting(false)
+                if binding.wrappedValue && !accentFocus {
                     shape.inset(by: -3).strokeBorder(Theme.ai.opacity(0.28), lineWidth: 3).allowsHitTesting(false)
                 }
             }
@@ -389,8 +393,9 @@ private struct LecternField: ViewModifier {
 }
 
 extension View {
-    func lecternField(size: FieldSize = .md, height: CGFloat? = nil, focus: FocusState<Bool>.Binding? = nil) -> some View {
-        modifier(LecternField(size: size, height: height, focus: focus))
+    func lecternField(size: FieldSize = .md, height: CGFloat? = nil, focus: FocusState<Bool>.Binding? = nil,
+                      accentFocus: Bool = false) -> some View {
+        modifier(LecternField(size: size, height: height, focus: focus, accentFocus: accentFocus))
     }
 }
 

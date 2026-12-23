@@ -68,9 +68,13 @@ struct TopicAskPanel: View {
 
     private func answer(_ index: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            ChatMarkdownView(text: map.messages[index]) { _ in }
+            let undone = index == map.changedMessage && map.canRedo
+            let status = map.changes.count == 2 ? "Both changes are undone." :
+                (map.changes.count == 1 ? "The change is undone." : "All changes are undone.")
+            let text = undone ? status : map.messages[index]
+            ChatMarkdownView(text: text) { _ in }
             if index == map.changedMessage, !map.changes.isEmpty { changeCard }
-            ChatMessageAction.copy(map.messages[index])
+            ChatMessageAction.copy(text)
                 .opacity(hoveredAnswer == index ? 1 : 0).accessibilityHidden(hoveredAnswer != index)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -108,19 +112,27 @@ struct TopicAskPanel: View {
                     if index > 0 { Divider() }
                     VStack(alignment: .leading, spacing: 5) {
                         Text(change.title).fontWeight(.semibold)
-                        if let before = change.before { Text(before).strikethrough().foregroundStyle(Theme.faint) }
-                        ForEach(change.after, id: \.self) { name in
-                            Text(name).foregroundStyle(Theme.accentText).padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.s))
+                        if let before = change.before {
+                            Text(before).strikethrough(!map.canRedo).foregroundStyle(map.canRedo ? Theme.quiet : Theme.faint)
                         }
-                    }.padding(.vertical, 10)
+                        ForEach(change.after, id: \.self) { name in
+                            if map.canRedo {
+                                Text(name).strikethrough().foregroundStyle(Theme.faint)
+                            } else {
+                                Text(name).foregroundStyle(Theme.accentText).padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.s))
+                            }
+                        }
+                    }.padding(.vertical, 12)
                 }
             }.padding(.horizontal, 14)
             Divider()
             HStack {
-                Text("On the map").foregroundStyle(Theme.quiet)
+                Text(map.canRedo ? "Undone" : "On the map").foregroundStyle(Theme.quiet)
                 Spacer()
-                if map.canUndo {
+                if map.canRedo {
+                    Button("Redo") { controller.redo(app) }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
+                } else if map.canUndo {
                     Button("Undo") { controller.acknowledge(app, undo: true) }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
                 }
             }.padding(.horizontal, 14).padding(.vertical, 9)
