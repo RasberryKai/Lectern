@@ -22,7 +22,15 @@ import SwiftUI
     let before: PracticeProgress
     let check: (PracticeTask.Part, [SolveAnswer]) async -> Feedback
     private(set) var finished: [PracticeAttempt] = []
-    private(set) var responses: [PracticeAttempt.Response] = []
+    private(set) var responses: [Int: PracticeAttempt.Response] = [:]
+    private var partIndex = 0
+    private struct Draft {
+        let answers: [SolveAnswer]
+        let feedback: Feedback?
+        let verdict: PracticeVerdict?
+        let helped: Bool
+    }
+    private var drafts: [Int: Draft] = [:]
     private var stopped = false
     var ended: Bool { stopped || !tasks.indices.contains(position) }
     var answers: [SolveAnswer]
@@ -40,7 +48,8 @@ import SwiftUI
     struct Item {
         let task: PracticeTask
         let part: PracticeTask.Part
-        let responses: [PracticeAttempt.Response]
+        let responses: [Int: PracticeAttempt.Response]
+        let index: Int
         let fileID: UUID?
         let pages: (question: Int, solution: Int?)?
     }
@@ -48,14 +57,14 @@ import SwiftUI
     var current: Item? {
         guard !ended else { return nil }
         let task = tasks[position]
-        guard task.parts.indices.contains(responses.count) else { return nil }
+        guard task.parts.indices.contains(partIndex) else { return nil }
         let source = sources[task.id]
-        return Item(task: task, part: task.parts[responses.count], responses: responses,
+        return Item(task: task, part: task.parts[partIndex], responses: responses, index: partIndex,
                     fileID: source?.sheet.fileID, pages: source.flatMap { $0.sheet.pages(at: $0.index) })
     }
 
     func isCurrent(_ item: Item) -> Bool {
-        !ended && tasks[position].id == item.task.id && responses.count == item.responses.count
+        !ended && tasks[position].id == item.task.id && partIndex == item.index
     }
 
     var isTheme: Bool { if case .theme = scope { true } else { false } }
@@ -107,18 +116,46 @@ import SwiftUI
     }
 
     func revise() {
+        responses[partIndex] = nil
         feedback = nil
         helped = true
         verdict = nil
         error = nil
     }
 
+    func selectPart(_ index: Int) {
+        guard let item = current, !sheets.isEmpty, !saving, !checking,
+              item.task.parts.indices.contains(index), index != partIndex else { return }
+        drafts[partIndex] = Draft(answers: answers, feedback: feedback, verdict: verdict, helped: helped)
+        showPart(index)
+    }
+
+    private func showPart(_ index: Int) {
+        partIndex = index
+        resetPart()
+        if let draft = drafts.removeValue(forKey: index) {
+            answers = draft.answers
+            feedback = draft.feedback
+            verdict = draft.verdict
+            helped = draft.helped
+        } else if let previous = responses[index] {
+            answers = previous.answers
+            feedback = Feedback(marks: [])
+            verdict = previous.verdict
+            helped = previous.helped
+        }
+    }
+
     func advance(save: (PracticeAttempt) async throws -> Void) async {
         guard let item = current, let verdict, !checking, !saving, feedback != nil else { return }
         let task = item.task
         let response = PracticeAttempt.Response(answers: answers, verdict: verdict, helped: helped)
-        if responses.count + 1 == task.parts.count {
-            let attempt = PracticeAttempt(sessionID: id, scope: scope, task: task, responses: responses + [response])
+        var completed = responses
+        completed[partIndex] = response
+        if completed.count == task.parts.count {
+            let ordered = task.parts.indices.compactMap { completed[$0] }
+            guard ordered.count == task.parts.count else { return }
+            let attempt = PracticeAttempt(sessionID: id, scope: scope, task: task, responses: ordered)
             saving = true
             defer { saving = false }
             do { try await save(attempt) }
@@ -130,9 +167,9 @@ import SwiftUI
             moveOn()
             return
         } else {
-            responses.append(response)
+            responses = completed
+            if let next = task.parts.indices.first(where: { responses[$0] == nil }) { showPart(next) }
         }
-        resetPart()
     }
 
     func skip() {
@@ -141,7 +178,9 @@ import SwiftUI
     }
 
     private func moveOn() {
-        responses = []
+        responses = [:]
+        drafts = [:]
+        partIndex = 0
         position += 1
         resetPart()
     }

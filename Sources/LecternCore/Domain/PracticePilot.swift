@@ -86,7 +86,16 @@ public struct PracticePilot: Codable, Sendable {
                 String(hash.dropFirst(range.lowerBound).prefix(range.count))
             }.joined(separator: "-")
             guard let id = UUID(uuidString: uuid) else { throw invalid }
-            let part = PracticeTask.Part(skillID: entry.skillID, name: "Answer", prompt: question.text,
+            // A verified key describes the entire question. Never infer a key-to-part mapping.
+            if !entry.verified, let statement = ExerciseStatement(question.text, type: question.type) {
+                let parts = statement.prompts.map { prompt in
+                    PracticeTask.Part(skillID: entry.skillID, name: prompt, prompt: prompt,
+                                      hint: "", solution: solution, field: .written)
+                }
+                return PracticeTask(id: id, source: file.name, title: "Question \(entry.question)",
+                                    facts: "Page \(entry.page)\n\n" + statement.stem, parts: parts)
+            }
+            let part = PracticeTask.Part(skillID: entry.skillID, name: "Answer", prompt: ExerciseStatement.equation(question.text),
                                          hint: "", solution: solution, field: field)
             return PracticeTask(id: id, source: file.name, title: "Question \(entry.question)",
                                 facts: "Page \(entry.page)", parts: [part])
