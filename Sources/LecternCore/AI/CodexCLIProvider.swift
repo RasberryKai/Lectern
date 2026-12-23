@@ -196,6 +196,9 @@ public struct CodexCLIProvider: AIProvider {
         var agentMessagePhases: [String: String] = [:]
         let preview = ChatPreviewEmitter(onEvent: onEvent)
         while let message = try await connection.next() {
+            // Inclusive wall time for turn dispatch, including tools and event callbacks.
+            let handlingStart = DispatchTime.now().uptimeNanoseconds
+            defer { connection.recordTurnHandling(since: handlingStart) }
             try Task.checkCancellation()
             if message["id"] as? Int == requestID, message["method"] == nil {
                 try CodexRPCConnection.checkError(message)
