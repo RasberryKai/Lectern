@@ -25,6 +25,7 @@ struct TopicMapScreen: View {
     @State private var screenHeight: CGFloat = 0
     @State private var screenWidth: CGFloat = 0
     @AppStorage("v2.topics.right") private var sidebarWidth = 360.0
+    @State private var rememberedPages: [UUID: Int] = [:]
     @State private var preview: PagePreview?
 
     private var files: [PracticeFile] { controller.workspace.files }
@@ -76,6 +77,7 @@ struct TopicMapScreen: View {
                     TopicIndex(topics: topics, groups: map.themes, focus: focus,
                                names: Dictionary(uniqueKeysWithValues: app.lectureRows(in: controller.moduleID).map { ($0.id, $0.name) }),
                                current: unmatched && !extra.isEmpty ? nil : topic?.id, extra: extra.count) { id in
+                        rememberedPages = [:]
                         selected = id
                         unmatched = id == nil
                         hidden = false
@@ -145,9 +147,10 @@ struct TopicMapScreen: View {
         }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { screenWidth = $0 }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { screenHeight = $0 }
+        .onChange(of: topic?.id) { rememberedPages = [:] }
         .sheet(item: $preview) { item in
-            TopicPageWindow(item: item)
-                .frame(width: screenWidth * 0.75, height: screenHeight * 0.82)
+            TopicPageWindow(item: item, memory: $rememberedPages)
+                .frame(width: screenWidth * 0.94, height: screenHeight * 0.90)
         }
     }
 
@@ -249,58 +252,29 @@ struct TopicMapScreen: View {
         }.buttonStyle(.plain).onHover { hoveredSource = $0 ? key : nil }
     }
 
-    private func practiceSource(_ file: PracticeFile, question number: Int) -> some View {
-        let question = file.questions[number - 1]
-        let marks = question.marks.map { ", " + Format.count($0, "mark") } ?? ""
-        let type = question.type.isEmpty ? "" : ": " + question.type
-        return source(file.name, detail: "Question \(number)\(type)\(marks)") { show(file, number: number) }
+    @ViewBuilder private func practiceSource(_ file: PracticeFile, question number: Int) -> some View {
+        if let single = TopicSource.practice(file, numbers: [number]) {
+            source(single.name, detail: single.tileDetail) {
+                preview = PagePreview(moduleID: controller.moduleID, sources: [single], sourceIndex: 0)
+            }
+        }
     }
 
     private func topicPage(_ topic: TopicMap.Topic) -> some View {
         let narrow = asking || screenWidth < 1170
         let skills = topic.visibleSkills
-        let ids = Set(skills.map(\.id))
-        let questions = map.evidence.filter { $0.partID.map(ids.contains) == true }
-        let lectures = topic.lectures
-        let notes = Dictionary(grouping: skills.flatMap(\.supportingPages), by: \.fileID)
-        let supplemental = files.filter { $0.kind == .other && notes[$0.id] != nil }
-        let hasSources = !lectures.isEmpty || !questions.isEmpty || !supplemental.isEmpty
+        let list = TopicSource.list(topic: topic, lectures: app.lectureRows(in: controller.moduleID),
+                                    files: files, evidence: map.evidence)
+        let hasSources = !list.isEmpty
         let tiles = VStack(alignment: .leading, spacing: 20) {
-            if !lectures.isEmpty {
-                sources("Lectures", columns: narrow ? 2 : 1) {
-                    ForEach(lectures, id: \.id) { lecture in
-                        if let row = app.lectureRows(in: controller.moduleID).first(where: { $0.id == lecture.id }) {
-                            let pages = lecture.pages
-                            source(row.name, detail: pages.count == 1 ? "Page \(pages[0])" : "\(pages.count) pages") {
-                                let ref = LectureRef(moduleID: controller.moduleID, lectureID: row.id)
-                                let url = app.store.sourceURL(moduleID: controller.moduleID, lectureID: row.id)
-                                preview = PagePreview(title: row.name, pages: pages, ref: ref, url: url, skills: skills)
+            ForEach(TopicSource.Group.allCases, id: \.self) { group in
+                let indices = list.indices.filter { list[$0].group == group }
+                if !indices.isEmpty {
+                    sources(group.rawValue, columns: narrow ? 2 : 1) {
+                        ForEach(indices, id: \.self) { index in
+                            source(list[index].name, detail: list[index].tileDetail) {
+                                preview = PagePreview(moduleID: controller.moduleID, sources: list, sourceIndex: index)
                             }
-                        }
-                    }
-                }
-            }
-            if !supplemental.isEmpty {
-                sources("Other material", columns: narrow ? 2 : 1) {
-                    ForEach(supplemental) { file in
-                        let pages = Set(notes[file.id, default: []].map(\.page)).sorted()
-                        source(file.name, detail: pages.count == 1 ? "Page \(pages[0])" : "\(pages.count) pages") {
-                            Task {
-                                do {
-                                    let data = try await app.store.practicePDF(moduleID: controller.moduleID, file: file)
-                                    preview = PagePreview(title: file.name, pages: pages, data: data, skills: skills,
-                                                          supplementID: file.id)
-                                } catch { controller.error = error.localizedDescription }
-                            }
-                        }
-                    }
-                }
-            }
-            if !questions.isEmpty {
-                sources("Practice material", columns: narrow ? 2 : 1) {
-                    ForEach(questions.indices, id: \.self) { i in
-                        if let file = file(questions[i]), file.questions.indices.contains(questions[i].question - 1) {
-                            practiceSource(file, question: questions[i].question)
                         }
                     }
                 }
@@ -325,15 +299,6 @@ struct TopicMapScreen: View {
                 }.frame(maxWidth: 720, alignment: .leading)
             }.frame(maxWidth: .infinity, alignment: .leading)
             if !narrow && hasSources { tiles.frame(width: 300) }
-        }
-    }
-
-    private func show(_ file: PracticeFile, number: Int) {
-        Task {
-            do {
-                let bytes = try await app.store.practicePDF(moduleID: controller.moduleID, file: file)
-                preview = PagePreview(title: file.name, pages: [file.questions[number - 1].page], data: bytes, question: number)
-            } catch { controller.error = error.localizedDescription }
         }
     }
 }

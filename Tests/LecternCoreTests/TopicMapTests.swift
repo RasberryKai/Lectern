@@ -4,6 +4,24 @@ import Testing
 @testable import LecternCore
 
 struct TopicMapTests {
+    @Test func pageSentencesUseAttachmentOrderAndIgnoreBadEntries() throws {
+        let attachment = [UUID(), UUID(), UUID()].map { TopicMap.Page(lectureID: $0, page: 17) }
+        let json = """
+        {"explanation":"A","question":"B","answer":"C","sentences":[
+            {"page":1,"text":"Unrequested exercise"},{"page":3,"text":" Notes "},
+            {"page":4,"text":"Unknown"},{"page":2},{"page":"2","text":"Wrong type"},
+            null,{"page":2,"text":" "},{"page":2,"text":"Lecture"},{"page":2,"text":"Duplicate"}]}
+        """
+        let response = try JSONDecoder().decode(TopicExplanationResponse.self, from: Data(json.utf8))
+        let detail = response.mapped(to: attachment, requested: [2, 3])
+        #expect(detail.sentences?.map(\.source) == [attachment[2], attachment[1]])
+        #expect(detail.sentences?.map(\.text) == ["Notes", "Lecture"])
+        let legacy = Data(#"{"explanation":"A","question":"B","answer":"C"}"#.utf8)
+        let saved = try JSONDecoder().decode(TopicMap.Explanation.self, from: legacy)
+        #expect(saved.sentences == nil)
+        #expect(response.mapped(to: attachment, requested: []) == saved)
+    }
+
     @Test func changesAreAtomicAndRequireReadPages() throws {
         var map = TopicMap()
         let page = TopicMap.Page(lectureID: UUID(), page: 1)
@@ -132,7 +150,7 @@ struct TopicMapTests {
         let provider = FakeAIProvider(responses: [
             .init(content: #"{"skills":[{"topic":"Revenue","part":"Price","pages":[1]},{"topic":"Revenue","part":"Timing","pages":[1]},{"topic":"Revenue","part":"Allocation","pages":[1]}]}"#),
             .init(content: #"{"topics":[],"parts":[]}"#),
-            .init(content: #"{"explanation":"A","question":"B","answer":"C"}"#),
+            .init(content: #"{"explanation":"A","question":"B","answer":"C","sentences":[{"page":1,"text":"Price."}]}"#),
             .init(content: #"{"pages":[{"lectureID":"\#(lecture.id)","page":1}]}"#),
             .init(content: #"{"message":"Done","edits":[{"action":"hide","topic":"Revenue","part":"Price","value":"","sources":[]},{"action":"rename","topic":"Revenue","part":"Timing","value":"When to post","sources":[]}]}"#)
         ])
@@ -151,6 +169,7 @@ struct TopicMapTests {
         #expect(changed.map?.changes.map(\.title) == ["Hidden", "Renamed"])
         let restored = try await store.acknowledgeMap(module.id, revision: changed.revision, undo: true)
         #expect(restored.map?.topics.first?.detail?.answer == "C")
+        #expect(restored.map?.topics.first?.detail?.sentences?.first?.source == TopicMap.Page(lectureID: lecture.id, page: 1))
         #expect(restored.map?.topics.first?.parts[1].title == "Timing")
         #expect(restored.map?.canUndo == false)
         #expect(try await LibraryStore(rootURL: root).workspace(module.id) == restored)

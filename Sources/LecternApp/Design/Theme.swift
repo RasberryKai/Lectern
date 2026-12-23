@@ -104,7 +104,8 @@ enum Theme {
         }
         return .system(size: size, weight: weight, design: .serif)
     }
-    static let topicGroup = Font.system(size: 14, weight: .semibold)
+    static let topicRow = Font.system(size: 14)
+    static let topicGroup = topicRow.weight(.semibold)
     static let topicSection = Font.system(size: 15, weight: .semibold)
     static let topicBody = Font.system(size: 14.5)
     static let body = Font.system(size: 13)
@@ -161,16 +162,16 @@ struct Wordmark: View {
 // MARK: - Buttons
 
 enum ButtonSize {
-    case sm, md, lg
+    case sm, compact, md, lg
 
     var height: CGFloat {
-        switch self { case .sm: 26; case .md: 30; case .lg: 38 }
+        switch self { case .sm: 26; case .compact: 28; case .md: 30; case .lg: 38 }
     }
     var fontSize: CGFloat {
-        switch self { case .sm: 12; case .md: 13; case .lg: 13.5 }
+        switch self { case .sm: 12; case .compact, .md: 13; case .lg: 13.5 }
     }
     var padding: CGFloat {
-        switch self { case .sm: 10; case .md: 12; case .lg: 16 }
+        switch self { case .sm: 10; case .compact: 9; case .md: 12; case .lg: 16 }
     }
 }
 

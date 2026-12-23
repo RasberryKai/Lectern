@@ -290,13 +290,62 @@ struct TopicAskTests {
         #expect(controller.workspace.map?.topics.first?.parts.first?.hidden == false)
     }
 
-    @Test func pageButtonsLabelAndSelectOnlyCitedPages() {
-        var index = 1
-        let view = TopicPageButtons(pages: [1, 5, 12], index: Binding(get: { index }, set: { index = $0 }))
-        #expect(view.buttons.map(\.label) == ["1", "5", "12"])
-        #expect(view.buttons.filter(\.selected).map(\.id) == [5])
-        view.buttons[2].select()
-        #expect(view.buttons.filter(\.selected).map(\.id) == [12])
+    @Test func topicBrowserGroupsByFileAndPreservesQuestionIdentity() throws {
+        let question = PracticeFile.Question(page: 2, text: "Case", type: "Case", marks: 1)
+        let exam = PracticeFile(name: "Exam", kind: .exam, questions: Array(repeating: question, count: 5),
+                                pageCount: 2, digest: "exam")
+        let notes = PracticeFile(name: "Notes", kind: .other, questions: [], pageCount: 12, digest: "notes")
+        var skill = TopicMap.Part(title: "Price", sources: [])
+        skill.attach([1, 5, 12].map { .init(fileID: notes.id, page: $0) })
+        let other = TopicMap.Part(title: "Timing", sources: [])
+        let topic = TopicMap.Topic(title: "Revenue", parts: [skill, other])
+        let evidence = [5, 1, 3, 2, 1, 9].map { TopicMap.Evidence(fileID: exam.id, question: $0,
+                                                                  partID: $0 == 3 ? other.id : skill.id) }
+        let list = TopicSource.list(topic: topic, lectures: [], files: [exam, notes], evidence: evidence)
+        #expect(list.map(\.name) == ["Notes", "Exam"])
+        #expect(list.map(\.count) == ["3 pages", "Questions 1–3, 5"])
+        #expect(list[0].pages.map(\.label) == ["1", "5", "12"])
+        #expect(TopicSource.practice(exam, numbers: [2])?.tileDetail == "Question 2: Case, 1 mark")
+        var item = PagePreview(moduleID: UUID(), sources: list, sourceIndex: 0)
+        #expect(item.links.first?.pages == [0, 1, 3])
+        item.step(-1)
+        #expect(item.position == 1 && item.total == 7)
+        item.step(1)
+        #expect(item.page.number == 5)
+        let memory = [notes.id: item.pageIndex]
+        item.jump(1, memory: memory)
+        #expect(item.page.question == 1 && item.page.number == 2)
+        item.step(1)
+        #expect(item.page.question == 2 && item.page.number == 2)
+        item.jump(0, memory: memory)
+        #expect(item.page.number == 5)
+        item.step(1)
+        item.step(1)
+        #expect(item.page.question == 1)
+        item.step(-1)
+        #expect(item.page.number == 12)
+        for _ in 0..<6 { item.step(1) }
+        #expect(item.page.question == 5 && item.position == 7)
+    }
+
+    @Test func topicPDFIsolatesCitedPageAndRestoresWholeFile() async throws {
+        let document = PDFDocument()
+        for index in 0...2 {
+            let page = PDFPage()
+            page.setBounds(CGRect(x: 0, y: 0, width: 500 + index, height: 600), for: .mediaBox)
+            document.insert(page, at: index)
+        }
+        let data = try #require(document.dataRepresentation())
+        let source = try await TopicPDF.load(data: data)
+        let slide = try await source.document(page: 2, full: false)
+        #expect(slide.pageCount == 1)
+        #expect(slide.page(at: 0)?.bounds(for: .mediaBox).width == 501)
+        let full = try await source.document(page: 2, full: true)
+        #expect(full.pageCount == 3)
+        let thumbnail = try await source.thumbnail(2)
+        #expect(thumbnail.byteCost > 0)
+        let missing = try? await source.document(page: 4, full: false)
+        #expect(missing == nil)
     }
 
     @Test func returnSendsAndEscapeStops() async throws {

@@ -7,6 +7,11 @@ public struct TopicMap: Codable, Equatable, Sendable {
     }
     public struct Explanation: Codable, Equatable, Sendable {
         public let explanation, question, answer: String
+        public struct PageSentence: Codable, Equatable, Sendable {
+            public let source: Page
+            public let text: String
+        }
+        public var sentences: [PageSentence]?
         public var length: Int { explanation.count + question.count + answer.count }
     }
     public struct Supplement: Codable, Hashable, Sendable {

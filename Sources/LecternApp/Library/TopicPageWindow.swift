@@ -2,229 +2,245 @@ import LecternCore
 import PDFKit
 import SwiftUI
 
-struct PagePreview: Identifiable {
-    let id = UUID()
-    let title: String
-    let pages: [Int]
-    var ref: LectureRef?
-    var url: URL?
-    var data: Data?
-    var skills: [TopicMap.Part] = []
-    var question: Int?
-    var supplementID: UUID?
-}
-
 struct TopicPageWindow: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    let item: PagePreview
-    @State private var index = 0
+    @State private var item: PagePreview
+    @Binding var memory: [UUID: Int]
     @State private var fullPDF = false
+    @State private var hoveredSource: UUID?
+    @State private var hoveredQuestion: String?
+    @State private var sourceHeight: CGFloat = 0
+    @State private var loadedPDF: (id: UUID, pdf: TopicPDF)?
+    private var pdf: TopicPDF? { loadedPDF?.id == source.id ? loadedPDF?.pdf : nil }
+    @State private var failure: String?
+
+    init(item: PagePreview, memory: Binding<[UUID: Int]>) {
+        _item = State(initialValue: item)
+        _memory = memory
+    }
+
+    private var source: TopicSource { item.source }
+    private var page: TopicSource.Page { item.page }
+    private var title: String {
+        source.name + ", " + (page.question == nil ? "page \(page.number)" : page.label.lowercased())
+    }
 
     var body: some View {
-        let page = item.pages[index]
-        PDFPreviewSheet(title: "\(item.title), page \(page)") {
-            if !fullPDF {
-                Button { index -= 1 } label: { Image(systemName: "chevron.left").frame(width: 10) }
-                    .disabled(index == 0).accessibilityLabel("Previous page")
-                Button { index += 1 } label: { Image(systemName: "chevron.right").frame(width: 10) }
-                    .disabled(index == item.pages.count - 1).accessibilityLabel("Next page")
+        HStack(spacing: 0) {
+            if !fullPDF { rail.frame(width: 280) }
+            VStack(spacing: 16) {
+                header
+                stage
+                if !fullPDF && page.question == nil { details.id(item.position) }
             }
-            if let ref = item.ref {
-                Button("Open in Prepare") {
-                    dismiss()
-                    Task { await app.openLectureSource(ref, page: page, cardID: nil) }
-                }
-            } else {
-                Button(fullPDF ? (item.supplementID == nil ? "Back to question" : "Back to topic pages") : "Open PDF") { fullPDF.toggle() }
-            }
-        } content: {
-            if !fullPDF {
-                TopicPageButtons(pages: item.pages, index: $index)
-            }
-            MapPDFPage(page: page, fullPDF: fullPDF) {
-                item.url.flatMap(PDFDocument.init(url:)) ?? item.data.flatMap(PDFDocument.init(data:))
-            }.id(fullPDF)
-                .frame(maxWidth: .infinity, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: Radius.m))
-            if !fullPDF {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let ref = item.ref {
-                        Text("This page is used for").foregroundStyle(Theme.quiet)
-                        ForEach(item.skills.filter { skill in
-                            skill.sources.contains { $0.lectureID == ref.lectureID && $0.page == page }
-                        }) { skill in Text(skill.title).fontWeight(.medium) }
-                    } else if let fileID = item.supplementID {
-                        Text("This page supports").foregroundStyle(Theme.quiet)
-                        ForEach(item.skills.filter { skill in
-                            skill.supportingPages.contains { $0.fileID == fileID && $0.page == page }
-                        }) { skill in Text(skill.title).fontWeight(.medium) }
-                    } else if let question = item.question {
-                        Text("Asked in").foregroundStyle(Theme.quiet)
-                        Text("Question \(question)").fontWeight(.medium)
-                    }
-                }.font(Theme.selectionLabel).lineSpacing(4)
-            }
+            .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 24)
         }
-    }
-}
-
-private struct PDFPreviewSheet<Controls: View, Content: View>: View {
-    @Environment(\.dismiss) private var dismiss
-    let title: String
-    @ViewBuilder let controls: Controls
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Text(title).font(Theme.heading(20)).lineLimit(1)
-                Spacer()
-                controls
-                Button("Close") { dismiss() }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.cancelAction)
-            }.buttonStyle(SecondaryButtonStyle())
-            content
-        }.padding(24).background(Theme.surface)
-    }
-}
-
-struct TopicPageButtons: View {
-    let pages: [Int]
-    @Binding var index: Int
-
-    struct PageButton: Identifiable {
-        let id: Int
-        let selected: Bool
-        let select: () -> Void
-        var label: String { String(id) }
-    }
-
-    var buttons: [PageButton] {
-        pages.enumerated().map { i, page in
-            PageButton(id: page, selected: index == i) { index = i }
-        }
-    }
-
-    var body: some View {
-        ChatChipFlow(horizontalSpacing: 6, verticalSpacing: 6) {
-            ForEach(buttons) { button in
-                let on = button.selected
-                Button(action: button.select) {
-                    Text(verbatim: button.label).monospacedDigit().fontWeight(on ? .semibold : .regular)
-                }.buttonStyle(SecondaryButtonStyle(foreground: on ? Theme.canvas : Theme.ink,
-                                                   stroke: on ? Theme.ink : Theme.borderStrong,
-                                                   fill: on ? Theme.ink : Theme.surface))
-                    .accessibilityLabel(Text(verbatim: button.label))
-                    .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }.accessibilityElement(children: .contain)
-            .accessibilityLabel("Pages used in this topic")
-    }
-}
-
-struct MapPDFPage: NSViewRepresentable {
-    let page: Int
-    let fullPDF: Bool
-    let loadDocument: () -> PDFDocument?
-
-    func makeNSView(context: Context) -> PDFView { makePDFView() }
-
-    func makePDFView() -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.backgroundColor = NSColor(Theme.inset)
-        view.displayMode = fullPDF ? .singlePageContinuous : .singlePage
-        view.document = loadDocument()
-        if let target = view.document?.page(at: page - 1) { view.go(to: target) }
-        return view
-    }
-
-    func updateNSView(_ view: PDFView, context: Context) {
-        if !fullPDF, let target = view.document?.page(at: page - 1), view.currentPage !== target { view.go(to: target) }
-    }
-}
-
-struct PracticePDFWindow: View {
-    @Environment(AppModel.self) private var app
-    let controller: TopicController
-    @State var selection: UUID
-
-    private var files: [PracticeFile] { controller.workspace.files }
-    var index: Int? { files.firstIndex { $0.id == selection } }
-
-    func neighbor(_ offset: Int) -> UUID? {
-        guard let index, files.indices.contains(index + offset) else { return nil }
-        return files[index + offset].id
-    }
-
-    var body: some View {
-        let file = index.map { files[$0] }
-        PDFPreviewSheet(title: file?.name ?? "Practice material") {
-            if let index {
-                Text("\(index + 1) of \(files.count)").font(Theme.small).monospacedDigit()
-                    .foregroundStyle(Theme.quiet).accessibilityLabel("Source \(index + 1) of \(files.count)")
-                sourceButton(-1, symbol: "chevron.left", label: "Previous source", key: "←")
-                sourceButton(1, symbol: "chevron.right", label: "Next source", key: "→")
-            }
-        } content: {
-            if let file {
-                PracticeDocument(store: app.store, moduleID: controller.moduleID, file: file)
-                    .id(file.id)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.m))
-            } else {
-                Text("This practice material is no longer available.")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .frame(minWidth: 480, idealWidth: 820, maxWidth: .infinity,
-               minHeight: 360, idealHeight: 680, maxHeight: .infinity)
+        .foregroundStyle(Theme.ink).background(Theme.surface)
+        .transaction { $0.animation = nil }
         .background(KeyMonitor(allowsShortcutsInReadOnlyText: true) { event, editing in
-            guard !editing, Key.modifiers(event).isEmpty,
-                  event.keyCode == Key.left || event.keyCode == Key.right else { return false }
-            // Consume both bounds too, so PDFKit never turns a page at the ends.
-            if let id = neighbor(event.keyCode == Key.left ? -1 : 1) { selection = id }
+            guard Key.modifiers(event).isEmpty else { return false }
+            if event.keyCode == Key.escape { dismiss(); return true }
+            guard !editing && !fullPDF else { return false }
+            switch event.keyCode {
+            case Key.left: item.step(-1)
+            case Key.right: item.step(1)
+            case Key.up: item.jump(item.sourceIndex - 1, memory: memory)
+            case Key.down: item.jump(item.sourceIndex + 1, memory: memory)
+            default: return false
+            }
             return true
         })
-    }
-
-    private func sourceButton(_ offset: Int, symbol: String, label: String, key: String) -> some View {
-        Button {
-            if let id = neighbor(offset) { selection = id }
-        } label: { Image(systemName: symbol).frame(width: 10) }
-            .disabled(neighbor(offset) == nil).accessibilityLabel(label).help("\(label) (\(key))")
-    }
-}
-
-struct PracticeDocument: View {
-    let store: LibraryStore
-    let moduleID: UUID
-    let file: PracticeFile
-    @State private var document: PDFDocument?
-    @State private var failed = false
-
-    var body: some View {
-        ZStack {
-            if let document {
-                MapPDFPage(page: 1, fullPDF: true) { document }
-            } else if failed {
-                Text("The saved PDF could not be opened.").foregroundStyle(Theme.bad)
-            } else {
-                ProgressView("Opening PDF…")
-            }
-        }.task {
+        .onChange(of: item.position, initial: true) {
+            memory[source.id] = item.pageIndex
+            hoveredQuestion = nil
+        }
+        .task(id: source.id) {
+            let current = source
+            loadedPDF = nil
+            failure = nil
             do {
-                document = try await load()
-                failed = document == nil
+                let loaded: TopicPDF
+                if let file = current.file {
+                    let bytes = try await app.store.practicePDF(moduleID: item.moduleID, file: file)
+                    loaded = try await TopicPDF.load(data: bytes)
+                } else {
+                    let url = app.store.sourceURL(moduleID: item.moduleID, lectureID: current.id)
+                    loaded = try await TopicPDF.load(url: url)
+                }
+                try Task.checkCancellation()
+                loadedPDF = (current.id, loaded)
             } catch {
-                if !Task.isCancelled { failed = true }
+                if !Task.isCancelled { failure = "The PDF for “\(current.name)” could not be opened." }
             }
         }
     }
 
-    func load() async throws -> PDFDocument? {
-        let data = try await store.practicePDF(moduleID: moduleID, file: file)
-        try Task.checkCancellation()
-        guard let pdf = PDFDocument(data: data), !pdf.isLocked, pdf.pageCount > 0 else { return nil }
-        return pdf
+    private var header: some View {
+        HStack(spacing: 10) {
+            Text(title).font(Theme.heading(20)).lineLimit(1).help(title)
+            if !fullPDF {
+                if !page.metadata.isEmpty { Text(page.metadata).font(Theme.selectionLabel) }
+                Text("\(item.position) of \(item.total)").monospacedDigit().foregroundStyle(Theme.quiet)
+                    .font(Theme.selectionLabel).fixedSize()
+            }
+            Spacer(minLength: 0)
+            if !fullPDF {
+                Button { item.step(-1) } label: { Image(systemName: "chevron.left").frame(width: 10) }
+                    .disabled(item.position == 1).accessibilityLabel("Previous page")
+                Button { item.step(1) } label: { Image(systemName: "chevron.right").frame(width: 10) }
+                    .disabled(item.position == item.total).accessibilityLabel("Next page")
+            }
+            if source.group == .lectures {
+                Button("Open in Prepare") {
+                    let ref = LectureRef(moduleID: item.moduleID, lectureID: source.id)
+                    let number = page.number
+                    dismiss()
+                    Task { await app.openLectureSource(ref, page: number, cardID: nil) }
+                }.disabled(pdf == nil)
+            } else {
+                Button(fullPDF ? (page.question == nil ? "Back to topic pages" : "Back to question") : "Open PDF") {
+                    fullPDF.toggle()
+                }.disabled(pdf == nil)
+            }
+            Button("Close") { dismiss() }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.cancelAction)
+        }.buttonStyle(SecondaryButtonStyle())
+    }
+
+    private var stage: some View {
+        ZStack {
+            if let pdf {
+                TopicPDFStage(pdf: pdf, page: page.number, full: fullPDF)
+                    .id(item.position).id(fullPDF).accessibilityLabel(title)
+            } else if let failure {
+                Text(failure).foregroundStyle(Theme.quiet)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(fullPDF ? 0 : 20)
+        .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.m))
+    }
+
+    private var rail: some View {
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                ScrollViewReader { reader in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(TopicSource.Group.allCases, id: \.self) { group in
+                                let indices = item.sources.indices.filter { item.sources[$0].group == group }
+                                if !indices.isEmpty {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(group.rawValue).font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
+                                            .padding(.horizontal, 10).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
+                                        ForEach(indices, id: \.self) { i in sourceRow(i).id(i) }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 14)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { sourceHeight = $0 }
+                    }
+                    .onChange(of: item.sourceIndex, initial: true) { reader.scrollTo(item.sourceIndex) }
+                    .onChange(of: sourceHeight) { reader.scrollTo(item.sourceIndex) }
+                }
+                .frame(height: min(sourceHeight > 0 ? sourceHeight : geo.size.height, geo.size.height * 0.55))
+                Rectangle().fill(Theme.border).frame(height: 1)
+                thumbnails.id(source.id)
+                Rectangle().fill(Theme.border).frame(height: 1)
+                HStack(spacing: 16) {
+                    HStack(spacing: 4) { ShortcutKey(text: "←"); ShortcutKey(text: "→"); Text("Page") }
+                    HStack(spacing: 4) { ShortcutKey(text: "↑"); ShortcutKey(text: "↓"); Text("Source") }
+                }.font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
+                    .padding(.horizontal, 18).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(Theme.sidebar).overlay(alignment: .trailing) { Rectangle().fill(Theme.border).frame(width: 1) }
+        .accessibilityElement(children: .contain).accessibilityLabel("Sources of this topic")
+    }
+
+    private func sourceRow(_ index: Int) -> some View {
+        let row = item.sources[index]
+        let active = index == item.sourceIndex
+        let hover = hoveredSource == row.id
+        return Button { item.jump(index, memory: memory) } label: {
+            HStack(spacing: 8) {
+                Text(row.name).font(active ? Theme.topicGroup : Theme.topicRow)
+                    .foregroundStyle(hover ? Theme.accentText : active ? Theme.ink : Theme.quiet)
+                Spacer(minLength: 0)
+                Text(row.count).font(Theme.selectionDetail).monospacedDigit().foregroundStyle(Theme.quiet)
+            }
+            .multilineTextAlignment(.leading).padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(minHeight: 34).contentShape(Rectangle())
+            .background(active ? Theme.surface : hover ? Theme.inset : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
+            .overlay(RoundedRectangle(cornerRadius: Radius.m).stroke(active ? Theme.borderStrong : .clear))
+        }.buttonStyle(.plain).onHover { hoveredSource = $0 ? row.id : nil }
+            .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var thumbnails: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 2), spacing: 12) {
+                    ForEach(source.pages.indices, id: \.self) { i in
+                        TopicThumbnail(pdf: pdf, page: source.pages[i], selected: item.pageIndex == i) {
+                            item.pageIndex = i
+                        }.id(i)
+                    }
+                }.padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 24)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { _ in
+                        // Async thumbnails can replace a landscape placeholder with a tall page.
+                        reader.scrollTo(item.pageIndex)
+                    }
+            }.onChange(of: item.pageIndex, initial: true) { reader.scrollTo(item.pageIndex) }
+        }
+    }
+
+    private var details: some View {
+        let links = item.links
+        return ScrollView {
+            HStack(alignment: .top, spacing: 36) {
+                if let sentence = page.sentence {
+                    column("On this page") { Text(sentence) }
+                }
+                column("Used for") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(page.skills) { Text($0.title) }
+                    }
+                }
+                if !links.isEmpty {
+                    column("Practise it") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(links, id: \.source) { link in
+                                let file = item.sources[link.source]
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(file.name).font(Theme.body).foregroundStyle(Theme.quiet)
+                                    ChatChipFlow(horizontalSpacing: 6, verticalSpacing: 6) {
+                                        ForEach(link.pages, id: \.self) { i in
+                                            let key = "\(link.source)-\(i)"
+                                            let hover = hoveredQuestion == key
+                                            Button(file.pages[i].label) {
+                                                item.sourceIndex = link.source
+                                                item.pageIndex = i
+                                            }.buttonStyle(SecondaryButtonStyle(foreground: hover ? Theme.accentText : Theme.ink,
+                                                stroke: hover ? Theme.accentText : Theme.borderStrong, size: .compact))
+                                                .onHover { hoveredQuestion = $0 ? key : nil }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }.frame(width: 250)
+                }
+            }
+        }.frame(height: 200)
+    }
+
+    private func column<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(Theme.topicSection).accessibilityAddTraits(.isHeader)
+            content().font(Theme.topicBody).lineSpacing(5)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
