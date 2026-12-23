@@ -8,9 +8,11 @@ enum LibraryMCPAppInfo {
             "library_structure": "Modules represent courses. Each can have numbered planned lecture slots, imported lecture PDFs, and lecture-owned flashcards. A module can have an exam date even before all lectures are imported.",
             "workflow": [
                 ["area": "Overview", "purpose": "Plan lecture slots and optional module exam dates; distinguish empty slots, imported lectures and card-making progress."],
+                ["area": "Topic map", "purpose": "Call get_topic_map with a shared module_id. If themes are present, use get_topic_theme with theme_id. Use get_topic with topic_id to inspect skills, lecture pages and linked exam question counts. Pass next_offset as offset on the same tool. No tool generates a map or reads practice PDFs."],
                 ["area": "Prepare", "purpose": "Import a lecture PDF, select relevant slides and use them as the main source when generating draft cards. Supporting sources can add context without replacing the current lecture."],
                 ["area": "Review", "purpose": "Edit and approve draft cards before studying. Preparation marked Done is not proof that the material has been learned."],
                 ["area": "Study", "purpose": "Recall flip-card answers before revealing them. Study can cover a lecture or a larger selection. Lectern schedules approved, eligible cards from past review outcomes."],
+                ["area": "Study settings", "purpose": "The settings button on the Flashcards page holds one custom set for all modules: queue order, new card order, spacing related cards and a session limit. Each custom option wins over module overrides and app defaults for every new session until it is reset. A running session keeps its options."],
                 ["area": "Ask AI", "purpose": "Use the sidebar to explain a slide, card or solution, then try recall or a fresh problem without help."],
                 ["area": "Module settings", "purpose": "Set a date-only exam date, module instructions that steer card generation, and per-module study overrides. Unset study overrides inherit global defaults. Changing module instructions affects future generation, not saved cards. Module Anki export is separate and does not transfer study history."]
             ],

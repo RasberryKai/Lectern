@@ -18,8 +18,9 @@ struct ChatComposerTextView: NSViewRepresentable {
     var onSend: () -> Void
     var onMenuKey: (UInt16) -> Bool
     var onFlashcardKey: (NSEvent) -> Bool
-    var onImages: ([ChatImageInput]) -> Void
-    var onPastedTextAttachment: (String) -> Void
+    /// Without these, a paste goes into the text as usual.
+    var onImages: (([ChatImageInput]) -> Void)?
+    var onPastedTextAttachment: ((String) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSScrollView {
@@ -51,10 +52,14 @@ struct ChatComposerTextView: NSViewRepresentable {
         editor.unregisterDraggedTypes()
         editor.registerForDraggedTypes([.string])
         editor.receiveImages = { [weak coordinator = context.coordinator] images in
-            coordinator?.parent.onImages(images)
+            guard let handler = coordinator?.parent.onImages else { return false }
+            handler(images)
+            return true
         }
         editor.receivePastedTextAttachment = { [weak coordinator = context.coordinator] text in
-            coordinator?.parent.onPastedTextAttachment(text)
+            guard let handler = coordinator?.parent.onPastedTextAttachment else { return false }
+            handler(text)
+            return true
         }
         editor.focusChanged = { [weak coordinator = context.coordinator] focused in
             coordinator?.parent.onFocus(focused)
@@ -148,8 +153,8 @@ private final class ComposerEditor: NSTextView {
     }
     var command: ((NSEvent) -> Bool)?
     var focusChanged: ((Bool) -> Void)?
-    var receiveImages: (([ChatImageInput]) -> Void)?
-    var receivePastedTextAttachment: ((String) -> Void)?
+    var receiveImages: (([ChatImageInput]) -> Bool)?
+    var receivePastedTextAttachment: ((String) -> Bool)?
     func updateSourceRangeHighlight(_ range: NSRange?) {
         guard let layoutManager, textStorage != nil else { return }
         let fullRange = NSRange(location: 0, length: (string as NSString).length)
@@ -175,10 +180,9 @@ private final class ComposerEditor: NSTextView {
     }
     override func paste(_ sender: Any?) {
         let images = ChatImageInput.attachments(on: .general)
-        if isEditable, !images.isEmpty { receiveImages?(images); return }
+        if isEditable, !images.isEmpty, receiveImages?(images) == true { return }
         if isEditable, let pastedText = NSPasteboard.general.string(forType: .string),
-           pastedText.count > 500 {
-            receivePastedTextAttachment?(pastedText)
+           pastedText.count > 500, receivePastedTextAttachment?(pastedText) == true {
             return
         }
         super.paste(sender)

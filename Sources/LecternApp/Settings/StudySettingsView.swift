@@ -256,6 +256,75 @@ struct StudySessionControls: View {
     }
 }
 
+/// The same options in the study settings popover. Every row keeps room for its "Default" line and stays on one
+/// line, so changing an option moves nothing.
+struct CustomStudyControls: View {
+    @Binding var options: StudySessionOptions
+    let defaults: StudySessionOptions
+
+    var body: some View {
+        VStack(spacing: 9) {
+            row("Queue order", \.queueOrder, describe: \.title) { queueOrder($options.queueOrder) }
+            Divider()
+            row("New card order", \.newCardOrder, describe: \.title) {
+                menu("New card order", StudyNewCardOrder.allCases.map { ($0, $0.title) }, selection: $options.newCardOrder)
+            }
+            Divider()
+            row("Space related cards apart", \.spaceRelatedCards, describe: { $0 ? "On" : "Off" }, help: relatedCardsSpacingHelp) {
+                Toggle("Space related cards apart", isOn: $options.spaceRelatedCards)
+                    .toggleStyle(LecternSwitchStyle())
+                    .help(relatedCardsSpacingHelp)
+                    .accessibilityHint(relatedCardsSpacingHelp)
+            }
+            Divider()
+            row("Stop after", \.stop, describe: \.summary) {
+                HStack(spacing: 8) {
+                    menu("Stop after", stopKinds, selection: stopKind($options.stop))
+                    stopNumber($options.stop)
+                }
+            }
+        }
+    }
+
+    private func menu<Value: Hashable>(_ label: String, _ choices: [(value: Value, title: String)],
+                                       selection: Binding<Value>) -> some View {
+        let current = choices.first { $0.value == selection.wrappedValue }?.title ?? ""
+        return Menu {
+            Picker(label, selection: selection) {
+                ForEach(choices, id: \.value) { Text($0.title).tag($0.value) }
+            }
+            .pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack(spacing: 8) {
+                Text(current)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.quiet)
+            }
+        }
+        .menuStyle(.button).menuIndicator(.hidden)
+        .buttonStyle(SecondaryButtonStyle(size: .sm))
+        .accessibilityLabel(label)
+        .accessibilityValue(current)
+    }
+
+    private func row<Value: Equatable, Control: View>(
+        _ title: String, _ key: KeyPath<StudySessionOptions, Value>, describe: (Value) -> String,
+        help: String? = nil, @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                studySettingLabel(title, help: help)
+                if options[keyPath: key] != defaults[keyPath: key] {
+                    Text("Default: \(describe(defaults[keyPath: key]))").font(Theme.small).foregroundStyle(Theme.quiet)
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            control().fixedSize()
+        }
+        .frame(height: 36)
+    }
+}
+
 private struct StudyRescheduleControls: View {
     @Environment(AppModel.self) private var model
     let moduleID: UUID?
@@ -494,8 +563,10 @@ private func relatedCardsSpacingToggle(_ value: Binding<Bool>) -> some View {
         .accessibilityHint(relatedCardsSpacingHelp)
 }
 
-private func stopControl(_ value: Binding<StudyStop>) -> some View {
-    let kind = Binding<Int>(
+private let stopKinds: [(value: Int, title: String)] = [(0, "Queue is complete"), (1, "Cards"), (2, "Minutes")]
+
+private func stopKind(_ value: Binding<StudyStop>) -> Binding<Int> {
+    Binding(
         get: {
             switch value.wrappedValue {
             case .complete: 0
@@ -504,6 +575,7 @@ private func stopControl(_ value: Binding<StudyStop>) -> some View {
             }
         },
         set: { kind in
+            guard kind != stopKind(value).wrappedValue else { return }
             switch kind {
             case 1: value.wrappedValue = .cards(25)
             case 2: value.wrappedValue = .minutes(15)
@@ -511,21 +583,27 @@ private func stopControl(_ value: Binding<StudyStop>) -> some View {
             }
         }
     )
-    return HStack(spacing: 8) {
-        Picker("Stop after", selection: kind) {
-            Text("Queue is complete").tag(0)
-            Text("Cards").tag(1)
-            Text("Minutes").tag(2)
+}
+
+@ViewBuilder private func stopNumber(_ value: Binding<StudyStop>) -> some View {
+    let kind = stopKind(value).wrappedValue
+    if kind != 0 {
+        StudyNumber(value: Binding(get: {
+            switch value.wrappedValue {
+            case .complete: 1
+            case .cards(let count), .minutes(let count): count
+            }
+        }, set: { value.wrappedValue = kind == 1 ? .cards($0) : .minutes($0) }),
+        range: 1...Int.max, unit: kind == 1 ? "cards" : "min", label: "Session limit")
+    }
+}
+
+private func stopControl(_ value: Binding<StudyStop>) -> some View {
+    HStack(spacing: 8) {
+        Picker("Stop after", selection: stopKind(value)) {
+            ForEach(stopKinds, id: \.value) { Text($0.title).tag($0.value) }
         }.labelsHidden().fixedSize()
-        if kind.wrappedValue != 0 {
-            StudyNumber(value: Binding(get: {
-                switch value.wrappedValue {
-                case .complete: 1
-                case .cards(let count), .minutes(let count): count
-                }
-            }, set: { value.wrappedValue = kind.wrappedValue == 1 ? .cards($0) : .minutes($0) }),
-            range: 1...Int.max, unit: kind.wrappedValue == 1 ? "cards" : "min", label: "Session limit")
-        }
+        stopNumber(value)
     }
 }
 

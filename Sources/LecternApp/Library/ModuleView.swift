@@ -53,12 +53,7 @@ struct ModuleView: View {
                                          : AnyLayout(HStackLayout(alignment: .top, spacing: 24))
                     columns {
                         VStack(alignment: .leading, spacing: 14) {
-                            HStack(spacing: 14) {
-                                Text("Lectures").font(Theme.heading(20)).fixedSize()
-                                if !lectures.isEmpty { Text(summaryLine).font(Theme.body).foregroundStyle(Theme.quiet).lineLimit(1) }
-                                Spacer()
-                                if !lectures.isEmpty && !archived && !model.studyLoading { flashcardsLink }
-                            }.frame(height: 30)
+                            Text("Lectures").font(Theme.heading(20)).fixedSize()
                             if !slots.isEmpty { numberedSlots }
                             table
                             lectureArchive
@@ -83,39 +78,6 @@ struct ModuleView: View {
                 model.settingsModuleID = moduleID
             }
         }
-    }
-
-    private var summaryLine: String {
-        guard let progress else {
-            return archived ? "Archived · \(Format.count(lectures.count, "lecture"))" : ""
-        }
-        let outstandingSlides = progress.lectures.flatMap(\.preparationReasons).reduce(into: 0) { count, reason in
-            if case .generateMissingCoverage(let pages) = reason { count += pages.count }
-        }
-        var parts = ["\(progress.cardMakingDoneCount) of \(progress.totals.plannedLectureCount) done"]
-        let cardsToReview = progress.lectures.reduce(into: 0) { count, lecture in
-            if lecture.status == .toReview { count += lecture.reviewCardCount }
-        }
-        if cardsToReview > 0 {
-            parts.append("\(Format.count(cardsToReview, "card")) to review")
-        }
-        if outstandingSlides > 0 {
-            parts.append("\(Format.count(outstandingSlides, "slide")) left to prepare")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var flashcardsLink: some View {
-        let approved = model.studyCatalog.decks.first { $0.module.id == moduleID }?.approvedCount ?? 0
-        let verb = approved == 1 ? "is" : "are"
-        return Button {
-            model.selection = .flashcards
-        } label: {
-            HStack(spacing: 6) {
-                Text("\(Format.count(approved, "approved card")) \(verb) in Flashcards")
-                Image(systemName: "arrow.right").accessibilityHidden(true)
-            }.font(Theme.body.weight(.semibold)).foregroundStyle(Theme.accentText)
-        }.buttonStyle(.plain)
     }
 
     private var numberedSlots: some View {
@@ -395,6 +357,14 @@ struct PDFDropDelegate: DropDelegate {
     }
 }
 
+struct LectureRowTitle: View {
+    let name: String
+
+    var body: some View {
+        Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+    }
+}
+
 private struct LectureRow: View {
     @Environment(AppModel.self) private var model
     let slotNumber: Int
@@ -413,13 +383,7 @@ private struct LectureRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Button { open(nil) } label: {
-                HStack(spacing: 10) {
-                    // Names that already start with a number keep their own numbering.
-                    if lectureName.first?.isNumber != true {
-                        Text(String(format: "%02d", slotNumber)).font(.system(size: 13, weight: .semibold))
-                    }
-                    Text(lectureName).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                }
+                LectureRowTitle(name: lectureName)
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)

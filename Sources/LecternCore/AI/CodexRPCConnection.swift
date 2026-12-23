@@ -15,9 +15,67 @@ final class CodexRPCConnection: @unchecked Sendable {
     private let codexHome: URL
     private let timeout: TimeInterval
     private let trace: AIInteractionTrace?
-    private let stream: AsyncThrowingStream<Data, Error>
-    private let continuation: AsyncThrowingStream<Data, Error>.Continuation
-    private var iterator: AsyncThrowingStream<Data, Error>.Iterator
+    private static let capacity = 2_048
+    private struct PendingLine {
+        let data: Data
+        let offeredAt: UInt64
+    }
+
+    // Keep the consumer independent of the pipe lock held across whole chunks.
+    private let metricsLock = NSLock()
+    private var metrics = QueueMetrics()
+    var queueMetrics: QueueMetrics { metricsLock.withLock { metrics } }
+
+    struct Timing {
+        private(set) var count = 0
+        private(set) var total: UInt64 = 0
+        private(set) var peak: UInt64 = 0
+
+        mutating func add(_ elapsed: UInt64) {
+            count += 1
+            total += elapsed
+            peak = max(peak, elapsed)
+        }
+
+        var fields: [String: Any] { ["count": count, "totalNs": total, "peakNs": peak] }
+    }
+
+    struct QueueMetrics {
+        var enqueued = 0
+        var peakPendingAtEnqueue = 0
+        var dropped = 0
+        var processed = 0
+        var compact = Timing()
+        var queueWait = Timing()
+        var decode = Timing()
+        var traceWrite = Timing()
+        var turnHandling = Timing()
+        var pending: Int { enqueued - queueWait.count }
+
+        var counts: [String: Int] {
+            ["capacity": capacity, "enqueued": enqueued, "pending": pending,
+             "peakPendingAtEnqueue": peakPendingAtEnqueue, "dropped": dropped, "processed": processed]
+        }
+
+        var fields: [String: Any] {
+            var result: [String: Any] = counts
+            result["wireCompaction"] = compact.fields
+            result["offerToDequeue"] = queueWait.fields
+            result["jsonDecode"] = decode.fields
+            result["receivedTrace"] = traceWrite.fields
+            result["turnHandling"] = turnHandling.fields
+            return result
+        }
+    }
+
+    func recordTurnHandling(since start: UInt64) {
+        let elapsed = DispatchTime.now().uptimeNanoseconds - start
+        metricsLock.withLock { metrics.turnHandling.add(elapsed) }
+    }
+
+    private let stream: AsyncThrowingStream<PendingLine, Error>
+    private let continuation: AsyncThrowingStream<PendingLine, Error>.Continuation
+    private var iterator: AsyncThrowingStream<PendingLine, Error>.Iterator
     private var backlog: [[String: Any]] = []
     private var buffer = Data()
     private var stderrTail = Data()
@@ -48,7 +106,7 @@ final class CodexRPCConnection: @unchecked Sendable {
         self.timeout = timeout
         self.trace = trace
         self.codexHome = codexHome ?? Self.defaultHome
-        let pair = AsyncThrowingStream<Data, Error>.makeStream(bufferingPolicy: .bufferingOldest(512))
+        let pair = AsyncThrowingStream<PendingLine, Error>.makeStream(bufferingPolicy: .bufferingOldest(Self.capacity))
         stream = pair.stream
         continuation = pair.continuation
         iterator = pair.stream.makeAsyncIterator()
@@ -164,19 +222,33 @@ final class CodexRPCConnection: @unchecked Sendable {
         }
     }
 
-    /// Only the interaction's single driver calls next/call; pipe callbacks only yield Data.
+    /// Only the interaction's single driver calls next/call; pipe callbacks only yield timestamped lines.
     func next() async throws -> [String: Any]? {
         try Task.checkCancellation()
         if !backlog.isEmpty { return backlog.removeFirst() }
         let pendingLine = try await iterator.next()
-        // Cancellation may finish the stream by returning nil rather than throwing.
+        // A cancelled iterator may return nil. Count delivered lines even if
+        // cancellation prevents decoding, and never count startup replays twice.
+        guard let pendingLine else { try Task.checkCancellation(); return nil }
+        let dequeued = DispatchTime.now().uptimeNanoseconds
+        metricsLock.withLock { metrics.queueWait.add(dequeued - pendingLine.offeredAt) }
         try Task.checkCancellation()
-        guard let line = pendingLine else { return nil }
-        guard let message = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+        let line = pendingLine.data
+        let start = DispatchTime.now().uptimeNanoseconds
+        let decoded = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+        let end = DispatchTime.now().uptimeNanoseconds
+        guard let message = decoded else {
+            metricsLock.withLock { metrics.decode.add(end - start) }
             trace?.writeText("codex-malformed-output.txt", String(decoding: line, as: UTF8.self))
             throw AIError.invalidResponse("Codex sent an invalid JSON-RPC message.")
         }
         trace?.writeJSONLine("codex-rpc-received.jsonl", message)
+        let traced = DispatchTime.now().uptimeNanoseconds
+        metricsLock.withLock {
+            metrics.decode.add(end - start)
+            if trace != nil { metrics.traceWrite.add(traced - end) }
+            metrics.processed += 1
+        }
         return message
     }
 
@@ -210,7 +282,7 @@ final class CodexRPCConnection: @unchecked Sendable {
         trace?.writeJSON("codex-exit.json", lock.withLock {
             ["pid": started ? process.processIdentifier : 0, "exited": exited, "outputClosed": outputClosed,
              "terminationStatus": exited ? process.terminationStatus : -1, "cancelled": cancelled,
-             "receivedBytes": receivedBytes, "retainedBytes": retainedBytes] as [String: Any]
+             "receivedBytes": receivedBytes, "retainedBytes": retainedBytes, "queue": queueMetrics.fields] as [String: Any]
         })
         continuation.finish()
     }
@@ -225,12 +297,12 @@ final class CodexRPCConnection: @unchecked Sendable {
     }
 
     private func fail(_ error: Error, reason: String) {
-        trace?.record("codex_connection_stopped", ["reason": reason])
+        trace?.record("codex_connection_stopped", ["reason": reason, "queue": queueMetrics.counts])
         continuation.finish(throwing: error)
         stop()
     }
 
-    private func receive(_ data: Data) {
+    func receive(_ data: Data) {
         lock.lock(); defer { lock.unlock() }
         guard !stopping else { return }
         receivedBytes += data.count
@@ -287,7 +359,10 @@ final class CodexRPCConnection: @unchecked Sendable {
 
     private func yieldMessage(_ raw: Data) -> Bool {
         guard !raw.isEmpty else { return true }
+        let start = DispatchTime.now().uptimeNanoseconds
         let line = compactEchoes(raw)
+        let elapsed = DispatchTime.now().uptimeNanoseconds - start
+        metricsLock.withLock { metrics.compact.add(elapsed) }
         guard line.count <= lineLimit else {
             fail(AIError.limit("A Codex response message exceeded 16 MiB."), reason: "message_limit"); return false
         }
@@ -295,7 +370,19 @@ final class CodexRPCConnection: @unchecked Sendable {
         guard retainedBytes <= byteLimit else {
             fail(AIError.limit("Codex output exceeded the 64 MiB interaction limit."), reason: "output_limit"); return false
         }
-        if case .dropped = continuation.yield(line) {
+        let result = metricsLock.withLock {
+            let result = continuation.yield(PendingLine(data: line, offeredAt: DispatchTime.now().uptimeNanoseconds))
+            switch result {
+            case .enqueued(let remaining):
+                metrics.enqueued += 1
+                metrics.peakPendingAtEnqueue = max(metrics.peakPendingAtEnqueue, Self.capacity - remaining)
+            case .dropped: metrics.dropped += 1
+            case .terminated: break
+            @unknown default: break
+            }
+            return result
+        }
+        if case .dropped = result {
             fail(AIError.limit("Codex output exceeded the pending message limit."), reason: "queue_limit"); return false
         }
         return true

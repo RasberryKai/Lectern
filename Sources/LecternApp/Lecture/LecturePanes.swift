@@ -380,10 +380,7 @@ struct LectureSidebar: View {
             }
         } else if model.currentWaitTower == nil {
             SidebarHeader {
-                Label("Ask AI", systemImage: "sparkles")
-                    .font(Theme.small.weight(.semibold))
-                    .padding(.horizontal, 6).padding(.vertical, 8)
-                    .accessibilityAddTraits(.isHeader)
+                AskSidebarTitle()
             } tools: {
                 chatHistory
             }

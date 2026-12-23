@@ -7,6 +7,75 @@ import Testing
 @testable import LecternCore
 
 @Suite struct CodexProviderTests {
+    // Feed the same pipe callback synchronously before starting the consumer.
+    private func unstartedConnection() -> CodexRPCConnection {
+        let root = FileManager.default.temporaryDirectory
+        return CodexRPCConnection(executable: root, directory: root, timeout: 5, trace: nil, codexHome: root)
+    }
+
+    @Test func burstPreservesOrderAndCompletion() async throws {
+        let connection = unstartedConnection()
+        let messages = (0..<1_024).map { #"{"id":\#($0)}"# } +
+            [#"{"method":"turn/completed","params":{"turn":{"status":"completed"}}}"#]
+        connection.receive(Data((messages.joined(separator: "\n") + "\n").utf8))
+        let queued = connection.queueMetrics
+        #expect(queued.pending == 1_025)
+        #expect(queued.peakPendingAtEnqueue == 1_025)
+        await connection.shutdown()
+        for id in 0..<1_024 {
+            let message = try await connection.next()
+            #expect(message?["id"] as? Int == id)
+        }
+        let completion = try await connection.next()
+        #expect(completion?["method"] as? String == "turn/completed")
+        let params = completion?["params"] as? [String: Any]
+        #expect((params?["turn"] as? [String: Any])?["status"] as? String == "completed")
+        let end = try await connection.next()
+        #expect(end == nil)
+        let metrics = connection.queueMetrics
+        #expect(metrics.pending == 0)
+        #expect(metrics.processed == 1_025)
+        #expect(metrics.dropped == 0)
+        #expect(metrics.traceWrite.count == 0)
+        for timing in [metrics.compact, metrics.queueWait, metrics.decode] {
+            #expect(timing.count == metrics.processed)
+            #expect(timing.total >= timing.peak)
+        }
+    }
+
+    @Test func pendingOverflowFailsAfterBufferedMessages() async throws {
+        let connection = unstartedConnection()
+        connection.receive(Data(String(repeating: "{}\n", count: 2_050).utf8))
+        let metrics = connection.queueMetrics
+        #expect(metrics.peakPendingAtEnqueue == 2_048)
+        #expect(metrics.pending == 2_048)
+        #expect(metrics.dropped == 1)
+        #expect(metrics.compact.count == 2_049)
+        await connection.shutdown()
+        do {
+            while try await connection.next() != nil {}
+            Issue.record("Expected pending message limit")
+        } catch AIError.limit(let reason) {
+            #expect(reason.contains("pending message limit"))
+        }
+        #expect(connection.queueMetrics.processed == 2_048)
+    }
+
+    @Test func cumulativeRetainedByteLimitStillApplies() async throws {
+        let connection = unstartedConnection()
+        let line = Data(repeating: 32, count: 16 * 1_024 * 1_024 - 2) + Data("{}\n".utf8)
+        for _ in 0..<4 { connection.receive(line) }
+        connection.receive(Data("{}\n".utf8))
+        #expect(connection.queueMetrics.pending == 4)
+        await connection.shutdown()
+        do {
+            while try await connection.next() != nil {}
+            Issue.record("Expected retained byte limit")
+        } catch AIError.limit(let reason) {
+            #expect(reason.contains("64 MiB"))
+        }
+    }
+
     @Test func structuredGenerateRecordsJSONRPCDiagnostics() async throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -38,6 +107,21 @@ import Testing
         #expect(output.cards.first?.front == "Fixture question")
         #expect(response.usage.inputTokens == 12)
         let logs = try traceDirectory(in: job)
+        let exitData = try Data(contentsOf: logs.appendingPathComponent("codex-exit.json"))
+        let exit = try #require(JSONSerialization.jsonObject(with: exitData) as? [String: Any])
+        let queue = try #require(exit["queue"] as? [String: Any])
+        let processed = try #require(queue["processed"] as? Int)
+        #expect(processed > 0)
+        #expect(queue["dropped"] as? Int == 0)
+        for stage in ["jsonDecode", "receivedTrace", "offerToDequeue", "turnHandling"] {
+            let timing = try #require(queue[stage] as? [String: Int])
+            let count = try #require(timing["count"])
+            #expect(count > 0)
+            if stage != "turnHandling" { #expect(count == processed) }
+            let total = try #require(timing["totalNs"])
+            let peak = try #require(timing["peakNs"])
+            #expect(total >= peak)
+        }
         let invocation = try Data(contentsOf: logs.appendingPathComponent("codex-invocation.json"))
         let launch = try #require(JSONSerialization.jsonObject(with: invocation) as? [String: Any])
         #expect((launch["arguments"] as? [String])?.contains(#"web_search="disabled""#) == true)

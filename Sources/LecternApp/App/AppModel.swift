@@ -12,6 +12,7 @@ nonisolated struct LectureRef: Codable, Hashable, Sendable, Identifiable {
 
 nonisolated enum SidebarItem: Hashable {
     case overview
+    case interlude
     case flashcards
     case module(UUID)
     case export(UUID, lectureID: UUID? = nil)
@@ -105,6 +106,7 @@ final class AppModel {
     var showNewModule = false
     var settingsModuleID: UUID? = nil
     var topicModuleID: UUID?
+    var choosingTopicLectures: UUID?
     @ObservationIgnored private var topicControllers: [UUID: TopicController] = [:]
     private(set) var topicRecoveryComplete = false
     func topics(_ id: UUID) -> TopicController {
@@ -125,6 +127,12 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var cardRulesAutosave = makeCardRulesAutosave()
     @ObservationIgnored private(set) lazy var studyPreferencesAutosave = makeStudyPreferencesAutosave()
     @ObservationIgnored private var moduleStudyAutosaves: [UUID: SettingsAutosave<StudyOverrides>] = [:]
+
+    /// The popover's choices while they save. Nil shows what is stored.
+    private var unsavedStudyOptions: StudySessionOptions?
+    var customStudyError: String?
+    @ObservationIgnored private var customStudySave: Task<Void, Never>?
+    @ObservationIgnored private var customStudyRevision = 0
 
     @ObservationIgnored private var lectureWindows: [UUID: LectureWindowModel] = [:]
     @ObservationIgnored private var eventTask: Task<Void, Never>? = nil
@@ -438,6 +446,7 @@ final class AppModel {
 
     func startStudy(scope: StudyScope, options: StudySessionOptions? = nil,
                     includeFuture: Bool = false, extraNewPerModule: Int = 0, limitNewInSession: Int? = nil) async {
+        do { try await flushCustomStudy() } catch { errorMessage = error.localizedDescription; return }
         await refreshStudy()
         if let studyError { errorMessage = studyError; return }
         let resolved = options ?? studyCatalog.configuration(moduleID: scope.moduleID).session
@@ -445,9 +454,60 @@ final class AppModel {
                                      extraNewPerModule: extraNewPerModule, limitNewInSession: limitNewInSession,
                                      shuffleSeed: studyShuffleSeed, now: studyNow)
         studySession = StudySessionModel(app: self, scope: scope, options: resolved,
-                                         includeFuture: includeFuture, extraNewPerModule: extraNewPerModule, plan: plan)
+                                         includeFuture: includeFuture, extraNewPerModule: extraNewPerModule, plan: plan,
+                                         custom: studyCatalog.preferences.activeCustom.used(in: resolved))
         if let due = plan.nextDue { watchStudyDue(due) }
         studyShuffleSeed = UInt64.random(in: .min ... .max)
+    }
+
+    // MARK: Custom study settings
+
+    var customStudyOptions: StudySessionOptions {
+        unsavedStudyOptions ?? studyCatalog.configuration(moduleID: nil).session
+    }
+
+    var customStudy: StudyCustomOptions {
+        guard let unsavedStudyOptions else { return studyCatalog.preferences.activeCustom }
+        return StudyCustomOptions(unsavedStudyOptions).differing(from: studyCatalog.preferences.defaults.session)
+    }
+
+    func setCustomStudyOptions(_ options: StudySessionOptions) {
+        let previous = customStudyOptions
+        guard options != previous else { return }
+        saveCustomStudy(showing: options) { try await $0.saveCustomStudyChanges(from: previous, to: options) }
+    }
+
+    func resetCustomStudy() {
+        saveCustomStudy(showing: studyCatalog.preferences.defaults.session) { try await $0.resetCustomStudyOptions() }
+    }
+
+    private func saveCustomStudy(showing options: StudySessionOptions,
+                                 _ save: @escaping (LibraryStore) async throws -> StudyPreferences) {
+        unsavedStudyOptions = options
+        customStudyError = nil
+        customStudyRevision += 1
+        let revision = customStudyRevision
+        let previous = customStudySave
+        customStudySave = Task {
+            await previous?.value
+            do {
+                studyCatalog = studyCatalog.replacing(preferences: try await save(store))
+            } catch {
+                customStudyError = "Couldn’t save the study settings. \(error.localizedDescription)"
+            }
+            await refreshStudy()
+            // While a newer edit is still saving, its choices stay visible.
+            guard revision == customStudyRevision else { return }
+            customStudySave = nil
+            unsavedStudyOptions = nil
+        }
+    }
+
+    /// Waits for running saves, so neither a new session nor quitting misses the latest choice.
+    private func flushCustomStudy() async throws {
+        guard customStudySave != nil else { return }
+        while let save = customStudySave { await save.value }
+        if let customStudyError { throw LibraryError.unavailable(customStudyError) }
     }
 
     func endStudy() {
@@ -895,6 +955,7 @@ final class AppModel {
     var hasPendingSettings: Bool {
         aiSettingsAutosave.hasPendingChanges
             || cardRulesAutosave.hasPendingChanges || studyPreferencesAutosave.hasPendingChanges
+            || customStudySave != nil
             || moduleStudyAutosaves.values.contains(where: \.hasPendingChanges)
     }
 
@@ -902,6 +963,7 @@ final class AppModel {
         try await aiSettingsAutosave.flush()
         try await cardRulesAutosave.flush()
         try await studyPreferencesAutosave.flush()
+        try await flushCustomStudy()
         for autosave in Array(moduleStudyAutosaves.values) where autosave.hasPendingChanges {
             try await autosave.flush()
         }

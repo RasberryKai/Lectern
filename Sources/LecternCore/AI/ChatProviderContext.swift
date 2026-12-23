@@ -212,13 +212,14 @@ struct ChatProviderContext {
     }
 }
 
-/// Decode only the message value while structured JSON is arriving; never expose JSON syntax in chat.
+/// Decode only one string value while structured JSON is arriving; never expose JSON syntax in chat.
 struct ChatMessageStream {
+    var key = "message"
     private var raw = ""
     private var emitted = ""
     mutating func append(_ text: String) -> String {
         raw += text
-        guard let key = raw.range(of: #""message"\s*:\s*""#, options: .regularExpression) else { return "" }
+        guard let key = raw.range(of: "\"\(key)\"\\s*:\\s*\"", options: .regularExpression) else { return "" }
         var literal = "\""
         var escaped = false
         for character in raw[key.upperBound...] {

@@ -20,6 +20,8 @@ public struct AIRequest: Codable, Equatable, Sendable {
     public var outputSchemaOverride: String? = nil
     /// Diagnostic attribution only; never sent as study content to a provider.
     public var diagnosticContext: [String: String]? = nil
+    /// The student is watching this answer arrive: think briefly and stream the JSON where the provider can.
+    var isLive: Bool? = nil
     // Missing in older frozen requests. Controls the stricter primary-slide gate during landing.
     var generationUsesSupportingMaterial: Bool? = nil
     var sourceScopeHash: String? = nil

@@ -238,6 +238,8 @@ struct LibraryMCPProcessTests {
         let tools = try #require(catalog["tools"] as? [[String: Any]])
         #expect(Set(tools.compactMap { $0["name"] as? String }) == [
             "app_info", "get_study_overview", "get_module_settings", "update_module_settings",
+            "get_custom_study_settings", "update_custom_study_settings",
+            "get_topic_map", "get_topic_theme", "get_topic",
             "list_modules", "get_module", "search_module", "read_lecture", "lecture_pdfs"
         ])
         let mutator = tools.first { $0["name"] as? String == "update_module_settings" }
@@ -271,6 +273,34 @@ struct LibraryMCPProcessTests {
         #expect(firstRead.lastReads[.codex] != nil)
         #expect(firstRead.lastReads.count == 1)
         #expect(firstRead.lastUnattributedRead == nil)
+
+        let mapTools = ["get_topic_map", "get_topic_theme", "get_topic"]
+        for name in mapTools {
+            let item = try #require(tools.first { $0["name"] as? String == name })
+            #expect((item["annotations"] as? [String: Bool])?["readOnlyHint"] == true)
+            #expect((initReply["instructions"] as? String)?.contains(name) == true)
+            #expect(String(describing: info).contains(name))
+        }
+        let empty = try payload(await tool("get_topic_map", moduleArgs))
+        #expect(empty["has_map"] as? Bool == false)
+        for offset: Any in [0, -1, 1_000_001, true, 1.5, "1"] {
+            let bad = try await tool("get_topic_map", ["module_id": module.id.uuidString, "offset": offset])
+            #expect(bad["isError"] as? Bool == true)
+        }
+        let topicID = UUID(), themeID = UUID()
+        let routes = [("get_topic_map", moduleArgs),
+                      ("get_topic_theme", ["module_id": module.id.uuidString, "theme_id": themeID.uuidString]),
+                      ("get_topic", ["module_id": module.id.uuidString, "topic_id": topicID.uuidString])]
+        if migrateToSQLite {
+            try await exerciseTopicMap(store: LibraryStore(rootURL: library), module: module, lesson: lesson,
+                                       topicID: topicID, themeID: themeID, call: tool)
+        }
+        for (name, args) in routes {
+            var other = args
+            other["module_id"] = privateModule.id.uuidString
+            let blocked = try await tool(name, other)
+            #expect(blocked["isError"] as? Bool == true)
+        }
 
         let detail = try payload(await tool("get_module", moduleArgs))
         #expect(detail["planned_slots"] as? Int == 3)
@@ -325,7 +355,8 @@ struct LibraryMCPProcessTests {
         let effective = try #require(moduleSettings["effectiveStudy"] as? [String: Any])
         #expect(Set(descriptions.keys) == Set(effective.keys))
         #expect(descriptions["desiredRetention"]?.contains("percent") == true)
-        #expect(descriptions["solveFirstCorrect"]?.contains("minutes") == true)
+        #expect(descriptions["flipFirstCorrect"]?.contains("minutes") == true)
+        #expect(descriptions["solveFirstCorrect"] == nil)
         let initialRevision = try #require(moduleSettings["revision"] as? String)
         var token: String?
         func patch(_ revision: String, _ changes: [String: Any]) async throws -> [String: Any] {
@@ -413,6 +444,24 @@ struct LibraryMCPProcessTests {
             let conflict = try await patch(inheritedRevision, change)
             #expect(conflict["isError"] as? Bool == true)
             #expect(String(describing: conflict).contains("settings changed"))
+
+            func custom(_ read: [String: Any], _ change: [String: Any]) async throws -> [String: Any] {
+                try await tool("update_custom_study_settings", change.merging(
+                    ["read_token": read["readToken"] ?? "", "expected_revision": read["revision"] ?? ""]) { old, _ in old })
+            }
+            let unread = try await custom([:], ["reset": true])
+            #expect(unread["isError"] as? Bool == true)
+            let customRead = try payload(await tool("get_custom_study_settings"))
+            #expect(customRead["settingsGuide"] != nil)
+            for change: [String: Any] in [[:], ["reset": false], ["reset": true, "patch": ["queueOrder": "mixed"]], ["patch": "mixed"]] {
+                #expect(try await custom(customRead, change)["isError"] as? Bool == true)
+            }
+            let customEdit = try payload(await custom(customRead, ["patch": ["queueOrder": "mixed"]]))
+            #expect((customEdit["customStudy"] as? [String: String]) == ["queueOrder": "mixed"])
+            #expect(try await custom(customRead, ["reset": true])["isError"] as? Bool == true)
+            let customLatest = try payload(await tool("get_custom_study_settings"))
+            let customReset = try payload(await custom(customLatest, ["reset": true]))
+            #expect((customReset["customStudy"] as? [String: Any])?.isEmpty == true)
         } else {
             #expect(optInSettings["readToken"] == nil)
             let legacyDenied = try await patch(revision, ["instructions": "Do not save on legacy storage."])
@@ -423,6 +472,10 @@ struct LibraryMCPProcessTests {
         settings.moduleIDs = []
         try settings.save(root: library)
         let lastRead = LibraryMCPActivity.history(root: library)
+        for (name, args) in routes {
+            let blocked = try await tool(name, args)
+            #expect(blocked["isError"] as? Bool == true)
+        }
         let revoked = try await tool("read_lecture", lectureArgs)
         #expect(revoked["isError"] as? Bool == true)
         settings.enabled = false
@@ -431,6 +484,89 @@ struct LibraryMCPProcessTests {
         #expect(disabledAgain["isError"] as? Bool == true)
         #expect(LibraryMCPActivity.history(root: library) == lastRead)
         #expect(!FileManager.default.fileExists(atPath: library.appendingPathComponent("index/sources.sqlite").path))
+    }
+
+    private func exerciseTopicMap(store: LibraryStore, module: Module, lesson: Lecture, topicID: UUID, themeID: UUID,
+                                  call: (String, [String: Any]) async throws -> [String: Any]) async throws {
+        let marker = "PRIVATE-NOTE-FIXTURE"
+        let page = TopicMap.Page(lectureID: lesson.id, page: 1)
+        let skill = TopicMap.Part(title: "Reconcile", sources: [page, .init(lectureID: UUID(), page: 1),
+                                                              .init(lectureID: lesson.id, page: 999)])
+        let hidden = TopicMap.Topic(title: marker, hidden: true)
+        var topic = TopicMap.Topic(id: topicID, title: "Ledger", parts: [skill, .init(title: marker, sources: [], hidden: true)])
+        topic.parts += (1...8).map { TopicMap.Part(title: "Skill \($0)", sources: []) }
+        let exam = PracticeFile(name: marker, kind: .exam, questions: [.init(page: 1, text: marker, type: marker)],
+                                pageCount: 1, digest: marker)
+        var map = TopicMap()
+        map.messages = [marker]
+        map.readings[lesson.id] = .init(digest: try LibraryLayout.assetHash(store.sourceURL(moduleID: module.id, lectureID: lesson.id)), skills: [])
+        map.contents.topics = [hidden, topic]
+        map.contents.evidence = [1, 1, 2].map { .init(fileID: exam.id, question: $0, partID: skill.id) }
+        let group = TopicMap.Group(id: themeID, name: "Accounts", topicIDs: [hidden.id, topicID])
+        map.contents.themes = [group]
+        func save(_ value: TopicMap) async throws {
+            try await store.changeWorkspace(module.id) { workspace, _ in
+                workspace.map = value
+                workspace.files = [exam]
+            }
+        }
+        func read(_ name: String, _ extra: [String: Any] = [:]) async throws -> [String: Any] {
+            var args = extra
+            args["module_id"] = module.id.uuidString
+            let reply = try await call(name, args)
+            return try #require(reply["structuredContent"] as? [String: Any])
+        }
+        try await save(map)
+        let flat = try await read("get_topic_map")
+        #expect(flat["has_themes"] as? Bool == false)
+        #expect(flat["topic_count"] as? Int == 1)
+        #expect((flat["topics"] as? [[String: Any]])?.first?["topic_id"] as? String == topicID.uuidString)
+        let denied = try await call("get_topic", ["module_id": module.id.uuidString, "topic_id": hidden.id.uuidString])
+        #expect(denied["isError"] as? Bool == true)
+        let noTheme = try await call("get_topic_theme", ["module_id": module.id.uuidString, "theme_id": themeID.uuidString])
+        #expect(noTheme["isError"] as? Bool == true)
+        map.contents.themes = nil
+        map.contents.topics += (1...32).map { TopicMap.Topic(title: String(repeating: "A", count: 1000) + String($0)) }
+        try await save(map)
+        let legacy = try await read("get_topic_map")
+        #expect(legacy["has_themes"] as? Bool == false)
+        #expect(legacy["next_offset"] as? Int == 31)
+        #expect(try JSONSerialization.data(withJSONObject: legacy).count < 16_000)
+        map.contents.themes = [.init(id: themeID, name: group.name, topicIDs: map.topics.map(\.id))]
+        try await save(map)
+        let outline = try await read("get_topic_map")
+        #expect((outline["themes"] as? [[String: Any]])?.first?["theme_id"] as? String == themeID.uuidString)
+        #expect(outline["topics"] == nil)
+        let theme = try await read("get_topic_theme", ["theme_id": themeID.uuidString])
+        #expect(theme["next_offset"] as? Int == 31)
+        #expect(theme["topic_count"] as? Int == 33)
+        let last = try await read("get_topic_theme", ["theme_id": themeID.uuidString, "offset": 31])
+        #expect((last["topics"] as? [[String: Any]])?.count == 3)
+        #expect(last["next_offset"] == nil)
+        for (name, key) in [("get_topic", "topic_id"), ("get_topic_theme", "theme_id")] {
+            let foreign = try await call(name, ["module_id": module.id.uuidString, key: UUID().uuidString])
+            #expect(foreign["isError"] as? Bool == true)
+            let missing = try await call(name, ["module_id": module.id.uuidString])
+            #expect(missing["isError"] as? Bool == true)
+        }
+        let detail = try await read("get_topic", ["topic_id": topicID.uuidString])
+        #expect(detail["theme_id"] as? String == themeID.uuidString)
+        #expect(detail["next_offset"] as? Int == 9)
+        let finalSkills = try await read("get_topic", ["topic_id": topicID.uuidString, "offset": 9])
+        #expect((finalSkills["skills"] as? [[String: Any]])?.count == 1)
+        #expect(finalSkills["next_offset"] == nil)
+        let first = try #require((detail["skills"] as? [[String: Any]])?.first)
+        #expect(first["exam_question_count"] as? Int == 1)
+        let citations = try #require(first["citations"] as? [[String: Any]])
+        #expect(citations.count == 1)
+        #expect(citations.first?["lecture_id"] as? String == lesson.id.uuidString)
+        #expect(citations.first?["page"] as? Int == 1)
+        #expect(first["citations_incomplete"] as? Bool == true)
+        map.readings[lesson.id] = .init(digest: "stale", skills: [])
+        try await save(map)
+        let stale = try await read("get_topic", ["topic_id": topicID.uuidString])
+        let staleSkill = try #require((stale["skills"] as? [[String: Any]])?.first)
+        #expect((staleSkill["citations"] as? [[String: Any]])?.isEmpty == true)
     }
 
     @Test func readsSurviveHelperExitWithOnlyKnownClientNamesAttributed() throws {

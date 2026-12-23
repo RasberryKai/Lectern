@@ -96,7 +96,7 @@ struct StudySessionProgressTests {
     }
 
     @Test
-    func liveDueAdmissionGrowsTheTotalOnlyForNewCards() async throws {
+    func cardsThatComeDueGrowTheTotalWithoutLoweringCompleted() async throws {
         let fixture = try await Fixture(cardCount: 3)
         defer { fixture.remove() }
         let dueLater = try #require(try await fixture.app.store.studyCatalog().decks.first?.approvedCards.last)
@@ -116,8 +116,59 @@ struct StudySessionProgressTests {
 
         let afterLearningStep = later.addingTimeInterval(600)
         session.admitDueCards(from: catalog, at: afterLearningStep)
-        // The first card is due again, so it is pending but still represents the same card.
-        expectProgress(session, 0, of: 3)
+        session.admitDueCards(from: catalog, at: afterLearningStep)
+        // The first card was already done, so its return adds work instead of taking progress back.
+        expectProgress(session, 1, of: 4)
+
+        for completed in 2...4 {
+            await session.disable()
+            expectProgress(session, completed, of: 4)
+        }
+        #expect(session.status == .done)
+    }
+
+    @Test
+    func returningCardKeepsCompletedThroughMissesSkipsAndUndo() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let session = try await fixture.start(includeFuture: true)
+        let first = try #require(session.current?.id)
+        await grade(session, .good)
+        expectProgress(session, 1, of: 2)
+
+        let later = fixture.app.studyNow.addingTimeInterval(900)
+        session.admitDueCards(from: try await fixture.app.store.studyCatalog(now: later), at: later)
+        expectProgress(session, 1, of: 3)
+
+        await session.skip()
+        #expect(session.current?.id == first)
+        expectProgress(session, 1, of: 3)
+        // Missing the returned card retries the same piece of work.
+        await grade(session, .again)
+        expectProgress(session, 1, of: 3)
+        await session.undoLast()
+        expectProgress(session, 1, of: 3)
+        await grade(session, .again)
+        await grade(session, .good)
+        expectProgress(session, 2, of: 3)
+        #expect(session.current?.id == first)
+        await grade(session, .good)
+        #expect(session.status == .done)
+        expectProgress(session, 3, of: 3)
+    }
+
+    @Test
+    func undoingTheOriginalGradeAlsoRemovesTheReturnedCard() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let session = try await fixture.start()
+        await grade(session, .good)
+        let later = fixture.app.studyNow.addingTimeInterval(900)
+        session.admitDueCards(from: try await fixture.app.store.studyCatalog(now: later), at: later)
+        expectProgress(session, 1, of: 3)
+
+        await session.undoLast()
+        expectProgress(session, 0, of: 2)
     }
 
     @Test
@@ -190,10 +241,10 @@ struct StudySessionProgressTests {
             app = AppModel(store: store)
         }
 
-        func start(stop: StudyStop = .complete) async throws -> StudySessionModel {
+        func start(stop: StudyStop = .complete, includeFuture: Bool = false) async throws -> StudySessionModel {
             var options = StudySessionOptions()
             options.stop = stop
-            await app.startStudy(scope: .module(moduleID), options: options)
+            await app.startStudy(scope: .module(moduleID), options: options, includeFuture: includeFuture)
             return try #require(app.studySession)
         }
 

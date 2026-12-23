@@ -66,7 +66,7 @@ public struct CodexCLIProvider: AIProvider {
                         "dynamicTools": request.chatSnapshot.map {
                             Self.studyTools(includeSources: ChatSourceToolContract.isEnabled(in: $0))
                         } ?? (request.hasSourceTools ? ChatSourceToolContract.codexTools : []),
-                        "config": ["model_reasoning_effort": request.kind == .distil ? "low" : "medium"]
+                        "config": ["model_reasoning_effort": request.kind == .distil || request.isLive == true ? "low" : "medium"]
                     ])
                     guard let threadID = (thread["thread"] as? [String: Any])?["id"] as? String else {
                         throw AIError.invalidResponse("Codex did not return a thread ID.")
@@ -196,6 +196,9 @@ public struct CodexCLIProvider: AIProvider {
         var agentMessagePhases: [String: String] = [:]
         let preview = ChatPreviewEmitter(onEvent: onEvent)
         while let message = try await connection.next() {
+            // Inclusive wall time for turn dispatch, including tools and event callbacks.
+            let handlingStart = DispatchTime.now().uptimeNanoseconds
+            defer { connection.recordTurnHandling(since: handlingStart) }
             try Task.checkCancellation()
             if message["id"] as? Int == requestID, message["method"] == nil {
                 try CodexRPCConnection.checkError(message)
@@ -230,7 +233,7 @@ public struct CodexCLIProvider: AIProvider {
                 let delta = params["delta"] as? String ?? ""
                 streamed += delta
                 if request.kind == .chat { preview.append(delta) }
-                else if request.kind == .ask { onEvent(.text(delta)) }
+                else if request.kind == .ask || request.isLive == true { onEvent(.text(delta)) }
             case "item/completed":
                 if request.allowsWebSearch, let item = params["item"] as? [String: Any], item["type"] as? String == "webSearch" {
                     reportWebItem(item, completed: true, onEvent: onEvent)

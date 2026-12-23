@@ -1,7 +1,9 @@
+import LecternCore
 import SwiftUI
 
 struct StudySessionHeader: View {
     let scopeLabel: String
+    var custom = StudyCustomOptions()
     let backLabel: String
     let totalCount: Int
     let completedCount: Int
@@ -24,15 +26,14 @@ struct StudySessionHeader: View {
                 }
                 .frame(width: columnWidth)
 
-                Group {
-                    if isStudying {
-                        paneToggle
-                    } else {
-                        paneToggle
-                            .hidden()
+                HStack(spacing: 12) {
+                    if !custom.isEmpty {
+                        Tag(custom.label, tone: .good, shape: .pill)
+                            .help("This session’s study settings")
                             .accessibilityElement(children: .ignore)
-                            .accessibilityHidden(true)
+                            .accessibilityLabel("Session settings: \(custom.accessibilitySummary)")
                     }
+                    if isStudying { paneToggle }
                 }
                 .frame(width: columnWidth, alignment: .trailing)
             }
