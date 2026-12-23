@@ -262,7 +262,9 @@ struct TopicMapScreen: View {
         let ids = Set(skills.map(\.id))
         let questions = map.evidence.filter { $0.partID.map(ids.contains) == true }
         let lectures = topic.lectures
-        let hasSources = !lectures.isEmpty || !questions.isEmpty
+        let notes = Dictionary(grouping: skills.flatMap(\.supportingPages), by: \.fileID)
+        let supplemental = files.filter { $0.kind == .other && notes[$0.id] != nil }
+        let hasSources = !lectures.isEmpty || !questions.isEmpty || !supplemental.isEmpty
         let tiles = VStack(alignment: .leading, spacing: 20) {
             if !lectures.isEmpty {
                 sources("Lectures", columns: narrow ? 2 : 1) {
@@ -273,6 +275,22 @@ struct TopicMapScreen: View {
                                 let ref = LectureRef(moduleID: controller.moduleID, lectureID: row.id)
                                 let url = app.store.sourceURL(moduleID: controller.moduleID, lectureID: row.id)
                                 preview = PagePreview(title: row.name, pages: pages, ref: ref, url: url, skills: skills)
+                            }
+                        }
+                    }
+                }
+            }
+            if !supplemental.isEmpty {
+                sources("Other material", columns: narrow ? 2 : 1) {
+                    ForEach(supplemental) { file in
+                        let pages = Set(notes[file.id, default: []].map(\.page)).sorted()
+                        source(file.name, detail: pages.count == 1 ? "Page \(pages[0])" : "\(pages.count) pages") {
+                            Task {
+                                do {
+                                    let data = try await app.store.practicePDF(moduleID: controller.moduleID, file: file)
+                                    preview = PagePreview(title: file.name, pages: pages, data: data, skills: skills,
+                                                          supplementID: file.id)
+                                } catch { controller.error = error.localizedDescription }
                             }
                         }
                     }

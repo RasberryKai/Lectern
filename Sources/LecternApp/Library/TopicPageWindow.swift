@@ -11,6 +11,7 @@ struct PagePreview: Identifiable {
     var data: Data?
     var skills: [TopicMap.Part] = []
     var question: Int?
+    var supplementID: UUID?
 }
 
 struct TopicPageWindow: View {
@@ -38,7 +39,7 @@ struct TopicPageWindow: View {
                         Task { await app.openLectureSource(ref, page: page, cardID: nil) }
                     }
                 } else {
-                    Button(fullPDF ? "Back to question" : "Open PDF") { fullPDF.toggle() }
+                    Button(fullPDF ? (item.supplementID == nil ? "Back to question" : "Back to topic pages") : "Open PDF") { fullPDF.toggle() }
                 }
                 Button("Close") { dismiss() }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.cancelAction)
             }.buttonStyle(SecondaryButtonStyle())
@@ -53,6 +54,11 @@ struct TopicPageWindow: View {
                         Text("This page is used for").foregroundStyle(Theme.quiet)
                         ForEach(item.skills.filter { skill in
                             skill.sources.contains { $0.lectureID == ref.lectureID && $0.page == page }
+                        }) { skill in Text(skill.title).fontWeight(.medium) }
+                    } else if let fileID = item.supplementID {
+                        Text("This page supports").foregroundStyle(Theme.quiet)
+                        ForEach(item.skills.filter { skill in
+                            skill.supportingPages.contains { $0.fileID == fileID && $0.page == page }
                         }) { skill in Text(skill.title).fontWeight(.medium) }
                     } else if let question = item.question {
                         Text("Asked in").foregroundStyle(Theme.quiet)

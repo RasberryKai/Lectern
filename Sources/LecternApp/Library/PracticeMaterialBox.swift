@@ -24,14 +24,13 @@ struct PracticeMaterialBox: View {
                         .font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
                     Button("Stop") { controller.stopPractice() }
                         .buttonStyle(SecondaryButtonStyle()).disabled(batch.stopping)
+                } else if controller.reclassifying != nil {
+                    Button("Stop") { controller.stopPractice() }.buttonStyle(SecondaryButtonStyle())
                 } else if !empty && !archived {
                     Button { choosing = true } label: { Label("Add", systemImage: "plus") }
                         .buttonStyle(SecondaryButtonStyle()).disabled(!canAdd)
                 }
             }.frame(height: 30)
-            if let batch = controller.practiceBatch {
-                ProgressBar(value: Double(batch.done), total: Double(batch.urls.count), tone: .ai)
-            }
             VStack(alignment: .leading, spacing: 0) {
                 if let dropping {
                     Text("Drop to add \(dropping)").font(Theme.body.weight(.semibold)).foregroundStyle(Theme.accentText)
@@ -41,23 +40,25 @@ struct PracticeMaterialBox: View {
                             .strokeBorder(Theme.accentText, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
                         .padding(.vertical, empty ? 0 : 10)
                 } else if empty {
-                    Text("Drop old exams, mock exams or tutorials here. They show which topics get asked.")
+                    Text("Drop exams, exercise sheets, summaries or mind maps here. Notes help explain topics. Exams show what gets asked.")
                         .font(Theme.body).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
                     if !archived {
                         Button { choosing = true } label: { Label("Add material", systemImage: "plus") }
-                            .buttonStyle(SecondaryButtonStyle()).padding(.top, 14)
+                            .buttonStyle(SecondaryButtonStyle()).disabled(!canAdd).padding(.top, 14)
                     }
                 }
                 if let batch = controller.practiceBatch {
                     ForEach(batch.pending.indices, id: \.self) { index in
                         row(batch.urls[index].deletingPathExtension().lastPathComponent,
                             detail: batch.label(at: index), file: nil,
-                            started: index == batch.done && !batch.stopping ? batch.readingSince : nil)
+                            started: batch.started(at: index))
                     }
                 }
                 ForEach(workspace.files) { file in
                     let type = file.kind == .exam ? "question" : "task"
-                    row(file.name, detail: "\(file.kind.rawValue), \(Format.count(file.questions.count, type))", file: file)
+                    let count = file.kind == .other ? Format.count(file.pageCount, "page") : Format.count(file.questions.count, type)
+                    row(file.name, detail: "\(file.kind.rawValue), \(count)", file: file,
+                        started: controller.reclassifying == file.id ? controller.reclassifyingSince : nil)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -65,7 +66,6 @@ struct PracticeMaterialBox: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
             .overlay(RoundedRectangle(cornerRadius: Radius.l)
                 .strokeBorder(empty ? Theme.borderStrong : Theme.border, style: StrokeStyle(lineWidth: 1, dash: empty ? [4, 3] : [])))
-            .disabled(!canAdd)
             .onDrop(of: [.fileURL], delegate: PracticeDropDelegate(dropping: $dropping, enabled: canAdd, perform: add))
             if let error = controller.practiceError { Text(error).font(Theme.body).foregroundStyle(Theme.bad) }
         }
@@ -91,9 +91,13 @@ struct PracticeMaterialBox: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name).font(Theme.body.weight(.semibold)).lineLimit(1)
                     HStack(spacing: 6) {
-                        Text(detail)
+                        Text(started == nil ? detail : "Reading…")
                         if let started { Text(started, style: .timer).monospacedDigit() }
                     }.font(Theme.small).foregroundStyle(Theme.quiet)
+                    if started != nil {
+                        ProgressView().progressViewStyle(.linear).tint(Theme.ai).controlSize(.small)
+                            .accessibilityLabel("Reading \(name)")
+                    }
                 }
                 Spacer()
                 if let file, !archived {
@@ -101,13 +105,17 @@ struct PracticeMaterialBox: View {
                         ForEach(PracticeFile.Kind.allCases, id: \.self) { kind in
                             Button { change(file, to: kind) } label: {
                                 Label(kind.rawValue, systemImage: kind == file.kind ? "checkmark" : "")
-                                Text(kind == .exam ? "Counts as asked in an exam" : "Tutorials, sheets, question sets")
+                                switch kind {
+                                case .exam: Text("Counts as asked in an exam")
+                                case .exercises: Text("Tutorials, sheets, question sets")
+                                case .other: Text("Summaries, mind maps and other notes")
+                                }
                             }
                         }
                         Divider()
                         Button("Remove", role: .destructive) { change(file, to: nil) }
                     } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Options for \(name)")
+                    .disabled(!canAdd).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Options for \(name)")
                 }
             }.padding(.vertical, 9)
         }
@@ -119,14 +127,7 @@ struct PracticeMaterialBox: View {
     }
 
     private func change(_ file: PracticeFile, to kind: PracticeFile.Kind?) {
-        controller.practiceError = nil
-        Task {
-            do {
-                let updated = try await model.store.setPracticeKind(kind, moduleID: moduleID, fileID: file.id)
-                controller.changed(updated, app: model)
-            }
-            catch { controller.practiceError = error.localizedDescription }
-        }
+        controller.changePractice(file, to: kind, app: model)
     }
 }
 

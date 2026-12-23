@@ -26,14 +26,19 @@ import SwiftUI
         var stopping = false
         var done: Int { saved + skipped + failed }
         var pending: ArraySlice<URL> { urls.dropFirst(done) }
+        func started(at index: Int) -> Date? {
+            index == done && !stopping ? readingSince : nil
+        }
         func label(at index: Int) -> String {
             if stopping { return "Stopping…" }
-            return index == done && readingSince != nil ? "Reading…" : "Queued"
+            return started(at: index) != nil ? "Reading…" : "Queued"
         }
     }
     private(set) var practiceBatch: PracticeBatch?
     var practiceError: String?
     private var practiceTask: Task<Void, Never>?
+    private(set) var reclassifying: UUID?
+    private(set) var reclassifyingSince: Date?
     /// Topics being explained, with the text written so far. Independent of `working` and `generating`.
     private(set) var explaining: [UUID: TopicMap.Explanation?] = [:]
     private(set) var explainErrors: [UUID: String] = [:]
@@ -112,6 +117,36 @@ import SwiftUI
     func stopPractice() {
         practiceBatch?.stopping = true
         practiceTask?.cancel()
+    }
+
+    func changePractice(_ file: PracticeFile, to kind: PracticeFile.Kind?, app: AppModel) {
+        guard !working, !generating, file.kind != kind else { return }
+        practiceError = nil
+        working = true
+        reclassifying = file.id
+        practiceTask = Task {
+            defer {
+                reclassifying = nil
+                reclassifyingSince = nil
+                practiceTask = nil
+                working = false
+                resume(app)
+            }
+            do {
+                let value: ModuleWorkspace
+                if let kind {
+                    value = try await app.runner.reclassifyPractice(file, as: kind, moduleID: moduleID,
+                        backend: app.settings.backend, model: app.settings.selectedModel) {
+                            await MainActor.run { self.reclassifyingSince = Date() }
+                        }
+                } else {
+                    value = try await app.store.setPracticeKind(nil, moduleID: moduleID, fileID: file.id)
+                }
+                changed(value, app: app)
+            } catch is CancellationError {
+                practiceError = "Stopped. The material type is unchanged."
+            } catch { practiceError = error.localizedDescription }
+        }
     }
 
     func delete(_ app: AppModel) {

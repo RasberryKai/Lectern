@@ -9,6 +9,10 @@ public struct TopicMap: Codable, Equatable, Sendable {
         public let explanation, question, answer: String
         public var length: Int { explanation.count + question.count + answer.count }
     }
+    public struct Supplement: Codable, Hashable, Sendable {
+        public let fileID: UUID
+        public let page: Int
+    }
     public struct Part: Codable, Equatable, Identifiable, Sendable {
         public var id = UUID()
         public var title: String
@@ -18,6 +22,13 @@ public struct TopicMap: Codable, Equatable, Sendable {
         public var pinned = false
         public var questionType: String?
         public var detail: Explanation?
+        var supplements: [Supplement]?
+        public var supportingPages: [Supplement] { supplements ?? [] }
+        mutating func attach(_ pages: [Supplement]) {
+            var seen = Set(supportingPages)
+            let added = pages.filter { seen.insert($0).inserted }
+            if !added.isEmpty { supplements = supportingPages + added }
+        }
         var canRegroup: Bool { !edited && !pinned && !hidden && questionType == nil }
     }
     public struct Topic: Codable, Equatable, Identifiable, Sendable {
@@ -159,6 +170,22 @@ public struct TopicMap: Codable, Equatable, Sendable {
                 contents.topics[i].parts[j].sources.removeAll { $0.lectureID == id }
             }
         }
+    }
+
+    /// The file picker can change independently of a running map update or its Undo snapshot.
+    mutating func removeStaleMaterial(_ files: [PracticeFile]) {
+        let questionFiles = Set(files.filter { $0.kind != .other }.map(\.id))
+        let available = Set(files.flatMap { file in
+            file.supplementalNotes.map { Supplement(fileID: file.id, page: $0.page) }
+        })
+        let old = self
+        contents.evidence.removeAll { !questionFiles.contains($0.fileID) }
+        for i in topics.indices {
+            for j in topics[i].parts.indices {
+                contents.topics[i].parts[j].supplements?.removeAll { !available.contains($0) }
+            }
+        }
+        if contents != old.contents { refreshDetails(from: old) }
     }
 
     mutating func prune() {
@@ -316,6 +343,7 @@ extension TopicMap {
             guard let other = topics[i].parts.firstIndex(where: { $0.title == edit.value }), other != j else { throw invalid }
             let target = topics[i].parts[other]
             contents.topics[i].parts[other].sources += part.sources.filter { !target.sources.contains($0) }
+            contents.topics[i].parts[other].attach(part.supportingPages)
             contents.topics[i].parts[other].edited = true
             contents.topics[i].parts[other].detail = nil
             for k in contents.evidence.indices where contents.evidence[k].partID == part.id {

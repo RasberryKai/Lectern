@@ -27,7 +27,11 @@ public struct ModuleLook: Codable, Equatable, Sendable {
 }
 
 public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
-    public enum Kind: String, Codable, Sendable, CaseIterable { case exam = "Exam", exercises = "Exercises" }
+    public enum Kind: String, Codable, Sendable, CaseIterable { case exam = "Exam", exercises = "Exercises", other = "Other" }
+    public struct Note: Codable, Equatable, Sendable {
+        public let page: Int
+        public let text: String
+    }
     public struct Question: Codable, Equatable, Sendable {
         public let page: Int
         public let text, type: String
@@ -36,9 +40,23 @@ public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
     public var id = UUID()
     public let name: String
     public var kind: Kind
-    public let questions: [Question]
+    public internal(set) var questions: [Question]
     public let pageCount: Int
     public let digest: String
+    // Optional indexes keep old workspaces readable and make switching back local.
+    var notes: [Note]?
+    var savedQuestions: [Question]?
+
+    public var supplementalNotes: [Note] { kind == .other ? notes ?? [] : [] }
+    var validIndex: Bool {
+        guard pageCount > 0 else { return false }
+        if kind == .other {
+            return questions.isEmpty && !supplementalNotes.isEmpty && supplementalNotes.allSatisfy {
+                (1...pageCount).contains($0.page) && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        }
+        return questions.allSatisfy { (1...pageCount).contains($0.page) && !$0.text.isEmpty }
+    }
 }
 
 public struct ModuleWorkspace: Codable, Equatable, Sendable {

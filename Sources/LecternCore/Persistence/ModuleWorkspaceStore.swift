@@ -61,17 +61,37 @@ extension LibraryStore {
         }
     }
 
-    public func setPracticeKind(_ kind: PracticeFile.Kind?, moduleID: UUID, fileID: UUID) throws -> ModuleWorkspace {
-        try changeWorkspace(moduleID) { value, db in
+    public func setPracticeKind(_ kind: PracticeFile.Kind?, moduleID: UUID, fileID: UUID,
+                                expected: Int? = nil, notes: [PracticeFile.Note]? = nil,
+                                questions: [PracticeFile.Question]? = nil) throws -> ModuleWorkspace {
+        try changeWorkspace(moduleID, expected: expected) { value, db in
+            try Task.checkCancellation()
             value.map?.discardRedo()
             guard let index = value.files.firstIndex(where: { $0.id == fileID }) else { throw LectureError.staleSnapshot }
             if let kind {
-                value.files[index].kind = kind
+                var file = value.files[index]
+                if kind == .other && file.kind != .other {
+                    file.savedQuestions = file.questions
+                    file.questions = []
+                    file.notes = notes ?? file.notes
+                } else if kind != .other && file.kind == .other {
+                    guard let restored = questions ?? file.savedQuestions else {
+                        throw LibraryError.invalid("Read the questions before changing this file.")
+                    }
+                    file.questions = restored
+                    file.savedQuestions = nil
+                }
+                // A second relabel before refresh must still rebuild the discarded links.
+                if (file.kind == .other) != (kind == .other) { value.map?.material[fileID] = nil }
+                file.kind = kind
+                guard file.validIndex else { throw LibraryError.invalid("Missing or invalid page references in this reading.") }
+                value.files[index] = file
             } else {
                 value.files.remove(at: index)
                 try db.execute("DELETE FROM practice_pdfs WHERE module_id=? AND id=?",
                                [.text(moduleID.uuidString), .text(fileID.uuidString)])
             }
+            value.map?.removeStaleMaterial(value.files)
         }
     }
 
@@ -83,7 +103,7 @@ extension LibraryStore {
                 guard !value.files.contains(where: { $0.digest == file.digest }),
                       PromptBuilder.hash(pdf) == file.digest,
                       let document = PDFDocument(data: pdf), !document.isLocked, document.pageCount == file.pageCount,
-                      file.pageCount > 0, file.questions.allSatisfy({ (1...file.pageCount).contains($0.page) && !$0.text.isEmpty })
+                      file.validIndex
                 else { throw LibraryError.invalid("Duplicate or unreadable practice file, or invalid page reference in \(file.name).") }
                 try db.execute("INSERT INTO practice_pdfs VALUES (?,?,?)",
                                [.text(moduleID.uuidString), .text(file.id.uuidString), .blob(pdf)])
@@ -109,6 +129,7 @@ extension LibraryStore {
         try changeWorkspace(id, expected: revision) { value, _ in
             guard let deleted = value.deleted, value.map == nil else { throw LectureError.staleSnapshot }
             value.map = deleted.map
+            value.map?.removeStaleMaterial(value.files)
             value.cache = deleted.cache
             value.excludedLectures = deleted.excluded
             value.deleted = nil
@@ -149,8 +170,7 @@ extension LibraryStore {
                 }
                 map.contents = prior
                 let restored = map
-                let available = Set(workspace.files.map(\.id))
-                map.contents.evidence.removeAll { !available.contains($0.fileID) }
+                map.removeStaleMaterial(workspace.files)
                 for i in map.contents.topics.indices {
                     for j in map.contents.topics[i].parts.indices {
                         map.contents.topics[i].parts[j].sources.removeAll { map.readings[$0.lectureID] == nil }
@@ -191,6 +211,7 @@ extension LibraryStore {
         let current = map
         map.previous = map.contents
         map.contents = edited
+        map.removeStaleMaterial(workspace.files)
         map.redo = nil
         for i in map.topics.indices {
             let topic = map.topics[i]

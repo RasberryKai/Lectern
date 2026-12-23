@@ -114,7 +114,14 @@ actor AskFixtureProvider: AIProvider {
             }
             if schema.contains(#""questions""#) {
                 try await Task.sleep(for: .seconds(2))
-                return AIResponse(content: #"{"kind":"Exam","questions":[{"text":"Explain hedge accounting","type":"Explanation","page":1}]}"#)
+                if request.prompt.contains("student chose Other") {
+                    return AIResponse(content: #"{"kind":"Other","notes":[{"page":1,"text":"Set useful life and residual value."}],"questions":[]}"#)
+                }
+                let kind = request.prompt.contains("student chose Exercises") ? "Exercises" : "Exam"
+                return AIResponse(content: #"{"kind":"\#(kind)","questions":[{"text":"Explain hedge accounting","type":"Explanation","page":1}],"notes":[]}"#)
+            }
+            if schema.contains(#""support""#) {
+                return AIResponse(content: #"{"topics":[],"parts":[],"themes":[],"support":[{"note":1,"parts":[1]}]}"#)
             }
             if schema.contains(#""matches""#) {
                 let questions = request.prompt.split(separator: "\n").compactMap { line -> Int? in

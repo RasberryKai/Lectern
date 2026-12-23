@@ -47,6 +47,10 @@ struct PracticeBatchTests {
         let batch = try #require(a.practiceBatch)
         #expect(batch.done == 1 && batch.saved == 1 && batch.pending.count == 10)
         #expect(batch.readingSince != nil)
+        #expect(batch.pending.indices.filter { batch.started(at: $0) != nil } == [1])
+        var stopping = batch
+        stopping.stopping = true
+        #expect(stopping.pending.indices.allSatisfy { stopping.started(at: $0) == nil })
         #expect(batch.label(at: 1) == "Reading…" && batch.label(at: 2) == "Queued")
         #expect(a.workspace.files.count == 1 && app.topics(first) === a)
         #expect(try await LibraryStore(rootURL: root).workspace(first).files.count == 1)
@@ -68,5 +72,34 @@ struct PracticeBatchTests {
         #expect(a.workspace.files.count == 11 && a.practiceError == nil)
         #expect(await provider.calls == 12)
         #expect(await provider.peak == 1)
+    }
+
+    @Test func stoppingRelabelLeavesOriginalFileIntact() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let id = try await store.createModule(name: "Synthetic").id
+        let url = root.appendingPathComponent("Notes.pdf")
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        try #require(pdf.write(to: url))
+        let providers = AIBackend.allCases.map(PracticeGate.init)
+        let app = AppModel(store: store, fixtureProviders: providers)
+        try await app.reloadNow()
+        let provider = try #require(providers.first { $0.backend == app.settings.backend })
+        let controller = app.topics(id)
+        controller.importPractice([url], app: app)
+        for _ in 0..<1000 where controller.working { try await Task.sleep(for: .milliseconds(5)) }
+        let file = try #require(controller.workspace.files.first)
+        controller.changePractice(file, to: .other, app: app)
+        for _ in 0..<1000 where await provider.calls < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(controller.reclassifyingSince != nil)
+        controller.stopPractice()
+        for _ in 0..<1000 where controller.working { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(controller.reclassifying == nil && controller.reclassifyingSince == nil)
+        #expect(controller.practiceError?.contains("Stopped") == true)
+        #expect(try await LibraryStore(rootURL: root).workspace(id).files == [file])
+        #expect(await provider.calls == 2)
     }
 }
