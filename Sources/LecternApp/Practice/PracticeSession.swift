@@ -77,7 +77,7 @@ import SwiftUI
         let result = await check(part, answers)
         guard !ended, !Task.isCancelled else { return }
         feedback = result
-        verdict = helped && result.suggestion == .gotIt ? .partly : result.suggestion
+        verdict = nil
     }
 
     func revise() {
@@ -116,11 +116,15 @@ import SwiftUI
     func end() { ended = true }
 }
 
-/// Only slot bundles can play the synthetic examples. The array order and checker
-/// below are fixture inputs, never a production planner or grading policy.
+/// Only slot bundles can play the synthetic examples in the app.
 extension PracticeSession {
     static func fixture(scope: PracticeScope, workspace: ModuleWorkspace) -> PracticeSession? {
-        guard QAFixture.isQA, let map = workspace.map, let record = workspace.practice else { return nil }
+        guard QAFixture.isQA else { return nil }
+        return fixtureSession(scope: scope, workspace: workspace)
+    }
+
+    static func fixtureSession(scope: PracticeScope, workspace: ModuleWorkspace) -> PracticeSession? {
+        guard let map = workspace.map, let record = workspace.practice else { return nil }
         let name: String
         let topics: [TopicMap.Topic]
         switch scope {
@@ -136,22 +140,50 @@ extension PracticeSession {
         let progress = PracticeProgress(workspace: workspace)
         let ids = progress.summary(topics.map(\.id)).taskIDs
         return PracticeSession(scope: scope, name: name, topics: topics,
-                               tasks: record.tasks.filter { ids.contains($0.id) }, before: progress) { part, answers in
-            try? await Task.sleep(for: .milliseconds(700))
-            switch part.field {
-            case .solve(let content):
-                return Feedback(marks: SolveChecker.check(content, answers: answers).fields.map { $0.status == .correct })
-            case .matching(_, _, let key):
-                return Feedback(marks: zip(answers, key).map { $0 == .text(String($1)) })
-            case .formula(let fields):
-                // Only recognize supplied examples in QA. Equivalence is deferred.
-                return Feedback(marks: zip(answers, fields).map { answer, field in
-                    guard case .text(let value) = answer else { return false }
-                    return field.numeratorExamples.contains(value)
-                })
-            case .written:
-                return Feedback(marks: [])
+                               tasks: record.tasks.filter { ids.contains($0.id) }, before: progress,
+                               check: Feedback.deterministic)
+    }
+}
+
+extension PracticeSession.Feedback {
+    /// An empty result asks for self-comparison. Avoid summarizing a partial key as a grade.
+    static func deterministic(_ part: PracticeTask.Part, answers: [SolveAnswer]) -> Self {
+        let manual = Self(marks: [])
+        switch part.field {
+        case .written, .formula:
+            // Example numerators do not establish mathematical equivalence.
+            return manual
+        case .matching(let rows, let columns, let key):
+            guard validLabels(rows), validLabels(columns), key.count == rows.count,
+                  answers.count == rows.count, key.allSatisfy(columns.indices.contains) else { return manual }
+            var marks = [Bool]()
+            for (answer, expected) in zip(answers, key) {
+                guard case .text(let value) = answer, let index = Int(value),
+                      columns.indices.contains(index), String(index) == value else { return manual }
+                marks.append(index == expected)
             }
+            return Self(marks: marks)
+        case .solve(let content):
+            guard content.variance == nil, answers.count == content.fields.count else { return manual }
+            for (field, answer) in zip(content.fields, answers) {
+                // A term may be a paraphrase. Solve also treats blank grid cells as wrong.
+                if field.input?.kind == .term { return manual }
+                if let grid = field.grid {
+                    guard !grid.rows.joined().contains(where: { $0.kind == .term }),
+                          case .grid(let rows) = answer, rows.count == grid.rows.count,
+                          rows.allSatisfy({ $0.count == grid.columns.count }),
+                          !rows.joined().contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                    else { return manual }
+                }
+            }
+            let result = SolveChecker.check(content, answers: answers)
+            guard !result.hasInvalidInput else { return manual }
+            return Self(marks: result.fields.map { $0.status == .correct })
         }
+    }
+
+    private static func validLabels(_ labels: [String]) -> Bool {
+        let trimmed = labels.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return !trimmed.isEmpty && !trimmed.contains("") && Set(trimmed).count == labels.count
     }
 }
