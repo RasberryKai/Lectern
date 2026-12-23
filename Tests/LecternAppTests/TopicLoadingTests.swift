@@ -15,11 +15,11 @@ struct TopicLoadingTests {
         #expect(abs(TopicMotion.Slide(duration * 0.87).move - 0.5) < 0.0001)
         #expect(TopicMotion.Slide(duration * 7.1).index == 7)
         #expect(TopicMotion.beam(0.03, edge: 0.06) == 0.5)
-        let swap = TopicMotion.Sort(elapsed: 0.25, settled: 0).line(1)
+        let swap = TopicMotion.Sort(elapsed: 0.25, sinceCompletion: 0, reduceMotion: false).line(1)
         #expect(swap.x == 15 && swap.y == 19 && swap.highlight == 1)
-        let repeatSwap = TopicMotion.Sort(elapsed: 3.65, settled: 0).line(1)
+        let repeatSwap = TopicMotion.Sort(elapsed: 3.65, sinceCompletion: 0, reduceMotion: false).line(1)
         #expect(abs(repeatSwap.y - swap.y) < 0.0001)
-        let final = TopicMotion.Sort(elapsed: 3.65, settled: 1).line(1)
+        let final = TopicMotion.Sort(elapsed: 3.65, sinceCompletion: 0.6, reduceMotion: false).line(1)
         #expect(final.x == 18 && final.y == 37 && final.width == 44 && final.highlight == 0)
 
         let row = TopicMotion.Row(1.5, pages: 16, still: false)
@@ -31,6 +31,22 @@ struct TopicLoadingTests {
         #expect(TopicMotion.Row(3.21, pages: 4, still: false).page(3).opacity == 1)
         let still = TopicMotion.Row(7.9, pages: 16, still: true)
         #expect(still.start == 0 && still.opacity == 0 && still.page(2).y == 0 && still.page(2).opacity == 1)
+    }
+
+    @Test func reduceMotionShowsTheFinishedThemesThroughoutSorting() {
+        let finished = TopicMotion.Sort(elapsed: 3.65, sinceCompletion: 0.6, reduceMotion: false)
+        for elapsed in [0.0, 0.25, 1.2, 3.65, 28.0] {
+            let still = TopicMotion.Sort(elapsed: elapsed, sinceCompletion: 0, reduceMotion: true)
+            #expect(still.settled == 1)
+            for i in 0..<8 {
+                let line = still.line(i), target = finished.line(i)
+                #expect(line.x == target.x && line.y == target.y && line.width == target.width)
+                #expect(line.highlight == 0)
+            }
+        }
+        let moving = TopicMotion.Sort(elapsed: 0.25, sinceCompletion: 0, reduceMotion: false)
+        #expect(moving.settled == 0 && moving.line(1).highlight == 1)
+        #expect(TopicMotion.Sort(elapsed: 0.25, sinceCompletion: 0.3, reduceMotion: false).settled == 0.5)
     }
 
     @Test func attachmentNamesAndRealThumbnails() async throws {

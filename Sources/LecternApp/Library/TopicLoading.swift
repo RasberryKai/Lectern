@@ -38,6 +38,11 @@ enum TopicMotion {
         let elapsed: Double
         let settled: Double
 
+        init(elapsed: Double, sinceCompletion: Double, reduceMotion: Bool) {
+            self.elapsed = reduceMotion ? 0 : elapsed
+            settled = reduceMotion ? 1 : smooth(sinceCompletion / 0.6)
+        }
+
         func line(_ i: Int) -> (x: Double, y: Double, width: Double, highlight: Double) {
             let step = Int(elapsed / 0.85)
             let swap = smooth((elapsed - Double(step) * 0.85) / 0.5)
@@ -139,7 +144,7 @@ struct TopicMapViewer: View {
                 let sorting = scan.sorting.map { max(0, now.timeIntervalSince($0)) } ?? 0
                 let into = still && scan.sorting != nil ? 1 : TopicMotion.smooth(sorting / 0.3)
                 let elapsed = max(0, (scan.finished ?? now).timeIntervalSince(scan.sorting ?? now))
-                let sort = TopicMotion.Sort(elapsed: still ? 0.5 : elapsed, settled: TopicMotion.smooth(after / 0.6))
+                let sort = TopicMotion.Sort(elapsed: elapsed, sinceCompletion: after, reduceMotion: still)
                 ZStack(alignment: .topLeading) {
                     ScanSheet().frame(width: 96, height: 60).offset(x: 8, y: 8).opacity(0.45)
                     ScanSheet().frame(width: 96, height: 60).offset(x: 4, y: 4)
