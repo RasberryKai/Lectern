@@ -37,7 +37,7 @@ Press **Practice topic** to start immediately. Questions follow the order of fil
 
 ## Optional local answer key
 
-In Topic map, open a topic with linked Exercises. Choose **… → Save pilot template → [sheet]**. Keep the JSON outside repositories and shared folders. It contains identifiers, hashes and page references. Opening the unchanged file with **… → Open local pilot…** starts manual review. Select it again after relaunch. No selection is stored in preferences. Opening or skipping never adds an attempt.
+In Topic map, open a topic with linked Exercises. Choose **… → Save pilot template → [sheet]**. Keep the JSON outside repositories and shared folders. It contains identifiers, hashes and page references. Opening the unchanged file with **… → Open local answer key…** starts manual review. Select it again after relaunch. No selection is stored in preferences. Opening or skipping never adds an attempt.
 
 The template preserves one entry per linked question in index order. Match each one against its original PDF page and the official solution. Leave identifiers, hashes, ordering and page numbers unchanged. Only set `verified` to true after verifying that specific question. Provide a `solution` string or add a one-based `solutionPage` from the same PDF. Keep the local file private. The app trusts this attestation and cannot independently establish whether a key is official.
 
@@ -55,7 +55,7 @@ LECTERN_PILOT_QA_FIXTURE="/absolute/path/to/fixtures/TOKEN" swift test --filter 
 
 Build and run that lease. Open **Math Pilot → Topic map → Arithmetic → Practice topic**. Verify A, B, C, D in order across two PDFs. Check that A appears once, D opens More.pdf, and Reading shows the empty state. Finish A, skip a partial B, finish C and D. Reopen and check B is blank. Skip everything and confirm zero completions. Verify both appearances.
 
-Then open **Arithmetic → … → Open local pilot…** and choose Pilot.json in the fixture for the optional keyed path.
+Then open **Arithmetic → … → Open local answer key…** and choose Pilot.json in the fixture for the optional keyed path.
 
 1. Open A's original page, answer 5, Check and open solution page 3. Expect Right with Continue disabled. Choose Missed and Continue.
 2. Partially answer B, Check, then Skip. Enter 9 for C. Expect Not right. Choose Got it and Continue. The summary should list only questions 1 and 4, with the chosen verdicts.
@@ -67,3 +67,11 @@ Then open **Arithmetic → … → Open local pilot…** and choose Pilot.json i
 Use the same synthetic fixture. Open Math Pilot → Topic map → Growth models → Practice topic. Verify the shared stem, four lettered rows and one source question. Check that powers render as superscripts, the logarithm uses upright type and the stem shows both scripts. Switch parts, return to a draft, and finish out of order. Continue on the last unfinished part saves one attempt in source order. Skip question discards all work on that question. Check in both appearances.
 
 Only clear consecutive parenthesized letters after a shared stem are split. Ambiguous text and whole-question verified keys stay together. The display projection never rewrites stored indexes or citation text.
+
+## Worked answers
+
+Check first shows any verified text or solution-page link on the loaded sheet. A matching loaded key is reused on direct launch while it remains active in this map. Separate solution PDFs have no question-level association. To link a supplied answer, enter its verified text in the matching local template entry and open that key. Page numbers refer only to the original PDF.
+
+Without a supplied solution, **Get AI worked answer** explicitly sends the question text and any shared stem to the configured provider. The request excludes the learner response, PDF, file name, other indexed questions and sibling parts. No request runs on Check alone. AI answers are for comparison and remain in this session. They never become a grade or answer key. Moving away cancels an in-flight request. You can always choose a verdict yourself.
+
+For native QA, the synthetic Pilot fixture opts into a local mock provider inside the QA slot. Check Arithmetic A, request the worked answer, cancel, then retry. Expect rendered math and no verdict selected. Arithmetic B lacks context. C fails once and supports retry. In Growth models request part A, switch to B while loading and verify the result cannot cross parts. Return to A, request again and verify that the successful answer survives changing parts. With Pilot.json loaded, A and C use their verified solutions without an AI button.

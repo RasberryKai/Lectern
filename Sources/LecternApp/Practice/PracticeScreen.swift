@@ -24,6 +24,7 @@ struct PracticeScreen: View {
                 }
             }
         }.foregroundStyle(Theme.ink).font(Theme.selectionLabel)
+            .onDisappear { session.comparison.cancel() }
             .sheet(item: $preview) { item in
                 TopicPageWindow(item: item, memory: $memory).frame(minWidth: 820, minHeight: 540)
             }
@@ -61,6 +62,7 @@ struct PracticeScreen: View {
 
     private func end() {
         guard !session.saving else { return }
+        session.comparison.cancel()
         if session.ended || session.finished.isEmpty { close() }
         else { session.end() }
     }
@@ -167,13 +169,43 @@ struct PracticeScreen: View {
                 case .missed: "Not right"
                 case nil: session.sheets.isEmpty ? "Compare with the solution" : "Check your work"
                 }
-                note(title, part.solution, feedback.suggestion.map { $0 == .gotIt ? Theme.good : Theme.bad })
+                if item.question != nil {
+                    comparison(item)
+                } else {
+                    note(item.supplied && feedback.suggestion == nil ? "Supplied solution" : title,
+                         part.solution, feedback.suggestion.map { $0 == .gotIt ? Theme.good : Theme.bad })
+                }
             } else if session.hint {
                 note("Hint", part.hint, nil)
             }
             if let error = session.error { ErrorBanner(message: error) }
         }.frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 34).padding(.vertical, 26)
+    }
+
+    @ViewBuilder private func comparison(_ item: PracticeSession.Item) -> some View {
+        let state = session.comparison.state(for: item)
+        switch state {
+        case .ready, .failed:
+            note("Check your work", state == .failed
+                 ? "Couldn’t get a worked answer. Check your AI settings or compare manually."
+                 : "Choose your verdict, or request a worked answer. Only this question and its shared stem go to \(app.settings.backend.displayName).", nil)
+            Button(state == .failed ? "Retry AI answer" : "Get AI worked answer") {
+                guard session.isCurrent(item), session.feedback != nil, !session.saving else { return }
+                session.comparison.request(item, runner: app.runner, backend: app.settings.backend,
+                                           model: app.settings.selectedModel)
+            }.buttonStyle(SecondaryButtonStyle())
+        case .loading:
+            HStack(spacing: 12) {
+                ProgressView().controlSize(.small)
+                Text("Getting AI worked answer…").foregroundStyle(Theme.quiet)
+                Button("Cancel") { session.comparison.cancel() }.buttonStyle(QuietButtonStyle())
+            }
+        case .answer(let answer):
+            note("AI-generated worked answer", answer, nil)
+        case .missingContext:
+            note("Check your work", "The question needs more context. Open the original page and compare your work manually.", nil)
+        }
     }
 
     private func note(_ title: String, _ detail: String, _ color: Color?) -> some View {

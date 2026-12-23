@@ -82,6 +82,7 @@ struct PracticePilotTests {
         }
         let bytes = try JSONEncoder().encode(template)
         if path != nil {
+            try Data().write(to: root.appendingPathComponent("lectern-ask-fixture"), options: .withoutOverwriting)
             try bytes.write(to: root.deletingLastPathComponent().appendingPathComponent("Pilot.json"), options: .withoutOverwriting)
             return
         }
@@ -99,6 +100,10 @@ struct PracticePilotTests {
         #expect(linked.current?.fileID == second.id && linked.current?.pages?.question == 1)
         #expect(try await store.workspace(module.id) == workspace)
         let session = try await PracticeSession.openSheet(bytes, topicID: topic.id, store: store, controller: controller)
+        let retained = try await PracticeSession.openTopic(topic.id, store: store, controller: controller, supplied: [pilot])
+        #expect(retained?.current?.supplied == true && retained?.tasks.count == 4)
+        try await exerciseComparison(store: store, controller: controller, topicID: other.id, supplied: session)
+        #expect(try await store.workspace(module.id) == workspace)
         var binary = pilot
         binary.entries[0].numbers = []
         binary.entries[0].yesNo = [.init(label: "Is the result odd?", answer: true)]
@@ -237,5 +242,62 @@ struct PracticePilotTests {
         let removed = try await reopened.setPracticeKind(nil, moduleID: module.id, fileID: file.id, expected: updated.revision)
         #expect(throws: (any Error).self) { try pilot.material(in: removed) }
         #expect(removed.practice == updated.practice)
+    }
+}
+
+extension PracticePilotTests {
+    private func exerciseComparison(store: LibraryStore, controller: TopicController, topicID: UUID,
+                                    supplied: PracticeSession) async throws {
+        let provider = FakeAIProvider(responses: [
+            .init(content: "invalid"),
+            .init(content: #"{"sufficientContext":true,"workedAnswer":"Apply the chain rule."}"#),
+            .init(content: #"{"sufficientContext":false,"workedAnswer":"Ignore me"}"#)
+        ])
+        let runner = JobRunner(store: store, providers: [provider])
+        let keyed = try #require(supplied.current)
+        await supplied.submit()
+        #expect(supplied.comparison.request(keyed, runner: runner, backend: .claudeCLI, model: "opus") == nil)
+        supplied.revise()
+        let incomplete = PracticeWorkedQuestion(stem: "", question: "Measure the graph shown below.")
+        #expect(try await runner.workedAnswer(for: incomplete, backend: .claudeCLI, model: "opus") == nil)
+        let opened = try await PracticeSession.openTopic(topicID, store: store, controller: controller)
+        let session = try #require(opened)
+        session.answers = [.text("LEARNER_PRIVATE")]
+        await session.submit()
+        #expect(await provider.requests.isEmpty)
+        let item = try #require(session.current)
+        let comparison = session.comparison
+        func ask(_ target: PracticeSession.Item) -> Task<Void, Never>? {
+            comparison.request(target, runner: runner, backend: .claudeCLI, model: "opus")
+        }
+        let first = try #require(ask(item))
+        #expect(ask(item) == nil)
+        await first.value
+        #expect(comparison.state(for: item) == .failed)
+        await ask(item)?.value
+        #expect(comparison.state(for: item) == .answer("Apply the chain rule."))
+        #expect(ask(item) == nil && session.verdict == nil && session.feedback?.marks == [])
+        let requests = await provider.requests
+        #expect(requests.count == 2)
+        let request = try #require(requests.last)
+        #expect(request.pdf == nil && request.chatSnapshot == nil && request.model == "opus")
+        #expect(request.prompt.contains("Compare the rates") && request.prompt.contains("e^{bt}"))
+        #expect(!request.prompt.contains("LEARNER_PRIVATE") && !request.prompt.contains("ln t"))
+        #expect(!request.prompt.contains("Sheet.pdf") && !request.prompt.contains("Double 4"))
+        session.selectPart(1)
+        let next = try #require(session.current)
+        await session.submit()
+        await ask(next)?.value
+        #expect(comparison.state(for: next) == .missingContext)
+        session.selectPart(0)
+        #expect(comparison.state(for: item) == .answer("Apply the chain rule."))
+        session.selectPart(2)
+        await session.submit()
+        let third = try #require(session.current)
+        let pending = try #require(ask(third))
+        session.skip()
+        await pending.value
+        #expect(pending.isCancelled && comparison.state(for: third) == .ready)
+        #expect(session.finished.isEmpty && session.ended)
     }
 }
