@@ -126,7 +126,7 @@ struct TopicMapScreen: View {
                                 ViewThatFits(in: .horizontal) {
                                     HStack(alignment: .top, spacing: 16) {
                                         Text(topic.title).font(Theme.heading(26))
-                                            .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
+                                            .frame(minWidth: 200, idealWidth: 240, maxWidth: .infinity, alignment: .leading)
                                         controls(topic.id, progress)
                                     }
                                     VStack(alignment: .leading, spacing: 12) {

@@ -13,7 +13,8 @@ struct PracticeScreen: View {
             header
             if session.ended {
                 ScrollView {
-                    PracticeSummary(session: session, workspace: controller.workspace, restart: restart, close: close)
+                    PracticeSummary(session: session, look: app.module(controller.moduleID)?.look,
+                                    workspace: controller.workspace, restart: restart, close: close)
                         .frame(maxWidth: 760).padding(.horizontal, 32).padding(.vertical, 40)
                         .frame(maxWidth: .infinity)
                 }
@@ -169,7 +170,11 @@ struct PracticeScreen: View {
                     }.buttonStyle(QuietButtonStyle()).keyboardShortcut("h", modifiers: []).disabled(session.checking)
                 }
                 Spacer()
-                Button { Task { await session.submit() } } label: {
+                Button {
+                    // A native editor can keep consuming verdict shortcuts after it is disabled.
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    Task { await session.submit() }
+                } label: {
                     HStack { Text("Check"); ShortcutKey(text: "⌘↩", primary: true) }
                 }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.return, modifiers: .command)
                     .disabled(session.checking)

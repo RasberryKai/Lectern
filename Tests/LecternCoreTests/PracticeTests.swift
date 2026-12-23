@@ -44,7 +44,9 @@ struct PracticeTests {
                              options: ["Cash", "Unearned revenue"], rowOrderMatters: true, shuffle: false)
         return [
             .init(source: "Tutorial 4 · Question 1", title: "Split a team bonus",
-                  facts: "You can hand out a bonus of 9,000 to three team members. Sara helps Ida and Paul close sales.", parts: [bonus]),
+                  facts: "You can hand out a bonus of 9,000 to three team members.",
+                  table: [["", "Sales", "Helps others"], ["Ida", "120", "Rarely"], ["Paul", "90", "Often"], ["Sara", "75", "Every day"]],
+                  parts: [bonus]),
             .init(source: "Tutorial 3 · Question 1", title: "Compare motivational force",
                   facts: "Mia and Jon rated what they expect from extra effort at work.",
                   table: [["", "Mia", "Jon"], ["Expectancy", "0.9", "0.5"], ["Instrumentality", "0.3", "0.7"], ["Valence", "8", "6"]],

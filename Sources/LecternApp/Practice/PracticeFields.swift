@@ -7,9 +7,24 @@ struct PracticeFields: View {
     @ViewBuilder var body: some View {
         switch session.part.field {
         case .written:
-            TextEditor(text: text(0)).scrollContentBackground(.hidden).padding(.vertical, 12)
-                .font(Theme.selectionLabel).lineSpacing(6).lecternField(height: 190)
-                .accessibilityLabel("Your answer")
+            let answer = text(0)
+            Group {
+                if session.feedback != nil || session.checking {
+                    ScrollView {
+                        Text(answer.wrappedValue).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 5)
+                    }
+                } else {
+                    TextEditor(text: answer).scrollContentBackground(.hidden)
+                        .overlay(alignment: .topLeading) {
+                            if answer.wrappedValue.isEmpty {
+                                Text("Your answer").foregroundStyle(Theme.faint).padding(.leading, 5)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                }
+            }.padding(.vertical, 12).font(Theme.selectionLabel).lineSpacing(6)
+                .lecternField(height: 190).accessibilityLabel("Your answer")
         case .formula(let fields):
             ForEach(fields.indices, id: \.self) { index in
                 HStack(spacing: 12) {
@@ -89,7 +104,8 @@ struct PracticeFields: View {
             guard session.answers.indices.contains(index), case .text(let value) = session.answers[index] else { return "" }
             return value
         } set: { value in
-            if session.answers.indices.contains(index) { session.answers[index] = .text(value) }
+            guard !session.checking, session.feedback == nil, session.answers.indices.contains(index) else { return }
+            session.answers[index] = .text(value)
         }
     }
 }

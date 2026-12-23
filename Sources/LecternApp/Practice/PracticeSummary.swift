@@ -3,6 +3,7 @@ import SwiftUI
 
 struct PracticeSummary: View {
     let session: PracticeSession
+    let look: ModuleLook?
     let workspace: ModuleWorkspace
     let restart: ((PracticeScope) -> Void)?
     let close: () -> Void
@@ -15,7 +16,10 @@ struct PracticeSummary: View {
         let heading = title(after, ups.count)
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Session done · \(Format.count(session.finished.count, "task"))").eyebrow()
+                HStack(spacing: 8) {
+                    if let look { ModuleTile(look: look, size: 22) }
+                    Text("Session done · \(Format.count(session.finished.count, "task"))").eyebrow()
+                }
                 Text(heading).font(Theme.heading(22))
                 Text(detail(after, results)).foregroundStyle(Theme.quiet)
             }
