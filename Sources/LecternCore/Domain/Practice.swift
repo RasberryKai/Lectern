@@ -1,0 +1,176 @@
+import Foundation
+
+/// Prepared material only. Source selection and session planning belong to the caller.
+public struct PracticeTask: Codable, Equatable, Identifiable, Sendable {
+    public struct Formula: Codable, Equatable, Sendable {
+        public var label, denominator: String
+        public var numeratorExamples: [String]
+    }
+
+    public enum Field: Codable, Equatable, Sendable {
+        case solve(SolveCaseContent)
+        case matching(rows: [String], columns: [String], key: [Int])
+        case formula([Formula])
+        case written
+    }
+
+    public struct Part: Codable, Equatable, Sendable {
+        public var skillID: UUID
+        public var name, prompt, hint, solution: String
+        public var field: Field
+        public var given: String?
+    }
+
+    public var id = UUID()
+    public var source, title, facts: String
+    public var table: [[String]] = []
+    public var parts: [Part]
+}
+
+public enum PracticeVerdict: String, Codable, CaseIterable, Sendable {
+    case gotIt = "Got it", missed = "Missed", partly = "Partly"
+}
+
+public enum PracticeScope: Codable, Equatable, Sendable {
+    case topic(UUID), theme(UUID)
+}
+
+public struct PracticeAttempt: Codable, Equatable, Sendable {
+    public struct Response: Codable, Equatable, Sendable {
+        public let answers: [SolveAnswer]
+        public let verdict: PracticeVerdict
+        public let helped: Bool
+
+        public init(answers: [SolveAnswer], verdict: PracticeVerdict, helped: Bool) {
+            self.answers = answers
+            self.verdict = verdict
+            self.helped = helped
+        }
+    }
+
+    public let sessionID, taskID: UUID
+    public let scope: PracticeScope
+    public let finished: Date
+    public let skills: [UUID]
+    public let responses: [Response]
+
+    public init(sessionID: UUID, scope: PracticeScope, task: PracticeTask, responses: [Response]) {
+        self.sessionID = sessionID
+        self.scope = scope
+        taskID = task.id
+        finished = Date()
+        skills = task.parts.map(\.skillID)
+        self.responses = responses
+    }
+
+    public var verdict: PracticeVerdict {
+        let first = responses.first?.verdict
+        return responses.allSatisfy { $0.verdict == first } ? first ?? .partly : .partly
+    }
+}
+
+public enum PracticeLevel: Int, Sendable {
+    case notYet, shaky, solid
+
+    public var label: String {
+        switch self {
+        case .notYet: "Not yet"
+        case .shaky: "Shaky"
+        case .solid: "Solid"
+        }
+    }
+}
+
+public struct PracticeRecord: Codable, Equatable, Sendable {
+    public var tasks: [PracticeTask] = []
+    public private(set) var attempts: [PracticeAttempt] = []
+
+    /// Replay in first-save order. A later task can change this session's outcome,
+    /// even at the 0/2 bounds. Never apply two deltas for the same skill and session.
+    public var goodSessions: [UUID: Int] {
+        let sessions = Dictionary(grouping: attempts, by: \.sessionID)
+        var seen = Set<UUID>()
+        var counts = [UUID: Int]()
+        for attempt in attempts where seen.insert(attempt.sessionID).inserted {
+            let results = Self.results(sessions[attempt.sessionID] ?? [])
+            for (id, verdict) in results {
+                let step = verdict == .missed ? -1 : verdict == .gotIt ? 1 : 0
+                counts[id] = min(2, max(0, counts[id, default: 0] + step))
+            }
+        }
+        return counts
+    }
+
+    public static func results(_ attempts: [PracticeAttempt]) -> [UUID: PracticeVerdict] {
+        var results = [UUID: PracticeVerdict]()
+        for attempt in attempts {
+            for (id, response) in zip(attempt.skills, attempt.responses) {
+                if results[id] == .missed || response.verdict == .missed { results[id] = .missed }
+                else if results[id] == .partly || response.verdict == .partly { results[id] = .partly }
+                else { results[id] = .gotIt }
+            }
+        }
+        return results
+    }
+
+    mutating func append(_ attempt: PracticeAttempt) throws {
+        let previous = attempts.filter { $0.sessionID == attempt.sessionID }
+        if let saved = previous.first(where: { $0.taskID == attempt.taskID }) {
+            guard saved == attempt else { throw LectureError.staleSnapshot }
+            return
+        }
+        guard let task = tasks.first(where: { $0.id == attempt.taskID }),
+              !task.parts.isEmpty, task.parts.map(\.skillID) == attempt.skills,
+              attempt.responses.count == task.parts.count,
+              previous.allSatisfy({ $0.scope == attempt.scope }) else { throw LectureError.staleSnapshot }
+        attempts.append(attempt)
+    }
+}
+
+/// Project stable skill IDs onto the current map. Undo and regrouping never rewrite history.
+public struct PracticeProgress: Sendable {
+    public struct Summary: Sendable {
+        public var total = 0, solid = 0, shaky = 0
+        public var taskIDs = Set<UUID>()
+    }
+
+    public private(set) var levels = [UUID: PracticeLevel]()
+    private var taskIDs = [UUID: Set<UUID>]()
+
+    public init(workspace: ModuleWorkspace) {
+        guard let record = workspace.practice, let map = workspace.map else { return }
+        let counts = record.goodSessions
+        var bySkill = [UUID: Set<UUID>]()
+        for task in record.tasks {
+            for part in task.parts { bySkill[part.skillID, default: []].insert(task.id) }
+        }
+        for topic in map.topics where !topic.hidden {
+            let skills = topic.visibleSkills.map(\.id).filter { bySkill[$0] != nil }
+            guard !skills.isEmpty else { continue }
+            taskIDs[topic.id] = Set(skills.flatMap { bySkill[$0] ?? [] })
+            let wins = skills.map { counts[$0, default: 0] }
+            levels[topic.id] = wins.allSatisfy { $0 >= 2 } ? .solid : wins.contains(1) || wins.contains(2) ? .shaky : .notYet
+        }
+    }
+
+    public func summary(_ ids: [UUID]) -> Summary {
+        var value = Summary()
+        for id in ids {
+            value.total += 1
+            if levels[id] == .solid { value.solid += 1 }
+            if levels[id] == .shaky { value.shaky += 1 }
+            value.taskIDs.formUnion(taskIDs[id] ?? [])
+        }
+        return value
+    }
+}
+
+extension LibraryStore {
+    public func savePracticeAttempt(_ attempt: PracticeAttempt, moduleID: UUID, revision: Int) throws -> ModuleWorkspace {
+        try changeWorkspace(moduleID, expected: revision) { workspace, _ in
+            guard var record = workspace.practice else { throw LectureError.staleSnapshot }
+            try record.append(attempt)
+            workspace.practice = record
+        }
+    }
+}

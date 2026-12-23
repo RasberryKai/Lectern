@@ -43,8 +43,25 @@ struct SolveExerciseView: View {
         _attempt = State(initialValue: Attempt(content: self.content, answers: answers, shuffle: mode == .attempt))
     }
 
+    // Practice supplies its own prompt, feedback and footer.
+    private var practiceAnswers: Binding<[SolveAnswer]>?
+
+    init(content: SolveCaseContent, practiceAnswers: Binding<[SolveAnswer]>) {
+        self.init(content: content, usesKeyboardShortcuts: false)
+        self.practiceAnswers = practiceAnswers
+        var draft = Attempt(content: content, shuffle: false)
+        draft.answers = practiceAnswers.wrappedValue
+        _attempt = State(initialValue: draft)
+    }
+
     var body: some View {
-        if hasValidContent {
+        if hasValidContent, practiceAnswers != nil {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(content.fields.indices, id: \.self) { index in
+                    field(content.fields[index], at: index)
+                }
+            }
+        } else if hasValidContent {
             exerciseBody
         } else {
             Text("This exercise needs a valid answer key.")
@@ -902,6 +919,7 @@ struct SolveExerciseView: View {
     private func update(_ answer: SolveAnswer, at index: Int) {
         guard !isLocked, isEnabled, attempt.answers[index] != answer else { return }
         attempt.answers[index] = answer
+        practiceAnswers?.wrappedValue = attempt.answers
         attempt.result = nil
     }
 
