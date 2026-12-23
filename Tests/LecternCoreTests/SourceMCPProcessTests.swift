@@ -355,7 +355,8 @@ struct LibraryMCPProcessTests {
         let effective = try #require(moduleSettings["effectiveStudy"] as? [String: Any])
         #expect(Set(descriptions.keys) == Set(effective.keys))
         #expect(descriptions["desiredRetention"]?.contains("percent") == true)
-        #expect(descriptions["solveFirstCorrect"]?.contains("minutes") == true)
+        #expect(descriptions["flipFirstCorrect"]?.contains("minutes") == true)
+        #expect(descriptions["solveFirstCorrect"] == nil)
         let initialRevision = try #require(moduleSettings["revision"] as? String)
         var token: String?
         func patch(_ revision: String, _ changes: [String: Any]) async throws -> [String: Any] {
