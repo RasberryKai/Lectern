@@ -13,6 +13,9 @@ struct StudySessionHeader: View {
     let goBack: () -> Void
     let togglePane: () -> Void
 
+    var practice = false
+    var endSession: (() -> Void)?
+
     var body: some View {
         GeometryReader { geometry in
             let spacing: CGFloat = 16
@@ -33,6 +36,11 @@ struct StudySessionHeader: View {
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("Session settings: \(custom.accessibilitySummary)")
                     }
+                    if let endSession {
+                        Button(action: endSession) {
+                            HStack { Text("End session"); ShortcutKey(text: "Esc") }
+                        }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+                    }
                     if isStudying { paneToggle }
                 }
                 .frame(width: columnWidth, alignment: .trailing)
@@ -44,6 +52,7 @@ struct StudySessionHeader: View {
         .background(Theme.surface)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
         .transaction {
+            guard !practice else { return }
             $0.animation = nil
             $0.disablesAnimations = true
         }
@@ -55,7 +64,7 @@ struct StudySessionHeader: View {
                 .disabled(isEditing)
                 .fixedSize()
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Study").font(Theme.heading(17)).layoutPriority(1)
+                Text(practice ? "Practice" : "Study").font(Theme.heading(practice ? 18 : 17)).layoutPriority(1)
                 Text(scopeLabel).font(Theme.body).foregroundStyle(Theme.quiet).truncationMode(.tail)
             }
             .lineLimit(1)
@@ -66,14 +75,14 @@ struct StudySessionHeader: View {
     private var progressGroup: some View {
         HStack(spacing: 10) {
             ProgressBar(value: Double(completedCount), total: Double(totalCount), tone: .accent)
-                .frame(minWidth: 0, maxWidth: 220)
+                .frame(minWidth: 0, maxWidth: practice ? 200 : 220)
                 .accessibilityHidden(true)
             Text("\(totalCount) of \(totalCount)")
                 .fixedSize()
                 .hidden()
                 .overlay(alignment: .trailing) {
                     Text("\(completedCount) of \(totalCount)")
-                        .accessibilityLabel("\(completedCount) of \(totalCount) cards completed")
+                        .accessibilityLabel("\(completedCount) of \(totalCount) \(practice ? "tasks" : "cards completed")")
                 }
                 .font(Theme.body.monospacedDigit())
         }

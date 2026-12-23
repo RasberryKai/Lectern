@@ -1,0 +1,89 @@
+import LecternCore
+import SwiftUI
+
+struct PracticeSummary: View {
+    let session: PracticeSession
+    let workspace: ModuleWorkspace
+    let restart: ((PracticeScope) -> Void)?
+    let close: () -> Void
+
+    var body: some View {
+        let after = PracticeProgress(workspace: workspace)
+        let results = PracticeRecord.results(session.finished)
+        let topics = session.topics.filter { $0.visibleSkills.contains { results[$0.id] != nil } }
+        let ups = topics.filter { (after.levels[$0.id]?.rawValue ?? 0) > (session.before.levels[$0.id]?.rawValue ?? 0) }
+        let heading = title(after, ups.count)
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Session done · \(Format.count(session.finished.count, "task"))").eyebrow()
+                Text(heading).font(Theme.heading(22))
+                Text(detail(after, results)).foregroundStyle(Theme.quiet)
+            }
+            VStack(spacing: 0) {
+                ForEach(topics) { topic in
+                    if let from = session.before.levels[topic.id], let to = after.levels[topic.id] {
+                        Divider()
+                        HStack(spacing: 10) {
+                            Text(topic.title)
+                            Spacer()
+                            PracticeRing(level: from, size: 18)
+                            Image(systemName: "arrow.right").foregroundStyle(Theme.faint)
+                            PracticeRing(level: to, size: 18)
+                            Text(to.label).foregroundStyle(Theme.quiet).frame(width: 64)
+                        }.padding(.vertical, 11)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Your tasks").eyebrow().padding(.bottom, 8)
+                ForEach(session.finished.indices, id: \.self) { i in
+                    let task = session.tasks[i]
+                    let verdict = session.finished[i].verdict
+                    Divider()
+                    HStack(spacing: 8) {
+                        Text(task.title)
+                        Text("· \(task.source)").foregroundStyle(Theme.quiet)
+                        Spacer()
+                        Circle().fill(verdict.color).frame(width: 7, height: 7)
+                        Text(verdict.rawValue).font(Theme.body).foregroundStyle(Theme.quiet).frame(width: 56)
+                    }.padding(.vertical, 10)
+                }
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                if case .topic(let id) = session.scope,
+                   let group = workspace.map?.themes.first(where: { $0.topicIDs.contains(id) }), let restart {
+                    Button("Practice theme") { restart(.theme(group.id)) }.buttonStyle(SecondaryButtonStyle())
+                }
+                Button(action: close) {
+                    HStack { Text("Back to topic map"); ShortcutKey(text: "↩", primary: true) }
+                }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
+            }
+        }.padding(.horizontal, 34).padding(.top, 30).padding(.bottom, 24).panel(padding: 0)
+    }
+
+    private func title(_ after: PracticeProgress, _ ups: Int) -> String {
+        guard case .topic(let id) = session.scope else {
+            return ups == 0 ? "No topic moved up yet" : "\(Format.count(ups, "topic")) moved up"
+        }
+        if after.levels[id] == .solid { return "This topic is solid" }
+        if ups > 0 { return "This topic moved up" }
+        if session.before.levels[id] == .solid && after.levels[id] == .shaky { return "This topic is shaky again" }
+        if after.levels[id] == .shaky { return "This topic stays shaky" }
+        return session.before.levels[id] == .notYet ? "This topic stays open" : "This topic moved down"
+    }
+
+    private func detail(_ after: PracticeProgress, _ results: [UUID: PracticeVerdict]) -> String {
+        if case .topic(let id) = session.scope {
+            if after.levels[id] == .solid {
+                return session.before.levels[id] == .solid ? "Every skill went well again." : "Every skill went well in two sessions."
+            }
+            if (session.before.levels[id]?.rawValue ?? 0) > (after.levels[id]?.rawValue ?? 0) {
+                let missed = Format.count(results.values.filter { $0 == .missed }.count, "skill")
+                return "You missed \(missed). Do it well in another session to make the topic solid again."
+            }
+        }
+        let well = results.values.filter { $0 == .gotIt }.count
+        return "\(well) of \(Format.count(results.count, "skill")) went well. A topic is solid once every skill went well in two sessions."
+    }
+}

@@ -1,0 +1,188 @@
+import LecternCore
+import SwiftUI
+
+struct PracticeScreen: View {
+    @Environment(AppModel.self) private var app
+    @Bindable var session: PracticeSession
+    let controller: TopicController
+    let restart: ((PracticeScope) -> Void)?
+    let close: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            if session.ended {
+                ScrollView {
+                    PracticeSummary(session: session, workspace: controller.workspace, restart: restart, close: close)
+                        .frame(maxWidth: 760).padding(.horizontal, 32).padding(.vertical, 40)
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                working
+            }
+        }.foregroundStyle(Theme.ink).font(Theme.selectionLabel)
+    }
+
+    private var finishAction: (() -> Void)? {
+        if session.ended { return nil }
+        return { end() }
+    }
+
+    private var header: some View {
+        StudySessionHeader(scopeLabel: session.name, backLabel: "topic map", totalCount: session.tasks.count,
+                           completedCount: session.finished.count + (session.ended ? 0 : 1),
+                           isStudying: false, isEditing: session.saving, isPaneOpen: false,
+                           goBack: { end() }, togglePane: {}, practice: true,
+                           endSession: finishAction)
+    }
+
+    private var working: some View {
+        GeometryReader { proxy in
+            HStack(spacing: 0) {
+                ScrollView { facts }.frame(width: min(390, proxy.size.width * 0.37))
+                    .background(Theme.inset)
+                Rectangle().fill(Theme.border).frame(width: 1)
+                VStack(spacing: 0) {
+                    ScrollView { question }.id(session.responses.count)
+                    footer
+                }
+            }.panel(padding: 0).clipShape(RoundedRectangle(cornerRadius: Radius.l))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(maxWidth: 1060, maxHeight: 762).padding(.horizontal, 32).padding(.vertical, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .id(session.task.id)
+    }
+
+    private func end() {
+        guard !session.saving else { return }
+        if session.ended || session.finished.isEmpty { close() }
+        else { session.end() }
+    }
+
+    private func letter(_ index: Int) -> String {
+        String("ABCDEFGHIJKLMNOPQRSTUVWXYZ".dropFirst(index).prefix(1))
+    }
+
+    private var facts: some View {
+        let task = session.task
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                if let module = app.module(controller.moduleID) { ModuleTile(look: module.look, size: 22) }
+                Text(task.source).eyebrow()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(task.title).font(Theme.heading(24))
+                if session.isTheme, let topic = session.topics.first(where: { topic in
+                    topic.visibleSkills.contains { $0.id == session.part.skillID }
+                }) { Text(topic.title).font(Theme.body).foregroundStyle(Theme.quiet) }
+            }
+            Text(task.facts).lineSpacing(6)
+            if !task.table.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(task.table.indices, id: \.self) { i in
+                        if i > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
+                        HStack(spacing: 0) {
+                            ForEach(task.table[i].indices, id: \.self) { j in
+                                Text(task.table[i][j]).monospacedDigit()
+                                    .frame(minWidth: j == 0 ? 114 : 0, maxWidth: .infinity,
+                                           alignment: j == 0 ? .leading : .trailing)
+                            }
+                        }.foregroundStyle(i == 0 ? Theme.quiet : Theme.ink)
+                            .padding(.horizontal, 12).padding(.vertical, 9)
+                    }
+                }.panel(padding: 0)
+            }
+            if task.parts.count > 1 {
+                Text("Parts").eyebrow().padding(.top, 8)
+                VStack(spacing: 4) {
+                    ForEach(task.parts.indices, id: \.self) { index in
+                        let current = index == session.responses.count
+                        HStack(spacing: 12) {
+                            if session.responses.indices.contains(index) {
+                                Circle().fill(session.responses[index].verdict.color).frame(width: 8, height: 8).padding(5)
+                            } else {
+                                Circle().strokeBorder(current ? Theme.ink : Theme.borderStrong, lineWidth: 2)
+                                    .frame(width: 18, height: 18)
+                            }
+                            Text("\(letter(index)) · \(task.parts[index].name)").fontWeight(.semibold)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12).padding(.vertical, 11)
+                            .background(current ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(current ? Theme.borderStrong : .clear))
+                    }
+                }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(26)
+    }
+
+    private var question: some View {
+        let part = session.part
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(session.task.parts.count > 1 ? "Part \(letter(session.responses.count)) · \(part.name)" : "Your answer")
+                .eyebrow()
+            Text(part.prompt).font(Theme.heading(20, weight: .semibold)).lineSpacing(3)
+            if let given = part.given { Text(given).panel(padding: 10, fill: Theme.inset) }
+            PracticeFields(session: session).padding(.top, 6)
+                .disabled(session.checking || session.feedback != nil)
+            if let feedback = session.feedback {
+                let title = switch feedback.suggestion {
+                case .gotIt: "Right"
+                case .partly: "Partly right"
+                case .missed: "Not right"
+                case nil: "Compare with the solution"
+                }
+                note(title, part.solution, feedback.suggestion.map { $0 == .gotIt ? Theme.good : Theme.bad })
+            } else if session.hint {
+                note("Hint", part.hint, nil)
+            }
+            if let error = session.error { ErrorBanner(message: error) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 34).padding(.vertical, 26)
+    }
+
+    private func note(_ title: String, _ detail: String, _ color: Color?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).eyebrow(color: color ?? Theme.quiet)
+            Text(detail).lineSpacing(5)
+        }.padding(.leading, 17).padding(.vertical, 2)
+            .overlay(alignment: .leading) { Rectangle().fill(color ?? Theme.borderStrong).frame(width: 3) }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 14) {
+            if session.feedback != nil {
+                Button(action: session.revise) { HStack { Text("Revise"); ShortcutKey(text: "R") } }
+                    .buttonStyle(QuietButtonStyle()).keyboardShortcut("r", modifiers: [])
+                Spacer(minLength: 0)
+                PracticeVerdicts(selection: $session.verdict)
+                Button { Task { await advance() } } label: {
+                    HStack { Text("Continue"); ShortcutKey(text: "↩", primary: true) }
+                }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
+                    .disabled(session.verdict == nil)
+            } else {
+                if session.loading {
+                    CheckingBar()
+                    Text("Checking…").foregroundStyle(Theme.quiet)
+                } else {
+                    Button { session.hint = true; session.helped = true } label: {
+                        HStack { Text("Hint"); ShortcutKey(text: "H") }
+                    }.buttonStyle(QuietButtonStyle()).keyboardShortcut("h", modifiers: []).disabled(session.checking)
+                }
+                Spacer()
+                Button { Task { await session.submit() } } label: {
+                    HStack { Text("Check"); ShortcutKey(text: "⌘↩", primary: true) }
+                }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.return, modifiers: .command)
+                    .disabled(session.checking)
+            }
+        }.disabled(session.saving).lineLimit(1).padding(.horizontal, 34).frame(height: 64)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
+    }
+
+    private func advance() async {
+        await session.advance { attempt in
+            let saved = try await app.store.savePracticeAttempt(attempt, moduleID: controller.moduleID,
+                                                               revision: controller.workspace.revision)
+            if saved.revision >= controller.workspace.revision { controller.workspace = saved }
+        }
+    }
+}

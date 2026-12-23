@@ -428,6 +428,7 @@ struct StatusDot: View {
 }
 
 struct ProgressBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     enum Tone { case accent, ai }
     let value: Double
     let total: Double
@@ -440,6 +441,7 @@ struct ProgressBar: View {
                 GeometryReader { proxy in
                     Capsule().fill(tone == .ai ? Theme.ai : Theme.accentText)
                         .frame(width: proxy.size.width * fraction)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: fraction)
                 }
             }
             .frame(height: 4)
