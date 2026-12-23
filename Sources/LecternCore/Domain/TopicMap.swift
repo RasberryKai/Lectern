@@ -18,11 +18,13 @@ public struct TopicMap: Codable, Equatable, Sendable {
         public var pinned = false
         public var questionType: String?
         public var detail: Explanation?
+        var canRegroup: Bool { !edited && !pinned && !hidden && questionType == nil }
     }
     public struct Topic: Codable, Equatable, Identifiable, Sendable {
         public var id = UUID()
         public var title: String
         public var parts: [Part] = []
+        var canRegroup: Bool { !edited && !pinned && !hidden }
         public var edited = false
         public var pinned = false
         public var hidden = false
@@ -183,8 +185,10 @@ extension TopicMap {
             guard edit.action == .add else { throw LectureError.staleSnapshot }
             var split: Split?
             if let topic = next.topics.first(where: { $0.title == edit.topic }),
-               topic.parts.count == 8, !topic.edited, !topic.parts.contains(where: { $0.title == edit.part }) {
-                split = try? await choose(topic.title, topic.parts.map { $0.edited ? $0.title + " (edited)" : $0.title } + [edit.part])
+               topic.parts.count == 8, topic.canRegroup,
+               topic.parts.filter(\.canRegroup).count >= 2,
+               !topic.parts.contains(where: { $0.title == edit.part }) {
+                split = try? await choose(topic.title, topic.parts.map { $0.canRegroup ? $0.title : $0.title + " (edited)" } + [edit.part])
                 try Task.checkCancellation()
             }
             try next.perform(edit, read: read, automatic: true, split: split)
@@ -212,8 +216,8 @@ extension TopicMap {
                 if !automatic { contents.topics[i].parts[j].edited = true }
             } else {
                 if automatic && topics[i].parts.count == 8 {
-                    let movable = topics[i].parts.filter { !$0.edited }
-                    guard !topics[i].edited, movable.count >= 2 else {
+                    let movable = topics[i].parts.filter(\.canRegroup)
+                    guard topics[i].canRegroup, movable.count >= 2 else {
                         // What the student changed stays put, so new parts collect in a follow-on topic.
                         let next = Edit(action: .add, topic: topics[i].title + " 2", part: edit.part, value: "", sources: edit.sources)
                         return try perform(next, read: read, automatic: true)
@@ -232,7 +236,7 @@ extension TopicMap {
                         let picks = Set(split.indices)
                         if !name.isEmpty, !topics.contains(where: { $0.title == name }),
                            (3...6).contains(picks.count), picks.count == split.indices.count,
-                           picks.allSatisfy({ (1...9).contains($0) && !parts[$0 - 1].edited }) {
+                           picks.allSatisfy({ (1...9).contains($0) && parts[$0 - 1].canRegroup }) {
                             title = name
                             ids = Set(picks.map { parts[$0 - 1].id })
                         }
