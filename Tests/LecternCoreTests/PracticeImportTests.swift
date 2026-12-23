@@ -40,8 +40,25 @@ struct PracticeImportTests {
             _ = try await store.practicePDF(moduleID: id, file: file)
         }
         let retried = try await runner.importPractice(urls, moduleID: id, backend: .claudeCLI, model: "test")
-        #expect(retried.files.count == 11)
+        #expect(retried.files.map(\.name) == urls.map { $0.deletingPathExtension().lastPathComponent })
+        #expect(try await LibraryStore(rootURL: root).workspace(id).files == retried.files)
         #expect(await provider.requests.count == 12)
+    }
+
+    @Test func selectedDuplicatesKeepFirstOccurrenceAndUnrelatedFilesKeepRelativeOrder() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (store, id, urls) = try await fixture(root)
+        let provider = FakeAIProvider(responses: Array(repeating: good, count: 5))
+        let runner = JobRunner(store: store, providers: [provider])
+        let original = try await runner.importPractice(Array(urls.prefix(4)), moduleID: id, backend: .claudeCLI, model: "test")
+        let selection = [urls[3], urls[1], urls[3], urls[4]]
+        let result = try await runner.importPractice(selection, moduleID: id, backend: .claudeCLI, model: "test")
+        try #require(result.files.count == 5)
+        #expect(result.files == [original.files[3], original.files[1], result.files[2], original.files[0], original.files[2]])
+        #expect(result.files[2].name == "assignments 5 english")
+        #expect(try await LibraryStore(rootURL: root).workspace(id).files == result.files)
+        #expect(await provider.requests.count == 5)
     }
 
     private actor LimitProvider: AIProvider {

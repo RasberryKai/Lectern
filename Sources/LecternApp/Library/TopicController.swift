@@ -18,14 +18,15 @@ import SwiftUI
     var working = false
     /// Keep imports attached to their module when the student navigates away.
     struct PracticeBatch {
-        let urls: [URL]
+        let items: [PracticeImportItem]
+        var existingIDs: [Int: UUID] = [:]
         var saved = 0
         var skipped = 0
         var failed = 0
         var readingSince: Date?
         var stopping = false
         var done: Int { saved + skipped + failed }
-        var pending: ArraySlice<URL> { urls.dropFirst(done) }
+        var pending: ArraySlice<PracticeImportItem> { items.dropFirst(done) }
         func started(at index: Int) -> Date? {
             index == done && !stopping ? readingSince : nil
         }
@@ -36,6 +37,8 @@ import SwiftUI
     }
     private(set) var practiceBatch: PracticeBatch?
     var practiceError: String?
+    // Avoid flashing a second copy on retry while the runner verifies each digest.
+    private var retryIDs: [URL: UUID] = [:]
     private var practiceTask: Task<Void, Never>?
     private(set) var reclassifying: UUID?
     private(set) var reclassifyingSince: Date?
@@ -75,11 +78,24 @@ import SwiftUI
         guard !urls.isEmpty, !working, !generating, !app.isArchived(moduleID) else { return }
         working = true
         practiceError = nil
-        practiceBatch = PracticeBatch(urls: urls)
+        let items = urls.map(PracticeImportItem.init)
+        var batch = PracticeBatch(items: items)
+        for (index, url) in urls.enumerated() {
+            batch.existingIDs[index] = retryIDs.removeValue(forKey: url)
+        }
+        retryIDs.removeAll()
+        practiceBatch = batch
         practiceTask = Task {
             var refresh = true
             defer {
                 let saved = practiceBatch?.saved ?? 0
+                if practiceError != nil, let batch = practiceBatch {
+                    let savedIDs = Set(workspace.files.map(\.id))
+                    for (index, item) in items.enumerated() {
+                        let id = batch.existingIDs[index] ?? item.id
+                        if savedIDs.contains(id) { retryIDs[item.url] = id }
+                    }
+                }
                 practiceBatch = nil
                 practiceTask = nil
                 working = false
@@ -87,7 +103,7 @@ import SwiftUI
                 resume(app)
             }
             do {
-                let value = try await app.runner.importPractice(urls, moduleID: moduleID,
+                let value = try await app.runner.importPractice(items: items, moduleID: moduleID,
                     backend: app.settings.backend, model: app.settings.selectedModel) { event in
                         await self.recordPractice(event)
                     }
@@ -103,10 +119,15 @@ import SwiftUI
     }
 
     private func recordPractice(_ event: PracticeImportEvent) {
+        guard let index = practiceBatch?.done else { return }
+        practiceBatch?.existingIDs[index] = nil
         practiceBatch?.readingSince = nil
         switch event {
         case .reading: practiceBatch?.readingSince = Date()
-        case .duplicate: practiceBatch?.skipped += 1
+        case .duplicate(let id, let value):
+            practiceBatch?.existingIDs[index] = id
+            practiceBatch?.skipped += 1
+            if value.revision >= workspace.revision { workspace = value }
         case .failed: practiceBatch?.failed += 1
         case .saved(let value):
             practiceBatch?.saved += 1
