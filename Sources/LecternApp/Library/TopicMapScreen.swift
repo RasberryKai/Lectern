@@ -34,7 +34,7 @@ struct TopicMapScreen: View {
     @State private var session: PracticeSession?
     @State private var pilotError: String?
     @State private var opening = false
-    @State private var activePilot: PracticePilot?
+    @State private var activeSheets: [PracticePilot] = []
 
     private var start: ((PracticeScope) -> Void)? {
         guard QAFixture.isQA, !app.isArchived(controller.moduleID) else { return nil }
@@ -57,7 +57,7 @@ struct TopicMapScreen: View {
     }
 
     @ViewBuilder private var mapBody: some View {
-        let material = try? activePilot?.material(in: controller.workspace)
+        let material = activeSheets.isEmpty ? nil : try? activeSheets.flatMap { try $0.material(in: controller.workspace) }
         let progress = PracticeProgress(workspace: controller.workspace, material: material)
         // Worked out once per update. Large maps have hundreds of parts.
         let topics = topics, extra = extra
@@ -196,18 +196,23 @@ struct TopicMapScreen: View {
         let eligible = files.filter { $0.kind == .exercises && linked.contains($0.id) }
         if !eligible.isEmpty && !app.isArchived(controller.moduleID) {
             HStack(spacing: 12) {
-                if activePilot?.topicID == id, let level = progress.levels[id] {
+                if activeSheets.first?.topicID == id, let level = progress.levels[id] {
                     PracticeRing(level: level)
                     Text(level.label)
                 }
-                Menu("Practice topic") {
+                Button("Practice topic") { practiceTopic(id) }
+                    .buttonStyle(PrimaryButtonStyle()).disabled(opening || busy)
+                Menu {
                     Button("Open local pilot…") { choosePilot(id) }
                     Menu("Save pilot template") {
                         ForEach(eligible) { file in
                             Button(file.name) { saveTemplate(id, file: file) }
                         }
                     }
-                }.fixedSize().disabled(opening || busy)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("Local answer key").help("Local answer key").disabled(opening || busy)
             }.font(Theme.selectionLabel).foregroundStyle(Theme.quiet)
         } else if let level = progress.levels[id], QAFixture.isQA {
             HStack(spacing: 16) {
@@ -216,12 +221,33 @@ struct TopicMapScreen: View {
                 Button("Practice topic") { start?(.topic(id)) }
                     .buttonStyle(PrimaryButtonStyle()).disabled(start == nil)
             }.font(Theme.selectionLabel).foregroundStyle(Theme.quiet).fixedSize()
+        } else if !app.isArchived(controller.moduleID) {
+            Text("No linked exercises. Add an Exercises PDF in Practice material and update the topic map.")
+                .font(Theme.selectionDetail).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func practiceTopic(_ id: UUID) {
+        guard !opening else { return }
+        opening = true
+        Task {
+            defer { opening = false }
+            do {
+                guard let next = try await PracticeSession.openTopic(id, store: app.store, controller: controller) else {
+                    pilotError = "No indexed exercises link to this topic. Update the topic map and try again."
+                    return
+                }
+                activeSheets = next.sheets
+                session = next
+            } catch {
+                pilotError = "Could not open the linked exercises. Check the PDFs in Practice material and reopen the topic map."
+            }
         }
     }
 
     private func saveTemplate(_ id: UUID, file: PracticeFile) {
         guard let pilot = PracticePilot.template(topicID: id, file: file, workspace: controller.workspace) else {
-            pilotError = "Choose a sheet with unambiguous question links to this topic."
+            pilotError = "Choose a sheet with indexed questions linked to this topic."
             return
         }
         let panel = NSSavePanel()
@@ -248,7 +274,7 @@ struct TopicMapScreen: View {
                 let data = try Data(contentsOf: url)
                 session = try await PracticeSession.openSheet(data, topicID: id,
                                                                store: app.store, controller: controller)
-                activePilot = session?.pilot
+                activeSheets = session?.sheets ?? []
             } catch {
                 pilotError = "Check that the template and answer key match this topic and exercise revision. Save a new template if the source changed."
             }

@@ -35,17 +35,40 @@ struct PracticePilotTests {
         let lecture = try await store.importPDF(from: url, moduleID: module.id)
         let data = try Data(contentsOf: url)
         let skill = TopicMap.Part(title: "Add", sources: [.init(lectureID: lecture.id, page: 1)])
-        let topic = TopicMap.Topic(title: "Arithmetic", parts: [skill])
+        let secondSkill = TopicMap.Part(title: "Compute", sources: skill.sources)
+        let topic = TopicMap.Topic(title: "Arithmetic", parts: [skill, secondSkill])
+        let other = TopicMap.Topic(title: "Other", parts: [.init(title: "Read", sources: skill.sources)])
+        let empty = TopicMap.Topic(title: "Reading", parts: [.init(title: "Review", sources: skill.sources)])
         let questions = ["A. Add 2 and 3.", "Unlinked", "B. Explain your method.", "C. Double 4."]
         let file = PracticeFile(name: "Sheet.pdf", kind: .exercises, questions: questions.enumerated().map {
             .init(page: $0.offset == 3 ? 2 : 1, text: $0.element, type: "Exercise")
         }, pageCount: 3, digest: PromptBuilder.hash(data))
-        _ = try await store.addPractice([(file, data)], moduleID: module.id)
+        let extra = PDFDocument()
+        let page = PDFPage()
+        let note = PDFAnnotation(bounds: CGRect(x: 50, y: 450, width: 480, height: 100), forType: .freeText, withProperties: nil)
+        note.contents = "D. Add 6 and 1."
+        page.addAnnotation(note)
+        extra.insert(page, at: 0)
+        let more = try #require(extra.dataRepresentation())
+        let second = PracticeFile(name: "More.pdf", kind: .exercises,
+                                  questions: [.init(page: 1, text: "D. Add 6 and 1.", type: "Exercise")],
+                                  pageCount: 1, digest: PromptBuilder.hash(more))
+        extra.insert(PDFPage(), at: 1)
+        let examData = try #require(extra.dataRepresentation())
+        let exam = PracticeFile(name: "Exam.pdf", kind: .exam, questions: second.questions,
+                                pageCount: 2, digest: PromptBuilder.hash(examData))
+        _ = try await store.addPractice([(file, data), (second, more), (exam, examData)], moduleID: module.id)
         var workspace = try await store.changeWorkspace(module.id) { @Sendable workspace, _ in
             var map = TopicMap()
             map.readings[lecture.id] = .init(digest: file.digest, skills: [])
-            map.contents.topics = [topic]
+            map.contents.topics = [topic, other, empty]
             map.contents.evidence = [4, 1, 3].map { .init(fileID: file.id, question: $0, partID: skill.id) }
+            map.contents.evidence += [
+                .init(fileID: second.id, question: 1, partID: secondSkill.id),
+                .init(fileID: exam.id, question: 1, partID: skill.id),
+                .init(fileID: file.id, question: 2, partID: other.parts[0].id),
+                .init(fileID: file.id, question: 1, partID: secondSkill.id)
+            ]
             workspace.map = map
         }
         var template = try #require(PracticePilot.template(topicID: topic.id, file: file, workspace: workspace))
@@ -64,6 +87,16 @@ struct PracticePilotTests {
         let pilot = try JSONDecoder().decode(PracticePilot.self, from: bytes)
         let controller = TopicController(moduleID: module.id)
         controller.workspace = workspace
+        let direct = try await PracticeSession.openTopic(topic.id, store: store, controller: controller)
+        let linked = try #require(direct)
+        #expect(linked.tasks.map(\.parts[0].prompt) == [questions[0], questions[2], questions[3], second.questions[0].text])
+        #expect(try await PracticeSession.openTopic(empty.id, store: store, controller: controller) == nil)
+        #expect(linked.current?.fileID == file.id)
+        linked.skip()
+        linked.skip()
+        linked.skip()
+        #expect(linked.current?.fileID == second.id && linked.current?.pages?.question == 1)
+        #expect(try await store.workspace(module.id) == workspace)
         let session = try await PracticeSession.openSheet(bytes, topicID: topic.id, store: store, controller: controller)
         var binary = pilot
         binary.entries[0].numbers = []
@@ -144,10 +177,22 @@ struct PracticePilotTests {
         changed.files[0].questions[0] = .init(page: 1, text: "Reindexed", type: "Exercise")
         #expect(throws: (any Error).self) { try pilot.material(in: changed) }
         changed = saved
-        changed.map?.contents.evidence.removeLast()
+        changed.map?.contents.evidence.removeFirst()
         #expect(throws: (any Error).self) { try pilot.material(in: changed) }
-        let removed = try await reopened.setPracticeKind(nil, moduleID: module.id, fileID: file.id, expected: saved.revision)
+        await linked.submit()
+        #expect(linked.feedback?.suggestion == nil && linked.verdict == nil)
+        linked.verdict = .gotIt
+        var updated = saved
+        await linked.advance { attempt in
+            updated = try await reopened.savePracticeAttempt(attempt, moduleID: module.id, revision: saved.revision,
+                                                             pilot: linked.source(for: attempt.taskID))
+        }
+        #expect(linked.ended && updated.practice?.attempts.count == 3)
+        newController.workspace = updated
+        let again = try await PracticeSession.openTopic(topic.id, store: reopened, controller: newController)
+        #expect(again?.tasks == linked.tasks && again?.answers == [.text("")])
+        let removed = try await reopened.setPracticeKind(nil, moduleID: module.id, fileID: file.id, expected: updated.revision)
         #expect(throws: (any Error).self) { try pilot.material(in: removed) }
-        #expect(removed.practice == saved.practice)
+        #expect(removed.practice == updated.practice)
     }
 }

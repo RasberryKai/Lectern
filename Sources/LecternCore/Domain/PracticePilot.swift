@@ -32,14 +32,14 @@ public struct PracticePilot: Codable, Sendable {
         guard file.kind == .exercises, file.validIndex, !file.digest.isEmpty,
               workspace.files.contains(file), let map = workspace.map,
               let topic = map.topics.first(where: { $0.id == topicID && !$0.hidden }) else { return nil }
-        let skills = Set(topic.visibleSkills.map(\.id))
+        // One attempt per question. Attribute it to the first linked visible skill in map order.
+        let skills = topic.parts.filter { !$0.hidden }.map(\.id)
         let links = Dictionary(grouping: map.evidence.filter { $0.fileID == file.id }, by: \.question)
         var entries = [Entry]()
         for (index, question) in file.questions.enumerated() {
-            let ids = Set((links[index + 1] ?? []).compactMap(\.partID)).intersection(skills)
-            guard let skill = ids.first else { continue }
-            // Avoid attributing a single response to multiple skills.
-            guard ids.count == 1 else { return nil }
+            let ids = Set((links[index + 1] ?? []).compactMap(\.partID))
+            guard let skill = skills.first(where: ids.contains) else { continue }
+
             entries.append(Entry(question: index + 1, page: question.page,
                                  questionDigest: PromptBuilder.hash(question.text), skillID: skill,
                                  solution: "", verified: false, numbers: []))

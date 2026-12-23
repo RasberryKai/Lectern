@@ -1,6 +1,6 @@
 # Practice foundation
 
-The topic map reads prepared tasks and completed attempts from the optional `ModuleWorkspace.practice` value. A library without this key opens with plain topic counts. Opening the map does not convert uploads or write progress. Production can open an explicitly selected local pilot for one topic and one exercise sheet.
+The topic map reads prepared tasks and completed attempts from the optional `ModuleWorkspace.practice` value. A library without this key opens with plain topic counts. Opening the map does not convert uploads or write progress. Practice topic opens indexed Exercises linked to the selected topic.
 
 ## Try it in a QA slot
 
@@ -31,9 +31,13 @@ Only the final Continue of a task appends an attempt through a revision-checked 
 
 Before expanding beyond the pilot, decide source eligibility and provenance, imports and backfill, task selection and ordering, scheduling, formula equivalence, and how to evolve the draft workspace payload. Review the handoff defaults for missing solutions, drawing, hints and regression on a miss. No generation or backfill runs here.
 
-## One-sheet pilot
+## Practice topic
 
-In Topic map, open a topic with linked Exercises. Choose **Practice topic → Save pilot template → [sheet]**. Keep the JSON outside repositories and shared folders. It contains identifiers, hashes and page references. Opening the unchanged file with **Practice topic → Open local pilot…** starts manual review. Select it again after relaunch. No selection is stored in preferences. Opening or skipping never adds an attempt.
+Press **Practice topic** to start immediately. Questions follow the order of files in Practice material and then the index order within each PDF. Multiple links to a single question count once, against the first visible linked skill in map order. Exams, other material and questions from unrelated topics are excluded. No new indexing or generation runs. Use Check to review your own work and choose Got it or Missed. Skip leaves no attempt.
+
+## Optional local answer key
+
+In Topic map, open a topic with linked Exercises. Choose **… → Save pilot template → [sheet]**. Keep the JSON outside repositories and shared folders. It contains identifiers, hashes and page references. Opening the unchanged file with **… → Open local pilot…** starts manual review. Select it again after relaunch. No selection is stored in preferences. Opening or skipping never adds an attempt.
 
 The template preserves one entry per linked question in index order. Match each one against its original PDF page and the official solution. Leave identifiers, hashes, ordering and page numbers unchanged. Only set `verified` to true after verifying that specific question. Provide a `solution` string or add a one-based `solutionPage` from the same PDF. Keep the local file private. The app trusts this attestation and cannot independently establish whether a key is official.
 
@@ -49,7 +53,9 @@ Acquire an empty disposable slot using [the QA protocol](../../QA-slots.md). See
 LECTERN_PILOT_QA_FIXTURE="/absolute/path/to/fixtures/TOKEN" swift test --filter PracticePilotTests.sheetLifecycle
 ```
 
-Build and run that lease. Open **Math Pilot → Topic map → Arithmetic → Practice topic → Open local pilot…** and choose Pilot.json in the fixture. Verify both appearances.
+Build and run that lease. Open **Math Pilot → Topic map → Arithmetic → Practice topic**. Verify A, B, C, D in order across two PDFs. Check that A appears once, D opens More.pdf, and Reading shows the empty state. Finish A, skip a partial B, finish C and D. Reopen and check B is blank. Skip everything and confirm zero completions. Verify both appearances.
+
+Then open **Arithmetic → … → Open local pilot…** and choose Pilot.json in the fixture for the optional keyed path.
 
 1. Open A's original page, answer 5, Check and open solution page 3. Expect Right with Continue disabled. Choose Missed and Continue.
 2. Partially answer B, Check, then Skip. Enter 9 for C. Expect Not right. Choose Got it and Continue. The summary should list only questions 1 and 4, with the chosen verdicts.

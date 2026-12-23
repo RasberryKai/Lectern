@@ -9,7 +9,7 @@ struct PracticeSummary: View {
     let close: () -> Void
 
     var body: some View {
-        let after = PracticeProgress(workspace: workspace, material: session.pilot == nil ? nil : session.tasks)
+        let after = PracticeProgress(workspace: workspace, material: session.sheets.isEmpty ? nil : session.tasks)
         let results = PracticeRecord.results(session.finished)
         let topics = session.topics.filter { $0.visibleSkills.contains { results[$0.id] != nil } }
         let ups = topics.filter { (after.levels[$0.id]?.rawValue ?? 0) > (session.before.levels[$0.id]?.rawValue ?? 0) }
