@@ -16,6 +16,11 @@ extension LibrarySQLite {
         ) STRICT;
         """
 
+    func workspace(_ id: UUID) throws -> ModuleWorkspace {
+        return try rows("SELECT workspace FROM module_workspace WHERE module_id=? AND workspace IS NOT NULL",
+                               [.text(id.uuidString)]) { try JSONDecoder().decode(ModuleWorkspace.self, from: $0.data(0)) }.first ?? ModuleWorkspace()
+    }
+
     func saveLook(_ look: ModuleLook, id: UUID) throws {
         try execute("""
             INSERT INTO module_workspace(module_id,appearance) VALUES (?,?)
@@ -28,8 +33,7 @@ extension LibraryStore {
     private func workspaceUnlocked(_ id: UUID) throws -> ModuleWorkspace {
         _ = try moduleUnlocked(id)
         guard let sqlite else { throw LibraryError.invalid("Upgrade this library to SQLite to use practice material and topic maps.") }
-        return try sqlite.rows("SELECT workspace FROM module_workspace WHERE module_id=? AND workspace IS NOT NULL",
-                               [.text(id.uuidString)]) { try JSONDecoder().decode(ModuleWorkspace.self, from: $0.data(0)) }.first ?? ModuleWorkspace()
+        return try sqlite.workspace(id)
     }
 
     public func workspace(_ id: UUID) throws -> ModuleWorkspace {
