@@ -3,9 +3,10 @@ import SwiftUI
 
 struct PracticeFields: View {
     @Bindable var session: PracticeSession
+    let item: PracticeSession.Item
 
     @ViewBuilder var body: some View {
-        switch session.part.field {
+        switch item.part.field {
         case .written:
             let answer = text(0)
             Group {
@@ -108,7 +109,7 @@ struct PracticeFields: View {
             guard session.answers.indices.contains(index), case .text(let value) = session.answers[index] else { return "" }
             return value
         } set: { value in
-            guard !session.checking, session.feedback == nil, session.answers.indices.contains(index) else { return }
+            guard session.isCurrent(item), !session.checking, session.feedback == nil, session.answers.indices.contains(index) else { return }
             session.answers[index] = .text(value)
         }
     }

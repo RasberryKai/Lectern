@@ -13,15 +13,15 @@ struct PracticeScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if session.ended {
+            if let item = session.current {
+                working(item)
+            } else {
                 ScrollView {
                     PracticeSummary(session: session, look: app.module(controller.moduleID)?.look,
                                     workspace: controller.workspace, restart: session.pilot == nil ? restart : nil, close: close)
                         .frame(maxWidth: 760).padding(.horizontal, 32).padding(.vertical, 40)
                         .frame(maxWidth: .infinity)
                 }
-            } else {
-                working
             }
         }.foregroundStyle(Theme.ink).font(Theme.selectionLabel)
             .sheet(item: $preview) { item in
@@ -42,21 +42,21 @@ struct PracticeScreen: View {
                            endSession: finishAction)
     }
 
-    private var working: some View {
+    private func working(_ item: PracticeSession.Item) -> some View {
         GeometryReader { proxy in
             HStack(spacing: 0) {
-                ScrollView { facts }.frame(width: min(390, proxy.size.width * 0.37))
+                ScrollView { facts(item) }.frame(width: min(390, proxy.size.width * 0.37))
                     .background(Theme.inset)
                 Rectangle().fill(Theme.border).frame(width: 1)
                 VStack(spacing: 0) {
-                    ScrollView { question }.id(session.responses.count)
-                    footer
+                    ScrollView { question(item) }.id(item.responses.count)
+                    footer(item)
                 }
             }.panel(padding: 0).clipShape(RoundedRectangle(cornerRadius: Radius.l))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }.frame(maxWidth: 1060, maxHeight: 762).padding(.horizontal, 32).padding(.vertical, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .id(session.task.id)
+            .id(item.task.id)
     }
 
     private func end() {
@@ -69,8 +69,8 @@ struct PracticeScreen: View {
         String("ABCDEFGHIJKLMNOPQRSTUVWXYZ".dropFirst(index).prefix(1))
     }
 
-    private var facts: some View {
-        let task = session.task
+    private func facts(_ item: PracticeSession.Item) -> some View {
+        let task = item.task
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 if let module = app.module(controller.moduleID) { ModuleTile(look: module.look, size: 22) }
@@ -79,13 +79,12 @@ struct PracticeScreen: View {
             VStack(alignment: .leading, spacing: 6) {
                 PracticeText(task.title, emphasized: true).font(Theme.heading(24))
                 if session.isTheme, let topic = session.topics.first(where: { topic in
-                    topic.visibleSkills.contains { $0.id == session.part.skillID }
+                    topic.visibleSkills.contains { $0.id == item.part.skillID }
                 }) { PracticeText(topic.title, ink: Theme.quiet).font(Theme.body).foregroundStyle(Theme.quiet) }
             }
             PracticeText(task.facts).lineSpacing(6)
-            if let pilot = session.pilot,
+            if let pilot = session.pilot, let pages = item.pages,
                let file = controller.workspace.files.first(where: { $0.id == pilot.fileID }) {
-                let pages = pilot.pages(at: session.position)
                 if let source = TopicSource.practice(file, numbers: [pages.question]) {
                     Button("Open original page") { show(source) }.buttonStyle(SecondaryButtonStyle())
                 }
@@ -97,7 +96,7 @@ struct PracticeScreen: View {
                 }
                 Button("Skip") {
                     NSApp.keyWindow?.makeFirstResponder(nil)
-                    session.skip()
+                    if session.isCurrent(item) { session.skip() }
                 }.buttonStyle(QuietButtonStyle()).disabled(session.saving || session.checking)
                     .help("Discard this answer and move on without recording an attempt.")
             }
@@ -121,10 +120,10 @@ struct PracticeScreen: View {
                 Text("Parts").eyebrow().padding(.top, 8)
                 VStack(spacing: 4) {
                     ForEach(task.parts.indices, id: \.self) { index in
-                        let current = index == session.responses.count
+                        let current = index == item.responses.count
                         HStack(spacing: 12) {
-                            if session.responses.indices.contains(index) {
-                                Circle().fill(session.responses[index].verdict.color).frame(width: 8, height: 8).padding(5)
+                            if item.responses.indices.contains(index) {
+                                Circle().fill(item.responses[index].verdict.color).frame(width: 8, height: 8).padding(5)
                             } else {
                                 Circle().strokeBorder(current ? Theme.ink : Theme.borderStrong, lineWidth: 2)
                                     .frame(width: 18, height: 18)
@@ -144,15 +143,15 @@ struct PracticeScreen: View {
         preview = PagePreview(moduleID: controller.moduleID, sources: [source], sourceIndex: 0)
     }
 
-    private var question: some View {
-        let part = session.part
+    private func question(_ item: PracticeSession.Item) -> some View {
+        let part = item.part
         return VStack(alignment: .leading, spacing: 16) {
-            PracticeText(session.task.parts.count > 1 ? "Part \(letter(session.responses.count)) · \(part.name)" : "Your answer",
+            PracticeText(item.task.parts.count > 1 ? "Part \(letter(item.responses.count)) · \(part.name)" : "Your answer",
                          ink: Theme.quiet, emphasized: true)
                 .eyebrow()
             PracticeText(part.prompt, emphasized: true).font(Theme.heading(20, weight: .semibold)).lineSpacing(3)
             if let given = part.given { PracticeText(given).panel(padding: 10, fill: Theme.inset) }
-            PracticeFields(session: session).padding(.top, 6)
+            PracticeFields(session: session, item: item).padding(.top, 6)
                 .disabled(session.checking || session.feedback != nil)
             if let feedback = session.feedback {
                 let title = switch feedback.suggestion {
@@ -178,14 +177,14 @@ struct PracticeScreen: View {
             .overlay(alignment: .leading) { Rectangle().fill(color ?? Theme.borderStrong).frame(width: 3) }
     }
 
-    private var footer: some View {
+    private func footer(_ item: PracticeSession.Item) -> some View {
         HStack(spacing: 14) {
             if session.feedback != nil {
                 Button(action: session.revise) { HStack { Text("Revise"); ShortcutKey(text: "R") } }
                     .buttonStyle(QuietButtonStyle()).keyboardShortcut("r", modifiers: [])
                 Spacer(minLength: 0)
                 PracticeVerdicts(selection: $session.verdict, binary: session.pilot != nil)
-                Button { Task { await advance() } } label: {
+                Button { Task { if session.isCurrent(item) { await advance() } } } label: {
                     HStack { Text("Continue"); ShortcutKey(text: "↩", primary: true) }
                 }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
                     .disabled(session.verdict == nil)
@@ -193,7 +192,7 @@ struct PracticeScreen: View {
                 if session.loading {
                     CheckingBar()
                     Text("Checking…").foregroundStyle(Theme.quiet)
-                } else if !session.part.hint.isEmpty {
+                } else if !item.part.hint.isEmpty {
                     Button { session.hint = true; session.helped = true } label: {
                         HStack { Text("Hint"); ShortcutKey(text: "H") }
                     }.buttonStyle(QuietButtonStyle()).keyboardShortcut("h", modifiers: []).disabled(session.checking)
@@ -202,7 +201,7 @@ struct PracticeScreen: View {
                 Button {
                     // A native editor can keep consuming verdict shortcuts after it is disabled.
                     NSApp.keyWindow?.makeFirstResponder(nil)
-                    Task { await session.submit() }
+                    Task { if session.isCurrent(item) { await session.submit() } }
                 } label: {
                     HStack { Text("Check"); ShortcutKey(text: "⌘↩", primary: true) }
                 }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.return, modifiers: .command)

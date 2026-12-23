@@ -82,7 +82,8 @@ extension PracticeSessionTests {
         try FileManager.default.copyItem(at: resources, to: root)
         defer { try? FileManager.default.removeItem(at: root) }
         for scheme in [ColorScheme.light, .dark] {
-            let host = NSHostingView(rootView: PracticeFields(session: session)
+            let item = try #require(session.current)
+            let host = NSHostingView(rootView: PracticeFields(session: session, item: item)
                 .frame(width: 380).environment(\.colorScheme, scheme))
             host.frame.size = host.fittingSize
             host.layoutSubtreeIfNeeded()

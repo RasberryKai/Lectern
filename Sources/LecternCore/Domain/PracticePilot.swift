@@ -93,7 +93,8 @@ public struct PracticePilot: Codable, Sendable {
         }
     }
 
-    public func pages(at index: Int) -> (question: Int, solution: Int?) {
+    public func pages(at index: Int) -> (question: Int, solution: Int?)? {
+        guard entries.indices.contains(index) else { return nil }
         let entry = entries[index]
         return (entry.question, entry.verified ? entry.solutionPage : nil)
     }

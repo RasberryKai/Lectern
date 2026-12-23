@@ -21,7 +21,8 @@ import SwiftUI
     let check: (PracticeTask.Part, [SolveAnswer]) async -> Feedback
     private(set) var finished: [PracticeAttempt] = []
     private(set) var responses: [PracticeAttempt.Response] = []
-    private(set) var ended = false
+    private var stopped = false
+    var ended: Bool { stopped || !tasks.indices.contains(position) }
     var answers: [SolveAnswer]
     var hint = false
     var helped = false
@@ -32,8 +33,27 @@ import SwiftUI
     var saving = false
     var error: String?
 
-    var task: PracticeTask { tasks[min(position, tasks.count - 1)] }
-    var part: PracticeTask.Part { task.parts[responses.count] }
+    // SwiftUI can evaluate a retained working view after the summary has taken over.
+    // Resolve its task, part and page references together, before building child views.
+    struct Item {
+        let task: PracticeTask
+        let part: PracticeTask.Part
+        let responses: [PracticeAttempt.Response]
+        let pages: (question: Int, solution: Int?)?
+    }
+
+    var current: Item? {
+        guard !ended else { return nil }
+        let task = tasks[position]
+        guard task.parts.indices.contains(responses.count) else { return nil }
+        return Item(task: task, part: task.parts[responses.count], responses: responses,
+                    pages: pilot?.pages(at: position))
+    }
+
+    func isCurrent(_ item: Item) -> Bool {
+        !ended && tasks[position].id == item.task.id && responses.count == item.responses.count
+    }
+
     var isTheme: Bool { if case .theme = scope { true } else { false } }
 
     init?(scope: PracticeScope, name: String, topics: [TopicMap.Topic], tasks: [PracticeTask],
@@ -65,7 +85,7 @@ import SwiftUI
     }
 
     func submit() async {
-        guard !checking, feedback == nil, !ended else { return }
+        guard let item = current, !checking, !saving, feedback == nil else { return }
         checking = true
         let delay = Task {
             try await Task.sleep(for: .milliseconds(300))
@@ -76,8 +96,8 @@ import SwiftUI
             checking = false
             loading = false
         }
-        let result = await check(part, answers)
-        guard !ended, !Task.isCancelled else { return }
+        let result = await check(item.part, answers)
+        guard isCurrent(item), !Task.isCancelled else { return }
         feedback = result
         verdict = nil
     }
@@ -90,7 +110,8 @@ import SwiftUI
     }
 
     func advance(save: (PracticeAttempt) async throws -> Void) async {
-        guard let verdict, !ended, !saving, feedback != nil else { return }
+        guard let item = current, let verdict, !checking, !saving, feedback != nil else { return }
+        let task = item.task
         let response = PracticeAttempt.Response(answers: answers, verdict: verdict, helped: helped)
         if responses.count + 1 == task.parts.count {
             let attempt = PracticeAttempt(sessionID: id, scope: scope, task: task, responses: responses + [response])
@@ -102,9 +123,8 @@ import SwiftUI
                 return
             }
             finished.append(attempt)
-            responses = []
-            position += 1
-            ended = position == tasks.count
+            moveOn()
+            return
         } else {
             responses.append(response)
         }
@@ -113,9 +133,12 @@ import SwiftUI
 
     func skip() {
         guard !ended, !checking, !saving else { return }
-        position += 1
+        moveOn()
+    }
+
+    private func moveOn() {
         responses = []
-        ended = position == tasks.count
+        position += 1
         resetPart()
     }
 
@@ -125,7 +148,7 @@ import SwiftUI
         hint = false
         helped = false
         error = nil
-        answers = ended ? [] : Self.blank(part)
+        answers = current.map { Self.blank($0.part) } ?? []
     }
 
     static func openSheet(_ data: Data, topicID: UUID, store: LibraryStore,
@@ -149,7 +172,7 @@ import SwiftUI
         return session
     }
 
-    func end() { ended = true }
+    func end() { if !saving { stopped = true } }
 }
 
 /// Only slot bundles can play the synthetic examples in the app.

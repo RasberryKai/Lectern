@@ -74,11 +74,15 @@ struct PracticePilotTests {
         #expect(decision.feedback?.suggestion == .gotIt && decision.verdict == nil)
         binary.entries[0].verified = false
         let manual = try PracticeSession.sheet(binary, topicID: topic.id, workspace: workspace)
-        #expect(manual.part.field == .written && !manual.part.solution.contains("Verified value"))
+        let manualItem = try #require(manual.current)
+        #expect(manualItem.part.field == .written && !manualItem.part.solution.contains("Verified value"))
         #expect(throws: (any Error).self) { try PracticeSession.sheet(pilot, topicID: UUID(), workspace: workspace) }
         #expect(session.tasks.map(\.parts[0].prompt) == [questions[0], questions[2], questions[3]])
         #expect(try await store.practicePDF(moduleID: module.id, file: file) == data)
+        let first = try #require(session.current)
+        #expect(first.pages?.question == 1 && first.pages?.solution == 3)
         for (answer, verdict) in [("5", PracticeVerdict.missed), ("9", .gotIt)] {
+            let displayed = try #require(session.current)
             session.answers = [.text(answer)]
             await session.submit()
             #expect(session.verdict == nil)
@@ -87,6 +91,11 @@ struct PracticePilotTests {
             await session.advance { attempt in
                 workspace = try await store.savePracticeAttempt(attempt, moduleID: module.id,
                                                                 revision: workspace.revision, pilot: pilot)
+            }
+            #expect(!session.isCurrent(displayed))
+            if answer == "9" {
+                #expect(session.current == nil && pilot.pages(at: session.position) == nil)
+                #expect(displayed.pages?.question == 4 && displayed.pages?.solution == 3)
             }
             if answer == "5" {
                 session.answers = [.text("unfinished")]
@@ -109,10 +118,14 @@ struct PracticePilotTests {
         newController.workspace = saved
         let replay = try await PracticeSession.openSheet(bytes, topicID: topic.id, store: reopened, controller: newController)
         replay.skip()
-        #expect(replay.task.id == session.tasks[1].id)
+        #expect(replay.current?.task.id == session.tasks[1].id)
         replay.skip()
         replay.skip()
         #expect(replay.ended && replay.finished.isEmpty)
+        #expect(replay.current == nil && pilot.pages(at: replay.position) == nil)
+        replay.skip()
+        await replay.submit()
+        #expect(replay.position == replay.tasks.count && replay.feedback == nil)
         #expect(try await reopened.workspace(module.id) == saved)
         let last = try PracticeSession.sheet(pilot, topicID: topic.id, workspace: saved)
         await last.submit()
@@ -121,6 +134,9 @@ struct PracticePilotTests {
         last.skip()
         last.skip()
         #expect(last.ended && last.finished.count == 1)
+        #expect(last.current == nil && pilot.pages(at: last.position) == nil)
+        manual.end()
+        #expect(manual.current == nil && !manual.isCurrent(manualItem))
         var changed = saved
         changed.files[0].kind = .exam
         #expect(throws: (any Error).self) { try pilot.material(in: changed) }
