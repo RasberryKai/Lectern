@@ -115,7 +115,7 @@
 .lec-banner__title { font-size: 13px; line-height: 16px; font-weight: 600; color: var(--ink); }
 .lec-banner__text { font-size: 12px; line-height: 15px; color: var(--ink); user-select: text; }
 .has-title .lec-banner__text { color: var(--quiet); }
-.lec-banner__actions { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.lec-banner__actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .lec-banner__side { display: flex; gap: 10px; align-items: center; flex: none; }
 .lec-banner__x { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; margin: 0;
   border: 0; background: transparent; color: var(--quiet); cursor: pointer; border-radius: var(--radius-4); }
@@ -124,7 +124,6 @@
 .lec-banner--amber { background: var(--amber-wash); } .lec-banner--amber .lec-banner__icon { color: var(--amber); }
 .lec-banner--neutral { background: var(--inset); } .lec-banner--neutral .lec-banner__icon { color: var(--quiet); }
 .lec-banner--edge { border-radius: 0; padding: 7px 12px; align-items: center; }
-.lec-banner--edge.lec-banner--amber .lec-banner__text { color: var(--amber); }
 
 /* TextField */
 .lec-field {

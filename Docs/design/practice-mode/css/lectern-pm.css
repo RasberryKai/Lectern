@@ -37,13 +37,10 @@ font-family:var(--font-sans);font-size:13px;line-height:1.45;color:var(--ink);ba
 .lec-srow__detail{white-space:nowrap;margin-left:auto}
 .app{flex:1;min-height:0;display:flex}
 .q{color:var(--quiet)}
-.parts{display:inline-flex;gap:3px;flex-wrap:wrap}
-.parts i{width:9px;height:9px;display:block;background:var(--border)}
-.parts i.solid{background:var(--ink)}
-.parts i.shaky{background:linear-gradient(135deg,var(--ink) 50%,var(--line) 50%)}
-.parts.sm{flex-wrap:nowrap;gap:2px}
-.parts.sm i{width:6px;height:12px;border-radius:0}
-.parts i.none{background:transparent;outline:1.5px dashed var(--line2);outline-offset:-1.5px}
+.tbar{display:flex;height:8px;background:var(--border);overflow:hidden}
+.tbar i{display:block;height:100%}
+.tbar i.solid{background:var(--ink)}
+.tbar i.shaky{background:color-mix(in srgb,var(--ink) 38%,var(--border))}
 .ring{width:18px;height:18px;border-radius:50%;flex:none;border:2px solid var(--ink);display:block}
 .ring.solid{background:var(--ink)}
 .ring.shaky{background:linear-gradient(90deg,var(--ink) 50%,transparent 50%)}

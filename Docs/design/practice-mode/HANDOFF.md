@@ -1,60 +1,63 @@
-# Practice mode
+# Practise a topic or a theme
 
-Practice is where the student solves tasks. Flashcards stay for learning by heart. A session shows one task at a time, checks the answer, and tracks how solid each part of the topic map is.
-
-**Build step 1 only.** Kai tests it with the Math exercises before step 2 starts.
+Start practice from the topic map, for one topic or a whole theme. A session shows one task at a time and checks the answer. The map then shows how well each topic and theme is known.
 
 Follow the Lectern design system: https://claude.ai/artifact/Qy1QgQHqu5tUtF2ZxWPBsX; map colours, radii and type to Theme.swift tokens.
 
-Clickable version: https://claude.ai/artifact/KHPNgsRFdFbzkhewZ5pktd. Where it differs, `boards/*.html` win. `screens/*.png` are stills. All names, dates and numbers are sample data.
+## Boards (`boards/`, stills in `screens/`)
+Interactive, open these first. Their renderer scripts are not for the app.
+- `TopicMap.html`: both Practice buttons work. `?start=level`, `?start=ai`, `?noexam` (no exercises), `&dark`.
+- `Session.html`: a session, start to end. `?scope=theme`, `&dark`.
+- `Math.html`: two linked parts with formula fields.
 
-## Step 1: practise uploaded exercises
-- `Practice-home-first` (+dark): the first visit. Modules without tasks offer **Add exercises**, which opens the module page. If no module has tasks, leave out the "Up next" block.
-- `Practice-home` (+dark): later, with progress. Squares: black solid, half shaky, grey not yet, dashed no task for it.
-- `Module-page-button`, `Topic-map-button`: only the new Practice buttons. The rest of both screens is on dev already.
-- `Math-1-writing`, `-2-checking`, `-3-checked` (+dark), `-4-next-part`, `-5-part-right`: one task with linked parts.
-- `Answer-fields`: Number, Choice, Order, Grid, Term. Math also needs a formula field.
-- `Law-6-source`, `Law-7-ask-ai`: the right pane. Step 1 has only the Source and AI tabs, closed at first.
-- `Session-end` (+dark): what moved up or slipped.
+Static:
+- `Topic-map` (+dark): level, task count and **Practice topic** beside the title; **Practice theme** as first row of the open theme.
+- `Topic-map-levels` (+dark): a theme with solid, shaky and unmeasured topics. `Topic-map-ask-ai`: the same with Ask AI open.
+- `Topic-1-writing`, `-2-hint`, `-3-checking`, `-4-checked` (+dark), `-5-next-part`: one task with two parts.
+- `Topic-end-shaky` (+dark), `-solid`, `-down`: first good session, second good session, a miss on a solid topic.
+- `Theme-1-writing`, `-2-compare`, `Theme-end`: a written answer inside a theme session.
+- `Math-1-writing`, `-2-checked` (+dark), `-3-next-part`. `Answer-fields`: the six fields.
 
-## Step 2, later: AI tasks and written answers
-- AI versions of uploaded tasks, tasks from lectures, and a smaller step after a miss: bottom of `Answer-fields`, `Law-5-follow-up`.
-- Written answers with notes in the margin, and statutes: `Law-1` to `Law-4` (`Law-3-checked` +dark). Formula sheet: `Math-6-formulas`.
-- Card suggestions from misses: `Session-end-full`, `Flashcards-band` (only the band is new), `Card-suggestions` (+dark).
-
-## Behaviour
-- Sessions cover all modules, one module or one topic, never a lecture. No module switcher inside a task.
-- The footer never moves. Check becomes a loading bar, then Revise, a preselected verdict the student can change (1 / 2 / 3), and Continue. Nothing else shifts.
-- The counter counts tasks, not parts. An added task raises the total; the done count never drops.
-- Any equivalent formula is right. Feedback names only the first mistake. The next part starts from the correct result, so a slip costs once.
-- Got it or Partly makes a part shaky. Two Got its at least 3 days apart make it solid. Missed moves it one step down. A hint caps the part at Partly.
-- Up next: missed parts first, then the Focus next topics, then parts never practised.
-- A module without a topic map can still be practised. Its card shows no squares.
-- Ending early keeps finished parts. Solution pages stay hidden in Source until Check.
-
-## Animations
-- `ld` (`.ld i` in the Math and Law boards): bar slides from -100% to 260%, 1.1 s, ease-in-out, repeats while checking.
-- `.prog i` in `css/lectern-pm.css`: width, 0.15 s, ease-out. Same as `ProgressBar`.
-- `blink` (`.caret`, Law): only stands in for the normal text cursor.
-- Reduce Motion: none of these move.
+All tasks, names and levels are samples.
 
 ## Decisions by Kai
-- Uploaded material first, AI tasks on top after that. AI tasks will be needed, because some modules have no exercises.
-- Old exams are not practised. They only rank topics. Tasks never come from flashcards. Solve cards stay retired.
-- Only lectures add topics. The module page never lists topics.
+- Only topics and themes can be practised for now. No Practice home; the "Practice, Soon" sidebar row stays.
+- Nothing is done at once. A skill is done only after it went well twice.
+- The topic map shows the level of every topic and theme. **Focus next** goes from the map.
+- Uploaded exercises only. Never old exams, never flashcards.
+- No right sidebar in practice. No text under skills on the map.
 
-## Not decided: use the default, and tell Kai
-1. A file has no solutions: the AI solves the task at import, and the task says "Answer by AI".
-2. A part asks for a drawing: the student draws on paper, Check shows the solution, and the student picks the verdict.
-3. Session options button on the home: not designed, leave it out.
-4. Asking the AI before Check counts as a hint.
-5. For step 2, ask first: German statutes only or with English, and whether added cards skip Review. The § row must not give away which sections matter.
+## Level
+- **Skill** (a `TopicMap.Part`): count good sessions, 0 to 2. Got it on all its parts in a session: +1. Any Missed: −1. Otherwise no change. At most one step per session, so one session never finishes a skill. 2 = done.
+- **Topic**: solid = every skill that has exercises is done. Shaky = at least one has a good session. Else not yet.
+- **Theme**: solid topics of all its topics. Bar: black solid, grey shaky. "12 / 80 solid" counts the map.
+- No exercises: no ring, no button, but the topic counts in the totals. No exercises in the whole map: plain topic counts, no levels. While searching, themes show hits only.
 
-## Code
-- `PracticeFile.Question` has only text, page, type and marks. Import (`ModuleIntelligence.importPractice`) also has to read the facts, parts, answer fields and solution. Read files that are already uploaded once more. Exams stay as they are.
-- New: saved attempts and a status per topic map part. Each part of a task (A, B, C) links to a topic map part and its verdict counts there; `Evidence` links only whole questions today. Existing libraries must still open.
-- Reuse the answer fields and checks kept from solve cards: `SolveCard`, `SolveChecker`, `SolveExerciseView`, `SolveOptionPicker`, `SolveOrderingView`. The formula check is new.
-- Touches `LibraryWindow` ("Practice, Soon" row), `ModuleView`, `TopicMapScreen`, `ModuleWorkspaceStore`. Follow `StudySessionHeader`, `AskPanel` and `ModuleArt`. Dark module colours: `../module-topic-map/art/palette.json`.
+## Session
+- Starts at once, no dialog. Up to 8 tasks, each once. Skills with the fewest good sessions first, then tasks not seen for longest. A theme mixes its topics, weakest first.
+- Check becomes the loading bar (only if it takes over 0.3 s), then Revise, verdicts and Continue. The footer never moves. Keys are on the buttons.
+- The verdict is preselected and can be changed. After Hint or Revise, preselect Partly at best. Written answers have none preselected; Continue waits for one.
+- The next part starts from the correct result, so a slip costs once. Any equivalent formula is right.
+- Save each finished task at once. End session or quitting counts finished tasks and drops an unfinished one. With none finished, End session goes straight to the map.
+- Back and Back to topic map return to the same topic, theme still open. Back during a session = End session.
+
+## Animations
+- Checking: `@keyframes ld` on `.ld i` in `Session.html`, translateX −100% to 260%, 1.1 s, ease-in-out, repeats.
+- Progress: `.prog i` in `css/lectern-pm.css`, width, 0.15 s, ease-out. Same as `ProgressBar`.
+- Theme chevron as built. Everything else changes at once. Reduce Motion: none move.
+
+## Defaults, not decided by Kai (mention them when you hand over)
+1. No solution in the file: the AI solves it at import and the task says "Answer by AI".
+2. Drawing parts: on paper, then compare with the solution and pick the verdict.
+3. Hint: one sentence, written at import.
+4. A miss takes one good session away, so a solid topic can become shaky again.
+
+## Code (dev 46a4022)
+- `PracticeFile.Question` has only page, text, type and marks. For exercises, `ModuleIntelligence.importPractice` also has to save facts, parts, answer field, solution, hint and the skill of each part. Read already uploaded exercises once more. `Evidence` links whole questions; use it where a part has no skill.
+- New: saved attempts and good sessions per skill, in the module workspace. New fields optional, so existing libraries open. Map updates keep the count while the skill keeps its id; Undo must not lose attempts.
+- `TopicIndex.swift`, `TopicMapScreen.swift`: rings, bars, buttons; remove `focus`, `showFocus`, `focusedRow`.
+- Reuse `SolveCard`, `SolveChecker`, `SolveExerciseView`, `SolveOptionPicker`, `SolveOrderingView`, `StudySessionHeader`. The formula check is new.
+- `TopicPageWindow.swift`: rename the "Practise it" links under a slide to "Asked in", because they open the question and don't start practice.
 
 ## Test
-A real Math sheet from upload to session end. An equivalent formula, a wrong one, Revise, quitting mid-session and reopening. A module without tasks. An old library.
+A real exercise sheet from upload to session end. Two good sessions make a topic solid, one never does. A miss takes it back. Quit mid-session and reopen. A map without exercises. An old library.
