@@ -52,21 +52,23 @@ struct PracticeFields: View {
                         }
                     }
                 }
-            } else {
+            } else if content.variance == nil, content.checkedContent != nil {
                 SolveExerciseView(content: content, practiceAnswers: $session.answers)
+            } else {
+                Text("Check to review the solution and choose your verdict.").foregroundStyle(Theme.quiet)
             }
         case .matching(let rows, let columns, let key):
             Grid(horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
                     Color.clear.frame(width: 80, height: 1)
-                    ForEach(columns, id: \.self) { Text($0).font(Theme.body).foregroundStyle(Theme.quiet) }
+                    ForEach(columns.indices, id: \.self) { Text(columns[$0]).font(Theme.body).foregroundStyle(Theme.quiet) }
                 }
                 ForEach(rows.indices, id: \.self) { i in
                     GridRow {
                         Text(rows[i]).font(Theme.topicSection).gridColumnAlignment(.leading)
                         ForEach(columns.indices, id: \.self) { j in
                             let on = text(i).wrappedValue == String(j)
-                            let checked = session.feedback != nil
+                            let checked = session.feedback?.marks.indices.contains(i) == true
                             let correct = key.indices.contains(i) && key[i] == j
                             Button { text(i).wrappedValue = String(j) } label: {
                                 Text(on ? "●" : "").frame(maxWidth: 136).frame(height: 40)
