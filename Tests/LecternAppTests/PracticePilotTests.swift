@@ -20,8 +20,9 @@ struct PracticePilotTests {
         let store = LibraryStore(rootURL: root)
         try await store.initializeEmptyLibrary()
         let module = try await store.createModule(name: "Math Pilot")
+        let functions = "Compare the rates ηₓʸ for these models: (a) z = e^(bt) (b) z = ln t (c) z = t^q e^(bt) (d) z = t^q ln t"
         let pdf = PDFDocument()
-        for (index, text) in ["A. Add 2 and 3.   B. Explain your method.", "C. Double 4.", "A. Five.   C. Eight."].enumerated() {
+        for (index, text) in ["A. Add 2 and 3.   B. Explain your method.\n" + functions, "C. Double 4.", "A. Five.   C. Eight."].enumerated() {
             let page = PDFPage()
             let annotation = PDFAnnotation(bounds: CGRect(x: 50, y: 450, width: 480, height: 100),
                                            forType: .freeText, withProperties: nil)
@@ -37,9 +38,9 @@ struct PracticePilotTests {
         let skill = TopicMap.Part(title: "Add", sources: [.init(lectureID: lecture.id, page: 1)])
         let secondSkill = TopicMap.Part(title: "Compute", sources: skill.sources)
         let topic = TopicMap.Topic(title: "Arithmetic", parts: [skill, secondSkill])
-        let other = TopicMap.Topic(title: "Other", parts: [.init(title: "Read", sources: skill.sources)])
+        let other = TopicMap.Topic(title: "Growth models", parts: [.init(title: "Read", sources: skill.sources)])
         let empty = TopicMap.Topic(title: "Reading", parts: [.init(title: "Review", sources: skill.sources)])
-        let questions = ["A. Add 2 and 3.", "Unlinked", "B. Explain your method.", "C. Double 4."]
+        let questions = ["A. Add 2 and 3.", functions, "B. Explain your method.", "C. Double 4."]
         let file = PracticeFile(name: "Sheet.pdf", kind: .exercises, questions: questions.enumerated().map {
             .init(page: $0.offset == 3 ? 2 : 1, text: $0.element, type: "Exercise")
         }, pageCount: 3, digest: PromptBuilder.hash(data))
@@ -191,6 +192,48 @@ struct PracticePilotTests {
         newController.workspace = updated
         let again = try await PracticeSession.openTopic(topic.id, store: reopened, controller: newController)
         #expect(again?.tasks == linked.tasks && again?.answers == [.text("")])
+        let opened = try await PracticeSession.openTopic(other.id, store: reopened, controller: newController)
+        let parts = try #require(opened)
+        let original = try #require(parts.current)
+        #expect(parts.tasks.count == 1 && original.pages?.question == 2)
+        #expect(original.task.facts.contains(#"\(\eta_{x}^{y}\)"#))
+        #expect(original.task.parts.map(\.prompt) == [#"\(z = e^{bt}\)"#, #"\(z = \ln t\)"#,
+                                                    #"\(z = t^{q} e^{bt}\)"#, #"\(z = t^{q} \ln t\)"#])
+        var keyed = try #require(parts.sheets.first)
+        keyed.entries[0].verified = true
+        keyed.entries[0].solution = "Whole question"
+        keyed.entries[0].numbers = [.init(label: "Total", answer: "4")]
+        let whole = try #require(try keyed.material(in: updated).first)
+        #expect(whole.id == original.task.id && whole.parts.count == 1)
+        parts.answers = [.text("draft")]
+        parts.selectPart(2)
+        #expect(parts.answers == [.text("")])
+        parts.selectPart(0)
+        #expect(parts.answers == [.text("draft")])
+        for i in [2, 0, 1, 3] {
+            parts.selectPart(i)
+            parts.answers = [.text(String(i))]
+            await parts.submit()
+            parts.verdict = i == 1 ? .missed : .gotIt
+            await parts.advance { attempt in
+                #expect(i == 3)
+                updated = try await reopened.savePracticeAttempt(attempt, moduleID: module.id, revision: updated.revision,
+                                                                 pilot: parts.source(for: attempt.taskID))
+            }
+        }
+        let result = try #require(parts.finished.first)
+        #expect(parts.ended && parts.finished.count == 1 && result.verdict == .partly)
+        #expect(result.responses.map(\.answers) == (0...3).map { [SolveAnswer.text(String($0))] })
+        #expect(PracticeRecord.results([result])[other.parts[0].id] == .missed)
+        newController.workspace = updated
+        let restored = try await PracticeSession.openTopic(other.id, store: reopened, controller: newController)
+        let skip = try #require(restored)
+        await skip.submit()
+        skip.verdict = .gotIt
+        await skip.advance { _ in Issue.record("Partial write") }
+        skip.skip()
+        #expect(skip.ended && skip.finished.isEmpty && skip.responses.isEmpty)
+        #expect(try await reopened.workspace(module.id) == updated)
         let removed = try await reopened.setPracticeKind(nil, moduleID: module.id, fileID: file.id, expected: updated.revision)
         #expect(throws: (any Error).self) { try pilot.material(in: removed) }
         #expect(removed.practice == updated.practice)

@@ -49,7 +49,7 @@ struct PracticeScreen: View {
                     .background(Theme.inset)
                 Rectangle().fill(Theme.border).frame(width: 1)
                 VStack(spacing: 0) {
-                    ScrollView { question(item) }.id(item.responses.count)
+                    ScrollView { question(item) }.id(item.index)
                     footer(item)
                 }
             }.panel(padding: 0).clipShape(RoundedRectangle(cornerRadius: Radius.l))
@@ -94,7 +94,7 @@ struct PracticeScreen: View {
                                          pages: [.init(number: page, skills: [])], file: file))
                     }.buttonStyle(SecondaryButtonStyle())
                 }
-                Button("Skip") {
+                Button(item.task.parts.count > 1 ? "Skip question" : "Skip") {
                     NSApp.keyWindow?.makeFirstResponder(nil)
                     if session.isCurrent(item) { session.skip() }
                 }.buttonStyle(QuietButtonStyle()).disabled(session.saving || session.checking)
@@ -120,19 +120,25 @@ struct PracticeScreen: View {
                 Text("Parts").eyebrow().padding(.top, 8)
                 VStack(spacing: 4) {
                     ForEach(task.parts.indices, id: \.self) { index in
-                        let current = index == item.responses.count
+                        let current = index == item.index
                         HStack(spacing: 12) {
-                            if item.responses.indices.contains(index) {
-                                Circle().fill(item.responses[index].verdict.color).frame(width: 8, height: 8).padding(5)
+                            if let response = item.responses[index] {
+                                Circle().fill(response.verdict.color).frame(width: 8, height: 8).padding(5)
                             } else {
                                 Circle().strokeBorder(current ? Theme.ink : Theme.borderStrong, lineWidth: 2)
                                     .frame(width: 18, height: 18)
                             }
-                            PracticeText("\(letter(index)) · \(task.parts[index].name)", emphasized: true).fontWeight(.semibold)
+                            let name = task.parts[index].name
+                            let label = name.count > 58 && !session.sheets.isEmpty ? "Part " + letter(index) : letter(index) + " · " + name
+                            PracticeText(label, emphasized: true).fontWeight(.semibold)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12).padding(.vertical, 11)
                             .background(current ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
                             .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(current ? Theme.borderStrong : .clear))
+                            .contentShape(Rectangle())
+                            .onTapGesture { if session.isCurrent(item) { session.selectPart(index) } }
+                            .accessibilityAddTraits(session.sheets.isEmpty ? [] : .isButton)
+                            .accessibilityAction { if session.isCurrent(item) { session.selectPart(index) } }
                     }
                 }
             }
@@ -146,7 +152,8 @@ struct PracticeScreen: View {
     private func question(_ item: PracticeSession.Item) -> some View {
         let part = item.part
         return VStack(alignment: .leading, spacing: 16) {
-            PracticeText(item.task.parts.count > 1 ? "Part \(letter(item.responses.count)) · \(part.name)" : "Your answer",
+            let suffix = session.sheets.isEmpty ? " · " + part.name : ""
+            PracticeText(item.task.parts.count > 1 ? "Part " + letter(item.index) + suffix : "Your answer",
                          ink: Theme.quiet, emphasized: true)
                 .eyebrow()
             PracticeText(part.prompt, emphasized: true).font(Theme.heading(20, weight: .semibold)).lineSpacing(3)

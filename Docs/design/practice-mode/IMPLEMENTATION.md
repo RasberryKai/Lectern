@@ -61,3 +61,9 @@ Then open **Arithmetic → … → Open local pilot…** and choose Pilot.json i
 2. Partially answer B, Check, then Skip. Enter 9 for C. Expect Not right. Choose Got it and Continue. The summary should list only questions 1 and 4, with the chosen verdicts.
 3. Quit and relaunch the same lease. Reopen Pilot.json, skip A and confirm B is available with a blank response. Skip B and C. Expect zero completed tasks and no change to progress.
 4. Complete A and skip through the last question. Check that the summary shows A alone. Try saving a fresh template inside the fixture and opening it for manual comparison. Release the slot on exit.
+
+## Indexed multipart exercises
+
+Use the same synthetic fixture. Open Math Pilot → Topic map → Growth models → Practice topic. Verify the shared stem, four lettered rows and one source question. Check that powers render as superscripts, the logarithm uses upright type and the stem shows both scripts. Switch parts, return to a draft, and finish out of order. Continue on the last unfinished part saves one attempt in source order. Skip question discards all work on that question. Check in both appearances.
+
+Only clear consecutive parenthesized letters after a shared stem are split. Ambiguous text and whole-question verified keys stay together. The display projection never rewrites stored indexes or citation text.
