@@ -16,6 +16,33 @@ struct TopicMapFixtureTests {
         try #require(pdf.write(to: url))
     }
 
+    /// Seed only the motion scenario in a fresh QA slot. The QA provider uses fixed six-page readings.
+    @Test func topicMotionFixture() async throws {
+        guard let location = ProcessInfo.processInfo.environment["LECTERN_MOTION_QA_FIXTURE"] else { return }
+        let fixture = URL(fileURLWithPath: location).resolvingSymlinksInPath()
+        let root = fixture.appendingPathComponent("Library")
+        try #require(fixture.deletingLastPathComponent().lastPathComponent == "fixtures")
+        try #require(fixture.lastPathComponent.count == 64)
+        try #require(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Accounting")
+        for i in 1...3 {
+            let pdf = PDFDocument()
+            let url = fixture.appendingPathComponent("FS \(i).pdf")
+            for j in 0..<6 {
+                try lecturePDF(url, number: 6 * (i - 1) + j + 1)
+                let page = try #require(PDFDocument(url: url)?.page(at: 0))
+                pdf.insert(page, at: j)
+            }
+            try #require(pdf.write(to: url))
+            _ = try await store.importPDF(from: url, moduleID: module.id)
+        }
+        for marker in ["lectern-ask-fixture", "lectern-topic-motion"] {
+            try Data().write(to: root.appendingPathComponent(marker), options: .withoutOverwriting)
+        }
+    }
+
     private func seed(_ root: URL) async throws {
         let store = LibraryStore(rootURL: root)
         try await store.initializeEmptyLibrary()
