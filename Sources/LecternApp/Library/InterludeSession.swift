@@ -44,7 +44,7 @@ final class InterludeSession: NSObject, WKNavigationDelegate {
     private var previewGeneration = 0
     var settings = Settings() {
         didSet {
-            if oldValue.track != settings.track { stopPreview() }
+            if oldValue.track != settings.track || oldValue.duel != settings.duel { stopPreview() }
         }
     }
     var best: Int? { records[settings.track]?[settings.difficulty] }

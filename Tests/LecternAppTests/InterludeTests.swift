@@ -106,6 +106,14 @@ struct InterludeTests {
         session.togglePreview(1)
         session.settings.track = 0
         #expect(session.previewTrack == nil)
+        for duel in [true, false] {
+            session.togglePreview(0)
+            #expect(session.previewTrack == 0)
+            session.settings.duel = duel
+            session.preview()
+            let remaining = try await evaluate("return active.size") as? Int
+            #expect(remaining == 0 && session.previewTrack == nil)
+        }
         session.togglePreview(0)
         session.pause() // App or window loses focus.
         let paused = try await evaluate("return active.size") as? Int
