@@ -165,9 +165,7 @@ struct MathPreviewWebView: NSViewRepresentable {
             loadedColorScheme = colorScheme
             loadedAppearance = appearance
 
-            let encodedSource = Data(text.utf8).base64EncodedString()
-            let encodedRuns = (try? JSONEncoder().encode(emphasisRuns))?.base64EncodedString() ?? ""
-            let html = Self.html(encodedSource: encodedSource, encodedRuns: encodedRuns, appearance: appearance, colorScheme: colorScheme)
+            guard let html = documentHTML else { return }
 #if SWIFT_PACKAGE
             let resourceBundle = Bundle.appResources
 #else
@@ -176,6 +174,14 @@ struct MathPreviewWebView: NSViewRepresentable {
             let mathJaxDirectory = resourceBundle.resourceURL?
                 .appendingPathComponent("MathJax", isDirectory: true)
             webView.loadHTMLString(html, baseURL: mathJaxDirectory)
+        }
+
+        var documentHTML: String? {
+            guard let loadedText, let loadedAppearance, let loadedColorScheme else { return nil }
+            let encodedSource = Data(loadedText.utf8).base64EncodedString()
+            let encodedRuns = (try? JSONEncoder().encode(loadedRuns))?.base64EncodedString() ?? ""
+            return Self.html(encodedSource: encodedSource, encodedRuns: encodedRuns,
+                             appearance: loadedAppearance, colorScheme: loadedColorScheme)
         }
 
         func userContentController(

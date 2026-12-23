@@ -44,6 +44,14 @@ struct TopicExampleTests {
     }
 
     @Test func savedMathUsesLocalPreview() async throws {
+        _ = NSApplication.shared
+        // SwiftPM runs outside the app bundle. WebKit can deny the file subresource of
+        // loadHTMLString there. Give the same document explicit access to a disposable
+        // copy of just the bundled MathJax directory, never the library or checkout.
+        let resources = try #require(Bundle.appResources.resourceURL).appendingPathComponent("MathJax")
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.copyItem(at: resources, to: fixture)
+        defer { try? FileManager.default.removeItem(at: fixture) }
         #expect(TopicMapPrompt.explain.contains(#"\(...\)"#))
         #expect(TopicMapPrompt.explain.contains(#"\[...\]"#))
         #expect(MathPreviewAnalysis(text: "$x$ and $$y^2$$").mathText != nil)
@@ -63,14 +71,35 @@ struct TopicExampleTests {
             host.layoutSubtreeIfNeeded()
             let webViews = previews(host)
             try #require(webViews.count == 3)
+            for web in webViews {
+                let coordinator = try #require(web.navigationDelegate as? MathPreviewWebView.Coordinator)
+                let document = try #require(coordinator.documentHTML)
+                let file = fixture.appendingPathComponent(UUID().uuidString + ".html")
+                try document.write(to: file, atomically: true, encoding: .utf8)
+                web.loadFileURL(file, allowingReadAccessTo: fixture)
+            }
             var foundAnswer = false
             for web in webViews {
-                let deadline = ContinuousClock.now.advanced(by: .seconds(8))
-                while ContinuousClock.now < deadline {
-                    try await Task.sleep(for: .milliseconds(50))
+                let ready = """
+                    document.readyState === 'complete' && !!window.MathJax?.startup?.document &&
+                    !!document.querySelector('mjx-container > svg') &&
+                    innerHeight >= document.getElementById('card').offsetHeight
+                    """
+                let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+                while true {
                     host.frame.size = host.fittingSize
                     host.layoutSubtreeIfNeeded()
-                    if (try? await web.evaluateJavaScript("!!document.querySelector('mjx-container svg') && innerHeight >= document.getElementById('card').offsetHeight") as? Bool) == true { break }
+                    if !web.isLoading, (try? await web.evaluateJavaScript(ready) as? Bool) == true { break }
+                    guard ContinuousClock.now < deadline else {
+                        let diagnostic = try await web.evaluateJavaScript("""
+                            [document.readyState, document.baseURI, !!window.MathJax?.startup?.document,
+                             document.getElementById('status')?.textContent, document.querySelectorAll('mjx-container').length,
+                             innerWidth, innerHeight, document.getElementById('card')?.offsetHeight]
+                            """)
+                        Issue.record("MathJax preview did not settle: \(diagnostic)")
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
                 }
                 let result = try await web.evaluateJavaScript("""
                     (() => {
