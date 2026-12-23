@@ -4,6 +4,8 @@ import SwiftUI
 struct PracticeScreen: View {
     @Environment(AppModel.self) private var app
     @Bindable var session: PracticeSession
+    @State private var preview: PagePreview?
+    @State private var memory: [UUID: Int] = [:]
     let controller: TopicController
     let restart: ((PracticeScope) -> Void)?
     let close: () -> Void
@@ -14,7 +16,7 @@ struct PracticeScreen: View {
             if session.ended {
                 ScrollView {
                     PracticeSummary(session: session, look: app.module(controller.moduleID)?.look,
-                                    workspace: controller.workspace, restart: restart, close: close)
+                                    workspace: controller.workspace, restart: session.pilot == nil ? restart : nil, close: close)
                         .frame(maxWidth: 760).padding(.horizontal, 32).padding(.vertical, 40)
                         .frame(maxWidth: .infinity)
                 }
@@ -22,6 +24,9 @@ struct PracticeScreen: View {
                 working
             }
         }.foregroundStyle(Theme.ink).font(Theme.selectionLabel)
+            .sheet(item: $preview) { item in
+                TopicPageWindow(item: item, memory: $memory).frame(minWidth: 820, minHeight: 540)
+            }
     }
 
     private var finishAction: (() -> Void)? {
@@ -31,7 +36,7 @@ struct PracticeScreen: View {
 
     private var header: some View {
         StudySessionHeader(scopeLabel: session.name, backLabel: "topic map", totalCount: session.tasks.count,
-                           completedCount: session.finished.count + (session.ended ? 0 : 1),
+                           completedCount: session.ended ? session.finished.count : session.position + 1,
                            isStudying: false, isEditing: session.saving, isPaneOpen: false,
                            goBack: { end() }, togglePane: {}, practice: true,
                            endSession: finishAction)
@@ -78,6 +83,24 @@ struct PracticeScreen: View {
                 }) { PracticeText(topic.title, ink: Theme.quiet).font(Theme.body).foregroundStyle(Theme.quiet) }
             }
             PracticeText(task.facts).lineSpacing(6)
+            if let pilot = session.pilot,
+               let file = controller.workspace.files.first(where: { $0.id == pilot.fileID }) {
+                let pages = pilot.pages(at: session.position)
+                if let source = TopicSource.practice(file, numbers: [pages.question]) {
+                    Button("Open original page") { show(source) }.buttonStyle(SecondaryButtonStyle())
+                }
+                if session.feedback != nil, let page = pages.solution {
+                    Button("Open solution · page \(page)") {
+                        show(TopicSource(id: file.id, name: file.name, group: .practice,
+                                         pages: [.init(number: page, skills: [])], file: file))
+                    }.buttonStyle(SecondaryButtonStyle())
+                }
+                Button("Skip") {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    session.skip()
+                }.buttonStyle(QuietButtonStyle()).disabled(session.saving || session.checking)
+                    .help("Discard this answer and move on without recording an attempt.")
+            }
             if !task.table.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(task.table.indices, id: \.self) { i in
@@ -117,6 +140,10 @@ struct PracticeScreen: View {
         }.frame(maxWidth: .infinity, alignment: .leading).padding(26)
     }
 
+    private func show(_ source: TopicSource) {
+        preview = PagePreview(moduleID: controller.moduleID, sources: [source], sourceIndex: 0)
+    }
+
     private var question: some View {
         let part = session.part
         return VStack(alignment: .leading, spacing: 16) {
@@ -132,7 +159,7 @@ struct PracticeScreen: View {
                 case .gotIt: "Right"
                 case .partly: "Partly right"
                 case .missed: "Not right"
-                case nil: "Compare with the solution"
+                case nil: session.pilot == nil ? "Compare with the solution" : "Check your work"
                 }
                 note(title, part.solution, feedback.suggestion.map { $0 == .gotIt ? Theme.good : Theme.bad })
             } else if session.hint {
@@ -157,7 +184,7 @@ struct PracticeScreen: View {
                 Button(action: session.revise) { HStack { Text("Revise"); ShortcutKey(text: "R") } }
                     .buttonStyle(QuietButtonStyle()).keyboardShortcut("r", modifiers: [])
                 Spacer(minLength: 0)
-                PracticeVerdicts(selection: $session.verdict)
+                PracticeVerdicts(selection: $session.verdict, binary: session.pilot != nil)
                 Button { Task { await advance() } } label: {
                     HStack { Text("Continue"); ShortcutKey(text: "↩", primary: true) }
                 }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
@@ -166,7 +193,7 @@ struct PracticeScreen: View {
                 if session.loading {
                     CheckingBar()
                     Text("Checking…").foregroundStyle(Theme.quiet)
-                } else {
+                } else if !session.part.hint.isEmpty {
                     Button { session.hint = true; session.helped = true } label: {
                         HStack { Text("Hint"); ShortcutKey(text: "H") }
                     }.buttonStyle(QuietButtonStyle()).keyboardShortcut("h", modifiers: []).disabled(session.checking)
@@ -188,7 +215,7 @@ struct PracticeScreen: View {
     private func advance() async {
         await session.advance { attempt in
             let saved = try await app.store.savePracticeAttempt(attempt, moduleID: controller.moduleID,
-                                                               revision: controller.workspace.revision)
+                                                               revision: controller.workspace.revision, pilot: session.pilot)
             if saved.revision >= controller.workspace.revision { controller.workspace = saved }
         }
     }

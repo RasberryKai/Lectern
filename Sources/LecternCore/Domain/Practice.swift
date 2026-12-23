@@ -113,13 +113,13 @@ public struct PracticeRecord: Codable, Equatable, Sendable {
         return results
     }
 
-    mutating func append(_ attempt: PracticeAttempt) throws {
+    mutating func append(_ attempt: PracticeAttempt, material: [PracticeTask]? = nil) throws {
         let previous = attempts.filter { $0.sessionID == attempt.sessionID }
         if let saved = previous.first(where: { $0.taskID == attempt.taskID }) {
             guard saved == attempt else { throw LectureError.staleSnapshot }
             return
         }
-        guard let task = tasks.first(where: { $0.id == attempt.taskID }),
+        guard let task = (material ?? tasks).first(where: { $0.id == attempt.taskID }),
               !task.parts.isEmpty, task.parts.map(\.skillID) == attempt.skills,
               attempt.responses.count == task.parts.count,
               previous.allSatisfy({ $0.scope == attempt.scope }) else { throw LectureError.staleSnapshot }
@@ -137,11 +137,12 @@ public struct PracticeProgress: Sendable {
     public private(set) var levels = [UUID: PracticeLevel]()
     private var taskIDs = [UUID: Set<UUID>]()
 
-    public init(workspace: ModuleWorkspace) {
-        guard let record = workspace.practice, let map = workspace.map else { return }
+    public init(workspace: ModuleWorkspace, material: [PracticeTask]? = nil) {
+        guard let map = workspace.map else { return }
+        let record = workspace.practice ?? PracticeRecord()
         let counts = record.goodSessions
         var bySkill = [UUID: Set<UUID>]()
-        for task in record.tasks {
+        for task in material ?? record.tasks {
             for part in task.parts { bySkill[part.skillID, default: []].insert(task.id) }
         }
         for topic in map.topics where !topic.hidden {
@@ -166,10 +167,16 @@ public struct PracticeProgress: Sendable {
 }
 
 extension LibraryStore {
-    public func savePracticeAttempt(_ attempt: PracticeAttempt, moduleID: UUID, revision: Int) throws -> ModuleWorkspace {
+    public func savePracticeAttempt(_ attempt: PracticeAttempt, moduleID: UUID, revision: Int,
+                                    pilot: PracticePilot? = nil) throws -> ModuleWorkspace {
         try changeWorkspace(moduleID, expected: revision) { workspace, _ in
-            guard var record = workspace.practice else { throw LectureError.staleSnapshot }
-            try record.append(attempt)
+            var record = workspace.practice ?? PracticeRecord()
+            if let pilot {
+                guard attempt.scope == .topic(pilot.topicID) else { throw LectureError.staleSnapshot }
+                try record.append(attempt, material: pilot.material(in: workspace))
+            } else {
+                try record.append(attempt)
+            }
             workspace.practice = record
         }
     }

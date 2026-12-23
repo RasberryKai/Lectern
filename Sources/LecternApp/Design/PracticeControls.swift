@@ -56,10 +56,11 @@ extension PracticeVerdict {
 
 struct PracticeVerdicts: View {
     @Binding var selection: PracticeVerdict?
+    var binary = false
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(Array(PracticeVerdict.allCases.enumerated()), id: \.offset) { index, verdict in
+            ForEach(Array(PracticeVerdict.allCases.prefix(binary ? 2 : 3).enumerated()), id: \.offset) { index, verdict in
                 let selected = selection == verdict
                 let key = String(index + 1)
                 Button { selection = verdict } label: {

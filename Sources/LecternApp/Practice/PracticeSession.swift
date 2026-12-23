@@ -15,6 +15,8 @@ import SwiftUI
     let name: String
     let topics: [TopicMap.Topic]
     let tasks: [PracticeTask]
+    private(set) var position = 0
+    private(set) var pilot: PracticePilot?
     let before: PracticeProgress
     let check: (PracticeTask.Part, [SolveAnswer]) async -> Feedback
     private(set) var finished: [PracticeAttempt] = []
@@ -30,7 +32,7 @@ import SwiftUI
     var saving = false
     var error: String?
 
-    var task: PracticeTask { tasks[min(finished.count, tasks.count - 1)] }
+    var task: PracticeTask { tasks[min(position, tasks.count - 1)] }
     var part: PracticeTask.Part { task.parts[responses.count] }
     var isTheme: Bool { if case .theme = scope { true } else { false } }
 
@@ -101,16 +103,50 @@ import SwiftUI
             }
             finished.append(attempt)
             responses = []
-            ended = finished.count == tasks.count
+            position += 1
+            ended = position == tasks.count
         } else {
             responses.append(response)
         }
+        resetPart()
+    }
+
+    func skip() {
+        guard !ended, !checking, !saving else { return }
+        position += 1
+        responses = []
+        ended = position == tasks.count
+        resetPart()
+    }
+
+    private func resetPart() {
         feedback = nil
         self.verdict = nil
         hint = false
         helped = false
         error = nil
-        if !ended { answers = Self.blank(part) }
+        answers = ended ? [] : Self.blank(part)
+    }
+
+    static func openSheet(_ data: Data, topicID: UUID, store: LibraryStore,
+                          controller: TopicController) async throws -> PracticeSession {
+        let moduleID = controller.moduleID
+        let pilot = try JSONDecoder().decode(PracticePilot.self, from: data)
+        let workspace = try await store.workspace(moduleID)
+        guard let file = workspace.files.first(where: { $0.id == pilot.fileID }) else { throw LectureError.staleSnapshot }
+        _ = try await store.practicePDF(moduleID: moduleID, file: file)
+        guard workspace.revision == controller.workspace.revision else { throw LectureError.staleSnapshot }
+        return try sheet(pilot, topicID: topicID, workspace: workspace)
+    }
+
+    static func sheet(_ pilot: PracticePilot, topicID: UUID, workspace: ModuleWorkspace) throws -> PracticeSession {
+        let tasks = try pilot.material(in: workspace)
+        guard pilot.topicID == topicID, let topic = workspace.map?.topics.first(where: { $0.id == topicID }),
+              let session = PracticeSession(scope: .topic(topicID), name: topic.title, topics: [topic],
+                                            tasks: tasks, before: PracticeProgress(workspace: workspace, material: tasks),
+                                            check: Feedback.deterministic) else { throw LectureError.staleSnapshot }
+        session.pilot = pilot
+        return session
     }
 
     func end() { ended = true }

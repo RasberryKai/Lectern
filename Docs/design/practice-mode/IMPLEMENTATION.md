@@ -1,6 +1,6 @@
 # Practice foundation
 
-The topic map reads prepared tasks and completed attempts from the optional `ModuleWorkspace.practice` value. A library without this key opens with plain topic counts. Opening the map does not convert uploads or write progress. Production has no session provider yet.
+The topic map reads prepared tasks and completed attempts from the optional `ModuleWorkspace.practice` value. A library without this key opens with plain topic counts. Opening the map does not convert uploads or write progress. Production can open an explicitly selected local pilot for one topic and one exercise sheet.
 
 ## Try it in a QA slot
 
@@ -25,8 +25,33 @@ Run `swift test --filter PracticeSessionTests` to exercise the same session fact
 
 ## Boundaries for the logic pass
 
-A prepared task carries facts, optional table data and parts associated with stable skill IDs. Pass an ordered collection and an asynchronous checker to `PracticeSession`. The QA factory uses only the test library and is gated by the slot bundle. Replace that factory at the map entry point when the start action is defined. The checker returns per-field feedback or an empty list for self-comparison.
+A prepared task carries facts, optional table data and parts associated with stable skill IDs. Pass an ordered collection and an asynchronous checker to `PracticeSession`. The QA factory uses only the test library and is gated by the slot bundle. The separate sheet entry point loads only the selected local key and rechecks the workspace and PDF. The checker returns per-field feedback or an empty list for self-comparison.
 
 Only the final Continue of a task appends an attempt through a revision-checked workspace write. The session keeps partial responses in memory. An unsuccessful save leaves the answer and verdict available. The map projects history through current visible skill IDs, so undo, deletion and restoration never rewrite attempts. Replaying all completed tasks per session lets a later miss supersede an earlier success for the same skill.
 
-Before production, decide source eligibility and provenance, imports and backfill, task selection and ordering, scheduling, formula equivalence, and how to evolve the draft workspace payload. Review the handoff defaults for missing solutions, drawing, hints and regression on a miss. No generation or backfill runs here.
+Before expanding beyond the pilot, decide source eligibility and provenance, imports and backfill, task selection and ordering, scheduling, formula equivalence, and how to evolve the draft workspace payload. Review the handoff defaults for missing solutions, drawing, hints and regression on a miss. No generation or backfill runs here.
+
+## One-sheet pilot
+
+In Topic map, open a topic with linked Exercises. Choose **Practice topic → Save pilot template → [sheet]**. Keep the JSON outside repositories and shared folders. It contains identifiers, hashes and page references. Opening the unchanged file with **Practice topic → Open local pilot…** starts manual review. Select it again after relaunch. No selection is stored in preferences. Opening or skipping never adds an attempt.
+
+The template preserves one entry per linked question in index order. Match each one against its original PDF page and the official solution. Leave identifiers, hashes, ordering and page numbers unchanged. Only set `verified` to true after verifying that specific question. Provide a `solution` string or add a one-based `solutionPage` from the same PDF. Keep the local file private. The app trusts this attestation and cannot independently establish whether a key is official.
+
+For a completely numerical answer, replace `numbers` with an array like `[{"label":"Result","answer":"5"}]`. Use decimal values for the key. Answers can use fractions or a decimal separator. For binary questions leave `numbers` empty and add `"yesNo":[{"label":"Is the result odd?","answer":true}]`. Use at most eight fields of one kind. For mixed, open or uncertain work leave both arrays empty. Use **Open original page** to inspect diagrams. The solution link appears after Check when a verified page is provided.
+
+Only a final **Got it** or **Missed** followed by Continue saves an attempt. A check never selects a verdict. Skip discards all work for the current question. Reopening offers the full sheet again. Completed attempts retain their skill IDs if the source disappears. The pilot key and generated task descriptions stay out of the workspace.
+
+## Pilot QA
+
+Acquire an empty disposable slot using [the QA protocol](../../QA-slots.md). Seed it with the synthetic library and a sibling Pilot.json.
+
+```sh
+LECTERN_PILOT_QA_FIXTURE="/absolute/path/to/fixtures/TOKEN" swift test --filter PracticePilotTests.sheetLifecycle
+```
+
+Build and run that lease. Open **Math Pilot → Topic map → Arithmetic → Practice topic → Open local pilot…** and choose Pilot.json in the fixture. Verify both appearances.
+
+1. Open A's original page, answer 5, Check and open solution page 3. Expect Right with Continue disabled. Choose Missed and Continue.
+2. Partially answer B, Check, then Skip. Enter 9 for C. Expect Not right. Choose Got it and Continue. The summary should list only questions 1 and 4, with the chosen verdicts.
+3. Quit and relaunch the same lease. Reopen Pilot.json, skip A and confirm B is available with a blank response. Skip B and C. Expect zero completed tasks and no change to progress.
+4. Complete A and skip through the last question. Check that the summary shows A alone. Try saving a fresh template inside the fixture and opening it for manual comparison. Release the slot on exit.
