@@ -83,7 +83,10 @@ struct InterludeView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { event in
             if let window = event.object as? NSWindow, window === session.canvas.window { session.pause() }
         }
-        .onDisappear { session.canvas.pauseAllMediaPlayback() }
+        .onDisappear {
+            session.stopPreview()
+            session.canvas.pauseAllMediaPlayback()
+        }
     }
 
     private var overview: some View {
@@ -97,7 +100,7 @@ struct InterludeView: View {
             HStack {
                 overview
                 Spacer()
-                Button { replayGuide = true } label: { Label("How to play", systemImage: "questionmark.circle") }
+                Button { session.stopPreview(); replayGuide = true } label: { Label("How to play", systemImage: "questionmark.circle") }
                     .buttonStyle(QuietButtonStyle())
             }
             ScrollView {
@@ -161,27 +164,34 @@ struct InterludeView: View {
     private func trackRow(_ index: Int) -> some View {
         let item = session.tracks[index]
         let selected = session.settings.track == index
-        return Button { session.settings.track = index } label: {
-            HStack(spacing: 14) {
-                if selected {
-                    Image(systemName: "waveform").foregroundStyle(Theme.accentText).frame(width: 26)
-                } else {
-                    Text(String(format: "%02d", index + 1)).font(Theme.body.monospacedDigit())
-                        .foregroundStyle(Theme.faint).frame(width: 26)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.name).font(Theme.body.weight(.semibold)).foregroundStyle(Theme.ink)
-                    Text(item.subject).font(Theme.small).foregroundStyle(Theme.quiet)
-                }
-                Spacer()
-                Text(item.duration).font(Theme.small.monospacedDigit()).foregroundStyle(Theme.quiet)
+        let playing = session.previewTrack == index
+        let action = playing ? "Stop preview" : "Preview"
+        return HStack(spacing: 0) {
+            Button { session.togglePreview(index) } label: {
+                Image(systemName: playing ? "stop.fill" : "play.fill")
+                    .foregroundStyle(selected ? Theme.accentText : Theme.quiet)
+                    .frame(width: 26, height: 32)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(selected ? Theme.goodWash : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
-            .contentShape(Rectangle())
+            .accessibilityLabel("\(action) \(item.name)")
+            .help("\(action) \(item.name)")
+            Button { session.settings.track = index } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name).font(Theme.body.weight(.semibold)).foregroundStyle(Theme.ink)
+                        Text(item.subject).font(Theme.small).foregroundStyle(Theme.quiet)
+                    }
+                    Spacer()
+                    Text(item.duration).font(Theme.small.monospacedDigit()).foregroundStyle(Theme.quiet)
+                }
+                .padding(.leading, 14).padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .accessibilityAddTraits(selected ? .isSelected : [])
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .padding(.horizontal, 12)
+        .background(selected ? Theme.goodWash : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: selected)
     }
 
@@ -222,11 +232,37 @@ struct InterludeView: View {
         return first.accuracy >= 0.78 ? "Interlude cleared" : "Good warm-up"
     }
 
+    struct ResultLayout {
+        let width: CGFloat
+        let duel: Bool
+
+        var columns: Bool { duel && width >= 680 + 2 * 16 }
+        var cardWidth: CGFloat { columns ? 680 : 456 }
+        var stackActions: Bool { width < 456 + 2 * 16 }
+    }
+
     private var results: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        GeometryReader { proxy in
+            let layout = ResultLayout(width: proxy.size.width, duel: session.settings.duel)
+            ScrollView {
+                resultCard(layout)
+                    .panel(padding: 28)
+                    .frame(maxWidth: layout.cardWidth)
+                    .frame(maxWidth: .infinity)
+                    .padding(16)
+            }
+            .defaultScrollAnchor(.center, for: .alignment)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private func resultCard(_ sizing: ResultLayout) -> some View {
+        let layout = sizing.columns ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 24))
+        let actions = sizing.stackActions ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+        return VStack(alignment: .leading, spacing: 20) {
             Text(track.name).eyebrow()
             Text(resultTitle).font(Theme.heading(36))
-            HStack(spacing: 24) {
+            layout {
                 ForEach(session.results.indices, id: \.self) { index in
                     let result = session.results[index]
                     VStack(alignment: .leading, spacing: 10) {
@@ -244,16 +280,16 @@ struct InterludeView: View {
                             HStack { Text(name); Spacer(); Text("\(result.judgments[i])") }
                         }
                         if let best = session.best, !session.settings.duel { Text("Session best  \(best)").foregroundStyle(Theme.accentText) }
-                    }.frame(width: session.settings.duel ? 300 : 400)
+                    }.frame(maxWidth: .infinity)
                 }
             }.font(Theme.body.monospacedDigit())
-            HStack {
+            actions {
                 overview
-                Spacer()
+                if !sizing.stackActions { Spacer() }
                 Button("Tracks", action: session.setup).buttonStyle(SecondaryButtonStyle())
                 Button("Play again", action: session.start).buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
             }
-        }.panel(padding: 28)
+        }
     }
 }
 
