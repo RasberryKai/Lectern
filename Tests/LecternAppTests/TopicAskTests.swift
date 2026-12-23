@@ -80,7 +80,7 @@ struct TopicAskTests {
             FakeAIProvider(responses: [
                 .init(content: #"{"skills":[{"topic":"Measure leases","part":"Initial liability","pages":[1]}]}"#),
                 .init(content: #"{"skills":[{"topic":"Lease recognition","part":"Initial liability","pages":[1]}]}"#),
-                .init(content: #"{"topics":[[1,2]],"parts":[[2,1]]}"#)
+                .init(content: #"{"topics":[[1,2]],"parts":[[2,1]],"themes":[]}"#)
             ], backend: backend)
         }
         let app = AppModel(store: store, fixtureProviders: providers)
@@ -101,6 +101,102 @@ struct TopicAskTests {
         #expect(requests[2].pdf == nil)
         #expect(!requests[2].prompt.contains(lectures[2].uuidString))
         #expect(try await LibraryStore(rootURL: root).workspace(module.id).map == map)
+    }
+
+    @Test func mathUploadThemeMoveAndUndoPreserveStudyHistory() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let id = try await store.createModule(name: "Probability").id
+        func upload(_ name: String, pages: Int, card: Card) async throws -> UUID {
+            let pdf = PDFDocument()
+            for i in 0..<pages { pdf.insert(PDFPage(), at: i) }
+            let url = root.appendingPathComponent(name + ".pdf")
+            try #require(pdf.write(to: url))
+            let lecture = try await store.importPDF(from: url, moduleID: id)
+            _ = try await store.updateLecture(moduleID: id, lectureID: lecture.id) { $0.cards = [card] }
+            return lecture.id
+        }
+        let event = Card(front: "Test event independence", back: "Compare P(A∩B) with P(A)P(B).", verdict: .good)
+        let density = Card(front: "Factor joint density", back: "Check the product of the marginals.", verdict: .good)
+        let first = try await upload("Events", pages: 1, card: event)
+        var skills = [TopicMap.Skill(topic: "Independence", part: event.front, pages: [1])]
+        skills += (2...20).map { .init(topic: "Topic \($0)", part: "Skill \($0)", pages: [1]) }
+        let reading = try PromptBuilder.json(["skills": skills])
+        let providers = AIBackend.allCases.map { backend in
+            FakeAIProvider(responses: [
+                .init(content: reading),
+                .init(content: #"{"topics":[],"parts":[],"themes":[{"name":"Probability","topics":[1,2,3,4,5,6,7,8,9,10]},{"name":"Statistics","topics":[11,12,13,14,15,16,17,18,19,20]}]}"#),
+                .init(content: #"{"skills":[{"topic":"Independence","part":"Check independence of events","pages":[1]},{"topic":"Independence","part":"Factor joint density","pages":[1,2]},{"topic":"Conditional means","part":"Compute a conditional expectation","pages":[2]}]}"#),
+                .init(content: #"{"topics":[],"parts":[[2,1]],"themes":[{"name":"Statistics","topics":[21]}]}"#),
+                .init(content: #"{"explanation":"Compare joint and marginal probabilities.","question":"0.5 times 0.4?","answer":"0.2"}"#),
+                .init(content: #"{"pages":[]}"#),
+                .init(content: #"{"message":"Done","edits":[{"action":"renameTheme","topic":"Statistics","part":"","value":"Applications","sources":[]},{"action":"moveTopic","topic":"Independence","part":"","value":"Applications","sources":[]}]}"#)
+            ], backend: backend)
+        }
+        let app = AppModel(store: store, fixtureProviders: providers)
+        try await app.reloadNow()
+        let controller = app.topics(id)
+        controller.choose(app, excluding: [])
+        try await settle(controller)
+        let provider = try #require(providers.first { $0.backend == app.settings.backend })
+        let original = try #require(controller.workspace.map?.topics.first)
+        let skill = try #require(original.parts.first)
+        let groups = try #require(controller.workspace.map?.themes)
+        try #require(groups.count == 2)
+        let now = Date()
+        let card = try #require(try await store.studyCatalog(now: now, timeZone: .current).decks.first?.approvedCards.first)
+        let miss = try await store.gradeStudyCard(card, rating: .again, eventID: UUID(), now: now,
+            answeringTime: 3, permitEarly: false, extraNewPerModule: 0, timeZone: .current)
+        let second = try await upload("Densities", pages: 2, card: density)
+        controller.generate(app)
+        try await settle(controller)
+        let topic = try #require(controller.workspace.map?.topics.first)
+        try #require(topic.id == original.id && topic.parts.count == 2)
+        #expect(topic.parts[0].id == skill.id)
+        #expect(topic.parts[0].sources.map(\.lectureID) == [first, second])
+        #expect(topic.parts[1].title == density.front && topic.parts[1].id != skill.id)
+        #expect(topic.lectures.map(\.pages) == [[1, 2], [1]])
+        let updated = try #require(controller.workspace.map)
+        try #require(updated.themes.count == 2 && updated.topics.count == 21)
+        #expect(updated.themes[0] == groups[0])
+        #expect(updated.themes[1].id == groups[1].id)
+        #expect(updated.themes[1].topicIDs == groups[1].topicIDs + [updated.topics[20].id])
+        controller.explain(topic, app: app)
+        for _ in 0..<1000 where !controller.explaining.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        controller.ask(app, "Rename Statistics to Applications and move Independence there")
+        try await settle(controller)
+        let moved = try #require(controller.workspace.map)
+        #expect(moved.changes.map(\.title) == ["Theme renamed", "Topic moved to Applications"])
+        #expect(moved.themes.last?.topicIDs.contains(topic.id) == true)
+        #expect(moved.topics.first?.parts == topic.parts)
+        #expect(moved.topics.first?.detail?.answer == "0.2")
+        let requests = await provider.requests
+        #expect(requests.count == 7)
+        #expect(requests.filter { $0.prompt.contains("Review the module") && $0.pdf == nil }.count == 2)
+        #expect(!requests.contains { $0.prompt.hasPrefix(TopicMapPrompt.sortThemes) })
+        #expect(requests.compactMap(\.pdf).compactMap { PDFDocument(data: $0)?.pageCount } == [1, 2, 3])
+        controller.acknowledge(app, undo: true)
+        try await settle(controller)
+        let reopened = LibraryStore(rootURL: root)
+        let restored = try await reopened.workspace(id)
+        #expect(restored.map?.themes == updated.themes)
+        #expect(restored.map?.topics == moved.topics)
+        #expect(restored.map?.canRedo == true && restored.map?.canUndo == false)
+        #expect(restored.map?.changedMessage == moved.changedMessage && restored.map?.changes == moved.changes)
+        controller.redo(app)
+        try await settle(controller)
+        #expect(controller.workspace.map?.themes == moved.themes)
+        #expect(controller.workspace.map?.canRedo == false && controller.workspace.map?.canUndo == true)
+        #expect(controller.workspace.map?.topics == moved.topics)
+        controller.acknowledge(app, undo: true)
+        try await settle(controller)
+        #expect(controller.workspace.map?.themes == updated.themes)
+        #expect(await provider.requests.count == requests.count)
+        let cards = try #require(try await reopened.studyCatalog(now: now, timeZone: .current).decks.first?.approvedCards)
+        #expect(cards.count == 2)
+        #expect(cards.first { $0.card.id == event.id }?.memory == miss)
     }
 
     @Test func deleteStopAndUndoFromModule() async throws {
@@ -176,6 +272,31 @@ struct TopicAskTests {
         controller.dismissAskFailure()
         #expect(controller.askDraft == "wait for it")
         #expect(controller.error == nil)
+    }
+
+    @Test func newAskDiscardsUndoneChange() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        controller.ask(app, "hide the price")
+        try await settle(controller)
+        controller.acknowledge(app, undo: true)
+        try await settle(controller)
+        #expect(controller.workspace.map?.canRedo == true)
+        controller.ask(app, "what first?")
+        try await settle(controller)
+        #expect(controller.workspace.map?.canRedo == false)
+        #expect(controller.workspace.map?.changes.isEmpty == true)
+        #expect(controller.workspace.map?.topics.first?.parts.first?.hidden == false)
+    }
+
+    @Test func pageButtonsLabelAndSelectOnlyCitedPages() {
+        var index = 1
+        let view = TopicPageButtons(pages: [1, 5, 12], index: Binding(get: { index }, set: { index = $0 }))
+        #expect(view.buttons.map(\.label) == ["1", "5", "12"])
+        #expect(view.buttons.filter(\.selected).map(\.id) == [5])
+        view.buttons[2].select()
+        #expect(view.buttons.filter(\.selected).map(\.id) == [12])
     }
 
     @Test func returnSendsAndEscapeStops() async throws {
