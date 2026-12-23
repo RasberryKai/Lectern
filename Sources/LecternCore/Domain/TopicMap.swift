@@ -57,6 +57,17 @@ public struct TopicMap: Codable, Equatable, Sendable {
     }
     var contents = Contents()
     var previous: Contents?
+    /// Only the most recent Ask AI change can be redone.
+    var redo: Contents?
+    public var canRedo: Bool { redo != nil && previous == nil && !changes.isEmpty }
+
+    mutating func discardRedo() {
+        guard redo != nil else { return }
+        redo = nil
+        changes = []
+        changedMessage = nil
+    }
+
     struct Selection: Codable, Equatable, Sendable {
         let excluded: Set<UUID>
         let readings: [UUID: Reading]
@@ -76,6 +87,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
     }
 
     mutating func recordSelection(from original: TopicMap, excluded: Set<UUID>, notice: String) {
+        discardRedo()
         previous = original.contents
         previousSelection = Selection(excluded: excluded, readings: original.readings)
         changes = []
@@ -123,6 +135,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
         savedChats = chats
         messages = chat?.messages ?? []
         chatUpdatedAt = chat?.updatedAt
+        discardRedo()
         if !changes.isEmpty {
             changes = []
             changedMessage = nil

@@ -93,15 +93,21 @@ struct TopicMapFixtureTests {
         let skills = (1...110).flatMap { topic in
             (1...5).map { TopicMap.Skill(topic: "Topic \(topic)", part: "Skill \($0) of topic \(topic)", pages: [$0, $0 + 5, 12]) }
         }
-        let provider = FakeAIProvider(responses: [.init(content: try PromptBuilder.json(["skills": skills]))])
+        let placements = (0..<11).map { i in
+            TopicMap.Placement(name: "Theme \(i + 1)", topics: Array((10 * i + 1)...(10 * i + 10)))
+        }
+        let groups = try PromptBuilder.json(placements)
+        let provider = FakeAIProvider(responses: [
+            .init(content: try PromptBuilder.json(["skills": skills])),
+            .init(content: #"{"topics":[],"parts":[],"themes":\#(groups)}"#)
+        ])
         let result = try await JobRunner(store: store, providers: [provider])
             .generateMap(module.id, backend: .claudeCLI, model: "opus") { _, _, _ in }
-        var map = try #require(result.map)
+        let map = try #require(result.map)
         #expect(map.topics.count == 110)
-        map.contents.themes = (0..<11).map { i in
-            .init(name: "Theme \(i + 1)", topicIDs: map.topics[(10 * i)..<(10 * i + 10)].map(\.id))
-        }
-        _ = try await store.publish(map, moduleID: module.id, revision: result.revision)
+        #expect(map.themes.map(\.name) == placements.map(\.name))
+        let requests = await provider.requests
+        #expect(requests.count == 2 && requests.last?.pdf == nil)
     }
 
     @Test func incrementalAndBatchAgreeOnSixLectures() async throws {
@@ -118,6 +124,49 @@ struct TopicMapFixtureTests {
         } else {
             try await seed(temporary)
         }
+    }
+
+    @Test func failedGroupingWaitsForAnUpdateAndLegacySortRunsOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let id = try await store.createModule(name: "Methods").id
+        let url = root.appendingPathComponent("Methods.pdf")
+        try lecturePDF(url, number: 1)
+        _ = try await store.importPDF(from: url, moduleID: id)
+        let skills = (1...20).map { TopicMap.Skill(topic: "Topic \($0)", part: "Skill \($0)", pages: [1]) }
+        let sorted = AIResponse(content: #"{"themes":[{"name":"A","topics":[1,2,3,4,5,6,7,8,9,10]},{"name":"B","topics":[11,12,13,14,15,16,17,18,19,20]}]}"#)
+        let provider = FakeAIProvider(responses: [
+            .init(content: try PromptBuilder.json(["skills": skills])),
+            .init(content: #"{"topics":[],"parts":[],"themes":[{"name":"Incomplete","topics":[1]}]}"#),
+            sorted, sorted
+        ])
+        let runner = JobRunner(store: store, providers: [provider])
+        let first = try await runner.generateMap(id, backend: .claudeCLI, model: "test") { _,_,_ in }
+        let flat = try #require(first.map)
+        #expect(flat.topics.count == 20 && flat.themes.isEmpty && !flat.needsThemeMigration)
+        _ = try await runner.sortLegacyMap(id, backend: .claudeCLI, model: "test")
+        _ = try await runner.generateMap(id, backend: .claudeCLI, model: "test", automatic: true) { _,_,_ in }
+        #expect(await provider.requests.count == 2)
+
+        let data = try Data(contentsOf: url)
+        let file = PracticeFile(name: "Practice", kind: .exercises, questions: [], pageCount: 1, digest: PromptBuilder.hash(data))
+        _ = try await store.addPractice([(file, data)], moduleID: id)
+        let updated = try await runner.generateMap(id, backend: .claudeCLI, model: "test", automatic: true) { _,_,_ in }
+        #expect(updated.map?.themes.count == 2 && updated.map?.topics == flat.topics)
+        #expect(await provider.requests.count == 3)
+
+        _ = try await store.changeWorkspace(id) { value, _ in
+            value.map?.contents.themes = nil
+            value.map?.contents.topics[0].parts[0].detail = .init(explanation: "Legacy", question: "Q", answer: "A")
+        }
+        let migrated = try await runner.sortLegacyMap(id, backend: .claudeCLI, model: "test")
+        #expect(migrated.map?.themes.count == 2 && migrated.map?.topics[0].detail == nil)
+        #expect(migrated.map?.topics[0].parts[0].detail?.explanation == "Legacy")
+        _ = try await runner.sortLegacyMap(id, backend: .claudeCLI, model: "test")
+        let requests = await provider.requests
+        #expect(requests.count == 4 && requests.dropFirst().allSatisfy { $0.pdf == nil })
     }
 
     @Test func selectionsAndDeletionSurviveRestartAndFailedReads() async throws {

@@ -77,7 +77,20 @@ struct TopicMapTests {
         value = try await store.acknowledgeMap(module.id, revision: value.revision, undo: true)
         #expect(value.map?.notice == "Exam added" && value.map?.changedFileID == file)
         #expect(value.map?.topics.first?.title == "Before chat")
-        #expect(value.map?.changes.isEmpty == true && value.map?.canUndo == false)
+        #expect(value.map?.changes == [hidden] && value.map?.canUndo == false)
+        #expect(value.map?.canRedo == true)
+        let undoneRevision = value.revision
+        value = try await store.acknowledgeMap(module.id, revision: value.revision, undo: false)
+        #expect(value.map?.notice == nil && value.map?.canRedo == true)
+        await #expect(throws: LectureError.self) {
+            _ = try await store.redoMapChange(module.id, revision: undoneRevision)
+        }
+        value = try await store.newMapChat(module.id, revision: value.revision)
+        #expect(value.map?.canRedo == false && value.map?.changes.isEmpty == true)
+        let clearedRevision = value.revision
+        await #expect(throws: LectureError.self) {
+            _ = try await store.redoMapChange(module.id, revision: clearedRevision)
+        }
 
         value = try await save(changes: [hidden], previous: chat)
         value = try await store.acknowledgeMap(module.id, revision: value.revision, undo: false)

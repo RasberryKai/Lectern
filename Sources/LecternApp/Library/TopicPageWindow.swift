@@ -43,17 +43,7 @@ struct TopicPageWindow: View {
                 Button("Close") { dismiss() }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.cancelAction)
             }.buttonStyle(SecondaryButtonStyle())
             if !fullPDF {
-                ChatChipFlow(horizontalSpacing: 6, verticalSpacing: 6) {
-                    ForEach(item.pages.indices, id: \.self) { i in
-                        let on = index == i
-                        Button { index = i } label: {
-                            Text("\(item.pages[i])").monospacedDigit().fontWeight(on ? .semibold : .regular)
-                        }.buttonStyle(SecondaryButtonStyle(foreground: on ? Theme.canvas : Theme.ink,
-                                                           stroke: on ? Theme.ink : Theme.borderStrong,
-                                                           fill: on ? Theme.ink : Theme.surface))
-                            .accessibilityAddTraits(on ? .isSelected : [])
-                    }
-                }.accessibilityLabel("Pages used in this topic")
+                TopicPageButtons(pages: item.pages, index: $index)
             }
             MapPDFPage(item: item, page: page, fullPDF: fullPDF).id(fullPDF)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).clipShape(RoundedRectangle(cornerRadius: Radius.m))
@@ -71,6 +61,40 @@ struct TopicPageWindow: View {
                 }.font(Theme.selectionLabel).lineSpacing(4)
             }
         }.padding(24).background(Theme.surface)
+    }
+}
+
+struct TopicPageButtons: View {
+    let pages: [Int]
+    @Binding var index: Int
+
+    struct PageButton: Identifiable {
+        let id: Int
+        let selected: Bool
+        let select: () -> Void
+        var label: String { String(id) }
+    }
+
+    var buttons: [PageButton] {
+        pages.enumerated().map { i, page in
+            PageButton(id: page, selected: index == i) { index = i }
+        }
+    }
+
+    var body: some View {
+        ChatChipFlow(horizontalSpacing: 6, verticalSpacing: 6) {
+            ForEach(buttons) { button in
+                let on = button.selected
+                Button(action: button.select) {
+                    Text(verbatim: button.label).monospacedDigit().fontWeight(on ? .semibold : .regular)
+                }.buttonStyle(SecondaryButtonStyle(foreground: on ? Theme.canvas : Theme.ink,
+                                                   stroke: on ? Theme.ink : Theme.borderStrong,
+                                                   fill: on ? Theme.ink : Theme.surface))
+                    .accessibilityLabel(Text(verbatim: button.label))
+                    .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }.accessibilityElement(children: .contain)
+            .accessibilityLabel("Pages used in this topic")
     }
 }
 

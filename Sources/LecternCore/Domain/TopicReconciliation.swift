@@ -2,10 +2,11 @@ import Foundation
 
 extension TopicMap {
     /// Temporary, one-based references into a single generation. No provider-authored
-    /// IDs, titles, pages or question links are ever written back.
+    /// IDs, topic or skill titles, pages or question links are ever written back.
     struct Reconciliation: Decodable, Sendable {
         let topics: [[Int]]
         let parts: [[Int]]
+        var themes: [Placement] = []
     }
 
     // Only the optional provider step can fail open. Publishing and cancellation
@@ -24,7 +25,11 @@ extension TopicMap {
             return
         }
         try Task.checkCancellation()
+        // Validate the two proposals independently against the same snapshot. A failed
+        // merge leaves every original number live. A failed grouping never undoes a merge.
+        let numbered = Dictionary(uniqueKeysWithValues: topics.enumerated().map { ($0.offset + 1, $0.element.id) })
         if let reviewed = review.applying(plan) { contents = reviewed }
+        if !unplaced.isEmpty { _ = place(plan.themes, numbered: numbered) }
     }
 
     struct Review: Encodable, Sendable {
@@ -47,7 +52,13 @@ extension TopicMap {
             let existing: Bool
             let parts: [Item]
         }
-        private enum CodingKeys: CodingKey { case sections }
+        struct ThemeEntry: Encodable {
+            let number: Int
+            let title: String
+            let theme: String?
+        }
+        private enum CodingKeys: CodingKey { case sections, themeIndex }
+        let themeIndex: [ThemeEntry]
         private let contents: Contents
         let sections: [Section]
 
@@ -79,7 +90,14 @@ extension TopicMap {
                 result.append(Section(number: index + 1, title: topic.title, existing: oldTopics.contains(topic.id), parts: items))
             }
             let candidates = result.flatMap(\.parts)
-            guard candidates.count > 1, candidates.contains(where: { !$0.existing }) else { return nil }
+            let needsPlacement = !map.unplaced.isEmpty
+            guard needsPlacement || (candidates.count > 1 && candidates.contains(where: { !$0.existing })) else { return nil }
+            let groups = map.contents.themes ?? []
+            themeIndex = needsPlacement ? map.topics.enumerated().compactMap { i, topic in
+                guard !topic.hidden else { return nil }
+                return ThemeEntry(number: i + 1, title: topic.title,
+                                  theme: groups.first { $0.topicIDs.contains(topic.id) }?.name)
+            } : []
             contents = map.contents
             sections = result
         }
@@ -139,11 +157,27 @@ extension TopicMap {
 
 // Reject extra operations even when a provider does not enforce the output schema.
 extension TopicMap.Reconciliation {
-    init(from decoder: Decoder) throws {
-        let reply = try [String: [[Int]]](from: decoder)
-        guard reply.count == 2, let topics = reply["topics"], let parts = reply["parts"] else {
-            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid merge plan"))
+    private struct Field: Decodable {
+        let merges: [[Int]]?
+        let placements: [TopicMap.Placement]?
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            merges = try? value.decode([[Int]].self)
+            placements = try? value.decode([TopicMap.Placement].self)
         }
-        self.init(topics: topics, parts: parts)
+    }
+
+    init(from decoder: Decoder) throws {
+        let reply = try [String: Field](from: decoder)
+        guard Set(reply.keys).isSubset(of: ["topics", "parts", "themes"]) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown review operation"))
+        }
+        let placements = reply["themes"]?.placements ?? []
+        if let topics = reply["topics"]?.merges, let parts = reply["parts"]?.merges {
+            self.init(topics: topics, parts: parts, themes: placements)
+        } else {
+            self.init(topics: [], parts: [], themes: placements)
+        }
     }
 }

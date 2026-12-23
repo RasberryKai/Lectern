@@ -26,7 +26,7 @@ The map grows with every upload and never undoes your own changes. Uploads and A
 | Not sure if it is the same | Stays separate, you can merge it in chat |
 
 3. A text-only review checks for true duplicates across the module. One existing identity can absorb new equivalents and their citations. Independently testable operations stay separate, even with shared vocabulary. Invalid proposals leave the first pass intact.
-4. Sort surviving topics by name into themes of roughly 4–10. Place only unassigned topics. Leave established names and placements alone. Old large maps get sorted on first opening. If sorting fails, show the full flat list and retry on the next update.
+4. In that same text-only review, sort surviving topics by name into themes of roughly 4–10. Place only unassigned topics. Leave established names and placements alone. Old large maps get sorted on first opening. If sorting fails, show the full flat list and retry on the next update.
 5. The info box shows what changed, with one Undo.
 
 - An upload never merges two published identities. It never splits or moves anything you changed yourself.
@@ -71,7 +71,7 @@ Exam questions that no lecture covers go into one list at the bottom, “Asked, 
 | Search and read material | Finds the pages behind a part | Exists for lectures, add extra material |
 | Change map | Rename a theme, move a topic between themes, add, rename, move, split, merge, hide, pin, question type | New, also used by uploads |
 
-- One message = one change with one Undo. No approve step.
+- One message = one change with one Undo. The same card offers Redo until a new action replaces it. No approve step.
 - Before it adds or splits, the AI has to read the pages. The app refuses a part without a real page.
 - It can hide, but not delete.
 

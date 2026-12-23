@@ -214,6 +214,11 @@ import SwiftUI
         update(app) { try await app.store.deleteMapChat(self.moduleID, chatID: chatID, revision: revision) }
     }
 
+    func redo(_ app: AppModel) {
+        let revision = workspace.revision
+        update(app) { try await app.store.redoMapChange(self.moduleID, revision: revision) }
+    }
+
     func acknowledge(_ app: AppModel, undo: Bool) {
         let revision = workspace.revision
         update(app) { try await app.store.acknowledgeMap(self.moduleID, revision: revision, undo: undo) }

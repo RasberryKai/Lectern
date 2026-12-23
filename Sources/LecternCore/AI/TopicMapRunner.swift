@@ -39,6 +39,7 @@ extension JobRunner {
         let pending = original.unplaced
         guard !pending.isEmpty else { return original }
         var map = original
+        map.discardRedo()
         // nil means a legacy map. Remember even an unsuccessful first attempt until an update.
         if map.contents.themes == nil { map.contents.themes = [] }
         var numbered: [Int: UUID] = [:]
@@ -164,14 +165,19 @@ extension JobRunner {
             return workspace
         }
         // One optional text-only review after all readings, splits and question matches.
-        // Never retry on ordinary sync, exclusion alone or a practice-only change.
+        // A failed combined review must not trigger a second sorting call on opening.
         if changed {
+            if map.needsThemeMigration { map.contents.themes = [] }
             try await map.reconcile(before: before, files: files) { review in
                 try await self.moduleRequest(TopicMap.Reconciliation.self, backend: backend, model: model,
                     prompt: TopicMapPrompt.reconcile + "\n" + PromptBuilder.json(review),
                     schema: TopicMapPrompt.reconciliation)
             }
+        } else if excluding == nil {
+            // A material-only update can retry an earlier incomplete partition.
+            map = try await sortedMap(map, backend: backend, model: model)
         }
+        map.discardRedo()
         if let original = workspace.map, excluding != nil {
             map.recordSelection(from: original, excluded: workspace.excluded, notice: "Lectures updated")
         } else if workspace.map != nil {
@@ -261,6 +267,7 @@ extension JobRunner {
         let reply = try await moduleRequest(Reply.self, backend: backend, model: model,
             prompt: TopicMapPrompt.ask + context + "\nPDF pages in order: " + PromptBuilder.json(search.pages),
             schema: TopicMapPrompt.changes, pdf: pdf)
+        map.discardRedo()
         if !reply.edits.isEmpty {
             if map.previousSelection != nil { map.notice = nil }
             map.previousSelection = nil

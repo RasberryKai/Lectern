@@ -24,11 +24,12 @@ Topics, skills and pages are real. Explanations, exam and slide pictures are sam
 **Themes**
 - Heading in the list only, no page. A click opens or closes it, one open at a time. The number counts its visible topics.
 - From 20 visible topics. Smaller maps keep the plain "All topics" list, with the same row style.
-- After reading, splitting and merging duplicates, one text-only AI call sorts the topic names into themes of about 4 to 10. Every topic is in exactly one.
+- Kai confirmed “Group in the second pass.” After lecture extraction and splitting, one text-only module review identifies true duplicates and assigns surviving visible topics to themes of about 4 to 10. Every visible topic is in exactly one. Never append another sorting call to this review or resend PDFs for it.
+- Validate merges and placements independently. Keep a valid merge if sorting fails. A separate text-only sort is reserved for legacy maps or unplaced topics on updates without extraction or reconciliation.
 - Uploads only place new topics, in a fitting theme or a new one. They never rename or move existing ones. A theme without topics disappears.
 - If sorting fails, keep the map, show the plain list and try again at the next update.
 - Maps made before this feature are sorted once, when next opened.
-- Ask AI can rename a theme and move topics between themes. Same change card, same single Undo.
+- Ask AI can rename a theme and move topics between themes. One change card and one Undo for the whole turn. Keep the card after Undo with Undone and Redo. A new change clears the prior Redo.
 
 **Topic page**
 - One AI call when a topic is first opened writes explanation and example from all its pages, then saves them. Show the text as it arrives, as today.

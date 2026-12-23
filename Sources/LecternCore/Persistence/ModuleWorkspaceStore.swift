@@ -63,6 +63,7 @@ extension LibraryStore {
 
     public func setPracticeKind(_ kind: PracticeFile.Kind?, moduleID: UUID, fileID: UUID) throws -> ModuleWorkspace {
         try changeWorkspace(moduleID) { value, db in
+            value.map?.discardRedo()
             guard let index = value.files.firstIndex(where: { $0.id == fileID }) else { throw LectureError.staleSnapshot }
             if let kind {
                 value.files[index].kind = kind
@@ -76,6 +77,7 @@ extension LibraryStore {
 
     func addPractice(_ batch: [(PracticeFile, Data)], moduleID: UUID) throws -> ModuleWorkspace {
         try changeWorkspace(moduleID) { value, db in
+            value.map?.discardRedo()
             for (file, pdf) in batch {
                 guard !value.files.contains(where: { $0.digest == file.digest }),
                       PromptBuilder.hash(pdf) == file.digest,
@@ -94,7 +96,9 @@ extension LibraryStore {
     public func deleteMap(_ id: UUID, revision: Int) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { value, _ in
             guard let map = value.map else { throw LectureError.staleSnapshot }
-            value.deleted = .init(map: map, cache: value.cache, excluded: value.excluded)
+            var saved = map
+            saved.discardRedo()
+            value.deleted = .init(map: saved, cache: value.cache, excluded: value.excluded)
             value.map = nil
             value.cache = [:]
         }
@@ -134,7 +138,9 @@ extension LibraryStore {
     public func acknowledgeMap(_ id: UUID, revision: Int, undo: Bool) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { workspace, _ in
             guard var map = workspace.map else { throw LectureError.staleSnapshot }
-            if undo, let prior = map.previous {
+            if undo {
+                guard let prior = map.previous else { throw LectureError.staleSnapshot }
+                if !map.changes.isEmpty { map.redo = map.contents }
                 let latest = map
                 if let selection = map.previousSelection {
                     workspace.excludedLectures = selection.excluded
@@ -164,13 +170,35 @@ extension LibraryStore {
                 map.changedFileID = nil
             }
             if undo || !chatChange {
-                map.changes = []
-                map.changedMessage = nil
+                if !chatChange {
+                    map.changes = []
+                    map.changedMessage = nil
+                }
                 map.previous = nil
                 map.previousSelection = nil
             }
             workspace.map = map
         }
+    }
+
+    /// Reapply the exact change without another provider request. Publishing checks the
+    /// revision and lecture digests again, including changes made outside this window.
+    public func redoMapChange(_ id: UUID, revision: Int) throws -> ModuleWorkspace {
+        let workspace = try workspace(id)
+        guard workspace.revision == revision, var map = workspace.map, map.canRedo,
+              let edited = map.redo else { throw LectureError.staleSnapshot }
+        let current = map
+        map.previous = map.contents
+        map.contents = edited
+        map.redo = nil
+        for i in map.topics.indices {
+            let topic = map.topics[i]
+            if map.sameInputs(topic, as: current),
+               let detail = current.topics.first(where: { $0.id == topic.id })?.detail {
+                map.contents.topics[i].detail = detail
+            }
+        }
+        return try publish(map, moduleID: id, revision: revision)
     }
 
     /// Starts an empty Ask AI chat. Its last change stays on the map and can no longer be undone.
