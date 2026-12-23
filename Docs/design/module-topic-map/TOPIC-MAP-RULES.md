@@ -3,10 +3,12 @@
 
 The map grows with every upload and never undoes your own changes. Uploads and Ask AI change it through the same tool, so there is one set of rules and one Undo.
 
-## 1. Topics and parts
+## 1. Themes, topics and skills
+
+- **Themes** are collapsible headings for maps with at least 20 visible topics. They only organise the list. A topic keeps its identity, skills and sources when it moves.
 
 - **Topic** = something you can do, like “Recognise revenue”. Not a lecture or a chapter. 3 to 8 parts.
-- **Part** = the smallest thing one exam question can test, like “Split the price of a bundle”. This is the subtopic. There is no third level.
+- **Skill** (called a part in storage) = the smallest thing one exam question can test, like “Split the price of a bundle”.
 - **Not a part:** company stories, examples, and definitions you only learn by heart. Those are flashcards.
 - Every part points to at least one real page.
 
@@ -23,9 +25,11 @@ The map grows with every upload and never undoes your own changes. Uploads and A
 | A topic now has more than 8 parts | The AI groups related parts and names the new topic for the whole group. The original keeps its name. If grouping fails, use the original name plus “ 2” |
 | Not sure if it is the same | Stays separate, you can merge it in chat |
 
-3. The info box shows what changed, with one Undo.
+3. A text-only review checks for true duplicates across the module. One existing identity can absorb new equivalents and their citations. Independently testable operations stay separate, even with shared vocabulary. Invalid proposals leave the first pass intact.
+4. Sort surviving topics by name into themes of roughly 4–10. Place only unassigned topics. Leave established names and placements alone. Old large maps get sorted on first opening. If sorting fails, show the full flat list and retry on the next update.
+5. The info box shows what changed, with one Undo.
 
-- An upload never renames, merges or deletes. It never splits or moves anything you changed yourself.
+- An upload never merges two published identities. It never splits or moves anything you changed yourself.
 - Several files dropped together count as one update.
 - **Generate topic map** opens a lecture picker. Pick at least one active lecture with slides. New uploads are included by default.
 - **Choose lectures…** leaves lectures out without an AI call. The same rules as deleting a lecture apply to their pages. Undo restores ticks, readings and pages together. Ticking a lecture again can reuse its reading.
@@ -53,18 +57,19 @@ Exam questions that no lecture covers go into one list at the bottom, “Asked, 
 
 ## 4. How it looks
 
-- Topics left, parts in the middle, click a part for explanation, example and sources, Ask AI on the right.
+- Search topics, skills and lecture names on the left. Search opens matching themes and shows matching skills or lectures below the title. Outside search, one theme opens at a time.
 - Topics follow lecture order. **Focus next** appears once an exam is uploaded and shows the most asked topics.
 - No progress squares until Practice exists, because nothing could fill them yet.
-- Explanation and example are written when you first open a part, then saved.
+- Opening a topic streams one concise explanation and worked example from its pages, then saves them. Changes to skills, pages or linked practice questions invalidate the text. Legacy skill explanations stay in storage. Skills are plain text.
+- Each lecture has one tile, most cited pages first. Step through just those pages, see the skills that use each and open it in Prepare. Practice material follows lectures. With Ask AI open, sources follow the example above the skills.
 
 ## 5. How Ask AI changes it
 
 | Tool | Does | Status |
 | --- | --- | --- |
-| Read map | Topics, parts and their sources | New |
+| Read map | Themes, topics, parts and their sources | New |
 | Search and read material | Finds the pages behind a part | Exists for lectures, add extra material |
-| Change map | Add, rename, move, split, merge, hide, pin, question type | New, also used by uploads |
+| Change map | Rename a theme, move a topic between themes, add, rename, move, split, merge, hide, pin, question type | New, also used by uploads |
 
 - One message = one change with one Undo. No approve step.
 - Before it adds or splits, the AI has to read the pages. The app refuses a part without a real page.

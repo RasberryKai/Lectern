@@ -73,11 +73,9 @@ struct TopicMapFixtureTests {
         let final = try await matching.generateMap(ready.id, backend: .claudeCLI, model: "opus") { _,_,_ in }
         #expect(await match.requests.count == 1)
         for i in map.topics.indices {
-            for j in map.topics[i].parts.indices {
-                map.contents.topics[i].parts[j].detail = .init(explanation: "All methods write off the same total. They differ in when.",
+            map.contents.topics[i].detail = .init(explanation: "All methods write off the same total. They differ in when.",
                     question: "What is the annual charge on a €120 asset used for three years?",
                     answer: "With straight-line depreciation and no residual value, €120 divided by 3 gives €40.")
-            }
         }
         map.messages = ["What does the exam ask?", "Compare depreciation methods for 8 marks."]
         _ = try await store.publish(map, moduleID: ready.id, revision: final.revision)
@@ -87,14 +85,23 @@ struct TopicMapFixtureTests {
     /// As big as a real two-course map, with nothing explained yet.
     private func seedLargeMap(_ store: LibraryStore, pdf: URL) async throws {
         let module = try await store.createModule(name: "Large topic map")
-        _ = try await store.importPDF(from: pdf, moduleID: module.id)
+        let pages = try #require(PDFDocument(url: pdf))
+        for i in 1...11 { pages.insert(PDFPage(), at: i) }
+        let source = pdf.deletingLastPathComponent().appendingPathComponent("Practice lecture.pdf")
+        try #require(pages.write(to: source))
+        _ = try await store.importPDF(from: source, moduleID: module.id)
         let skills = (1...110).flatMap { topic in
-            (1...5).map { TopicMap.Skill(topic: "Topic \(topic)", part: "Part \($0) of topic \(topic)", pages: [1]) }
+            (1...5).map { TopicMap.Skill(topic: "Topic \(topic)", part: "Skill \($0) of topic \(topic)", pages: [$0, $0 + 5, 12]) }
         }
         let provider = FakeAIProvider(responses: [.init(content: try PromptBuilder.json(["skills": skills]))])
         let result = try await JobRunner(store: store, providers: [provider])
             .generateMap(module.id, backend: .claudeCLI, model: "opus") { _, _, _ in }
-        #expect(result.map?.topics.count == 110)
+        var map = try #require(result.map)
+        #expect(map.topics.count == 110)
+        map.contents.themes = (0..<11).map { i in
+            .init(name: "Theme \(i + 1)", topicIDs: map.topics[(10 * i)..<(10 * i + 10)].map(\.id))
+        }
+        _ = try await store.publish(map, moduleID: module.id, revision: result.revision)
     }
 
     @Test func incrementalAndBatchAgreeOnSixLectures() async throws {

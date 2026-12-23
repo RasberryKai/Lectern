@@ -24,6 +24,14 @@ public struct TopicMap: Codable, Equatable, Sendable {
         public var id = UUID()
         public var title: String
         public var parts: [Part] = []
+        public var detail: Explanation?
+        public var visibleSkills: [Part] { parts.filter { !$0.hidden }.sorted { $0.pinned && !$1.pinned } }
+        public var lectures: [(id: UUID, pages: [Int])] {
+            let groups = Dictionary(grouping: visibleSkills.flatMap(\.sources), by: \.lectureID)
+            return groups.map { (id: $0.key, pages: Set($0.value.map(\.page)).sorted()) }.sorted {
+                $0.pages.count == $1.pages.count ? $0.id.uuidString < $1.id.uuidString : $0.pages.count > $1.pages.count
+            }
+        }
         var canRegroup: Bool { !edited && !pinned && !hidden }
         public var edited = false
         public var pinned = false
@@ -43,6 +51,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
         let skills: [Skill]
     }
     struct Contents: Codable, Equatable, Sendable {
+        var themes: [Group]?
         var topics: [Topic] = []
         var evidence: [Evidence] = []
     }
@@ -62,6 +71,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
         var next = self
         for id in ids { next.removeLecture(id) }
         next.prune()
+        next.refreshDetails(from: self)
         return next
     }
 
@@ -144,6 +154,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
             contents.topics[index].parts.removeAll { $0.sources.isEmpty && !$0.edited && !asked.contains($0.id) }
         }
         contents.topics.removeAll { $0.parts.isEmpty }
+        trimThemes()
         let ids = Set(topics.flatMap(\.parts).map(\.id))
         for index in contents.evidence.indices {
             if let id = contents.evidence[index].partID, !ids.contains(id) { contents.evidence[index].partID = nil }
@@ -153,7 +164,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
 
 extension TopicMap {
     struct Edit: Codable, Sendable {
-        enum Action: String, Codable, Sendable { case add, rename, move, split, merge, hide, show, pin, unpin, questionType }
+        enum Action: String, Codable, Sendable { case add, rename, move, split, merge, hide, show, pin, unpin, questionType, renameTheme, moveTopic }
         let action: Action
         let topic, part, value: String
         let sources: [Page]
@@ -169,6 +180,7 @@ extension TopicMap {
         guard next.topics.allSatisfy({ $0.parts.count <= 8 }) else {
             throw LibraryError.invalid("Split topics with more than eight parts.")
         }
+        next.trimThemes()
         self = next
     }
 
@@ -201,6 +213,10 @@ extension TopicMap {
         let pageSet = Set(edit.sources)
         if edit.action == .add || edit.action == .split {
             guard !pageSet.isEmpty, pageSet.isSubset(of: read), !edit.part.isEmpty, !edit.topic.isEmpty else { throw invalid }
+        }
+        if edit.action == .renameTheme || edit.action == .moveTopic {
+            try editTheme(edit)
+            return
         }
         var index = topics.firstIndex { $0.title == edit.topic }
         if edit.action == .add && index == nil {
@@ -308,6 +324,8 @@ extension TopicMap.Change {
         for edit in edits {
             let name = edit.part.isEmpty ? edit.topic : edit.part
             switch edit.action {
+            case .renameTheme: result.append(.init(title: "Theme renamed", before: name, after: [edit.value]))
+            case .moveTopic: result.append(.init(title: "Topic moved to \(edit.value)", after: [name]))
             case .rename:
                 if let i = result.lastIndex(where: { $0.after.contains(name) }), let j = result[i].after.firstIndex(of: name) {
                     result[i].after[j] = edit.value

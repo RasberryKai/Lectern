@@ -16,7 +16,7 @@ import SwiftUI
     var total = 0
     var generating = false
     var working = false
-    /// Parts being explained, with the text written so far. Independent of `working` and `generating`.
+    /// Topics being explained, with the text written so far. Independent of `working` and `generating`.
     private(set) var explaining: [UUID: TopicMap.Explanation?] = [:]
     private(set) var explainErrors: [UUID: String] = [:]
     /// Ask AI outlives the sidebar, so closing it keeps the draft, the running question and a failure.
@@ -136,22 +136,19 @@ import SwiftUI
         }
     }
 
-    func explain(_ part: TopicMap.Part, app: AppModel) {
-        let id = part.id
-        guard part.detail == nil, explaining[id] == nil else { return }
+    func explain(_ topic: TopicMap.Topic, app: AppModel) {
+        let id = topic.id
+        guard topic.detail == nil, explaining[id] == nil else { return }
         explaining[id] = .some(nil)
         explainErrors[id] = nil
         Task {
             defer { explaining[id] = nil }
             do {
-                let result = try await app.runner.explainPart(id, in: moduleID, backend: app.settings.backend,
+                let result = try await app.runner.explainTopic(id, in: moduleID, backend: app.settings.backend,
                                                               model: app.settings.selectedModel) { draft in
                     Task { @MainActor in self.show(draft, for: id) }
                 }
-                // Another part may have been saved in the meantime, so take over only this one.
-                if let detail = result.map?.topics.flatMap(\.parts).first(where: { $0.id == id })?.detail {
-                    workspace.setExplanation(detail, partID: id)
-                }
+                workspace.takeExplanation(for: id, from: result)
             } catch { explainErrors[id] = error.localizedDescription }
         }
     }

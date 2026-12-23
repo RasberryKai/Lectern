@@ -113,7 +113,7 @@ struct TopicAskPanel: View {
                             Text(name).foregroundStyle(Theme.accentText).padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.s))
                         }
-                    }.padding(.vertical, 10)
+                    }.padding(.vertical, 12)
                 }
             }.padding(.horizontal, 14)
             Divider()

@@ -141,7 +141,7 @@ extension LibraryStore {
                     map.readings = selection.readings
                 }
                 map.contents = prior
-                map.keepExplanations(from: latest, base: prior)
+                let restored = map
                 let available = Set(workspace.files.map(\.id))
                 map.contents.evidence.removeAll { !available.contains($0.fileID) }
                 for i in map.contents.topics.indices {
@@ -150,6 +150,13 @@ extension LibraryStore {
                     }
                 }
                 map.prune()
+                map.refreshDetails(from: restored)
+                for i in map.topics.indices where map.topics[i].detail == nil {
+                    let topic = map.topics[i]
+                    if map.sameInputs(topic, as: latest) {
+                        map.contents.topics[i].detail = latest.topics.first { $0.id == topic.id }?.detail
+                    }
+                }
             }
             let chatChange = !map.changes.isEmpty
             if !undo || !chatChange {
@@ -194,17 +201,12 @@ extension LibraryStore {
     }
 
     /// Adds an explanation without a new revision, so it never invalidates a map change that is being prepared.
-    func saveExplanation(_ detail: TopicMap.Explanation, partID: UUID, readFrom source: TopicMap, moduleID: UUID) throws -> ModuleWorkspace {
+    func saveExplanation(_ detail: TopicMap.Explanation, topicID: UUID, readFrom source: TopicMap, moduleID: UUID) throws -> ModuleWorkspace {
         try Task.checkCancellation()
         return try changeWorkspace(moduleID, newRevision: false) { value, _ in
-            guard var map = value.map, let old = source.topics.flatMap(\.parts).first(where: { $0.id == partID }),
-                  let i = map.topics.firstIndex(where: { $0.parts.contains { $0.id == partID } }),
-                  let j = map.topics[i].parts.firstIndex(where: { $0.id == partID }),
-                  map.topics[i].parts[j].title == old.title, map.practice(partID) == source.practice(partID),
-                  old.sources.allSatisfy({ map.topics[i].parts[j].sources.contains($0) &&
-                      map.readings[$0.lectureID]?.digest == source.readings[$0.lectureID]?.digest })
-            else { throw LectureError.staleSnapshot }
-            if map.topics[i].parts[j].detail == nil { map.contents.topics[i].parts[j].detail = detail }
+            guard var map = value.map, let i = map.topics.firstIndex(where: { $0.id == topicID }),
+                  map.sameInputs(map.topics[i], as: source) else { throw LectureError.staleSnapshot }
+            map.contents.topics[i].detail = map.topics[i].detail ?? detail
             value.map = map
         }
     }
@@ -229,7 +231,7 @@ extension LibraryStore {
             }
             try Task.checkCancellation()
             var map = map
-            if let base, let latest = value.map { map.keepExplanations(from: latest, base: base) }
+            if base != nil, let latest = value.map { map.refreshDetails(from: latest) }
             value.deleted = nil
             value.map = map
         }

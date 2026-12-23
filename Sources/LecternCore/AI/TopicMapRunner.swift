@@ -5,9 +5,10 @@ extension ChatSourceToolContract {
     static func readMap(_ map: TopicMap) throws -> String {
         var topics = map.topics
         for i in topics.indices {
+            topics[i].detail = nil
             for j in topics[i].parts.indices { topics[i].parts[j].detail = nil }
         }
-        return try PromptBuilder.json(topics)
+        return try PromptBuilder.json(topics) + "\nThemes by topic ID: " + PromptBuilder.json(map.contents.themes ?? [])
     }
 
     static func searchMaterial(_ map: TopicMap, files: [PracticeFile]) throws -> String {
@@ -31,6 +32,43 @@ extension JobRunner {
     private struct Matches: Decodable { let matches: [Match] }
     private struct Pages: Decodable { let pages: [TopicMap.Page] }
     private struct Reply: Decodable { let message: String; let edits: [TopicMap.Edit] }
+
+    private struct Sorting: Decodable { let themes: [TopicMap.Placement] }
+
+    private func sortedMap(_ original: TopicMap, backend: AIBackend, model: String) async throws -> TopicMap {
+        let pending = original.unplaced
+        guard !pending.isEmpty else { return original }
+        var map = original
+        // nil means a legacy map. Remember even an unsuccessful first attempt until an update.
+        if map.contents.themes == nil { map.contents.themes = [] }
+        var numbered: [Int: UUID] = [:]
+        var titles: [Int: String] = [:]
+        for (i, topic) in map.topics.enumerated() where pending.contains(topic.id) {
+            numbered[i + 1] = topic.id
+            titles[i + 1] = topic.title
+        }
+        try Task.checkCancellation()
+        do {
+            let result = try await moduleRequest(Sorting.self, backend: backend, model: model,
+                prompt: TopicMapPrompt.sortThemes + "\nExisting themes: " +
+                    PromptBuilder.json(map.contents.themes?.map(\.name) ?? []) + "\nUnplaced: " + PromptBuilder.json(titles),
+                schema: TopicMapPrompt.placements)
+            _ = map.place(result.themes, numbered: numbered)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // Incomplete assignments stay private. The index falls back to the full flat list.
+        }
+        try Task.checkCancellation()
+        return map
+    }
+
+    public func sortLegacyMap(_ id: UUID, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
+        let workspace = try await store.workspace(id)
+        guard let map = workspace.map, map.needsThemeMigration else { return workspace }
+        let sorted = try await sortedMap(map, backend: backend, model: model)
+        return try await store.publish(sorted, moduleID: id, revision: workspace.revision, base: map.contents)
+    }
 
     public func generateMap(_ id: UUID, backend: AIBackend, model: String,
                             automatic: Bool = false, excluding: Set<UUID>? = nil,
@@ -119,12 +157,6 @@ extension JobRunner {
                 map.contents.evidence.removeAll { $0.fileID == file.id && $0.question == index + 1 }
                 let part = UUID(uuidString: match.part)
                 map.contents.evidence.append(.init(fileID: file.id, question: index + 1, partID: part))
-                if file.kind == .exercises, let part { map.clearExplanation(part) }
-            }
-        }
-        if oldMaterial != map.material {
-            for part in before.evidence where oldMaterial[part.fileID] != map.material[part.fileID] {
-                if let id = part.partID { map.clearExplanation(id) }
             }
         }
         map.prune()
@@ -182,28 +214,35 @@ extension JobRunner {
     }
 
     /// `progress` gets everything written so far, each time more arrives.
-    public func explainPart(_ partID: UUID, in id: UUID, backend: AIBackend, model: String,
+    public func explainTopic(_ topicID: UUID, in id: UUID, backend: AIBackend, model: String,
                             progress: @escaping @Sendable (TopicMap.Explanation) -> Void = { _ in }) async throws -> ModuleWorkspace {
         try await store.assertModuleEditable(moduleID: id)
         let workspace = try await store.workspace(id)
-        guard let map = workspace.map, let i = map.topics.firstIndex(where: { $0.parts.contains(where: { $0.id == partID }) }),
-              let j = map.topics[i].parts.firstIndex(where: { $0.id == partID }) else { throw LectureError.staleSnapshot }
-        let part = map.topics[i].parts[j]
-        if part.detail != nil { return workspace }
-        var pages = part.sources
-        for evidence in map.evidence where evidence.partID == partID {
+        guard let map = workspace.map, let topic = map.topics.first(where: { $0.id == topicID && !$0.hidden })
+        else { throw LectureError.staleSnapshot }
+        if topic.detail != nil { return workspace }
+        let skills = topic.visibleSkills
+        let ids = Set(skills.map(\.id))
+        var pages = skills.flatMap(\.sources)
+        for evidence in map.evidence where evidence.partID.map(ids.contains) == true {
             if let file = workspace.files.first(where: { $0.id == evidence.fileID }),
                file.questions.indices.contains(evidence.question - 1) {
                 let source = TopicMap.Page(lectureID: file.id, page: file.questions[evidence.question - 1].page)
                 if file.kind == .exercises { pages.insert(source, at: 0) } else { pages.append(source) }
             }
         }
+        var seen = Set<TopicMap.Page>()
+        pages = pages.filter { seen.insert($0).inserted }
+        guard !pages.isEmpty else { throw LibraryError.invalid("No pages available for this topic.") }
         let pdf = try await readPages(pages, from: workspace, id: id)
         let draft = ExplanationDraft(progress)
         let detail = try await moduleRequest(TopicMap.Explanation.self, backend: backend, model: model,
-            prompt: TopicMapPrompt.explain + "\n" + part.title, schema: TopicMapPrompt.explanation, pdf: pdf,
+            prompt: TopicMapPrompt.explain + "\n" + topic.title + "\nSkills: " +
+                PromptBuilder.json(skills.map(\.title)), schema: TopicMapPrompt.explanation, pdf: pdf,
             onLiveText: draft.append)
-        return try await store.saveExplanation(detail, partID: partID, readFrom: map, moduleID: id)
+        guard [detail.explanation, detail.question, detail.answer].allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        else { throw AIError.invalidResponse("The topic explanation was incomplete.") }
+        return try await store.saveExplanation(detail, topicID: topicID, readFrom: map, moduleID: id)
     }
 
     public func askMap(_ question: String, in id: UUID, backend: AIBackend, model: String,
@@ -228,6 +267,7 @@ extension JobRunner {
             map.previous = map.contents
             let read = Set(search.pages.filter { map.readings[$0.lectureID] != nil })
             try ChatSourceToolContract.changeMap(&map, edits: reply.edits, read: read, automatic: false)
+            map = try await sortedMap(map, backend: backend, model: model)
             map.changes = TopicMap.Change.list(reply.edits)
             map.changedMessage = map.messages.count + 1
         }
@@ -257,31 +297,29 @@ private final class ExplanationDraft: @unchecked Sendable {
 }
 
 extension TopicMap {
-    /// The practice questions behind a part. An explanation is out of date once they change.
-    func practice(_ id: UUID) -> Set<String> {
-        Set(evidence.filter { $0.partID == id }.map { "\($0.fileID) \($0.question) \(material[$0.fileID]?.rawValue ?? "")" })
-    }
-
-    /// Keeps what was written while a longer change was being prepared from `base`.
-    mutating func keepExplanations(from latest: TopicMap, base: Contents) {
-        let old = Set(base.topics.flatMap(\.parts).filter { $0.detail != nil }.map(\.id))
-        let written = latest.topics.flatMap(\.parts).filter { $0.detail != nil && !old.contains($0.id) }
-        for part in written {
-            for i in topics.indices {
-                guard let j = topics[i].parts.firstIndex(where: { $0.id == part.id }) else { continue }
-                let current = topics[i].parts[j]
-                if current.detail == nil, current.title == part.title, practice(part.id) == latest.practice(part.id) {
-                    contents.topics[i].parts[j].detail = part.detail
-                }
-            }
+    /// Only inputs used to write the topic matter. A theme move or pin keeps the text.
+    func sameInputs(_ topic: Topic, as other: TopicMap) -> Bool {
+        guard let old = other.topics.first(where: { $0.id == topic.id }), topic.title == old.title else { return false }
+        let skills = topic.parts.filter { !$0.hidden }
+        let prior = old.parts.filter { !$0.hidden }
+        guard skills.count == prior.count else { return false }
+        for (skill, previous) in zip(skills, prior) {
+            guard skill.id == previous.id, skill.title == previous.title, skill.sources == previous.sources,
+                  skill.sources.allSatisfy({ readings[$0.lectureID]?.digest == other.readings[$0.lectureID]?.digest })
+            else { return false }
         }
+        let ids = Set(skills.map(\.id))
+        let links = evidence.filter { $0.partID.map(ids.contains) == true }
+        return links == other.evidence.filter { $0.partID.map(ids.contains) == true }
+            && links.allSatisfy { material[$0.fileID] == other.material[$0.fileID] }
     }
 
-    mutating func clearExplanation(_ id: UUID) {
+    /// Include explanations streamed during generation only if they still describe the saved pages.
+    mutating func refreshDetails(from latest: TopicMap) {
         for i in topics.indices {
-            if let j = topics[i].parts.firstIndex(where: { $0.id == id }) {
-                contents.topics[i].parts[j].detail = nil
-            }
+            let topic = topics[i]
+            let detail = latest.topics.first { $0.id == topic.id }?.detail
+            contents.topics[i].detail = detail != nil && sameInputs(topic, as: latest) ? detail : nil
         }
     }
 }

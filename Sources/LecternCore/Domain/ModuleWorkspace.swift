@@ -59,9 +59,10 @@ public struct ModuleWorkspace: Codable, Equatable, Sendable {
     public var canRestoreMap: Bool { deleted != nil }
     public init() {}
 
-    public mutating func setExplanation(_ detail: TopicMap.Explanation, partID: UUID) {
-        guard let i = map?.topics.firstIndex(where: { $0.parts.contains { $0.id == partID } }),
-              let j = map?.topics[i].parts.firstIndex(where: { $0.id == partID }) else { return }
-        map?.contents.topics[i].parts[j].detail = detail
+    public mutating func takeExplanation(for id: UUID, from result: ModuleWorkspace) {
+        guard let source = result.map, let current = map,
+              let i = current.topics.firstIndex(where: { $0.id == id }),
+              current.sameInputs(current.topics[i], as: source) else { return }
+        map?.contents.topics[i].detail = source.topics.first { $0.id == id }?.detail
     }
 }
