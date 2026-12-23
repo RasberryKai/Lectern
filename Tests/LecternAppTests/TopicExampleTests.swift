@@ -43,6 +43,16 @@ struct TopicExampleTests {
         }
     }
 
+    @Test func practiceOnlyTypesetsDelimitedMath() {
+        for source in ["From $5 to $10", "f(x) = 2 − 4x / (x² + 3)", #"Missing \(x"#, "a/b"] {
+            #expect(PracticeText(source).preview == nil)
+        }
+        for source in [#"\(\sqrt{3}\)"#, "$x$", "$$y^2$$", #"\[f(x)=2-\frac{4x}{x^2+3}\]"#] {
+            #expect(PracticeText(source).preview != nil)
+            #expect(PracticeText(source, enabled: false).preview == nil)
+        }
+    }
+
     @Test func savedMathUsesLocalPreview() async throws {
         _ = NSApplication.shared
         // SwiftPM runs outside the app bundle. WebKit can deny the file subresource of
@@ -65,12 +75,13 @@ struct TopicExampleTests {
         for (width, scheme) in [(CGFloat(280), ColorScheme.dark), (720, .light)] {
             let view = VStack(alignment: .leading, spacing: 14) {
                 ExplanationContent(detail: detail, writing: false)
+                PracticeText(#"\[f(x)=2-\frac{4x}{x^2+3}\]"#).font(Theme.selectionLabel)
             }.frame(width: width).environment(\.colorScheme, scheme)
             let host = NSHostingView(rootView: view)
             host.frame.size = host.fittingSize
             host.layoutSubtreeIfNeeded()
             let webViews = previews(host)
-            try #require(webViews.count == 3)
+            try #require(webViews.count == 4)
             for web in webViews {
                 let coordinator = try #require(web.navigationDelegate as? MathPreviewWebView.Coordinator)
                 let document = try #require(coordinator.documentHTML)
@@ -79,6 +90,7 @@ struct TopicExampleTests {
                 web.loadFileURL(file, allowingReadAccessTo: fixture)
             }
             var foundAnswer = false
+            var foundPracticeFraction = false
             for web in webViews {
                 let ready = """
                     document.readyState === 'complete' && !!window.MathJax?.startup?.document &&
@@ -115,7 +127,8 @@ struct TopicExampleTests {
                       }
                       return [!!node.querySelector('mjx-container > svg'), boxes.every(b => b.bottom <= innerHeight + 1),
                               boxes.every(b => b.right <= innerWidth + 1), !!node.querySelector('mjx-container[display=true]'),
-                              node.textContent.endsWith('substituting first gives the same derivative.')];
+                              node.textContent.endsWith('substituting first gives the same derivative.'),
+                              !!node.querySelector('svg [data-mml-node="mfrac"]') && !node.textContent.includes('substituting first')];
                     })()
                     """)
                 let checks = try #require(result as? [Bool])
@@ -124,8 +137,10 @@ struct TopicExampleTests {
                     Issue.record("Failed geometry or math: \(checks) \(info)")
                 }
                 if checks[3] && checks[4] { foundAnswer = true }
+                if checks[3] && checks[5] { foundPracticeFraction = true }
             }
             #expect(foundAnswer)
+            #expect(foundPracticeFraction)
         }
     }
 }

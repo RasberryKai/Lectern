@@ -28,7 +28,7 @@ struct PracticeSummary: View {
                     if let from = session.before.levels[topic.id], let to = after.levels[topic.id] {
                         Divider()
                         HStack(spacing: 10) {
-                            Text(topic.title)
+                            PracticeText(topic.title)
                             Spacer()
                             PracticeRing(level: from, size: 18)
                             Image(systemName: "arrow.right").foregroundStyle(Theme.faint)
@@ -45,8 +45,8 @@ struct PracticeSummary: View {
                     let verdict = session.finished[i].verdict
                     Divider()
                     HStack(spacing: 8) {
-                        Text(task.title)
-                        Text("· \(task.source)").foregroundStyle(Theme.quiet)
+                        PracticeText(task.title)
+                        PracticeText("· \(task.source)", ink: Theme.quiet).foregroundStyle(Theme.quiet)
                         Spacer()
                         Circle().fill(verdict.color).frame(width: 7, height: 7)
                         Text(verdict.rawValue).font(Theme.body).foregroundStyle(Theme.quiet).frame(width: 56)

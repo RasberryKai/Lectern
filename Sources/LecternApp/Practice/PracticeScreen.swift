@@ -69,22 +69,23 @@ struct PracticeScreen: View {
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 if let module = app.module(controller.moduleID) { ModuleTile(look: module.look, size: 22) }
-                Text(task.source).eyebrow()
+                PracticeText(task.source, ink: Theme.quiet, emphasized: true).eyebrow()
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text(task.title).font(Theme.heading(24))
+                PracticeText(task.title, emphasized: true).font(Theme.heading(24))
                 if session.isTheme, let topic = session.topics.first(where: { topic in
                     topic.visibleSkills.contains { $0.id == session.part.skillID }
-                }) { Text(topic.title).font(Theme.body).foregroundStyle(Theme.quiet) }
+                }) { PracticeText(topic.title, ink: Theme.quiet).font(Theme.body).foregroundStyle(Theme.quiet) }
             }
-            Text(task.facts).lineSpacing(6)
+            PracticeText(task.facts).lineSpacing(6)
             if !task.table.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(task.table.indices, id: \.self) { i in
                         if i > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
                         HStack(spacing: 0) {
                             ForEach(task.table[i].indices, id: \.self) { j in
-                                Text(task.table[i][j]).monospacedDigit()
+                                PracticeText(task.table[i][j], ink: i == 0 ? Theme.quiet : Theme.ink,
+                                             alignment: j == 0 ? .leading : .trailing).monospacedDigit()
                                     .frame(minWidth: j == 0 ? 114 : 0, maxWidth: .infinity,
                                            alignment: j == 0 ? .leading : .trailing)
                             }
@@ -105,7 +106,7 @@ struct PracticeScreen: View {
                                 Circle().strokeBorder(current ? Theme.ink : Theme.borderStrong, lineWidth: 2)
                                     .frame(width: 18, height: 18)
                             }
-                            Text("\(letter(index)) · \(task.parts[index].name)").fontWeight(.semibold)
+                            PracticeText("\(letter(index)) · \(task.parts[index].name)", emphasized: true).fontWeight(.semibold)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12).padding(.vertical, 11)
                             .background(current ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
@@ -119,10 +120,11 @@ struct PracticeScreen: View {
     private var question: some View {
         let part = session.part
         return VStack(alignment: .leading, spacing: 16) {
-            Text(session.task.parts.count > 1 ? "Part \(letter(session.responses.count)) · \(part.name)" : "Your answer")
+            PracticeText(session.task.parts.count > 1 ? "Part \(letter(session.responses.count)) · \(part.name)" : "Your answer",
+                         ink: Theme.quiet, emphasized: true)
                 .eyebrow()
-            Text(part.prompt).font(Theme.heading(20, weight: .semibold)).lineSpacing(3)
-            if let given = part.given { Text(given).panel(padding: 10, fill: Theme.inset) }
+            PracticeText(part.prompt, emphasized: true).font(Theme.heading(20, weight: .semibold)).lineSpacing(3)
+            if let given = part.given { PracticeText(given).panel(padding: 10, fill: Theme.inset) }
             PracticeFields(session: session).padding(.top, 6)
                 .disabled(session.checking || session.feedback != nil)
             if let feedback = session.feedback {
@@ -144,7 +146,7 @@ struct PracticeScreen: View {
     private func note(_ title: String, _ detail: String, _ color: Color?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).eyebrow(color: color ?? Theme.quiet)
-            Text(detail).lineSpacing(5)
+            PracticeText(detail).lineSpacing(5)
         }.padding(.leading, 17).padding(.vertical, 2)
             .overlay(alignment: .leading) { Rectangle().fill(color ?? Theme.borderStrong).frame(width: 3) }
     }

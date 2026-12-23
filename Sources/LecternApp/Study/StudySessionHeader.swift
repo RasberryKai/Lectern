@@ -65,7 +65,7 @@ struct StudySessionHeader: View {
                 .fixedSize()
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(practice ? "Practice" : "Study").font(Theme.heading(practice ? 18 : 17)).layoutPriority(1)
-                Text(scopeLabel).font(Theme.body).foregroundStyle(Theme.quiet).truncationMode(.tail)
+                PracticeText(scopeLabel, ink: Theme.quiet, enabled: practice).font(Theme.body).foregroundStyle(Theme.quiet).truncationMode(.tail)
             }
             .lineLimit(1)
             .accessibilityElement(children: .combine)

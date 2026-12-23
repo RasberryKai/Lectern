@@ -14,7 +14,7 @@ Build and run that lease with `scripts/qa-slot.py`. Open **Psychology & OB → T
 
 - In **Motivation and rewards**, open the motivation topic. Enter 2.16 and 3, then Check. Expect Partly right with no verdict selected and Continue disabled. Revise, change 3 to 2.1 and check again. Expect Right with no verdict selected. Choose Missed with 2 and Continue to the matching table. Choose Instrumentality for Mia and Expectancy for Jon. Check, choose Got it with 1, Continue and end early. Only the completed task should appear.
 - Open **Practice theme**. The first task is written. Compare it with the solution, select a verdict and continue. Quitting discards the next unfinished task. Relaunch the same lease to check the saved result.
-- **Applications** contains linked derivatives and extrema, ordering and a booking grid. Formulas always use manual comparison, including the listed examples.
+- **Applications** contains linked derivatives and extrema, ordering and a booking grid. Use a freshly seeded fixture. In **Study a function**, verify the stacked fraction in the facts, both derivative labels and denominators, Hint, the worked answer and the provided derivative on the next part. Try light and dark appearances. Formulas always use manual comparison, including the listed examples.
 - **Further reading** has no tasks. Search for a topic to check hit counts.
 
 ## Deterministic feedback

@@ -109,6 +109,7 @@ struct MathPreviewWebView: NSViewRepresentable {
         let emphasized: Bool
         let ink: Color.Resolved
         let lineHeight: CGFloat
+        var alignment: TextAlignment = .leading
 
         var cssInk: String {
             "color(srgb \(ink.red) \(ink.green) \(ink.blue) / \(ink.opacity))"
@@ -238,7 +239,7 @@ struct MathPreviewWebView: NSViewRepresentable {
                 html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
                 body { color: \(appearance.cssInk); font: \(appearance.emphasized ? 600 : 400) \(appearance.size)px/\(appearance.lineHeight)px -apple-system, BlinkMacSystemFont, sans-serif; }
                 #card { display: flow-root; }
-                #content { display: flow-root; white-space: pre-wrap; overflow-wrap: anywhere; }
+                #content { display: flow-root; white-space: pre-wrap; overflow-wrap: anywhere; text-align: \(appearance.alignment == .center ? "center" : appearance.alignment == .trailing ? "end" : "start"); }
                 mjx-container { max-width: 100%; }
                 mjx-container svg { max-width: 100%; height: auto; }
                 #status { display: none; margin-top: 5px; padding: 4px 7px; border-radius: 4px; background: #fff1d6; color: #714500; font: 12px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; }
