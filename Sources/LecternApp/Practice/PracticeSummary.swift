@@ -9,11 +9,11 @@ struct PracticeSummary: View {
     let close: () -> Void
 
     var body: some View {
-        let after = PracticeProgress(workspace: workspace)
+        let after = PracticeProgress(workspace: workspace, material: session.pilot == nil ? nil : session.tasks)
         let results = PracticeRecord.results(session.finished)
         let topics = session.topics.filter { $0.visibleSkills.contains { results[$0.id] != nil } }
         let ups = topics.filter { (after.levels[$0.id]?.rawValue ?? 0) > (session.before.levels[$0.id]?.rawValue ?? 0) }
-        let heading = title(after, ups.count)
+        let heading = session.finished.isEmpty ? "No tasks completed" : title(after, ups.count)
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
@@ -21,7 +21,7 @@ struct PracticeSummary: View {
                     Text("Session done · \(Format.count(session.finished.count, "task"))").eyebrow()
                 }
                 Text(heading).font(Theme.heading(22))
-                Text(detail(after, results)).foregroundStyle(Theme.quiet)
+                Text(session.finished.isEmpty ? "Nothing was saved. You can try these questions again." : detail(after, results)).foregroundStyle(Theme.quiet)
             }
             VStack(spacing: 0) {
                 ForEach(topics) { topic in
@@ -39,18 +39,19 @@ struct PracticeSummary: View {
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text("Your tasks").eyebrow().padding(.bottom, 8)
-                ForEach(session.finished.indices, id: \.self) { i in
-                    let task = session.tasks[i]
-                    let verdict = session.finished[i].verdict
-                    Divider()
-                    HStack(spacing: 8) {
-                        PracticeText(task.title)
-                        PracticeText("· \(task.source)", ink: Theme.quiet).foregroundStyle(Theme.quiet)
-                        Spacer()
-                        Circle().fill(verdict.color).frame(width: 7, height: 7)
-                        Text(verdict.rawValue).font(Theme.body).foregroundStyle(Theme.quiet).frame(width: 56)
-                    }.padding(.vertical, 10)
+                if !session.finished.isEmpty { Text("Your tasks").eyebrow().padding(.bottom, 8) }
+                ForEach(session.finished, id: \.taskID) { attempt in
+                    if let task = session.tasks.first(where: { $0.id == attempt.taskID }) {
+                        let verdict = attempt.verdict
+                        Divider()
+                        HStack(spacing: 8) {
+                            PracticeText(task.title)
+                            PracticeText("· \(task.source)", ink: Theme.quiet).foregroundStyle(Theme.quiet)
+                            Spacer()
+                            Circle().fill(verdict.color).frame(width: 7, height: 7)
+                            Text(verdict.rawValue).font(Theme.body).foregroundStyle(Theme.quiet).frame(width: 56)
+                        }.padding(.vertical, 10)
+                    }
                 }
             }
             HStack(spacing: 8) {

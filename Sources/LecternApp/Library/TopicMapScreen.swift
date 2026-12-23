@@ -1,6 +1,7 @@
 import LecternCore
 import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 private nonisolated struct TopicOptionsAnchor: PreferenceKey {
     static let defaultValue: Anchor<CGRect>? = nil
@@ -31,6 +32,9 @@ struct TopicMapScreen: View {
     private var files: [PracticeFile] { controller.workspace.files }
     @State private var openTheme: UUID?
     @State private var session: PracticeSession?
+    @State private var pilotError: String?
+    @State private var opening = false
+    @State private var activePilot: PracticePilot?
 
     private var start: ((PracticeScope) -> Void)? {
         guard QAFixture.isQA, !app.isArchived(controller.moduleID) else { return nil }
@@ -53,7 +57,8 @@ struct TopicMapScreen: View {
     }
 
     @ViewBuilder private var mapBody: some View {
-        let progress = PracticeProgress(workspace: controller.workspace)
+        let material = try? activePilot?.material(in: controller.workspace)
+        let progress = PracticeProgress(workspace: controller.workspace, material: material)
         // Worked out once per update. Large maps have hundreds of parts.
         let topics = topics, extra = extra
         let topic = topics.first { $0.id == selected } ?? topics.first
@@ -176,6 +181,9 @@ struct TopicMapScreen: View {
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { screenWidth = $0 }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { screenHeight = $0 }
         .onChange(of: topic?.id) { rememberedPages = [:] }
+        .alert("Practice pilot", isPresented: Binding(get: { pilotError != nil }, set: { if !$0 { pilotError = nil } })) {
+            Button("OK") { pilotError = nil }
+        } message: { Text(pilotError ?? "") }
         .sheet(item: $preview) { item in
             TopicPageWindow(item: item, memory: $rememberedPages)
                 .frame(width: screenWidth * 0.94, height: screenHeight * 0.90)
@@ -183,13 +191,67 @@ struct TopicMapScreen: View {
     }
 
     @ViewBuilder private func controls(_ id: UUID, _ progress: PracticeProgress) -> some View {
-        if let level = progress.levels[id] {
+        let skills = Set(map.topics.first(where: { $0.id == id })?.visibleSkills.map(\.id) ?? [])
+        let linked = Set(map.evidence.filter { $0.partID.map(skills.contains) == true }.map(\.fileID))
+        let eligible = files.filter { $0.kind == .exercises && linked.contains($0.id) }
+        if !eligible.isEmpty && !app.isArchived(controller.moduleID) {
+            HStack(spacing: 12) {
+                if activePilot?.topicID == id, let level = progress.levels[id] {
+                    PracticeRing(level: level)
+                    Text(level.label)
+                }
+                Menu("Practice topic") {
+                    Button("Open local pilot…") { choosePilot(id) }
+                    Menu("Save pilot template") {
+                        ForEach(eligible) { file in
+                            Button(file.name) { saveTemplate(id, file: file) }
+                        }
+                    }
+                }.fixedSize().disabled(opening || busy)
+            }.font(Theme.selectionLabel).foregroundStyle(Theme.quiet)
+        } else if let level = progress.levels[id], QAFixture.isQA {
             HStack(spacing: 16) {
                 HStack(spacing: 7) { PracticeRing(level: level); Text(level.label) }
                 Text(Format.count(progress.summary([id]).taskIDs.count, "task"))
                 Button("Practice topic") { start?(.topic(id)) }
                     .buttonStyle(PrimaryButtonStyle()).disabled(start == nil)
             }.font(Theme.selectionLabel).foregroundStyle(Theme.quiet).fixedSize()
+        }
+    }
+
+    private func saveTemplate(_ id: UUID, file: PracticeFile) {
+        guard let pilot = PracticePilot.template(topicID: id, file: file, workspace: controller.workspace) else {
+            pilotError = "Choose a sheet with unambiguous question links to this topic."
+            return
+        }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Practice pilot.json"
+        panel.message = "Keep this template private. Add verified answers locally or leave it unchanged for self-review."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(pilot).write(to: url, options: .atomic)
+        } catch { pilotError = "Could not save this template." }
+    }
+
+    private func choosePilot(_ id: UUID) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.message = "Choose the local pilot for this topic. Only open keys you have verified."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        opening = true
+        Task {
+            defer { opening = false }
+            do {
+                let data = try Data(contentsOf: url)
+                session = try await PracticeSession.openSheet(data, topicID: id,
+                                                               store: app.store, controller: controller)
+                activePilot = session?.pilot
+            } catch {
+                pilotError = "Check that the template and answer key match this topic and exercise revision. Save a new template if the source changed."
+            }
         }
     }
 

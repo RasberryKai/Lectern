@@ -1,0 +1,153 @@
+import PDFKit
+import Testing
+@testable import LecternApp
+@testable import LecternCore
+
+@MainActor
+struct PracticePilotTests {
+    @Test func sheetLifecycle() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        var root = temp.appendingPathComponent("Library")
+        let path = ProcessInfo.processInfo.environment["LECTERN_PILOT_QA_FIXTURE"]
+        if let path {
+            let fixture = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+            try #require(fixture.deletingLastPathComponent().lastPathComponent == "fixtures" && fixture.lastPathComponent.count == 64)
+            root = fixture.appendingPathComponent("Library")
+            try #require(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Math Pilot")
+        let pdf = PDFDocument()
+        for (index, text) in ["A. Add 2 and 3.   B. Explain your method.", "C. Double 4.", "A. Five.   C. Eight."].enumerated() {
+            let page = PDFPage()
+            let annotation = PDFAnnotation(bounds: CGRect(x: 50, y: 450, width: 480, height: 100),
+                                           forType: .freeText, withProperties: nil)
+            annotation.contents = text
+            annotation.font = .systemFont(ofSize: 18)
+            page.addAnnotation(annotation)
+            pdf.insert(page, at: index)
+        }
+        let url = temp.appendingPathComponent("Arithmetic.pdf")
+        try #require(pdf.write(to: url))
+        let lecture = try await store.importPDF(from: url, moduleID: module.id)
+        let data = try Data(contentsOf: url)
+        let skill = TopicMap.Part(title: "Add", sources: [.init(lectureID: lecture.id, page: 1)])
+        let topic = TopicMap.Topic(title: "Arithmetic", parts: [skill])
+        let questions = ["A. Add 2 and 3.", "Unlinked", "B. Explain your method.", "C. Double 4."]
+        let file = PracticeFile(name: "Sheet.pdf", kind: .exercises, questions: questions.enumerated().map {
+            .init(page: $0.offset == 3 ? 2 : 1, text: $0.element, type: "Exercise")
+        }, pageCount: 3, digest: PromptBuilder.hash(data))
+        _ = try await store.addPractice([(file, data)], moduleID: module.id)
+        var workspace = try await store.changeWorkspace(module.id) { @Sendable workspace, _ in
+            var map = TopicMap()
+            map.readings[lecture.id] = .init(digest: file.digest, skills: [])
+            map.contents.topics = [topic]
+            map.contents.evidence = [4, 1, 3].map { .init(fileID: file.id, question: $0, partID: skill.id) }
+            workspace.map = map
+        }
+        var template = try #require(PracticePilot.template(topicID: topic.id, file: file, workspace: workspace))
+        #expect(template.entries.map(\.question) == [1, 3, 4])
+        for (index, answer) in [(0, "5"), (2, "8")] {
+            template.entries[index].verified = true
+            template.entries[index].numbers = [.init(label: "Result", answer: answer)]
+            template.entries[index].solutionPage = 3
+            template.entries[index].solution = "Verified value is \(answer)."
+        }
+        let bytes = try JSONEncoder().encode(template)
+        if path != nil {
+            try bytes.write(to: root.deletingLastPathComponent().appendingPathComponent("Pilot.json"), options: .withoutOverwriting)
+            return
+        }
+        let pilot = try JSONDecoder().decode(PracticePilot.self, from: bytes)
+        let controller = TopicController(moduleID: module.id)
+        controller.workspace = workspace
+        let session = try await PracticeSession.openSheet(bytes, topicID: topic.id, store: store, controller: controller)
+        var binary = pilot
+        binary.entries[0].numbers = []
+        binary.entries[0].yesNo = [.init(label: "Is the result odd?", answer: true)]
+        let decision = try PracticeSession.sheet(binary, topicID: topic.id, workspace: workspace)
+        decision.answers = [.text("0")]
+        await decision.submit()
+        #expect(decision.feedback?.suggestion == .gotIt && decision.verdict == nil)
+        binary.entries[0].verified = false
+        let manual = try PracticeSession.sheet(binary, topicID: topic.id, workspace: workspace)
+        let manualItem = try #require(manual.current)
+        #expect(manualItem.part.field == .written && !manualItem.part.solution.contains("Verified value"))
+        #expect(throws: (any Error).self) { try PracticeSession.sheet(pilot, topicID: UUID(), workspace: workspace) }
+        #expect(session.tasks.map(\.parts[0].prompt) == [questions[0], questions[2], questions[3]])
+        #expect(try await store.practicePDF(moduleID: module.id, file: file) == data)
+        let first = try #require(session.current)
+        #expect(first.pages?.question == 1 && first.pages?.solution == 3)
+        for (answer, verdict) in [("5", PracticeVerdict.missed), ("9", .gotIt)] {
+            let displayed = try #require(session.current)
+            session.answers = [.text(answer)]
+            await session.submit()
+            #expect(session.verdict == nil)
+            #expect(session.feedback?.suggestion == (answer == "5" ? .gotIt : .missed))
+            session.verdict = verdict
+            await session.advance { attempt in
+                workspace = try await store.savePracticeAttempt(attempt, moduleID: module.id,
+                                                                revision: workspace.revision, pilot: pilot)
+            }
+            #expect(!session.isCurrent(displayed))
+            if answer == "9" {
+                #expect(session.current == nil && pilot.pages(at: session.position) == nil)
+                #expect(displayed.pages?.question == 4 && displayed.pages?.solution == 3)
+            }
+            if answer == "5" {
+                session.answers = [.text("unfinished")]
+                await session.submit()
+                #expect(session.feedback?.suggestion == nil)
+                session.verdict = .gotIt
+                session.skip()
+                #expect(session.answers == [.text("")] && session.feedback == nil && session.verdict == nil)
+            }
+        }
+        #expect(session.ended && session.finished.count == 2)
+        let reopened = LibraryStore(rootURL: root)
+        let saved = try await reopened.workspace(module.id)
+        #expect(saved.practice?.tasks.isEmpty == true)
+        #expect(saved.practice?.attempts.map(\.taskID) == [session.tasks[0].id, session.tasks[2].id])
+        #expect(saved.practice?.attempts.map(\.verdict) == [.missed, .gotIt])
+        let payload = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
+        #expect(!payload.contains("unfinished") && !payload.contains("Verified value"))
+        let newController = TopicController(moduleID: module.id)
+        newController.workspace = saved
+        let replay = try await PracticeSession.openSheet(bytes, topicID: topic.id, store: reopened, controller: newController)
+        replay.skip()
+        #expect(replay.current?.task.id == session.tasks[1].id)
+        replay.skip()
+        replay.skip()
+        #expect(replay.ended && replay.finished.isEmpty)
+        #expect(replay.current == nil && pilot.pages(at: replay.position) == nil)
+        replay.skip()
+        await replay.submit()
+        #expect(replay.position == replay.tasks.count && replay.feedback == nil)
+        #expect(try await reopened.workspace(module.id) == saved)
+        let last = try PracticeSession.sheet(pilot, topicID: topic.id, workspace: saved)
+        await last.submit()
+        last.verdict = .gotIt
+        await last.advance { _ in }
+        last.skip()
+        last.skip()
+        #expect(last.ended && last.finished.count == 1)
+        #expect(last.current == nil && pilot.pages(at: last.position) == nil)
+        manual.end()
+        #expect(manual.current == nil && !manual.isCurrent(manualItem))
+        var changed = saved
+        changed.files[0].kind = .exam
+        #expect(throws: (any Error).self) { try pilot.material(in: changed) }
+        changed = saved
+        changed.files[0].questions[0] = .init(page: 1, text: "Reindexed", type: "Exercise")
+        #expect(throws: (any Error).self) { try pilot.material(in: changed) }
+        changed = saved
+        changed.map?.contents.evidence.removeLast()
+        #expect(throws: (any Error).self) { try pilot.material(in: changed) }
+        let removed = try await reopened.setPracticeKind(nil, moduleID: module.id, fileID: file.id, expected: saved.revision)
+        #expect(throws: (any Error).self) { try pilot.material(in: removed) }
+        #expect(removed.practice == saved.practice)
+    }
+}

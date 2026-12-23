@@ -15,11 +15,14 @@ import SwiftUI
     let name: String
     let topics: [TopicMap.Topic]
     let tasks: [PracticeTask]
+    private(set) var position = 0
+    private(set) var pilot: PracticePilot?
     let before: PracticeProgress
     let check: (PracticeTask.Part, [SolveAnswer]) async -> Feedback
     private(set) var finished: [PracticeAttempt] = []
     private(set) var responses: [PracticeAttempt.Response] = []
-    private(set) var ended = false
+    private var stopped = false
+    var ended: Bool { stopped || !tasks.indices.contains(position) }
     var answers: [SolveAnswer]
     var hint = false
     var helped = false
@@ -30,8 +33,27 @@ import SwiftUI
     var saving = false
     var error: String?
 
-    var task: PracticeTask { tasks[min(finished.count, tasks.count - 1)] }
-    var part: PracticeTask.Part { task.parts[responses.count] }
+    // SwiftUI can evaluate a retained working view after the summary has taken over.
+    // Resolve its task, part and page references together, before building child views.
+    struct Item {
+        let task: PracticeTask
+        let part: PracticeTask.Part
+        let responses: [PracticeAttempt.Response]
+        let pages: (question: Int, solution: Int?)?
+    }
+
+    var current: Item? {
+        guard !ended else { return nil }
+        let task = tasks[position]
+        guard task.parts.indices.contains(responses.count) else { return nil }
+        return Item(task: task, part: task.parts[responses.count], responses: responses,
+                    pages: pilot?.pages(at: position))
+    }
+
+    func isCurrent(_ item: Item) -> Bool {
+        !ended && tasks[position].id == item.task.id && responses.count == item.responses.count
+    }
+
     var isTheme: Bool { if case .theme = scope { true } else { false } }
 
     init?(scope: PracticeScope, name: String, topics: [TopicMap.Topic], tasks: [PracticeTask],
@@ -63,7 +85,7 @@ import SwiftUI
     }
 
     func submit() async {
-        guard !checking, feedback == nil, !ended else { return }
+        guard let item = current, !checking, !saving, feedback == nil else { return }
         checking = true
         let delay = Task {
             try await Task.sleep(for: .milliseconds(300))
@@ -74,8 +96,8 @@ import SwiftUI
             checking = false
             loading = false
         }
-        let result = await check(part, answers)
-        guard !ended, !Task.isCancelled else { return }
+        let result = await check(item.part, answers)
+        guard isCurrent(item), !Task.isCancelled else { return }
         feedback = result
         verdict = nil
     }
@@ -88,7 +110,8 @@ import SwiftUI
     }
 
     func advance(save: (PracticeAttempt) async throws -> Void) async {
-        guard let verdict, !ended, !saving, feedback != nil else { return }
+        guard let item = current, let verdict, !checking, !saving, feedback != nil else { return }
+        let task = item.task
         let response = PracticeAttempt.Response(answers: answers, verdict: verdict, helped: helped)
         if responses.count + 1 == task.parts.count {
             let attempt = PracticeAttempt(sessionID: id, scope: scope, task: task, responses: responses + [response])
@@ -100,20 +123,56 @@ import SwiftUI
                 return
             }
             finished.append(attempt)
-            responses = []
-            ended = finished.count == tasks.count
+            moveOn()
+            return
         } else {
             responses.append(response)
         }
+        resetPart()
+    }
+
+    func skip() {
+        guard !ended, !checking, !saving else { return }
+        moveOn()
+    }
+
+    private func moveOn() {
+        responses = []
+        position += 1
+        resetPart()
+    }
+
+    private func resetPart() {
         feedback = nil
         self.verdict = nil
         hint = false
         helped = false
         error = nil
-        if !ended { answers = Self.blank(part) }
+        answers = current.map { Self.blank($0.part) } ?? []
     }
 
-    func end() { ended = true }
+    static func openSheet(_ data: Data, topicID: UUID, store: LibraryStore,
+                          controller: TopicController) async throws -> PracticeSession {
+        let moduleID = controller.moduleID
+        let pilot = try JSONDecoder().decode(PracticePilot.self, from: data)
+        let workspace = try await store.workspace(moduleID)
+        guard let file = workspace.files.first(where: { $0.id == pilot.fileID }) else { throw LectureError.staleSnapshot }
+        _ = try await store.practicePDF(moduleID: moduleID, file: file)
+        guard workspace.revision == controller.workspace.revision else { throw LectureError.staleSnapshot }
+        return try sheet(pilot, topicID: topicID, workspace: workspace)
+    }
+
+    static func sheet(_ pilot: PracticePilot, topicID: UUID, workspace: ModuleWorkspace) throws -> PracticeSession {
+        let tasks = try pilot.material(in: workspace)
+        guard pilot.topicID == topicID, let topic = workspace.map?.topics.first(where: { $0.id == topicID }),
+              let session = PracticeSession(scope: .topic(topicID), name: topic.title, topics: [topic],
+                                            tasks: tasks, before: PracticeProgress(workspace: workspace, material: tasks),
+                                            check: Feedback.deterministic) else { throw LectureError.staleSnapshot }
+        session.pilot = pilot
+        return session
+    }
+
+    func end() { if !saving { stopped = true } }
 }
 
 /// Only slot bundles can play the synthetic examples in the app.
