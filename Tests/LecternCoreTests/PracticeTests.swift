@@ -23,14 +23,14 @@ struct PracticeTests {
                          hint: "Think about what sales figures leave out.",
                          solution: "An equal split gives each person 3,000 and rewards the help that sales figures leave out.",
                          field: .written)
-        let math = Part(skillID: ids[3], name: "Derivatives", prompt: "Find f′(x) and f″(x).",
-                        hint: "Use the quotient rule.", solution: "The numerators are 4x² − 12 and 8x (9 − x²).",
-                        field: .formula([.init(label: "f′(x) =", denominator: "(x² + 3)²", numeratorExamples: ["4x^2 - 12", "4x² − 12"]),
-                                         .init(label: "f″(x) =", denominator: "(x² + 3)³", numeratorExamples: ["8x(9-x^2)", "8x (9 − x²)"])]))
-        let extrema = Part(skillID: ids[3], name: "Extrema", prompt: "Classify the stationary points of f.",
-                           hint: "Look at the sign of f′.", solution: "A maximum at −√3, a minimum at √3.",
-                           field: .matching(rows: ["−√3", "√3"], columns: ["Maximum", "Minimum", "Neither"], key: [0, 1]),
-                           given: "Uses the correct f′(x) = (4x² − 12) / (x² + 3)², so one slip costs you once.")
+        let math = Part(skillID: ids[3], name: "Derivatives", prompt: #"Find \(f'(x)\) and \(f''(x)\)."#,
+                        hint: #"Use the quotient rule: \(\left(\frac{u}{v}\right)'=\frac{u'v-uv'}{v^2}\)."#, solution: #"The numerators are \(4x^2-12\) and \(8x(9-x^2)\)."#,
+                        field: .formula([.init(label: #"\(f'(x)=\)"#, denominator: #"\((x^2+3)^2\)"#, numeratorExamples: ["4x^2 - 12", "4x² − 12"]),
+                                         .init(label: #"\(f''(x)=\)"#, denominator: #"\((x^2+3)^3\)"#, numeratorExamples: ["8x(9-x^2)", "8x (9 − x²)"])]))
+        let extrema = Part(skillID: ids[3], name: "Extrema", prompt: #"Classify the stationary points of \(f\)."#,
+                           hint: #"Look at the sign of \(f'\)."#, solution: #"A maximum at \(-\sqrt{3}\), a minimum at \(\sqrt{3}\)."#,
+                           field: .matching(rows: [#"\(-\sqrt{3}\)"#, #"\(\sqrt{3}\)"#], columns: ["Maximum", "Minimum", "Neither"], key: [0, 1]),
+                           given: #"Uses the correct \(f'(x)=\frac{4x^2-12}{(x^2+3)^2}\), so one slip costs you once."#)
         let options = ["Diffusion of responsibility", "Pluralistic ignorance", "Evaluation apprehension"]
         let choice = SolveChoice(options: options.map { .init(label: $0, reason: "Compare the definitions.") },
                                  correct: [options[1]], multiple: false, shuffle: false)
@@ -57,7 +57,7 @@ struct PracticeTests {
                                 field: solve([.init(prompt: "Select one", choice: choice)])),
                           .init(skillID: ids[0], name: "Term", prompt: "Name the effect.",
                                 hint: "Two words.", solution: options[1], field: solve([.init(prompt: "Term", input: term)]))]),
-            .init(source: "Worksheet 1", title: "Study a function", facts: "f(x) = 2 − 4x / (x² + 3)", parts: [math, extrema]),
+            .init(source: "Worksheet 1", title: "Study a function", facts: #"\[f(x)=2-\frac{4x}{x^2+3}\]"#, parts: [math, extrema]),
             .init(source: "Worksheet 2", title: "Liability", facts: "R acts for a firm with a €5,000 cap.",
                   parts: [.init(skillID: ids[4], name: "Order", prompt: "Put the steps of your answer to Z in order.",
                                 hint: "Start with the claim.", solution: steps.joined(separator: " → "),
@@ -111,6 +111,9 @@ struct PracticeTests {
         try #require(ids.count == 21)
         var record = PracticeRecord()
         record.tasks = examples(ids)
+        let function = try #require(record.tasks.first { $0.title == "Study a function" })
+        #expect(function.facts == #"\[f(x)=2-\frac{4x}{x^2+3}\]"#)
+        #expect(function.parts.last?.given?.contains(#"\frac"#) == true)
         for part in record.tasks.flatMap(\.parts) {
             if case .solve(let content) = part.field { #expect(content.checkedContent != nil) }
         }

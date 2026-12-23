@@ -240,7 +240,7 @@ struct SolveExerciseView: View {
 
     @ViewBuilder private func formatBadge(_ input: SolveInput) -> some View {
         if !input.instructions.isEmpty {
-            Text(input.instructions)
+            PracticeText(input.instructions, ink: Theme.ai, emphasized: true, enabled: practiceAnswers != nil)
                 .font(Theme.small.weight(.semibold))
                 .foregroundStyle(Theme.ai)
                 .padding(.horizontal, 8)
@@ -620,7 +620,9 @@ struct SolveExerciseView: View {
                 }
                 ForEach(grid.columns.indices, id: \.self) { column in
                     let alignTrailing = grid.rows.allSatisfy { $0[column].kind == .number }
-                    SolveLabelEmphasis.nativeText(grid.columns[column])
+                    PracticeText(grid.columns[column], ink: Theme.quiet, emphasized: true,
+                                 alignment: alignTrailing ? .trailing : .leading, inlineEmphasis: true,
+                                 enabled: practiceAnswers != nil)
                         .font(Theme.small.weight(.semibold))
                         .foregroundStyle(Theme.quiet)
                         .frame(maxWidth: .infinity, alignment: alignTrailing ? .trailing : .leading)
@@ -630,7 +632,7 @@ struct SolveExerciseView: View {
             ForEach(grid.rows.indices, id: \.self) { row in
                 GridRow(alignment: .top) {
                     if let label = grid.rowLabels?[safe: row] {
-                        SolveLabelEmphasis.nativeText(label)
+                        PracticeText(label, inlineEmphasis: true, enabled: practiceAnswers != nil)
                             .font(.system(size: 14))
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: 150, alignment: .leading)
@@ -655,7 +657,7 @@ struct SolveExerciseView: View {
                 if row > 0 { Divider().overlay(Theme.border) }
                 let cell = feedback?.cells[safe: row]?[safe: 0]
                 SolveMatchingRowLayout {
-                    SolveLabelEmphasis.nativeText(labels[row])
+                    PracticeText(labels[row], inlineEmphasis: true, enabled: practiceAnswers != nil)
                         .font(.system(size: 17))
                         .foregroundStyle(Theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -688,7 +690,7 @@ struct SolveExerciseView: View {
                          appearance: appearance, compact: true, alignTrailing: input.kind == .number)
                     .help(input.instructions)
                 if !isLocked, let unit = input.unit, !grid.columns[column].contains(unit) {
-                    Text(input.instructions).font(Theme.caption).foregroundStyle(Theme.quiet)
+                    PracticeText(input.instructions, ink: Theme.quiet, enabled: practiceAnswers != nil).font(Theme.caption).foregroundStyle(Theme.quiet)
                 }
             }
             if let feedback, let message = feedback.message,
@@ -730,7 +732,7 @@ struct SolveExerciseView: View {
     private func gridPickerLabel(_ display: String, appearance: FieldAppearance) -> some View {
         let shape = RoundedRectangle(cornerRadius: Radius.m)
         return HStack(spacing: 6) {
-            Text(display)
+            PracticeText(display, ink: appearance.ink, emphasized: true, enabled: practiceAnswers != nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let symbol = isLocked ? appearance.symbol : "chevron.down" {

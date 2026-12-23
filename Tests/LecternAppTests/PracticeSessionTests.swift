@@ -1,4 +1,5 @@
-import Foundation
+import SwiftUI
+import WebKit
 import Testing
 @testable import LecternApp
 @testable import LecternCore
@@ -58,6 +59,30 @@ extension PracticeSessionTests {
 
     private func solve(_ fields: SolveField...) -> PracticeTask.Field {
         .solve(.init(prompt: "Prompt", fields: fields, explanation: "Explanation"))
+    }
+
+    @Test func formulaLabelsRenderWithoutRewritingTheDraft() async throws {
+        _ = NSApplication.shared
+        let formula = PracticeTask.Formula(label: #"\(f'(x)=\)"#, denominator: #"\((x^2+3)^2\)"#,
+                                           numeratorExamples: ["4x^2 - 12"])
+        let session = try fixture([.formula([formula])])
+        let draft = [SolveAnswer.text(#"\(4x^2-12\)"#)]
+        session.answers = draft
+        func previews(_ view: NSView) -> Int {
+            if view is WKWebView { return 1 }
+            return view.subviews.reduce(0) { $0 + previews($1) }
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let host = NSHostingView(rootView: PracticeFields(session: session)
+                .frame(width: 380).environment(\.colorScheme, scheme))
+            host.frame.size = host.fittingSize
+            host.layoutSubtreeIfNeeded()
+            #expect(previews(host) == 2)
+        }
+        await session.submit()
+        #expect(session.feedback?.marks == [])
+        session.revise()
+        #expect(session.answers == draft)
     }
 
     @Test func checkRequiresASeparateVerdictAndFinalContinue() async throws {
