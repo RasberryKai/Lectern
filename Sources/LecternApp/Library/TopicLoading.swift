@@ -305,5 +305,33 @@ struct ExplanationText: View {
                 Text(text)
             }
         }.font(emphasized ? Theme.topicBody.weight(.semibold) : Theme.topicBody).lineSpacing(6)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct ExplanationMath: View {
+    let text: String
+    let preview: String
+    let emphasized: Bool
+    @Environment(\.self) private var environment
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        let size = Theme.topicBody.resolve(in: environment.fontResolutionContext).pointSize
+        ZStack(alignment: .topLeading) {
+            // Reserve the wrapped source's height until WebKit measures the full field.
+            if height == 0 {
+                ExplanationText(text: text, writing: false, emphasized: emphasized)
+            }
+            MathPreviewWebView(previewText: preview, emphasisRuns: [],
+                               appearance: .init(size: size, emphasized: emphasized,
+                                                 ink: Theme.ink.resolve(in: environment), lineHeight: size + 9),
+                               contentHeight: $height)
+                .frame(height: max(1, height))
+                .opacity(height == 0 ? 0 : 1)
+                .accessibilityLabel(text)
+        }
     }
 }

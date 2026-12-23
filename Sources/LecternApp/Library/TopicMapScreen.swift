@@ -326,18 +326,7 @@ private struct TopicExplanation: View {
             } else if let scan, detail == nil || !still {
                 ExplanationScan(attachment: scan).id(scan.id).opacity(fading ? 0 : 1)
             } else if let detail {
-                let paragraphs = detail.explanation.components(separatedBy: "\n\n")
-                ForEach(Array(paragraphs.enumerated()), id: \.offset) { i, text in
-                    ExplanationText(text: text, writing: writing && detail.question.isEmpty && i == paragraphs.count - 1)
-                }
-                if !detail.question.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Example").font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
-                        ExplanationText(text: detail.question, writing: writing && detail.answer.isEmpty, emphasized: true)
-                        if !detail.answer.isEmpty { ExplanationText(text: detail.answer, writing: writing) }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 16).padding(.horizontal, 18)
-                        .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
-                }
+                ExplanationContent(detail: detail, writing: writing)
             } else {
                 Color.clear.frame(height: 113)
             }
@@ -357,5 +346,36 @@ private struct TopicExplanation: View {
         .onChange(of: controller.explainErrors[topic.id]) { scan = nil }
         .onDisappear { scan = nil }
         .task(id: topic.detail == nil) { controller.explain(topic, app: app) }
+    }
+}
+
+struct ExplanationContent: View {
+    let detail: TopicMap.Explanation
+    let writing: Bool
+
+    var body: some View {
+        field(detail.explanation, caret: writing && detail.question.isEmpty, paragraphs: true)
+        if !detail.question.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Example").font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
+                field(detail.question, caret: writing && detail.answer.isEmpty, emphasized: true)
+                if !detail.answer.isEmpty { field(detail.answer, caret: writing) }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 16).padding(.horizontal, 18)
+                .background(Theme.inset, in: RoundedRectangle(cornerRadius: Radius.m))
+        }
+    }
+
+    @ViewBuilder private func field(_ text: String, caret: Bool, emphasized: Bool = false, paragraphs: Bool = false) -> some View {
+        // Keep streaming native. Once saved, never split a formula or load a web view per paragraph.
+        if !writing, let preview = MathPreviewAnalysis(text: text).mathText {
+            ExplanationMath(text: text, preview: preview, emphasized: emphasized).id(text)
+        } else if paragraphs {
+            let parts = text.components(separatedBy: "\n\n")
+            ForEach(Array(parts.enumerated()), id: \.offset) { i, part in
+                ExplanationText(text: part, writing: caret && i == parts.count - 1)
+            }
+        } else {
+            ExplanationText(text: text, writing: caret, emphasized: emphasized)
+        }
     }
 }
