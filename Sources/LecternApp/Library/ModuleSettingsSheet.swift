@@ -174,6 +174,7 @@ struct ModuleSettingsSheet: View {
             }
             TextEditor(text: $instructions)
                 .font(Theme.body).scrollContentBackground(.hidden)
+                .padding(.top, 12)
                 .lecternField(size: .lg, height: 163)
                 .accessibilityLabel("Module instructions").disabled(archived)
             Text("Added after your global card rules, before slide notes.")
