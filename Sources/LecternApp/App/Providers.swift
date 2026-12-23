@@ -112,6 +112,20 @@ actor AskFixtureProvider: AIProvider {
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         if let schema = request.outputSchemaOverride {
+            if let root = QAFixture.root,
+               let target = try? String(contentsOf: root.appendingPathComponent("Library/lectern-format-target"), encoding: .utf8),
+               UUID(uuidString: target) != nil {
+                if schema.contains(#""partStarts""#) {
+                    try await Task.sleep(for: .seconds(3))
+                    if request.pdf != nil {
+                        return AIResponse(content: #"{"kind":"Exercises","questions":[{"page":1,"type":"Calculation","text":"An urn contains 9 amber beads. (a) Count the beads. (b) Evaluate t² + 1 for t = 3.","marks":null,"partStarts":["(a) Count","(b) Evaluate"],"mathSpans":["t² + 1","t = 3"]}],"notes":[]}"#)
+                    }
+                    return AIResponse(content: #"{"formats":[{"number":1,"partStarts":["(a) Count","(b) Find","(c) Draw","(d) Contrast"],"mathSpans":[]}]}"#)
+                }
+                if schema.contains(#""matches""#), request.prompt.contains("amber beads") {
+                    return AIResponse(content: #"{"matches":[{"question":1,"part":"\#(target)"}]}"#)
+                }
+            }
             if schema.contains(#""workedAnswer""#) {
                 try await Task.sleep(for: .seconds(2))
                 if request.prompt.contains("Double 4"), !failedPractice {

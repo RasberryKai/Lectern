@@ -87,15 +87,19 @@ public struct PracticePilot: Codable, Sendable {
             }.joined(separator: "-")
             guard let id = UUID(uuidString: uuid) else { throw invalid }
             // A verified key describes the entire question. Never infer a key-to-part mapping.
-            if !entry.verified, let statement = ExerciseStatement(question.text, type: question.type) {
-                let parts = statement.prompts.map { prompt in
+            let layout = file.layouts?[entry.question - 1]?.project(question)
+            let legacy = layout == nil ? ExerciseStatement(question.text, type: question.type) : nil
+            if !entry.verified, let prompts = layout?.prompts ?? legacy?.prompts, prompts.count > 1 {
+                let stem = layout?.stem ?? legacy?.stem ?? ""
+                let parts = prompts.map { prompt in
                     PracticeTask.Part(skillID: entry.skillID, name: prompt, prompt: prompt,
                                       hint: "", solution: solution, field: .written)
                 }
                 return PracticeTask(id: id, source: file.name, title: "Question \(entry.question)",
-                                    facts: "Page \(entry.page)\n\n" + statement.stem, parts: parts)
+                                    facts: "Page \(entry.page)\n\n" + stem, parts: parts)
             }
-            let part = PracticeTask.Part(skillID: entry.skillID, name: "Answer", prompt: ExerciseStatement.equation(question.text),
+            let single = layout?.prompts.count == 1 ? layout?.prompts.first : nil
+            let part = PracticeTask.Part(skillID: entry.skillID, name: "Answer", prompt: single ?? ExerciseStatement.equation(question.text),
                                          hint: "", solution: solution, field: field)
             return PracticeTask(id: id, source: file.name, title: "Question \(entry.question)",
                                 facts: "Page \(entry.page)", parts: [part])

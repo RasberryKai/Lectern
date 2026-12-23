@@ -143,6 +143,38 @@ import SwiftUI
         practiceTask?.cancel()
     }
 
+    private(set) var formatting: UUID?
+
+    func formatExercises(_ file: PracticeFile, app: AppModel) {
+        guard !working, !generating, file.kind == .exercises else { return }
+        working = true
+        practiceError = nil
+        formatting = file.id
+        reclassifyingSince = Date()
+        practiceTask = Task {
+            defer {
+                formatting = nil
+                reclassifyingSince = nil
+                practiceTask = nil
+                working = false
+                resume(app)
+            }
+            do {
+                // Formatting is display metadata. Do not trigger a new topic map or matching run.
+                _ = try await app.runner.formatExercises(file, moduleID: moduleID, backend: app.settings.backend,
+                                                         model: app.settings.selectedModel) { value in
+                    await MainActor.run {
+                        if value.revision >= self.workspace.revision { self.workspace = value }
+                    }
+                }
+            } catch {
+                practiceError = Task.isCancelled || error is CancellationError
+                    ? "Formatting stopped. Saved questions are intact. Resume from the file menu."
+                    : "Formatting incomplete. Retry from the file menu. " + error.localizedDescription
+            }
+        }
+    }
+
     func changePractice(_ file: PracticeFile, to kind: PracticeFile.Kind?, app: AppModel) {
         guard !working, !generating, file.kind != kind else { return }
         practiceError = nil

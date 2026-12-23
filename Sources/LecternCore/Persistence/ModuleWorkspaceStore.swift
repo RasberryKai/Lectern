@@ -67,7 +67,7 @@ extension LibraryStore {
 
     public func setPracticeKind(_ kind: PracticeFile.Kind?, moduleID: UUID, fileID: UUID,
                                 expected: Int? = nil, notes: [PracticeFile.Note]? = nil,
-                                questions: [PracticeFile.Question]? = nil) throws -> ModuleWorkspace {
+                                questions: [PracticeFile.Question]? = nil, layouts: [Int: ExerciseLayout]? = nil) throws -> ModuleWorkspace {
         try changeWorkspace(moduleID, expected: expected) { value, db in
             try Task.checkCancellation()
             value.map?.discardRedo()
@@ -82,6 +82,7 @@ extension LibraryStore {
                     guard let restored = questions ?? file.savedQuestions else {
                         throw LibraryError.invalid("Read the questions before changing this file.")
                     }
+                    if questions != nil { file.layouts = layouts }
                     file.questions = restored
                     file.savedQuestions = nil
                 }

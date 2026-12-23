@@ -15,3 +15,28 @@ struct ExerciseStatementTests {
         #expect(ExerciseStatement("Options: (a) one (b) two", type: "Multiple choice") == nil)
     }
 }
+
+extension ExerciseStatementTests {
+    @Test func groundedBoundaries() throws {
+        for separator in [" ", "\n"] {
+            let raw = ["A box has 11 tokens.", "(a) Count the blue ones.", "(b) Find t² + 4 today.",
+                       "(c) Repeat twice.", "(d) Compare with (a) and explain."].joined(separator: separator)
+            let q = PracticeFile.Question(page: 2, text: raw, type: "Calculation")
+            #expect(ExerciseStatement(raw, type: q.type) == nil)
+            let anchors = ["(a) Count", "(b) Find", "(c) Repeat", "(d) Compare"]
+            let result = try #require(ExerciseLayout(partStarts: anchors, mathSpans: ["t² + 4"]).project(q))
+            #expect(result.stem == "A box has 11 tokens.")
+            #expect(result.prompts == ["Count the blue ones.", #"Find \(t^{2} + 4\) today."#, "Repeat twice.", "Compare with (a) and explain."])
+            for bad in [[], Array(anchors.prefix(2)), anchors + ["(a) and"], ["(a) Count", "(b) Alter"], anchors.reversed().map { $0 }] {
+                #expect(ExerciseLayout(partStarts: bad, mathSpans: []).project(q) == nil)
+            }
+            #expect(ExerciseLayout(partStarts: anchors, mathSpans: ["t² + 7"]).project(q) == nil)
+            #expect(ExerciseLayout(partStarts: anchors, mathSpans: []).project(.init(page: 1, text: raw, type: "Multiple choice")) == nil)
+        }
+        let model = ExerciseLayout(partStarts: ["(a) Find", "(b) Use"], mathSpans: [])
+        let variable = PracticeFile.Question(page: 1, text: "Start here. (a) Find x. (b) Use it.", type: "Task")
+        #expect(model.project(variable)?.prompts == ["Find x.", "Use it."])
+        let literal = #"Use \(f(x)=x^2\). Pay $8 on 12/04/2025."#
+        #expect(ExerciseLayout(partStarts: [], mathSpans: []).project(.init(page: 1, text: literal, type: "Task"))?.prompts == [literal])
+    }
+}
