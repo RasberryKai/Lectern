@@ -150,6 +150,8 @@ extension PracticeSessionTests {
         session.verdict = .missed
         await session.advance { _ in Issue.record("Draft only") }
         #expect(session.responses.count == 1 && session.finished.isEmpty)
+        let taskID = try #require(session.current?.task.id)
+        #expect(session.assessment(for: taskID, part: 0)?.rating == .correct)
         session.answers = [.text("1"), .text("1")]
         await session.submit()
         #expect(session.feedback?.marks == [true, false])

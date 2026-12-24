@@ -129,6 +129,16 @@ public struct PracticePilot: Codable, Sendable {
         entries.indices.contains(index) && entries[index].verified
     }
 
+    package func reference(at index: Int) -> String? {
+        guard hasVerifiedSolution(at: index) else { return nil }
+        let solution = entries[index].solution.trimmingCharacters(in: .whitespacesAndNewlines)
+        return solution.isEmpty ? nil : solution
+    }
+
+    package func linkedSkills(at index: Int) -> [UUID] {
+        entries.indices.contains(index) ? entries[index].skills : []
+    }
+
     public func pages(at index: Int) -> (question: Int, solution: Int?)? {
         guard entries.indices.contains(index) else { return nil }
         let entry = entries[index]

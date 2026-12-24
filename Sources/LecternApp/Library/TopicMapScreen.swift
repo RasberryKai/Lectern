@@ -58,7 +58,8 @@ struct TopicMapScreen: View {
         if let session {
             PracticeScreen(session: session, controller: controller, present: { next in
                 if self.session?.id == session.id { self.session = next }
-            }, restart: session.round != nil ? { practiceLinked($0, extra: true) } : session.isModule ? practiceAction : start) {
+            }, restart: session.round != nil || session.variant != nil || session.isModule || !session.sheets.isEmpty
+                ? { practiceLinked($0, extra: true) } : start) {
                 preparation?.cancel()
                 self.session = nil
             }.id(session.id)
@@ -230,7 +231,7 @@ struct TopicMapScreen: View {
                     Text(level.label)
                     if let rating = progress.ratings[id] {
                         Text(rating, format: .percent.precision(.fractionLength(0))).monospacedDigit()
-                            .help("Average fill of visible skill circles. Each reflects the latest session with unassisted work that could be assessed.")
+                            .help("Average fill of visible skill circles. A skill becomes Solid after two good sessions. Assisted work doesn’t change the level.")
                     }
                 }
                 Button("Practice topic") { practiceLinked(.topic(id)) }

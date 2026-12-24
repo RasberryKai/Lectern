@@ -11,7 +11,14 @@ BUNDLE_ID=com.lectern.mac
 APP_NAME=Lectern
 
 cd "$ROOT_DIR"
-if [ "$#" -eq 1 ] && [ "$1" = --skills-preview ]; then
+if [ "$#" -eq 1 ] && [ "$1" = --practice-preview ]; then
+  SKILLS_PREVIEW=1
+  BUNDLE_ID=com.lectern.preview.practice-screen
+  APP_NAME="Lectern Practice Screen Preview"
+  OUTPUT_DIR="$ROOT_DIR/.build"
+  APP_DIR="$OUTPUT_DIR/$APP_NAME.app"
+  set --
+elif [ "$#" -eq 1 ] && [ "$1" = --skills-preview ]; then
   SKILLS_PREVIEW=1
   BUNDLE_ID=com.lectern.preview.skills
   APP_NAME="Lectern Skills Preview"
@@ -20,7 +27,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --skills-preview ]; then
   set --
 elif [ "$#" -ne 0 ]; then
   if [ "$#" -ne 3 ] || [ "$1" != --qa ]; then
-    printf 'Usage: %s [--qa a|b PRIVATE-STAGING-DIRECTORY | --skills-preview]\n' "$0" >&2
+    printf 'Usage: %s [--qa a|b PRIVATE-STAGING-DIRECTORY | --skills-preview | --practice-preview]\n' "$0" >&2
     exit 2
   fi
   case "$2" in

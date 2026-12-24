@@ -44,12 +44,36 @@ import SwiftUI
         var cancelled = false
         var failure = false
         var hasWork: Bool {
-            guard case .text(let raw) = answers.first else { return false }
-            return !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            PracticeAttempt.Response(answers: answers, verdict: .partly, helped: false).hasWork
         }
     }
     var review: Review?
     private(set) var grading: Task<Void, Never>?
+    private var timeout: Task<Void, Never>?
+    var checkTimeout: Duration = .seconds(60)
+    private var retried = Set<PracticeComparison.Key>()
+    private var skipped = Set<Int>()
+
+    func isRetry(_ item: Item) -> Bool { retried.contains(item.key) }
+    var hasAnswer: Bool { PracticeAttempt.Response(answers: answers, verdict: .partly, helped: false).hasWork }
+    var completedParts: Int { responses.count + skipped.count }
+
+    func linked(_ item: Item) -> [UUID] {
+        guard let source = sources[item.task.id] else {
+            return item.part.rubrics?.map(\.skillID) ?? [item.part.skillID]
+        }
+        return source.sheet.linkedSkills(at: source.index)
+    }
+
+    func prepareReference(_ item: Item, controller: TopicController, runner: JobRunner, backend: AIBackend,
+                          model: String, retry: Bool = false) {
+        guard isCurrent(item), usesAI(item), hasAnswer, revision == controller.workspace.revision,
+              let source = sources[item.task.id],
+              let file = controller.workspace.files.first(where: { $0.id == item.fileID }) else { return }
+        let visual = visuals(item, file: file)
+        comparison.prepare(item, controller: controller, runner: runner, backend: backend, model: model,
+            reference: source.sheet.reference(at: source.index), figures: visual.pages, retry: retry)
+    }
     // Answer feedback is session-only. Only explicitly confirmed skill rows enter the record.
     private var assessments: [PracticeComparison.Key: PracticeAssessment] = [:]
 
@@ -65,29 +89,38 @@ import SwiftUI
     }
 
     func usesAI(_ item: Item) -> Bool {
-        guard case .written = item.part.field else { return false }
-        return revision != nil && !helped && item.task.requiresOriginal != true
+        guard revision != nil, !helped else { return false }
+        switch item.part.field {
+        case .written, .formula: return true
+        case .solve(let content):
+            return content.fields.contains { $0.input?.kind == .term || $0.grid?.rows.joined().contains { $0.kind == .term } == true }
+        case .matching: return false
+        }
     }
 
     func checkAnswer(_ item: Item, controller: TopicController, module: Module?, runner: JobRunner,
                      backend: AIBackend, model: String, template: String) async {
         guard !Task.isCancelled, isCurrent(item), !checking, !saving, feedback == nil else { return }
+        guard hasAnswer else { return }
         await submit()
         guard !Task.isCancelled, isCurrent(item), usesAI(item),
               feedback?.suggestion == nil, review?.hasWork == true else { return }
         guard let module else { review?.failure = true; return }
+        prepareReference(item, controller: controller, runner: runner, backend: backend, model: model)
         grade(item, controller: controller, module: module, runner: runner,
-              backend: backend, model: model, template: template)
+              backend: backend, model: model, template: template, requireReference: true)
     }
 
     func cancelGrading() {
+        timeout?.cancel()
+        comparison.cancel()
         if grading != nil { review?.cancelled = true }
         grading?.cancel()
         grading = nil
     }
 
     func grade(_ item: Item, controller: TopicController, module: Module, runner: JobRunner,
-               backend: AIBackend, model: String, template: String) {
+               backend: AIBackend, model: String, template: String, requireReference: Bool = false) {
         guard isCurrent(item), usesAI(item), !saving, !checking, grading == nil, feedback != nil,
               feedback?.suggestion == nil, review?.proposed == false, review?.answers == answers,
               let input = submission(item) else { return }
@@ -99,11 +132,32 @@ import SwiftUI
         }
         review?.failure = false
         review?.cancelled = false
+        timeout = Task { [weak self, checkTimeout] in
+            do { try await Task.sleep(for: checkTimeout) } catch { return }
+            guard let self, self.isCurrent(item), self.grading != nil else { return }
+            self.cancelGrading()
+            self.review?.failure = true
+        }
         grading = Task { [weak self] in
-            defer { if !Task.isCancelled { self?.grading = nil } }
+            defer { if !Task.isCancelled { self?.timeout?.cancel(); self?.grading = nil } }
             do {
-                let assessment = try await runner.diagnose(input, module: module, revision: revision,
-                                                           backend: backend, model: model, template: template)
+                var submitted = input
+                if requireReference, item.fileID != nil {
+                    let reference = try await self?.comparison.prepared(item)
+                    guard !Task.isCancelled, self?.isCurrent(item) == true, self?.submission(item) == input,
+                          controller.workspace.revision == revision else { throw LectureError.staleSnapshot }
+                    guard let solution = reference else {
+                        self?.review?.assessment = PracticeAssessment(rating: .unassessed,
+                            feedback: "The source doesn’t give enough information to check this answer.", rows: self?.review?.rows ?? [])
+                        return
+                    }
+                    submitted.solution = solution
+                } else if item.fileID == nil, submitted.solution == nil {
+                    submitted.solution = item.part.solution
+                }
+                guard !Task.isCancelled, self?.submission(item) == input, self?.isCurrent(item) == true else { return }
+                let assessment = try await runner.diagnose(submitted, module: module, revision: revision,
+                    backend: backend, model: model, template: template, pages: self?.comparison.pages(for: item))
                 guard !Task.isCancelled, let self, self.isCurrent(item), self.review?.answers == self.answers,
                       self.submission(item) == input, !self.helped, self.feedback != nil else { return }
                 guard controller.workspace.revision == revision, self.revision == revision,
@@ -111,7 +165,7 @@ import SwiftUI
                     throw LectureError.staleSnapshot
                 }
                 self.modulePreferences = preferences
-                self.review?.rows = assessment.rows
+                if assessment.rating != .unassessed { self.review?.rows = assessment.rows }
                 self.review?.assessment = assessment
                 self.verdict = nil
             } catch {
@@ -244,7 +298,7 @@ import SwiftUI
         guard snapshot.revision >= controller.workspace.revision, isCurrent(item),
               let revised = try sheet.material(in: snapshot).first(where: { $0.id == item.task.id }),
               let first = revised.visibleParts.first else { throw LectureError.staleSnapshot }
-        comparison.cancel()
+        comparison.invalidate(task: item.task.id)
         // A held variant was checked against the old workspace. Never publish it after an edit.
         if let round, round.stage.waiting { round.retry() }
         revision = snapshot.revision
@@ -276,7 +330,7 @@ import SwiftUI
         let submitted = answers
         let result = await check(item.part, submitted)
         guard isCurrent(item), !Task.isCancelled, answers == submitted else { return }
-        if case .written = item.part.field, result.suggestion == nil, revision != nil || item.part.rubrics != nil {
+        if result.suggestion == nil, usesAI(item) || item.part.rubrics != nil {
             review = Review(answers: answers, helped: helped, rows: (item.part.rubrics ?? []).map { PracticeObservation($0) })
         }
         feedback = result
@@ -289,6 +343,13 @@ import SwiftUI
             drafts[index] = Draft(answers: draft.answers, feedback: nil, verdict: nil, helped: draft.helped, review: nil)
         }
         responses[index] = nil
+    }
+
+    func tryAgain() {
+        guard let item = current, !saving, !checking, grading == nil else { return }
+        revise()
+        retried.insert(item.key)
+        helped = false
     }
 
     func revise() {
@@ -343,7 +404,7 @@ import SwiftUI
 
     func advance(save: (PracticeAttempt) async throws -> Void) async {
         guard let item = current, !checking, !saving, grading == nil, feedback != nil else { return }
-        let response: PracticeAttempt.Response
+        var response: PracticeAttempt.Response
         if let review {
             guard review.answers == answers, review.helped == helped else { return }
             var rows = review.rows
@@ -351,18 +412,54 @@ import SwiftUI
                !review.proposed, review.hasWork, !helped {
                 rows[primary].verdict = verdict
             }
-            response = PracticeAttempt.Response(answers: answers, helped: helped, observations: rows)
+            if rows.isEmpty, let verdict {
+                response = PracticeAttempt.Response(answers: answers, verdict: verdict, helped: helped)
+            } else {
+                // Persist confirmed grades only, never the provider’s quotes, explanations or suggestions.
+                let criteria = item.part.rubrics ?? []
+                guard criteria.count == rows.count else { return }
+                let confirmed = zip(criteria, rows).map { rubric, row in
+                    var grade = PracticeObservation(rubric)
+                    grade.verdict = row.verdict
+                    return grade
+                }
+                response = PracticeAttempt.Response(answers: answers, helped: helped, observations: confirmed)
+            }
         } else {
             guard let verdict else { return }
             response = PracticeAttempt.Response(answers: answers, verdict: verdict, helped: helped)
         }
+        if isRetry(item) { response.retried = true }
         comparison.cancel()
-        let task = item.task
         var completed = responses
+        skipped.remove(partIndex)
         completed[partIndex] = response
-        if task.visibleParts.allSatisfy({ completed[$0] != nil }) {
-            let ordered = task.visibleParts.compactMap { completed[$0] }
-            guard ordered.count == task.visibleParts.count else { return }
+        await commit(item, completed: completed, ending: false, save: save)
+    }
+
+    /// Skip consumes just this part. End commits earlier confirmed parts only.
+    func leavePart(ending: Bool, save: (PracticeAttempt) async throws -> Void) async {
+        guard let item = current, !saving else { return }
+        cancelGrading()
+        checking = false
+        error = nil
+        skipped.insert(item.index)
+        var completed = responses
+        completed[item.index] = nil
+        await commit(item, completed: completed, ending: ending, save: save)
+        if error != nil { skipped.remove(item.index) }
+        else if ending { end() }
+    }
+
+    private func commit(_ item: Item, completed: [Int: PracticeAttempt.Response], ending: Bool,
+                        save: (PracticeAttempt) async throws -> Void) async {
+        let task = item.task
+        // Keep the answer result independent of any change to the suggested skill grade.
+        let checked = review?.assessment ?? result.map { PracticeAssessment(rating: $0, feedback: "", rows: []) }
+        if ending || task.visibleParts.allSatisfy({ completed[$0] != nil || skipped.contains($0) }) {
+            guard task.visibleParts.contains(where: { completed[$0] != nil }) else { moveOn(); return }
+            // Empty legacy-compatible placeholders preserve part alignment and carry no evidence.
+            let ordered = task.visibleParts.map { completed[$0] ?? .init(answers: [], verdict: .partly, helped: false) }
             let attempt = PracticeAttempt(sessionID: id, scope: scope, task: task, responses: ordered,
                                           ownerTopic: source(for: task.id)?.topicID ?? variant?.topicID)
             saving = true
@@ -372,14 +469,14 @@ import SwiftUI
                 self.error = error.localizedDescription
                 return
             }
-            assessments[item.key] = review?.assessment
+            if completed[item.index] != nil { assessments[item.key] = checked }
             finished.append(attempt)
             moveOn()
             return
         } else {
-            assessments[item.key] = review?.assessment
+            if completed[item.index] != nil { assessments[item.key] = checked }
             responses = completed
-            if let next = task.visibleParts.first(where: { responses[$0] == nil }) { showPart(next) }
+            if let next = task.visibleParts.first(where: { responses[$0] == nil && !skipped.contains($0) }) { showPart(next) }
         }
     }
 
@@ -401,6 +498,7 @@ import SwiftUI
     private func moveOn() {
         responses = [:]
         drafts = [:]
+        skipped = []
         modulePreferences = nil
         position += 1
         partIndex = tasks.indices.contains(position) ? tasks[position].visibleParts.first ?? 0 : 0
@@ -444,6 +542,19 @@ import SwiftUI
         try await store.assertModuleEditable(moduleID: controller.moduleID)
         let workspace = try await store.workspace(controller.moduleID)
         let catalog = PracticeCatalog(workspace)
+        // Only an explicit Practice more action can request a module follow-up.
+        if extra, scope == .module, let module = topicModule, module.id == controller.moduleID,
+           !catalog.hasUnseenWorksheet(in: scope, record: workspace.practice),
+           let challenge = ModulePractice.challenge(module: module, workspace: workspace, catalog: catalog),
+           let topic = catalog.topics.first(where: { $0.visibleSkills.contains { $0.id == challenge.target } }) {
+            guard workspace.revision == controller.workspace.revision else { throw LectureError.staleSnapshot }
+            let session = PracticeSession(scope: scope, name: "Module practice", topics: [topic], tasks: [],
+                                          before: PracticeProgress(workspace: workspace, linked: catalog),
+                                          waitingForFirst: true, check: Feedback.deterministic)
+            session?.revision = workspace.revision
+            session?.round = TopicRound(topic: topic.id, tasks: [], workspace: workspace, extra: true, followUp: challenge.target)
+            return session
+        }
         let plan = scope == .module ? ModulePractice(catalog: catalog, record: workspace.practice, settings: workspace.practiceSettings).plan(now: now) : nil
         let sheets = catalog.sheets(for: scope).filter { plan?.includes($0) ?? true }
             .map { $0.applying(supplied, in: workspace) }
@@ -462,6 +573,12 @@ import SwiftUI
         let session = try makeSession(sheets, scope: scope, workspace: workspace, catalog: catalog, plan: plan,
                                       waitingForFirst: sheets.isEmpty)
         if case .topic(let id) = scope, topicModule != nil {
+            if extra {
+                let done = Set((workspace.practice?.attempts ?? []).map(\.taskID))
+                session.tasks.removeAll { done.contains($0.id) }
+                session.partIndex = session.tasks.first?.visibleParts.first ?? 0
+                session.resetPart()
+            }
             session.round = TopicRound(topic: id, tasks: session.tasks, workspace: workspace, cited: cited, extra: extra)
         }
         return session
@@ -568,7 +685,9 @@ extension PracticeSession.Feedback {
             }
             let result = SolveChecker.check(content, answers: answers)
             guard !result.hasInvalidInput else { return manual }
-            return Self(marks: result.fields.map { $0.status == .correct })
+            return Self(marks: result.fields.flatMap { field in
+                field.cells.isEmpty ? [field.status == .correct] : field.cells.joined().map { $0.status == .correct }
+            })
         }
     }
 

@@ -131,6 +131,7 @@ actor AskFixtureProvider: AIProvider {
                     let complete = request.prompt.contains(#"Current submission: "15""#)
                     let data = try JSONSerialization.data(withJSONObject: [
                         "rating": complete ? "correct" : "partial",
+                        "mistake": complete ? "" : "20 - 12 = 6",
                         "feedback": complete ? "15 sales cover the fixed costs." : "The unit margin is 8. Your division follows from your earlier result.",
                         "observations": observations
                     ])
@@ -190,7 +191,8 @@ actor AskFixtureProvider: AIProvider {
                     throw AIError.transport("Synthetic failure")
                 }
                 let answer: String
-                if request.prompt.contains("Add 2 and 3") { answer = #"Add the two values. \(2 + 3 = 5\)."# }
+                if request.prompt.contains("variable cost 12") { answer = "The margin is 8 and the break-even volume is 15." }
+                else if request.prompt.contains("Add 2 and 3") { answer = #"Add the two values. \(2 + 3 = 5\)."# }
                 else if request.prompt.contains("Add two and three") { answer = #"In \(\mathbb N\), \(\operatorname{sum}(2,3)=5\)."# }
                 else if request.prompt.contains("Double 4") { answer = #"Double by adding. \(4 + 4 = 8\)."# }
                 else if request.prompt.contains("e^{bt}") { answer = #"Use the chain rule. The derivative of \(e^{bt}\) is \(b e^{bt}\)."# }

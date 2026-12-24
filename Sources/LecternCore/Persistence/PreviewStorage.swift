@@ -6,6 +6,9 @@ package enum PreviewStorage {
     package static let identifier = "com.lectern.preview.skills"
 
     static func directory(identifier: String?, support: URL) -> URL? {
+        if identifier == "com.lectern.preview.practice-screen" {
+            return support.appendingPathComponent("Lectern Practice Screen Preview", isDirectory: true)
+        }
         guard identifier == Self.identifier else { return nil }
         return support.appendingPathComponent("Lectern Skills Preview", isDirectory: true)
     }

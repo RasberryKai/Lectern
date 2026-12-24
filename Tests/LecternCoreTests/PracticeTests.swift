@@ -132,7 +132,7 @@ struct PracticeTests {
         let task = record.tasks[0]
         let topic = try #require(map.topics.first { $0.parts.contains { $0.id == ids[2] } })
         let scope = PracticeScope.topic(topic.id)
-        for (verdict, expected) in [(PracticeVerdict.gotIt, PracticeLevel.solid), (.gotIt, .solid), (.missed, .notYet)] {
+        for (verdict, expected) in [(PracticeVerdict.gotIt, PracticeLevel.shaky), (.gotIt, .solid), (.missed, .shaky)] {
             let attempt = PracticeAttempt(sessionID: UUID(), scope: scope, task: task,
                                           responses: [.init(answers: [.text("test")], verdict: verdict, helped: false)])
             workspace = try await store.savePracticeAttempt(attempt, moduleID: module.id, revision: workspace.revision)
@@ -154,15 +154,15 @@ struct PracticeTests {
         }
         #expect(PracticeProgress(workspace: changed).levels[topic.id] == nil)
         workspace = try await store.acknowledgeMap(module.id, revision: changed.revision, undo: true)
-        #expect(PracticeProgress(workspace: workspace).levels[topic.id] == .notYet)
+        #expect(PracticeProgress(workspace: workspace).levels[topic.id] == .shaky)
         let deleted = try await store.deleteMap(module.id, revision: workspace.revision)
         let restored = try await store.restoreMap(module.id, revision: deleted.revision)
         let reopened = try await LibraryStore(rootURL: root).workspace(module.id)
         #expect(restored.practice == reopened.practice && reopened.practice?.attempts.count == 3)
-        #expect(PracticeProgress(workspace: reopened).levels[topic.id] == .notYet)
+        #expect(PracticeProgress(workspace: reopened).levels[topic.id] == .shaky)
     }
 
-    @Test func latestIndependentSessionDeterminesCircleFill() throws {
+    @Test func twoGoodSessionsDetermineCircleFill() throws {
         let a = TopicMap.Part(title: "A", sources: [])
         let b = TopicMap.Part(title: "B", sources: [])
         let c = TopicMap.Part(title: "C", sources: [])
@@ -182,13 +182,16 @@ struct PracticeTests {
         }
         try add(a.id, .gotIt)
         try add(c.id, .gotIt)
-        #expect(PracticeProgress(workspace: workspace).ratings[topic.id] == 0.5)
+        try add(c.id, .gotIt)
+        #expect(PracticeProgress(workspace: workspace).ratings[topic.id] == 0.25)
         try add(b.id, .partly)
         let partial = PracticeProgress(workspace: workspace)
-        #expect(partial.mastery(for: b.id).level == .shaky && partial.ratings[topic.id] == 0.75)
+        #expect(partial.mastery(for: b.id).level == .notYet && partial.ratings[topic.id] == 0.25)
         let summary = partial.summary([topic.id, other.id])
         #expect(summary.solid == 1 && summary.shaky == 1 && summary.total == 2)
         try add(b.id, .gotIt)
+        try add(b.id, .gotIt)
+        try add(a.id, .gotIt)
         #expect(PracticeProgress(workspace: workspace).ratings[topic.id] == 1)
         let same = UUID()
         try add(a.id, .missed, session: same)
@@ -203,7 +206,7 @@ struct PracticeTests {
         try add(a.id, .gotIt)
         try add(a.id, .missed)
         let missed = PracticeProgress(workspace: workspace)
-        #expect(missed.mastery(for: a.id).label == "Missed" && missed.ratings[topic.id] == 0.5)
+        #expect(missed.mastery(for: a.id).label == "Shaky" && missed.ratings[topic.id] == 0.75)
         #expect(record.goodSessions[a.id] == 1)
     }
 

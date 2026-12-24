@@ -32,15 +32,19 @@ struct PracticeBar: View {
 struct CheckingBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var trailing = false
+    var fullWidth = false
 
     var body: some View {
-        Theme.border.frame(width: 120, height: 3)
-            .overlay(alignment: .leading) {
-                Theme.accent.frame(width: 48)
-                    .offset(x: reduceMotion ? 36 : 48 * (trailing ? 2.6 : -1))
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: false),
-                               value: trailing)
-            }.clipShape(Capsule()).onAppear { trailing = true }.accessibilityHidden(true)
+        GeometryReader { proxy in
+            let width = proxy.size.width * 0.4
+            Theme.border.overlay(alignment: .leading) {
+                Theme.accent.frame(width: width)
+                    .offset(x: width * (reduceMotion ? 0.75 : trailing ? 2.6 : -1))
+                    .animation(reduceMotion ? nil : .timingCurve(0.42, 0, 0.58, 1, duration: 1.1)
+                        .repeatForever(autoreverses: false), value: trailing)
+            }
+        }.frame(width: fullWidth ? nil : 120, height: 3).clipShape(Capsule())
+            .onAppear { trailing = true }.accessibilityHidden(true)
     }
 }
 
@@ -54,26 +58,91 @@ extension PracticeVerdict {
     }
 }
 
-struct PracticeVerdicts: View {
-    @Binding var selection: PracticeVerdict?
-    var binary = false
+struct PracticeGradeButton: View {
+    let verdict: PracticeVerdict
+    let selected: Bool
+    var compact = false
+    let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(Array(PracticeVerdict.allCases.prefix(binary ? 2 : 3).enumerated()), id: \.offset) { index, verdict in
-                let selected = selection == verdict
-                let key = String(index + 1)
-                Button { selection = verdict } label: {
-                    HStack(spacing: 6) {
-                        Circle().fill(verdict.color).frame(width: 7, height: 7)
-                        Text(verdict.rawValue).font(Theme.selectionDetail.weight(selected ? .semibold : .medium))
-                        ShortcutKey(text: key)
-                    }.padding(.horizontal, 6)
-                }.buttonStyle(QuietButtonStyle(color: selected ? verdict.color : Theme.quiet))
-                    .background(verdict.color.opacity(selected ? 0.08 : 0), in: RoundedRectangle(cornerRadius: Radius.m))
-                    .keyboardShortcut(KeyEquivalent(Character(key)), modifiers: [])
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+        let key = verdict == .gotIt ? "1" : "2"
+        Button(action: action) {
+            HStack(spacing: compact ? 6 : 7) {
+                Circle().fill(verdict.color).frame(width: 8, height: 8)
+                Text(verdict.rawValue).fontWeight(!compact || selected ? .semibold : .medium)
+                if !compact {
+                    if selected { ShortcutKey(text: "↩") }
+                    ShortcutKey(text: key)
+                }
+            }.padding(.horizontal, compact ? -2 : -3)
+        }.buttonStyle(SecondaryButtonStyle(size: compact ? .md : .lg))
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.ink, lineWidth: 1.5)
+                }
+            }.accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct PracticePartBadge: View {
+    let letter: String
+    let verdict: PracticeVerdict?
+    var current = false
+    var description: String
+
+    private var wash: Color {
+        switch verdict {
+        case .gotIt: Theme.goodWash
+        case .missed: Theme.badWash
+        case .partly: Theme.amberWash
+        case nil: .clear
+        }
+    }
+
+    var body: some View {
+        Text(verbatim: letter).font(Theme.heading(12.5, weight: .semibold))
+            .foregroundStyle(verdict?.color ?? (current ? Theme.ink : Theme.quiet))
+            .frame(width: 26, height: 26)
+            .background(wash, in: RoundedRectangle(cornerRadius: Radius.m))
+            .overlay {
+                if current || verdict == nil {
+                    RoundedRectangle(cornerRadius: Radius.m)
+                        .strokeBorder(current ? Theme.ink : Theme.border, lineWidth: current ? 1.5 : 1)
+                }
+            }.accessibilityLabel(description + (current ? ", current" : ""))
+    }
+}
+
+struct PracticeTool: View {
+    let title: String
+    var key: String?
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                if let key { ShortcutKey(text: key) }
+            }.font(Theme.body).foregroundStyle(hover ? Theme.ink : Theme.quiet).padding(.vertical, 4)
+        }.buttonStyle(.plain).onHover { hover = $0 }
+    }
+}
+
+struct PracticeProgressTrack: View {
+    let fraction: Double
+    var recap = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        GeometryReader { proxy in
+            Theme.border.overlay(alignment: .leading) {
+                (recap ? Theme.ink : Theme.accentText)
+                    .frame(width: proxy.size.width * min(1, max(0, fraction)))
+                    .animation(reduced || recap ? nil : .timingCurve(0, 0, 0.58, 1, duration: 0.15), value: fraction)
             }
-        }.accessibilityElement(children: .contain).accessibilityLabel("How did it go")
+        }.frame(height: recap ? 6 : 4).clipShape(Capsule())
+            .accessibilityLabel(recap ? "Solid skills" : "Progress")
+            .accessibilityValue(fraction.formatted(.percent.precision(.fractionLength(0))))
     }
 }

@@ -9,7 +9,10 @@ private actor DelayedGrade: AIProvider {
     var waiting: Bool { pending != nil }
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
-        await withCheckedContinuation { pending = $0 }
+        if request.outputSchemaOverride?.contains("workedAnswer") == true {
+            return .init(content: #"{"sufficientContext":true,"workedAnswer":"Find margin then divide."}"#)
+        }
+        return await withCheckedContinuation { pending = $0 }
     }
 
     func finish(_ content: String) {
@@ -148,15 +151,17 @@ private actor DelayedGrade: AIProvider {
         let record = try #require(reopened.practice)
         #expect(session.finished == record.attempts && record.attempts.count == 1)
         #expect(record.goodSessions == [margin.id: 0, volume.id: 1])
+        let savedRows = try #require(record.attempts.first?.responses.first?.observations)
+        #expect(savedRows.count == 3 && savedRows.allSatisfy { $0.reason.isEmpty && $0.quote.isEmpty && $0.proposal == nil })
         let results = record.skillHistory
         let date = try #require(record.attempts.first?.finished)
         #expect(results[margin.id]?.due == date && results[volume.id]?.due == date.addingTimeInterval(3 * 86400))
         #expect(lab.controller.modulePractice.plan(now: date).reviews == 1)
         let after = PracticeProgress(workspace: reopened)
-        #expect(after.ratings[lab.topic.id] == 1.0 / 3)
+        #expect(after.ratings[lab.topic.id] == 1.0 / 6)
         #expect(PracticeProgress(workspace: initial).mastery(for: margin.id).label == "Untested")
         #expect(after.mastery(for: margin.id).level == .notYet && after.mastery(for: margin.id).label == "Missed")
-        #expect(after.mastery(for: volume.id).level == .solid && after.mastery(for: volume.id).label == "Good")
+        #expect(after.mastery(for: volume.id).level == .shaky && after.mastery(for: volume.id).label == "Shaky")
         #expect(after.mastery(for: lab.topic.parts[2].id).label == "Untested")
         for _ in 0..<2 {
             let next = try await lab.open()
@@ -169,7 +174,7 @@ private actor DelayedGrade: AIProvider {
         let final = lab.controller.workspace
         #expect(final.practice?.goodSessions == [margin.id: 2, volume.id: 2])
         let progress = PracticeProgress(workspace: final, linked: lab.controller.catalog)
-        #expect(progress.mastery(for: margin.id).level == .solid && progress.mastery(for: margin.id).label == "Good")
+        #expect(progress.mastery(for: margin.id).level == .solid && progress.mastery(for: margin.id).label == "Solid")
         #expect(progress.ratings[lab.topic.id] == 4.0 / 6 && progress.levels[lab.topic.id] == .shaky)
         #expect(final.files == initial.files && final.map == initial.map)
     }
@@ -246,18 +251,22 @@ private actor DelayedGrade: AIProvider {
         try #require(item.index == 1)
         let rubric = try #require(item.part.rubrics?.first)
         let reply = #"{"rating":"correct","feedback":"The power rule gives -5w^-6.","observations":[{"id":"\#(rubric.id)","skillID":"\#(quotient.id)","decision":"unassessed","certain":false,"quote":"","reason":"No quotient in this part."}]}"#
-        let provider = FakeAIProvider(responses: [.init(content: reply)])
+        let reference = #"{"sufficientContext":true,"workedAnswer":"Apply the power rule."}"#
+        let provider = FakeAIProvider(responses: [.init(content: reference), .init(content: reply)])
         let runner = JobRunner(store: store, providers: [provider])
         session.answers = [.text("-5w^-6")]
+        session.prepareReference(item, controller: controller, runner: runner, backend: .claudeCLI, model: "opus")
         for _ in 0..<2 {
             await session.checkAnswer(item, controller: controller, module: module, runner: runner, backend: .claudeCLI,
                                       model: "opus", template: "CUSTOM {{context}} {{work}}")
         }
         await session.grading?.value
         let requests = await provider.requests
-        try #require(requests.count == 1)
-        #expect(requests[0].prompt.contains("CUSTOM") && requests[0].prompt.contains("-5w^-6"))
-        #expect(requests[0].prompt.contains("no rubric applies"))
+        try #require(requests.count == 2)
+        #expect(!requests[0].prompt.contains("-5w^-6") && requests[0].prompt.contains("x+1"))
+        #expect(requests[0].pdf != nil && requests[1].pdf == requests[0].pdf)
+        #expect(requests[1].prompt.contains("CUSTOM") && requests[1].prompt.contains("-5w^-6"))
+        #expect(requests[1].prompt.contains("no rubric applies") && requests[1].prompt.contains("Apply the power rule."))
         #expect(session.review?.assessment?.rating == .correct)
         #expect(session.review?.assessment?.feedback.contains("power rule") == true)
         #expect(session.review?.rows.first?.verdict == nil && session.verdict == nil)
@@ -283,7 +292,7 @@ private actor DelayedGrade: AIProvider {
         controller.workspace = try await store.workspace(module.id)
         let field: PracticeTask.Field = mode == "local" ? .matching(rows: ["A"], columns: ["Yes", "No"], key: [0]) : .written
         let task = PracticeTask(source: "Lab", title: "Essay", facts: "Study", parts: [
-            .init(skillID: UUID(), name: "Essay", prompt: "Explain the effect.", hint: "", solution: "PRIVATE", field: field)])
+            .init(skillID: UUID(), name: "Essay", prompt: "Explain the effect.", hint: "", solution: "Model answer for this task", field: field)])
         let session = try #require(PracticeSession(scope: .topic(UUID()), name: "Lab", topics: [], tasks: [task],
                                                    before: PracticeProgress(workspace: controller.workspace),
                                                    check: PracticeSession.Feedback.deterministic))
@@ -321,7 +330,7 @@ private actor DelayedGrade: AIProvider {
         }
         let calls = await fake.requests
         #expect(calls.count == (mode == "retry" ? 2 : 1))
-        #expect(calls.allSatisfy { !$0.prompt.contains("PRIVATE") && $0.prompt.contains("Candidate rubrics: []") })
+        #expect(calls.allSatisfy { $0.prompt.contains("Model answer for this task") && $0.prompt.contains("Candidate rubrics: []") })
         #expect(session.review?.assessment?.rating == expected && session.review?.rows.isEmpty == true)
         await session.advance { attempt in
             var record = PracticeRecord()
@@ -331,7 +340,7 @@ private actor DelayedGrade: AIProvider {
         #expect(session.finished.count == 1 && session.answerRating(for: task) == expected)
     }
 
-    @Test(arguments: ["revision", "edit", "cancel", "skip", "part"])
+    @Test(arguments: ["revision", "edit", "cancel", "skip", "part", "timeout", "end"])
     func lateGradesAreDiscarded(_ action: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -339,6 +348,7 @@ private actor DelayedGrade: AIProvider {
         let lab = try await lab(root.appendingPathComponent("Library"), multipart: true)
         let session = try await lab.open()
         let item = try #require(session.current)
+        if action == "timeout" { session.checkTimeout = .milliseconds(750) }
         let provider = DelayedGrade()
         let runner = JobRunner(store: lab.store, providers: [provider])
         session.answers = [.text(work)]
@@ -359,7 +369,12 @@ private actor DelayedGrade: AIProvider {
             }
         case "edit": session.revise()
         case "cancel": session.cancelGrading()
-        case "skip": session.skip()
+        case "skip", "end":
+            await session.leavePart(ending: action == "end") { _ in Issue.record("No grade to persist") }
+            #expect(action == "end" ? session.ended : session.current?.index == 1)
+        case "timeout":
+            try await Task.sleep(for: .milliseconds(800))
+            #expect(session.review?.failure == true && session.answers == [.text(work)])
         default: session.selectPart(1)
         }
         await provider.finish(reply)
@@ -385,6 +400,9 @@ private actor DelayedGrade: AIProvider {
         let item = try #require(session.current)
         let input = try #require(PracticeSubmission(task: item.task, index: 0, answers: session.answers, earlier: [:], generated: false))
         let good = try diagnosis(session)
+        let missingQuote = good.replacingOccurrences(of: #""feedback":"#, with: #""mistake":"missing text","feedback":"#)
+        let unmatched = try JSONDecoder().decode(PracticeDiagnosis.self, from: Data(missingQuote.utf8))
+        #expect(try unmatched.validated(for: input).mistake.isEmpty)
         let id = try #require(session.review?.rows.first?.id)
         for bad in [good.replacingOccurrences(of: "partial", with: "unrecognized"),
                     good.replacingOccurrences(of: "Check the unit margin.", with: "  "),
@@ -628,8 +646,118 @@ private actor DelayedGrade: AIProvider {
         #expect(ModulePractice.challenge(module: lab.module, workspace: lab.controller.workspace, catalog: lab.controller.catalog) == nil)
     }
 
+    @Test(arguments: [true, false])
+    func preserveGradedPartsOnEndOrSkip(ending: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await lab(root.appendingPathComponent("Library"), multipart: true)
+        let session = try await lab.open()
+        let first = try #require(session.current)
+        session.answers = [.text("20 - 12 = 8")]
+        await session.submit()
+        session.choose(.gotIt, skill: margin.id)
+        await lab.save(session)
+        #expect(session.current?.index == 1 && session.finished.isEmpty)
+        session.answers = [.text("never save this draft")]
+        await session.leavePart(ending: ending) { try await session.save($0, controller: lab.controller, store: lab.store) }
+        let reopened = try await lab.store.workspace(lab.module.id)
+        let attempt = try #require(reopened.practice?.attempts.first)
+        #expect(attempt.taskID == first.task.id && attempt.responses.count == 2)
+        #expect(attempt.responses[1].answers.isEmpty)
+        #expect(reopened.practice?.goodSessions == [margin.id: 1])
+        #expect(session.ended && PracticeRun(session: session).rows.first?.after == .shaky)
+    }
+
+    @Test func retryRetainsAnswerAndReferenceWithoutCreditingMastery() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await lab(root.appendingPathComponent("Library"))
+        let session = try await lab.open()
+        let item = try #require(session.current)
+        session.answers = [.text(work)]
+        await session.submit()
+        let reply = try diagnosis(session).replacingOccurrences(of: #""feedback":"#, with: #""mistake":"20 - 12 = 6","feedback":"#)
+        session.feedback = nil
+        let reference = #"{"sufficientContext":true,"workedAnswer":"Margin is eight."}"#
+        let provider = FakeAIProvider(responses: [reference, reply, reply].map { .init(content: $0) })
+        let runner = JobRunner(store: lab.store, providers: [provider])
+        func check() async {
+            await session.checkAnswer(item, controller: lab.controller, module: lab.module, runner: runner,
+                                      backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
+            await session.grading?.value
+        }
+        await check()
+        #expect(session.review?.assessment?.mistake == "20 - 12 = 6")
+        session.tryAgain()
+        #expect(session.answers == [.text(work)] && session.feedback == nil)
+        await check()
+        #expect(await provider.requests.count == 3)
+        session.choose(.gotIt, skill: margin.id)
+        #expect(PracticeRun(session: session).rows.allSatisfy { $0.before == $0.after })
+        await lab.save(session)
+        #expect(session.finished.first?.responses.first?.retried == true)
+        #expect(lab.controller.workspace.practice?.goodSessions[margin.id] == 0)
+    }
+
+
+    @Test func practiceMoreGeneratesOnceAfterModuleWorksheets() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await lab(root.appendingPathComponent("Library"))
+        let session = try await lab.open()
+        #expect(session.round == nil && session.tasks.count == 1)
+        session.answers = [.text(work)]
+        await session.submit()
+        session.choose(.missed, skill: margin.id)
+        await lab.save(session)
+        let opened = try await PracticeSession.openLinked(.module, store: lab.store, controller: lab.controller,
+                                                          topicModule: lab.module, extra: true)
+        let more = try #require(opened)
+        let round = try #require(more.round)
+        #expect(more.current == nil && more.isModule)
+        let draft = #"{"skill":"\#(margin.id)","coverage":"shop","question":"A shop charges 20 and pays 12 per unit. Find the unit margin.","key":{"kind":"number","value":"8"},"sources":[1],"solution":"The price minus variable cost gives 8.","rubrics":[{"skill":"\#(margin.id)","step":"unit margin","criterion":"Subtract cost from selling price.","source":1}]}"#
+        let fake = FakeAIProvider(responses: [.init(content: draft)])
+        let runner = JobRunner(store: lab.store, providers: [fake])
+        round.drive(more, controller: lab.controller, module: lab.module, runner: runner, store: lab.store,
+                    backend: .claudeCLI, model: "opus")
+        for _ in 0..<500 where round.stage.waiting { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(round.stage == .complete && more.current?.task.id == more.variant?.id && more.variant != nil)
+        #expect(await fake.requests.count == 1)
+        #expect(more.current?.part.solution.contains("8") == true)
+    }
+
+    @Test func sourceExcerptIsLimitedAndDeduplicated() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Diagramme")
+        let question = "Erkläre die Abbildung und berechne die Steigung."
+        let pdf = try CitedPracticeTests().pdf(["Unrelated", question, "Figure", "Unrelated end"])
+        let file = PracticeFile(name: "Test", kind: .exercises, questions: [.init(page: 2, text: question, type: "Exercise")],
+                                pageCount: 4, digest: PromptBuilder.hash(pdf))
+        _ = try await store.addPractice([(file, pdf)], moduleID: module.id)
+        let workspace = try await store.workspace(module.id)
+        let fake = FakeAIProvider(responses: [])
+        let runner = JobRunner(store: store, providers: [fake])
+        let pages = try await runner.practiceExcerpt(module: module.id, revision: workspace.revision, file: file,
+                                                      question: 1, figures: [2, 3, 3], solution: nil)
+        let excerpt = try #require(PDFDocument(data: pages))
+        #expect(excerpt.pageCount == 2 && excerpt.string?.contains("Unrelated") == false)
+        await #expect(throws: (any Error).self) {
+            _ = try await runner.practiceExcerpt(module: module.id, revision: workspace.revision, file: file,
+                                                 question: 1, figures: [4], solution: nil)
+        }
+        #expect(await fake.requests.isEmpty)
+    }
+
     @Test func previewUsesSeparateStorage() {
         let support = URL(fileURLWithPath: "/synthetic/Application Support")
+        let screen = PreviewStorage.directory(identifier: "com.lectern.preview.practice-screen", support: support)
+        #expect(screen?.lastPathComponent == "Lectern Practice Screen Preview")
         let root = PreviewStorage.directory(identifier: "com.lectern.preview.skills", support: support)
         #expect(root?.lastPathComponent == "Lectern Skills Preview")
         #expect(root != support.appendingPathComponent("Lectern"))

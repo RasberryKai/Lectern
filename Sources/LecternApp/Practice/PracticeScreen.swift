@@ -14,7 +14,8 @@ struct PracticeScreen: View {
     let restart: ((PracticeScope) -> Void)?
     let close: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showingSkills = false
+    @State private var caseOpen = false
 
     private func drive() {
         guard let round = session.round else { return }
@@ -23,352 +24,307 @@ struct PracticeScreen: View {
                     backend: app.settings.backend, model: app.settings.selectedModel, template: PracticePrompt.generation.effective())
     }
 
+    private var waiting: Bool {
+        guard let round = session.round, session.current == nil else { return false }
+        return round.stage.waiting || [.failed, .exhausted, .noSource].contains(round.stage)
+    }
+
     var body: some View {
+        let run = PracticeRun(session: session)
+        let done = session.ended && !waiting
         VStack(spacing: 0) {
-            header
-            if let item = session.current {
-                working(item)
-                    .disabled(editingParts)
-                    .overlay(alignment: .trailing) {
-                        if editingParts {
-                            PracticePartsPanel(session: session, controller: controller, item: item,
-                                               close: { editingParts = false })
-                                .id(item.task.id)
-                                .frame(width: 340)
-                                .overlay(alignment: .leading) { Divider() }
+            header(run, done: done)
+            Group {
+                if let item = session.current {
+                    working(item).disabled(editingParts)
+                        .overlay(alignment: .trailing) {
+                            if editingParts {
+                                PracticePartsPanel(session: session, controller: controller, item: item,
+                                                   close: { editingParts = false })
+                                    .id(item.task.id).frame(width: 340).overlay(alignment: .leading) { Divider() }
+                            }
                         }
+                } else if waiting, let round = session.round {
+                    waitingCard(round, run: run)
+                } else {
+                    ScrollView {
+                        PracticeSummary(session: session, progress: PracticeProgress(workspace: controller.workspace, linked: controller.catalog),
+                                        more: restart.map { action in { action(session.scope) } }, close: close)
+                            .frame(maxWidth: 760).padding(.horizontal, 28).padding(.top, 38).padding(.bottom, 24)
+                            .frame(maxWidth: .infinity)
                     }
-            } else if let round = session.round, round.stage.waiting {
-                VStack(spacing: 14) {
-                    if !reduceMotion { ProgressView().controlSize(.small) }
-                    Text(round.stage.label).font(Theme.body)
-                    Button("Cancel") { round.stop() }.buttonStyle(SecondaryButtonStyle())
-                        .disabled(round.stage == .saving)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    PracticeSummary(controller: controller, present: present, session: session, look: app.module(controller.moduleID)?.look,
-                                    workspace: controller.workspace, catalog: controller.catalog,
-                                    queue: controller.modulePractice,
-                                    restart: session.round != nil || session.isModule || (session.sheets.isEmpty && session.variant == nil) ? restart : nil, close: close, retry: { session.round?.retry(); drive() })
-                        .frame(maxWidth: 760).padding(.horizontal, 32).padding(.vertical, 40)
-                        .frame(maxWidth: .infinity)
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.canvasGrid)
+        }.foregroundStyle(Theme.ink).font(Theme.body)
+            .overlay(alignment: .topTrailing) {
+                if showingSkills && !done && !run.rows.isEmpty {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { showingSkills = false }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Skills this run").font(Theme.heading(15, weight: .semibold))
+                        ScrollView { PracticeRunList(run: run) }.scrollBounceBehavior(.basedOnSize)
+                            .frame(height: min(400, CGFloat(run.rows.count * 52)))
+                    }.padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 8).frame(width: 560)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.borderStrong))
+                        .shadow(color: .black.opacity(0.22), radius: 32, y: 12)
+                        .padding(.trailing, 16).padding(.top, 86)
                 }
             }
-        }.foregroundStyle(Theme.ink).font(Theme.selectionLabel)
             .background(KeyMonitor(allowsShortcutsInReadOnlyText: true) { event, editing in
-                guard preview == nil else { return false }
+                guard preview == nil, !editingParts else { return false }
                 return PracticePresentation.handleEscape(event, editing: editing)
             })
-            .onChange(of: session.position, initial: true) { editingParts = false; drive() }
-            .onDisappear {
-                checkTask?.cancel()
-                session.cancelGrading()
-                session.comparison.cancel()
-                session.round?.stop()
-            }
+            .onChange(of: session.position, initial: true) { editingParts = false; showingSkills = false; caseOpen = false; drive() }
+            .onDisappear { cancelCheck(); session.round?.stop() }
             .sheet(item: $preview) { item in
                 TopicPageWindow(item: item, memory: $memory).frame(minWidth: 820, minHeight: 540)
             }
     }
 
-    private var finishAction: (() -> Void)? {
-        if session.ended { return nil }
-        return { end() }
+    private func header(_ run: PracticeRun, done: Bool) -> some View {
+        let total = max(1, session.tasks.count + (waiting ? 1 : 0))
+        let progress = session.current.map { item in
+            Double(session.completedParts + (session.result == nil ? 0 : 1)) / Double(max(1, item.task.visibleParts.count))
+        } ?? 0
+        return StudySessionHeader(scopeLabel: session.name, backLabel: "topic map", totalCount: total,
+            completedCount: min(total, session.position + 1), isStudying: false, isEditing: session.saving,
+            isPaneOpen: false, goBack: { done ? close() : finish() }, togglePane: {}, practice: true,
+            endSession: done ? nil : { finish() },
+            practiceProgress: done ? 1 : (Double(session.position) + progress) / Double(total),
+            practiceDone: done, skillCount: done ? 0 : run.rows.count,
+            showSkills: { showingSkills.toggle() }, showingSkills: showingSkills)
     }
 
-    private var header: some View {
-        StudySessionHeader(scopeLabel: session.name, backLabel: "topic map", totalCount: session.tasks.count,
-                           completedCount: session.ended ? session.finished.count : session.position + 1,
-                           isStudying: false, isEditing: session.saving, isPaneOpen: false,
-                           goBack: { end() }, togglePane: {}, practice: true,
-                           endSession: finishAction)
-    }
-
-    private func working(_ item: PracticeSession.Item) -> some View {
-        GeometryReader { proxy in
-            HStack(spacing: 0) {
-                ScrollView { facts(item) }.frame(width: min(390, proxy.size.width * 0.37))
-                    .background(Theme.inset)
-                Rectangle().fill(Theme.border).frame(width: 1)
-                VStack(spacing: 0) {
-                    ScrollView { question(item) }.id(item.index)
-                    if session.feedback == nil && session.usesAI(item) {
-                        Text("Check sends this exercise, skill criteria, module instructions and your work on this question to \(app.settings.backend.displayName).")
-                            .font(Theme.small).foregroundStyle(Theme.quiet)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 34).padding(.vertical, 10)
-                    }
-                    footer(item)
+    private func waitingCard(_ round: TopicRound, run: PracticeRun) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(round.stage.waiting ? "Writing your next exercise" : "No new exercise")
+                .font(Theme.heading(20, weight: .semibold)).tracking(-0.2)
+            if round.stage.waiting {
+                if let name = round.skillName {
+                    let miss = run.rows.first(where: { $0.id == round.target })?.marks.last(where: { $0.grade == .missed })
+                    Text("It’s about \(name)" + (miss.map { $0.part.isEmpty ? "." : ", because you missed it in part \($0.part)." } ?? "."))
+                        .font(Theme.heading(16, weight: .regular))
                 }
-            }.panel(padding: 0).clipShape(RoundedRectangle(cornerRadius: Radius.l))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.frame(maxWidth: 1060, maxHeight: 762).padding(.horizontal, 32).padding(.vertical, 24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .id(item.task.id)
-    }
-
-    private func end() {
-        guard !session.saving else { return }
-        checkTask?.cancel()
-        session.cancelGrading()
-        session.comparison.cancel()
-        session.round?.stop()
-        if session.ended || session.finished.isEmpty { close() }
-        else { session.end() }
-    }
-
-    private func letter(_ index: Int) -> String {
-        String("ABCDEFGHIJKLMNOPQRSTUVWXYZ".dropFirst(index).prefix(1))
-    }
-
-    private func facts(_ item: PracticeSession.Item) -> some View {
-        let task = item.task
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                if let module = app.module(controller.moduleID) { ModuleTile(look: module.look, size: 22) }
-                PracticeText(task.source, ink: Theme.quiet, emphasized: true).eyebrow()
-            }
-            if item.fileID != nil {
-                let context = PracticePresentation.context(task)
-                if !context.isEmpty {
-                    PracticeText(context, emphasized: true)
-                        .font(Theme.heading(20, weight: .semibold)).lineSpacing(3)
-                }
+                CheckingBar(fullWidth: true)
+                PracticeTool(title: "Finish here") { finish() }
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    PracticeText(task.title, emphasized: true).font(Theme.heading(24))
-                    if session.isTheme, let topic = session.topics.first(where: { topic in
-                        topic.visibleSkills.contains { $0.id == item.part.skillID }
-                    }) { PracticeText(topic.title, ink: Theme.quiet).font(Theme.body).foregroundStyle(Theme.quiet) }
-                }
-                PracticeText(task.facts).lineSpacing(6)
+                Text(round.stage == .failed ? "The AI didn’t respond. Everything you did so far is saved." : round.stage.label)
+                    .font(Theme.heading(16, weight: .regular))
+                HStack(spacing: 8) {
+                    Button("Try again") { round.retry(); drive() }.buttonStyle(PrimaryButtonStyle(size: .lg))
+                    Button("Finish here") { finish() }.buttonStyle(SecondaryButtonStyle(size: .lg))
+                }.padding(.top, 6)
             }
-            if let fileID = item.fileID, let pages = item.pages,
-               let file = controller.workspace.files.first(where: { $0.id == fileID }) {
-                let visuals = session.visuals(item, file: file)
-                if !visuals.pages.isEmpty || PracticePresentation.needsPage(item, comparison: session.comparison.state(for: item)),
-                   let source = TopicSource.practice(file, numbers: [pages.question]) {
-                    Button("View source page") {
-                        let extra = visuals.pages.filter { $0 != source.pages.first?.number }
-                        show(TopicSource(id: file.id, name: file.name, group: .practice,
-                                         pages: extra.map { .init(number: $0, skills: []) } + source.pages, file: file))
-                    }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
-                }
-                if session.feedback != nil, let page = pages.solution {
-                    Button("Open solution · page \(page)") {
-                        show(TopicSource(id: file.id, name: file.name, group: .practice,
-                                         pages: [.init(number: page, skills: [])], file: file))
-                    }.buttonStyle(SecondaryButtonStyle())
-                }
-            }
-            if let variant = session.variant {
-                ForEach(variant.references, id: \.taskID) { reference in
-                    if reference.lectureDigest != nil,
-                       let row = app.lectureRows(in: controller.moduleID).first(where: { $0.id == reference.fileID && !$0.isArchived }) {
-                        Button("View \(row.name) · page \(reference.page)") {
-                            show(TopicSource(id: row.id, name: row.name, group: .lectures,
-                                             pages: [.init(number: reference.page, skills: [])]))
-                        }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
-                    } else if let file = controller.workspace.files.first(where: { $0.id == reference.fileID }),
-                       let source = TopicSource.practice(file, numbers: [reference.number]) {
-                        Button("View \(file.name) · page \(reference.page)") { show(source) }
-                            .buttonStyle(LinkButtonStyle(color: Theme.quiet))
-                    }
-                }
-            }
-            if item.fileID != nil || session.variant != nil {
-                Button(item.task.parts.count > 1 ? "Skip question" : "Skip") {
-                    NSApp.keyWindow?.makeFirstResponder(nil)
-                    if session.isCurrent(item) { session.skip() }
-                }.buttonStyle(QuietButtonStyle()).disabled(session.saving || session.checking)
-                    .help("Discard this answer and move on without recording an attempt.")
-            }
-            if !task.table.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(task.table.indices, id: \.self) { i in
-                        if i > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
-                        HStack(spacing: 0) {
-                            ForEach(task.table[i].indices, id: \.self) { j in
-                                PracticeText(task.table[i][j], ink: i == 0 ? Theme.quiet : Theme.ink,
-                                             alignment: j == 0 ? .leading : .trailing).monospacedDigit()
-                                    .frame(minWidth: j == 0 ? 114 : 0, maxWidth: .infinity,
-                                           alignment: j == 0 ? .leading : .trailing)
-                            }
-                        }.foregroundStyle(i == 0 ? Theme.quiet : Theme.ink)
-                            .padding(.horizontal, 12).padding(.vertical, 9)
-                    }
-                }.panel(padding: 0)
-            }
-            if item.fileID != nil || session.variant != nil {
-                Button("Edit exercise") { editingParts.toggle() }
-                    .buttonStyle(SecondaryButtonStyle()).disabled(session.checking || session.saving || session.grading != nil)
-                    .keyboardShortcut("a", modifiers: [.command, .shift])
-            }
-            if task.parts.count > 1 {
-                Text("Parts").eyebrow().padding(.top, 8)
-                VStack(spacing: 4) {
-                    ForEach(task.visibleParts, id: \.self) { index in
-                        let current = index == item.index
-                        HStack(spacing: 12) {
-                            if let response = item.responses[index] {
-                                Circle().fill(session.assessment(for: task.id, part: index)?.rating.color ?? response.verdict.color).frame(width: 8, height: 8).padding(5)
-                            } else {
-                                Circle().strokeBorder(current ? Theme.ink : Theme.borderStrong, lineWidth: 2)
-                                    .frame(width: 18, height: 18)
-                            }
-                            Text(verbatim: "Part " + letter(index)).fontWeight(.semibold)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12).padding(.vertical, 11)
-                            .background(current ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
-                            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(current ? Theme.borderStrong : .clear))
-                            .contentShape(Rectangle())
-                            .onTapGesture { if session.isCurrent(item) { session.selectPart(index) } }
-                            .accessibilityAddTraits(session.sheets.isEmpty ? [] : .isButton)
-                            .accessibilityAction { if session.isCurrent(item) { session.selectPart(index) } }
-                    }
-                }
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(26)
+        }.frame(maxWidth: .infinity, alignment: .leading).panel(padding: 34).frame(maxWidth: 560).padding(.top, 146)
+    }
+
+    private func cancelCheck() {
+        checkTask?.cancel()
+        checkTask = nil
+        session.cancelGrading()
+    }
+
+    private func finish() {
+        guard !session.saving else { return }
+        cancelCheck()
+        session.round?.stop()
+        guard !session.ended else { return }
+        leave(ending: true)
+    }
+
+    private func leave(ending: Bool) {
+        guard let item = session.current else { return }
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        cancelCheck()
+        Task {
+            guard session.isCurrent(item) else { return }
+            await session.leavePart(ending: ending) { try await session.save($0, controller: controller, store: app.store) }
+        }
     }
 
     private func show(_ source: TopicSource) {
         preview = PagePreview(moduleID: controller.moduleID, sources: [source], sourceIndex: 0)
     }
 
-    private func question(_ item: PracticeSession.Item) -> some View {
-        let part = item.part
-        return VStack(alignment: .leading, spacing: 16) {
-            let suffix = session.sheets.isEmpty ? " · " + part.name : ""
-            PracticeText(item.task.parts.count > 1 ? "Part " + letter(item.index) + suffix : "Your answer",
-                         ink: Theme.quiet, emphasized: true)
-                .eyebrow()
-            let prompt = item.fileID != nil && item.task.parts.count == 1
-                ? PracticePresentation.prompt(part.prompt) : part.prompt
-            PracticeText(prompt, emphasized: true)
-                .font(Theme.heading(20, weight: .semibold)).lineSpacing(3)
-            if let given = part.given { PracticeText(given).panel(padding: 10, fill: Theme.inset) }
-            if let file = controller.workspace.files.first(where: { $0.id == item.fileID }) {
-                ForEach(session.visuals(item, file: file).images, id: \.self) { figure in
-                    PracticeFigureView(figure: figure, file: file, module: controller.moduleID, cache: figures) {
-                        show(TopicSource(id: file.id, name: file.name, group: .practice,
-                                         pages: [.init(number: figure.page, skills: [])], file: file))
+    private func working(_ item: PracticeSession.Item) -> some View {
+        let file = controller.workspace.files.first { $0.id == item.fileID }
+        let figures = file.map { session.visuals(item, file: $0).images } ?? []
+        let stem = item.fileID == nil ? (session.variant == nil ? item.task.facts : "") : PracticePresentation.context(item.task)
+        let shared = figures.filter { $0.shared && item.task.parts.count > 1 }
+        let isCase = !item.task.table.isEmpty || !shared.isEmpty || stem.count > 120 || stem.contains("\n")
+        return GeometryReader { proxy in
+            let narrow = proxy.size.width < 1040
+            let height = max(320, min(690, proxy.size.height - 74 - (narrow && isCase ? (caseOpen ? 214 : 52) : 0)))
+            let layout = narrow ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+            layout {
+                if isCase {
+                    if narrow {
+                        DisclosureGroup("Case", isExpanded: $caseOpen) {
+                            context(item, file: file, stem: stem, shared: shared, height: 164)
+                        }.frame(maxWidth: 720).panel(padding: 10)
+                    } else {
+                        context(item, file: file, stem: stem, shared: shared, height: height - 52)
+                            .panel(padding: 26).frame(width: 372)
                     }
                 }
-            }
-            PracticeFields(session: session, item: item).padding(.top, 6)
-                .disabled(session.checking || session.feedback != nil)
-            if let feedback = session.feedback {
-                if let review = session.review {
-                    PracticeReview(session: session, item: item, controller: controller, review: review)
-                }
-                let title = switch feedback.suggestion {
-                case .gotIt: "Right"
-                case .partly: "Partly right"
-                case .missed: "Not right"
-                case nil: session.variant != nil ? "AI-generated worked solution" : session.sheets.isEmpty ? "Compare with the solution" : "Check your work"
-                }
-                if item.question != nil {
-                    if session.grading == nil { comparison(item) }
-                } else {
-                    note(item.supplied && feedback.suggestion == nil ? "Supplied solution" : title,
-                         part.solution, feedback.suggestion.map { $0 == .gotIt ? Theme.good : Theme.bad })
-                }
-            } else if session.hint {
-                note("Hint", part.hint, nil)
-            }
-            if let error = session.error { ErrorBanner(message: error) }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 34).padding(.vertical, 26)
+                VStack(spacing: 14) {
+                    card(item, lead: isCase ? "" : stem, file: file, images: figures.filter { !shared.contains($0) })
+                        .frame(height: height).panel(padding: 0).clipShape(RoundedRectangle(cornerRadius: Radius.l))
+                    tools(item, file: file)
+                }.frame(maxWidth: 720)
+            }.padding(.horizontal, 28).padding(.top, 26)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }.id(item.task.id)
     }
 
-    @ViewBuilder private func comparison(_ item: PracticeSession.Item) -> some View {
-        let state = session.comparison.state(for: item)
-        switch state {
-        case .ready, .failed:
-            note("Check your work", state == .failed
-                 ? "Couldn’t get a worked answer. Check your AI settings or compare manually."
-                 : "Request a separate worked answer to compare. Only this question and its shared stem go to \(app.settings.backend.displayName).", nil)
-            Button(state == .failed ? "Retry AI answer" : "Get AI worked answer") {
-                guard session.isCurrent(item), session.feedback != nil, !session.saving else { return }
-                session.comparison.request(item, runner: app.runner, backend: app.settings.backend,
-                                           model: app.settings.selectedModel)
-            }.buttonStyle(SecondaryButtonStyle())
-        case .loading:
-            HStack(spacing: 12) {
-                ProgressView().controlSize(.small)
-                Text("Getting AI worked answer…").foregroundStyle(Theme.quiet)
-                Button("Cancel") { session.comparison.cancel() }.buttonStyle(QuietButtonStyle())
+    private func context(_ item: PracticeSession.Item, file: PracticeFile?, stem: String,
+                         shared: [PracticeFigure], height: CGFloat) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PracticeText(item.task.title, emphasized: true).font(Theme.heading(20, weight: .semibold))
+                if !stem.isEmpty { PracticeText(stem).font(Theme.heading(16, weight: .regular)).lineSpacing(6) }
+                VStack(spacing: 0) {
+                    ForEach(item.task.table.indices, id: \.self) { i in
+                        if i > 0 { Rectangle().fill(Theme.border).frame(height: 1) }
+                        HStack {
+                            ForEach(item.task.table[i].indices, id: \.self) { j in
+                                if j > 0 { Spacer() }
+                                PracticeText(item.task.table[i][j]).font(Theme.heading(15, weight: j == 0 ? .regular : .medium)).monospacedDigit()
+                            }
+                        }.padding(.vertical, 10)
+                    }
+                }
+                images(shared, file: file)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: height)
+    }
+
+    @ViewBuilder private func images(_ list: [PracticeFigure], file: PracticeFile?) -> some View {
+        if let file {
+            ForEach(list, id: \.self) { figure in
+                PracticeFigureView(figure: figure, file: file, module: controller.moduleID, cache: figures) {
+                    show(TopicSource(id: file.id, name: file.name, group: .practice,
+                                     pages: [.init(number: figure.page, skills: [])], file: file))
+                }.frame(maxWidth: 367, maxHeight: 180)
             }
-        case .answer(let answer):
-            note("AI-generated worked answer", answer, nil)
-        case .missingContext:
-            note("Check your work", "The question needs more context. Open the original page and compare your work manually.", nil)
         }
     }
 
-    private func note(_ title: String, _ detail: String, _ color: Color?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).eyebrow(color: color ?? Theme.quiet)
-            PracticeText(detail).lineSpacing(5)
-        }.padding(.leading, 17).padding(.vertical, 2)
-            .overlay(alignment: .leading) { Rectangle().fill(color ?? Theme.borderStrong).frame(width: 3) }
-    }
+    private var rule: some View { Rectangle().fill(Theme.border).frame(height: 1).padding(.horizontal, -26) }
 
-    private func footer(_ item: PracticeSession.Item) -> some View {
-        HStack(spacing: 14) {
-            if session.feedback != nil {
-                Button(action: session.revise) { HStack { Text("Revise"); ShortcutKey(text: "R") } }
-                    .buttonStyle(QuietButtonStyle()).keyboardShortcut("r", modifiers: [])
-                Spacer(minLength: 0)
-                if let review = session.review {
-                    let count = review.rows.compactMap(\.verdict).count
-                    if let rating = review.assessment?.rating {
-                        Text(rating.title).font(Theme.small).foregroundStyle(rating.color)
-                    } else if count > 0 {
-                        Text(Format.count(count, "skill")).font(Theme.small).foregroundStyle(Theme.quiet)
-                    }
-                } else {
-                    PracticeVerdicts(selection: $session.verdict, binary: session.variant != nil || !session.sheets.isEmpty)
+    private func card(_ item: PracticeSession.Item, lead: String, file: PracticeFile?, images parts: [PracticeFigure]) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                Text(verbatim: item.task.source + (item.fileID != nil ? " · " + item.task.title : ""))
+                    .foregroundStyle(Theme.quiet).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                if item.task.visibleParts.count > 1 {
+                    PracticePartsStrip(session: session, item: item)
                 }
-                Button { Task { if session.isCurrent(item) { await advance() } } } label: {
-                    HStack { Text(session.review?.proposed == true ? "Confirm" : "Continue"); ShortcutKey(text: "↩", primary: true) }
-                }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
-                    .disabled(session.grading != nil || (session.review == nil && session.verdict == nil))
-            } else {
-                if session.loading {
-                    CheckingBar()
-                    Text("Checking…").foregroundStyle(Theme.quiet)
-                } else if !item.part.hint.isEmpty {
-                    Button { session.hint = true; session.helped = true } label: {
-                        HStack { Text("Hint"); ShortcutKey(text: "H") }
-                    }.buttonStyle(QuietButtonStyle()).keyboardShortcut("h", modifiers: []).disabled(session.checking)
-                }
-                Spacer()
-                Button {
-                    // A native editor can keep consuming verdict shortcuts after it is disabled.
-                    NSApp.keyWindow?.makeFirstResponder(nil)
-                    guard checkTask == nil else { return }
-                    checkTask = Task {
-                        defer { checkTask = nil }
-                        guard !Task.isCancelled else { return }
-                        await session.checkAnswer(item, controller: controller, module: app.module(controller.moduleID),
-                                                  runner: app.runner, backend: app.settings.backend,
-                                                  model: app.settings.selectedModel, template: PracticePrompt.grading.effective())
-                    }
-                } label: {
-                    HStack { Text("Check"); ShortcutKey(text: "⌘↩", primary: true) }
-                }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.return, modifiers: .command)
-                    .disabled(session.checking)
+            }.frame(minHeight: 26)
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if !lead.isEmpty {
+                                PracticeText(lead, ink: Theme.quiet).font(Theme.heading(17, weight: .medium)).foregroundStyle(Theme.quiet)
+                            }
+                            if item.task.visibleParts.count > 1 {
+                                Text("Part " + PracticeRun.part(item.task, item.index)).font(Theme.heading(15, weight: .semibold))
+                            }
+                            let prompt = PracticePresentation.prompt(item.part.prompt)
+                            let equation = PracticeEquation.display(prompt).trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("\\(")
+                            PracticeText(prompt, emphasized: !equation)
+                                .font(Theme.heading(equation ? 30 : 20, weight: equation ? .regular : .semibold)).lineSpacing(4)
+                            if let given = item.part.given { PracticeText(given) }
+                            images(parts, file: file)
+                        }.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                        rule
+                        PracticeFields(session: session, item: item)
+                            .disabled(session.checking || session.feedback != nil || session.saving)
+                        if let result = session.result {
+                            rule
+                            PracticeReview(session: session, item: item, result: result)
+                        }
+                    }.frame(minHeight: proxy.size.height, alignment: .topLeading)
+                        .padding(.horizontal, 26)
+                }.scrollIndicators(.hidden).id(item.key)
+            }.padding(.horizontal, -26)
+            if let error = session.error { Text(error).foregroundStyle(Theme.bad) }
+            if let result = session.result, result != .unassessed || session.linked(item).count > 1 {
+                let count = result == .unassessed ? session.linked(item).count : session.picks(item).count
+                ScrollView { PracticeSkillChoices(session: session, item: item) }
+                    .scrollBounceBehavior(.basedOnSize).frame(height: min(132, max(26, CGFloat(count * 38 - 8))))
             }
-        }.disabled(session.saving).lineLimit(1).padding(.horizontal, 34).frame(height: 64)
-            .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
+            rule
+            PracticeActions(session: session, item: item, check: { check(item, retry: $0) },
+                            skip: { leave(ending: false) }, advance: { advance(item) })
+        }.padding(26)
+            .onChange(of: session.answers) {
+                if session.feedback == nil {
+                    session.prepareReference(item, controller: controller, runner: app.runner, backend: app.settings.backend,
+                                             model: app.settings.selectedModel)
+                }
+            }
     }
 
-    private func advance() async {
-        await session.advance { attempt in
-            try await session.save(attempt, controller: controller, store: app.store)
+    private func tools(_ item: PracticeSession.Item, file: PracticeFile?) -> some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 18) {
+                if item.fileID != nil || session.variant != nil {
+                    PracticeTool(title: "Edit exercise") { editingParts = true }
+                        .disabled(session.saving || session.checking || session.grading != nil)
+                }
+                if let file, let pages = item.pages, let source = TopicSource.practice(file, numbers: [pages.question]) {
+                    PracticeTool(title: "Source page") { show(source) }
+                    if session.result != nil, let page = pages.solution {
+                        PracticeTool(title: "Solution page") {
+                            show(TopicSource(id: file.id, name: file.name, group: .practice,
+                                             pages: [.init(number: page, skills: [])], file: file))
+                        }
+                    }
+                } else if let variant = session.variant {
+                    ForEach(variant.references, id: \.taskID) { ref in
+                        if let source = controller.workspace.files.first(where: { $0.id == ref.fileID }),
+                           let topic = TopicSource.practice(source, numbers: [ref.number]) {
+                            PracticeTool(title: "Source page") { show(topic) }
+                        } else if let lecture = app.lectureRows(in: controller.moduleID).first(where: { $0.id == ref.fileID }) {
+                            PracticeTool(title: "Source page") {
+                                show(TopicSource(id: lecture.id, name: lecture.name, group: .lectures, pages: [.init(number: ref.page, skills: [])]))
+                            }
+                        }
+                    }
+                }
+            }
+            if session.usesAI(item), session.feedback == nil {
+                Text("Typing may send the exercise and source page to \(app.settings.backend.displayName). Check sends your work and skill criteria.")
+                    .font(Theme.small).foregroundStyle(Theme.quiet).multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    private func check(_ item: PracticeSession.Item, retry: Bool) {
+        guard session.isCurrent(item), checkTask == nil, !session.saving else { return }
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        showingSkills = false
+        if retry, let module = app.module(controller.moduleID) {
+            session.prepareReference(item, controller: controller, runner: app.runner, backend: app.settings.backend,
+                                     model: app.settings.selectedModel, retry: true)
+            session.grade(item, controller: controller, module: module, runner: app.runner, backend: app.settings.backend,
+                          model: app.settings.selectedModel, template: PracticePrompt.grading.effective(), requireReference: true)
+        } else {
+            checkTask = Task {
+                defer { if !Task.isCancelled { checkTask = nil } }
+                await session.checkAnswer(item, controller: controller, module: app.module(controller.moduleID), runner: app.runner,
+                    backend: app.settings.backend, model: app.settings.selectedModel, template: PracticePrompt.grading.effective())
+            }
+        }
+    }
+
+    private func advance(_ item: PracticeSession.Item) {
+        showingSkills = false
+        Task {
+            guard session.isCurrent(item) else { return }
+            await session.advance { try await session.save($0, controller: controller, store: app.store) }
         }
     }
 }

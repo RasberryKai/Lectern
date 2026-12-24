@@ -7,7 +7,7 @@ extension PracticeAssessment.Rating {
         case .correct: "Correct"
         case .partial: "Partly correct"
         case .incorrect: "Incorrect"
-        case .unassessed: "Unable to assess"
+        case .unassessed: "Couldn’t assess"
         }
     }
 
@@ -21,77 +21,132 @@ extension PracticeAssessment.Rating {
     }
 }
 
-struct PracticeReview: View {
-    @Environment(AppModel.self) private var app
-    @Bindable var session: PracticeSession
-    let item: PracticeSession.Item
-    let controller: TopicController
-    let review: PracticeSession.Review
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Divider()
-            if !review.hasWork || review.helped {
-                Text(review.helped ? "Assisted work won’t change your skill ratings."
-                     : "No work submitted. These skills will stay unassessed.")
-                    .foregroundStyle(Theme.quiet)
-            } else if session.grading != nil {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text("Checking your answer…")
-                    Button("Cancel", action: session.cancelGrading).buttonStyle(QuietButtonStyle())
-                }
-            } else {
-                if let assessment = review.assessment {
-                    Text(assessment.rating.title).font(Theme.heading(20)).foregroundStyle(assessment.rating.color)
-                    Text(verbatim: assessment.feedback).textSelection(.enabled)
-                } else if review.failure || review.cancelled {
-                    Text(review.failure ? "Couldn’t verify the AI feedback." : "Check cancelled.")
-                        .foregroundStyle(review.failure ? Theme.bad : Theme.quiet)
-                    Button("Retry with \(app.settings.backend.displayName)") {
-                        guard let module = app.module(controller.moduleID) else { return }
-                        session.grade(item, controller: controller, module: module, runner: app.runner,
-                                      backend: app.settings.backend, model: app.settings.selectedModel,
-                                      template: PracticePrompt.grading.effective())
-                    }.buttonStyle(SecondaryButtonStyle()).disabled(session.saving)
-                }
-                let primary = review.rows.filter { $0.verdict != nil || $0.proposal != nil }
-                let others = review.rows.filter { !primary.contains($0) }
-                if primary.isEmpty {
-                    Text("No skill ratings will change.").font(Theme.small).foregroundStyle(Theme.quiet)
-                } else {
-                    Text("Review skills before confirming").eyebrow()
-                    ForEach(primary) { row in skill(row) }
-                }
-                if !others.isEmpty {
-                    DisclosureGroup("Unassessed skills · \(others.count)") {
-                        ForEach(others) { row in skill(row) }
-                    }.tint(Theme.quiet)
-                }
-            }
+extension PracticeSession {
+    var result: PracticeAssessment.Rating? {
+        guard feedback != nil, grading == nil, !checking else { return nil }
+        if let rating = review?.assessment?.rating { return rating }
+        switch feedback?.suggestion {
+        case .gotIt: return .correct
+        case .missed: return .incorrect
+        case .partly: return .partial
+        case nil: return .unassessed
         }
     }
 
-    private func skill(_ row: PracticeObservation) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            if let rubric = item.part.rubrics?.first(where: { $0.id == row.id }) {
-                Text(verbatim: rubric.title).font(Theme.selectionLabel.bold())
-                if session.variant != nil {
-                    PracticeText(rubric.criterion, ink: Theme.quiet).font(Theme.small)
+    func picks(_ item: Item) -> [(UUID, PracticeVerdict)] {
+        guard let result else { return [] }
+        if let review {
+            return review.rows.compactMap { row in row.verdict.map { (row.skillID, $0) } }
+        }
+        guard result != .unassessed, let grade = verdict ?? feedback?.suggestion, grade != .partly,
+              topics.contains(where: { $0.visibleSkills.contains { $0.id == item.part.skillID } }) else { return [] }
+        return [(item.part.skillID, grade)]
+    }
+
+    func choose(_ grade: PracticeVerdict, skill: UUID) {
+        if let index = review?.rows.firstIndex(where: { $0.skillID == skill }) {
+            review?.rows[index].verdict = grade
+        } else { verdict = grade }
+    }
+}
+
+struct PracticeReview: View {
+    @Bindable var session: PracticeSession
+    let item: PracticeSession.Item
+    let result: PracticeAssessment.Rating
+    @State private var worked = false
+
+    private var solution: String? {
+        if case .answer(let value) = session.comparison.state(for: item) { return value }
+        guard item.fileID == nil || item.supplied else { return nil }
+        return item.part.solution.isEmpty ? nil : item.part.solution
+    }
+
+    private var explanation: String {
+        if session.review?.failure == true { return "The AI didn’t respond. Your answer is still here." }
+        if let assessment = session.review?.assessment { return assessment.feedback }
+        switch result {
+        case .correct: return "Your answer matches the key."
+        case .partial: return "Some entries match the key. Check the highlighted entries."
+        case .incorrect: return "Your answer differs from the key."
+        case .unassessed: return "Compare your work with the solution or continue without a grade."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Circle().fill(result.color).frame(width: 8, height: 8)
+                Text(result == .correct && session.isRetry(item) ? "Correct on the second try" : result.title)
+                    .font(Theme.heading(18, weight: .semibold)).tracking(-0.18)
+            }
+            PracticeText(explanation).font(Theme.heading(16, weight: .regular)).lineSpacing(6)
+        }.accessibilityElement(children: .combine)
+        if let solution, session.review?.failure != true {
+            if worked {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Worked answer").font(Theme.heading(16, weight: .semibold))
+                    PracticeText(solution).font(Theme.heading(MathPreviewAnalysis(text: PracticeEquation.display(solution)).mathText == nil ? 16 : 20, weight: .regular))
+                }
+            } else {
+                Button("Show worked answer") { worked = true }
+                    .buttonStyle(.plain).foregroundStyle(Theme.accentText).font(Theme.heading(15, weight: .medium))
+            }
+        }
+    }
+}
+
+struct PracticeSkillChoices: View {
+    @Bindable var session: PracticeSession
+    let item: PracticeSession.Item
+
+    var body: some View {
+        let picks = session.picks(item)
+        let run = PracticeRun(session: session)
+        if session.review == nil && session.result == .partial {
+            if let skill = session.topics.flatMap(\.visibleSkills).first(where: { $0.id == item.part.skillID }) {
+                Text(verbatim: skill.title).font(Theme.heading(14, weight: .medium))
+            }
+        } else if session.result == .unassessed {
+            VStack(spacing: 8) {
+                ForEach(session.linked(item), id: \.self) { id in
+                    if let skill = session.topics.flatMap(\.visibleSkills).first(where: { $0.id == id }) {
+                        HStack(spacing: 6) {
+                            Text(verbatim: skill.title).font(Theme.heading(14, weight: .medium))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            ForEach([PracticeVerdict.gotIt, .missed], id: \.self) { grade in
+                                PracticeGradeButton(verdict: grade, selected: picks.contains { $0 == (id, grade) }, compact: true) {
+                                    session.choose(grade, skill: id)
+                                }.accessibilityHint(skill.title)
+                            }
+                        }
+                    }
                 }
             }
-            if !row.quote.isEmpty {
-                Text(verbatim: "“\(row.quote)”").font(Theme.body).textSelection(.enabled)
+        } else if picks.isEmpty {
+            Text("No skill could be rated for this part.")
+                .font(Theme.heading(14, weight: .regular)).foregroundStyle(Theme.quiet)
+        } else {
+            VStack(spacing: 8) {
+                ForEach(picks, id: \.0) { id, chosen in
+                    if let row = run.rows.first(where: { $0.id == id }) {
+                        HStack(spacing: 10) {
+                            Text(verbatim: row.name).font(Theme.heading(14, weight: .medium))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            PracticeLevelChange(row: row, proposed: true)
+                            if picks.count > 1 {
+                                HStack(spacing: 6) {
+                                    ForEach([PracticeVerdict.gotIt, .missed], id: \.self) { grade in
+                                        PracticeGradeButton(verdict: grade, selected: grade == chosen, compact: true) {
+                                            session.choose(grade, skill: id)
+                                        }.accessibilityHint(row.name)
+                                    }
+                                }.padding(.leading, 8)
+                            }
+                        }.frame(minHeight: 26)
+                    }
+                }
             }
-            if !row.reason.isEmpty {
-                Text(verbatim: row.reason).font(Theme.small).foregroundStyle(Theme.quiet)
-            }
-            SegmentedControl(options: [(nil, "Unassessed"), (.gotIt, "Got it"), (.missed, "Missed")],
-                             selection: Binding<PracticeVerdict?>(get: { row.verdict }, set: { value in
-                guard session.isCurrent(item), session.grading == nil, !session.saving,
-                      let index = session.review?.rows.firstIndex(where: { $0.id == row.id }) else { return }
-                session.review?.rows[index].verdict = value
-            }), size: .sm).disabled(session.grading != nil || session.saving)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+        }
     }
 }

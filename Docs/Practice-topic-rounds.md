@@ -4,9 +4,9 @@ Practice topic starts with the linked Exercise queue in its existing order. A sk
 
 ## Round and history
 
-The round covers the distinct owning skills of linked questions and visible skills with eligible lecture citations. Unlinked skills are outside this claim. Start each skill at its existing 0–2 good-session count. Each distinct, completed, unassisted Got it adds one demonstration. A miss or partial verdict resets this round's count for that skill. Skip, unassessed and assisted work add nothing. Stop once every linked skill has two demonstrations, including if already covered at launch. Practice more reopens the worksheet even when covered and allows one extra generated question if coverage remains complete.
+The round covers the distinct owning skills of linked questions and visible skills with eligible lecture citations. Unlinked skills are outside this claim. Start each skill at its existing 0–2 good-session count. Each distinct, completed, unassisted Got it adds one demonstration. A miss or partial verdict resets this round's count for that skill. Skip, unassessed and assisted work add nothing. Stop once every linked skill has two demonstrations, including if already covered at launch. Practice more opens remaining worksheet exercises or requests a generated exercise once the uploaded tasks have been completed.
 
-The stop rule is local to the round. The displayed circles use the latest assessed session for each skill, independently of the round and review dates. The spaced scheduler still aggregates all responses per skill per session, with a miss prevailing. Two good questions in one round do not produce two spaced sessions. Only submitted verdicts affect it.
+The stop rule is local to the round. The displayed level advances at most once per session and takes two good sessions to reach Solid. The spaced scheduler still aggregates all responses per skill per session, with a miss prevailing. Two good questions in one round do not produce two spaced sessions. Only submitted verdicts affect it.
 
 ## One-place buffer
 

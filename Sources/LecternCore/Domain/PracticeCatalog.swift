@@ -39,6 +39,13 @@ public struct PracticeCatalog: Sendable {
         }
     }
 
+    package func hasUnseenWorksheet(in scope: PracticeScope, record: PracticeRecord?) -> Bool {
+        let completed = Set((record?.attempts ?? []).map(\.taskID))
+        return sheets(for: scope).contains { sheet in
+            sheet.entries.contains { !completed.contains(sheet.taskID($0)) }
+        }
+    }
+
     package func hasWorksheet(_ skill: UUID) -> Bool { bySkill[skill] != nil }
 
     package func members(_ scope: PracticeScope) -> [TopicMap.Topic] {

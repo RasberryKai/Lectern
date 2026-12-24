@@ -66,6 +66,7 @@ package struct PracticeFigure: Codable, Hashable, Sendable {
     // A corrected rectangle is locally checked, not a third visual review.
     let adjusted: Bool
     package var page: Int { box.page }
+    package var shared: Bool { box.part == 0 }
 
     init(file: PracticeFile, index: Int, box: FigureBox, adjusted: Bool) {
         self.fileID = file.id

@@ -65,7 +65,7 @@ extension PracticeAttempt.Response {
         return text.isEmpty ? nil : text
     }
 
-    var hasWork: Bool {
+    package var hasWork: Bool {
         answers.contains { answer in
             switch answer {
             case .text(let raw): !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -78,7 +78,7 @@ extension PracticeAttempt.Response {
 
     func valid(for part: PracticeTask.Part) -> Bool {
         guard let observations else { return true } // Original worksheet and local-key response format.
-        guard case .written = part.field else { return false }
+        guard case .written = part.field else { return observations.isEmpty && part.rubrics == nil }
         let rubrics = part.rubrics ?? []
         guard observations.count == rubrics.count else { return false }
         return zip(observations, rubrics).allSatisfy { row, rubric in
@@ -98,8 +98,11 @@ extension PracticeAttempt {
     var independent: [(UUID, PracticeVerdict)] {
         zip(skills, responses).flatMap { skill, response -> [(UUID, PracticeVerdict)] in
             guard !response.helped, response.hasWork else { return [] }
-            guard let rows = response.observations else { return [(skill, response.verdict)] }
-            return rows.compactMap { row in row.verdict.map { (row.skillID, $0) } }
+            func step(_ verdict: PracticeVerdict) -> PracticeVerdict {
+                response.retried == true && verdict == .gotIt ? .partly : verdict
+            }
+            guard let rows = response.observations else { return [(skill, step(response.verdict))] }
+            return rows.compactMap { row in row.verdict.map { (row.skillID, step($0)) } }
         }
     }
 }

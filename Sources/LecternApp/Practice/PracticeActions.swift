@@ -1,0 +1,116 @@
+import LecternCore
+import SwiftUI
+
+struct PracticePartsStrip: View {
+    let session: PracticeSession
+    let item: PracticeSession.Item
+
+    private func rating(_ index: Int) -> PracticeAssessment.Rating? {
+        if index == item.index { return session.result }
+        if let result = session.assessment(for: item.task.id, part: index) { return result.rating }
+        guard let response = item.responses[index], response.hasWork else { return nil }
+        switch response.verdict {
+        case .gotIt: return .correct
+        case .missed: return .incorrect
+        case .partly: return .partial
+        }
+    }
+
+    private func badge(_ index: Int) -> some View {
+        let letter = PracticeRun.part(item.task, index)
+        let value = rating(index)
+        let verdict: PracticeVerdict? = switch value {
+        case .correct: .gotIt
+        case .incorrect: .missed
+        case .partial: .partly
+        default: nil
+        }
+        return PracticePartBadge(letter: letter, verdict: verdict, current: index == item.index,
+            description: "Part " + letter + (value.map { ", " + $0.title } ?? ""))
+    }
+
+    var body: some View {
+        let indices = item.task.visibleParts
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(indices, id: \.self) { index in badge(index).id(index) }
+                }
+            }.scrollIndicators(.hidden).frame(width: min(314, CGFloat(indices.count * 32 - 6)), height: 26)
+                .onChange(of: item.index, initial: true) { proxy.scrollTo(item.index) }
+        }
+    }
+}
+
+struct PracticeActions: View {
+    @Bindable var session: PracticeSession
+    let item: PracticeSession.Item
+    let check: (Bool) -> Void
+    let skip: () -> Void
+    let advance: () -> Void
+
+    private func grade(_ verdict: PracticeVerdict, skill: UUID) {
+        guard session.isCurrent(item), !session.saving else { return }
+        session.choose(verdict, skill: skill)
+        advance()
+    }
+
+    @ViewBuilder private func pair(_ skill: UUID, _ selected: PracticeVerdict?) -> some View {
+        ForEach([PracticeVerdict.gotIt, .missed], id: \.self) { value in
+            PracticeGradeButton(verdict: value, selected: value == selected) { grade(value, skill: skill) }
+                .keyboardShortcut(value == .gotIt ? "1" : "2", modifiers: [])
+        }
+        if let selected {
+            Button("Accept grade") { grade(selected, skill: skill) }
+                .keyboardShortcut(.defaultAction).frame(width: 0, height: 0).clipped().accessibilityHidden(true)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let result = session.result {
+                let picks = session.picks(item)
+                if result == .unassessed {
+                    let linked = session.linked(item)
+                    if linked.count == 1, let id = linked.first { pair(id, nil) }
+                    Spacer(minLength: 0)
+                    if session.review?.failure == true || session.review?.cancelled == true {
+                        PracticeTool(title: "Check again", key: "R") { check(true) }.keyboardShortcut("r", modifiers: [])
+                    }
+                    if picks.isEmpty {
+                        PracticeTool(title: "Continue without a grade", key: "↩", action: skip).keyboardShortcut(.defaultAction)
+                    } else {
+                        Button("Continue", action: advance).buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
+                    }
+                } else {
+                    if session.review == nil && result == .partial { pair(item.part.skillID, nil) }
+                    else if picks.count == 1, let pick = picks.first { pair(pick.0, pick.1) }
+                    else {
+                        Button {
+                            if session.review == nil { session.verdict = .partly }
+                            advance()
+                        } label: {
+                            HStack { Text("Continue"); ShortcutKey(text: "↩", primary: true) }
+                        }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
+                    }
+                    Spacer(minLength: 0)
+                    if result != .correct {
+                        PracticeTool(title: "Try again", key: "R") { session.tryAgain() }.keyboardShortcut("r", modifiers: [])
+                    }
+                }
+            } else {
+                if session.checking || session.grading != nil {
+                    CheckingBar()
+                    Text("Checking your answer…").foregroundStyle(Theme.quiet).padding(.leading, 6)
+                } else {
+                    Button { check(false) } label: {
+                        HStack { Text("Check"); ShortcutKey(text: "⌘↩", primary: true) }
+                    }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.return, modifiers: .command)
+                        .disabled(!session.hasAnswer)
+                }
+                Spacer()
+                PracticeTool(title: "Skip question", action: skip)
+            }
+        }.frame(minHeight: 38).disabled(session.saving).lineLimit(1)
+    }
+}

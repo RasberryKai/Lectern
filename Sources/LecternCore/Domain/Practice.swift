@@ -43,6 +43,8 @@ public struct PracticeAttempt: Codable, Equatable, Sendable {
         public let answers: [SolveAnswer]
         public let verdict: PracticeVerdict
         public let helped: Bool
+        // A successful retry is visible in the run, but earns no extra mastery.
+        package var retried: Bool? = nil
         package private(set) var observations: [PracticeObservation]?
 
         package init(answers: [SolveAnswer], helped: Bool, observations: [PracticeObservation]) {
@@ -157,24 +159,6 @@ public struct PracticeRecord: Codable, Equatable, Sendable {
         return history
     }
 
-    /// Display the latest session with independent work for each skill.
-    /// The scheduler separately uses the worst result and the history of prior sessions.
-    package static func masteryResults(_ attempts: [PracticeAttempt]) -> [UUID: PracticeVerdict] {
-        var latest = [UUID: UUID]()
-        var results = [UUID: PracticeVerdict]()
-        for attempt in attempts.reversed() {
-            for (id, verdict) in attempt.independent {
-                if let session = latest[id] {
-                    if session == attempt.sessionID, results[id] != verdict { results[id] = .partly }
-                } else {
-                    latest[id] = attempt.sessionID
-                    results[id] = verdict
-                }
-            }
-        }
-        return results
-    }
-
     public static func results(_ attempts: [PracticeAttempt]) -> [UUID: PracticeVerdict] {
         var results = [UUID: PracticeVerdict]()
         for attempt in attempts {
@@ -214,21 +198,18 @@ public struct PracticeProgress: Sendable {
     public private(set) var levels = [UUID: PracticeLevel]()
     public private(set) var ratings = [UUID: Double]()
     private var taskIDs = [UUID: Set<UUID>]()
-    private var latest = [UUID: PracticeVerdict]()
+    private var history = [UUID: PracticeRecord.SkillHistory]()
 
     package func mastery(for id: UUID) -> (level: PracticeLevel, label: String) {
-        switch latest[id] {
-        case .gotIt: (.solid, "Good")
-        case .partly: (.shaky, "Shaky")
-        case .missed: (.notYet, "Missed")
-        case nil: (.notYet, "Untested")
-        }
+        guard let evidence = history[id] else { return (.notYet, "Untested") }
+        let level = PracticeLevel(rawValue: evidence.wins) ?? .notYet
+        return (level, level == .notYet && evidence.verdict == .missed ? "Missed" : level.label)
     }
 
     public init(workspace: ModuleWorkspace, material: [PracticeTask]? = nil, linked: PracticeCatalog? = nil) {
         guard let map = workspace.map else { return }
         let record = workspace.practice ?? PracticeRecord()
-        latest = PracticeRecord.masteryResults(record.attempts)
+        history = record.skillHistory
         var bySkill = linked?.bySkill ?? [:]
         for task in material ?? (linked == nil ? record.tasks : []) {
             for part in task.parts { bySkill[part.skillID, default: []].insert(task.id) }

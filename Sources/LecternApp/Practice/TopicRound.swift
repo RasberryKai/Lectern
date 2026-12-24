@@ -24,20 +24,24 @@ import SwiftUI
     let skills: [UUID]
     let initial: [UUID: Int]
     let extra: Bool
+    private let singleFollowUp: Bool
     private var token = UUID()
     private var work: Task<Void, Never>?
     private var held: PracticeVariant?
     private var request: VariantScope?
+    var target: UUID? { request?.target }
+    var skillName: String? { request?.skillName }
     private var baseline: ModuleWorkspace?
     private var count = 0
     private var declined = Set<UUID>()
 
-    init(topic: UUID, tasks: [PracticeTask], workspace: ModuleWorkspace, cited: [UUID] = [], extra: Bool) {
+    init(topic: UUID, tasks: [PracticeTask], workspace: ModuleWorkspace, cited: [UUID] = [], extra: Bool, followUp: UUID? = nil) {
         topicID = topic
         var seen = Set<UUID>()
         let catalog = PracticeCatalog(workspace)
         let links = catalog.sheets(for: .topic(topic)).flatMap(\.linkedSkills)
-        skills = (tasks.compactMap { $0.parts.first?.skillID } + links + cited).filter { seen.insert($0).inserted }
+        singleFollowUp = followUp != nil
+        skills = followUp.map { [$0] } ?? (tasks.compactMap { $0.parts.first?.skillID } + links + cited).filter { seen.insert($0).inserted }
         initial = workspace.practice?.goodSessions ?? [:]
         self.extra = extra
     }
@@ -75,6 +79,7 @@ import SwiftUI
     func drive(_ session: PracticeSession, controller: TopicController, module: Module, runner: JobRunner,
                store: LibraryStore, backend: AIBackend, model: String, template: String = PracticePrompt.generation.standard) {
         guard stage != .stopped, stage != .complete, stage != .saving else { return }
+        if singleFollowUp && session.variant != nil { stop(.complete); return }
         guard !skills.isEmpty else { stop(.noSource); return }
         let weak = needed(session)
         if weak.isEmpty {
