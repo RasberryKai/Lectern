@@ -4,7 +4,7 @@ import Testing
 @testable import LecternCore
 
 @MainActor struct PracticeVariantTests {
-    let approved = #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#
+    let approved = #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"matchesVariationGoal":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#
 
     @Test func agreement() {
         let half = VariantAnswer(kind: .number, value: "1/2")
@@ -59,8 +59,10 @@ import Testing
                                       responses: [.init(answers: [.text("Private sentinel")], verdict: .missed, helped: false)])
         let ready = try await store.savePracticeAttempt(attempt, moduleID: module.id, revision: start.revision, pilot: sheet)
         let choice = try #require(scope(ready))
-        let draft = #"{"skill":"\#(skill.id)","worthwhile":true,"coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1]}"#
-        for invalid in [draft.replacingOccurrences(of: "[1]", with: "[1,1]"),
+        let draft = #"{"skill":"\#(skill.id)","worthwhile":true,"variation":"drill","coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1]}"#
+        let renumbered = #"{"skill":"\#(skill.id)","worthwhile":true,"variation":"drill","coverage":"new label","question":"9. Add 02 and 3.0!","key":{"kind":"number","value":"5"},"sources":[1]}"#
+        for invalid in [renumbered, draft.replacingOccurrences(of: "drill", with: "unknown"),
+                        draft.replacingOccurrences(of: "[1]", with: "[1,1]"),
                         draft.replacingOccurrences(of: "[1]", with: #"[1],"grade":true"#),
                         draft.replacingOccurrences(of: "[1]", with: "[2]"),
                         draft.replacingOccurrences(of: skill.id.uuidString, with: UUID().uuidString),
@@ -93,7 +95,8 @@ import Testing
         }
         do { _ = try await work.value; Issue.record("Ignored stop") } catch is CancellationError {}
         #expect(await canceled.requests.count == 1)
-        let fake = FakeAIProvider(responses: [draft, approved.replacingOccurrences(of: "true", with: "false"),
+        let cosmetic = approved.replacingOccurrences(of: #""matchesVariationGoal":true"#, with: #""matchesVariationGoal":false"#)
+        let fake = FakeAIProvider(responses: [draft, cosmetic,
                                               draft, approved, draft].map { .init(content: $0) })
         let job = JobRunner(store: store, providers: [fake])
         do {
@@ -107,6 +110,7 @@ import Testing
         for request in requests.suffix(2) {
             #expect(request.pdf == nil && request.prompt.contains(preference))
             #expect(request.prompt.contains("Exam imminent") == near)
+            #expect(request.prompt.contains("missed target skill") && request.prompt.contains("cosmetic rewrites"))
             #expect(request.prompt.contains("Add 2 and 3.") && !request.prompt.contains("sentinel"))
         }
         #expect(saved.files == ready.files && saved.practice == ready.practice)
@@ -135,6 +139,9 @@ import Testing
         #expect(finished.practice?.attempts == [attempt] + next.finished)
         #expect(finished.practice?.attempts.last?.skills == [skill.id] && finished.practice?.attempts.last?.taskID == same.id)
         let again = try #require(scope(finished))
+        let fresh = draft.replacingOccurrences(of: #"\\(7\\) red and \\(5\\)"#, with: #"\\(8\\) red and \\(4\\)"#)
+        let drill = try JSONDecoder().decode(VariantDraft.self, from: Data(fresh.utf8))
+        try drill.validate(again, originals: ["Add 2 and 3."])
         do {
             _ = try await job.practiceVariant(again, backend: .claudeCLI, model: "opus") {}
             Issue.record("Repeated a delivered question")

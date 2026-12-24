@@ -14,11 +14,11 @@ private actor PausedSolver: AIProvider {
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         calls += 1
         if calls == 1 {
-            return .init(content: #"{"skill":"\#(skill)","worthwhile":true,"coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[\#(source)]}"#)
+            return .init(content: #"{"skill":"\#(skill)","worthwhile":true,"variation":"drill","coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[\#(source)]}"#)
         }
         if calls > 2 { throw AIError.configuration("No more fixtures") }
         while !released { try await Task.sleep(for: .milliseconds(5)) }
-        return .init(content: #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
+        return .init(content: #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"matchesVariationGoal":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
     }
 }
 
@@ -119,6 +119,64 @@ private actor PausedSolver: AIProvider {
         #expect(try await store.workspace(module.id) == saved)
         #expect(await provider.calls == 3)
         round.stop()
+    }
+
+    @Test(arguments: [false, true])
+    func changedInputsAfterWorksheet(mixed: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Workshop")
+        let skill = TopicMap.Part(title: "Add", sources: [])
+        let topic = TopicMap.Topic(title: "Arithmetic", parts: [skill, .init(title: "Multiply", sources: [])])
+        let extra = mixed ? " Find the total cost at 2 euros per tile." : ""
+        let original = "A tray has 2 red and 3 blue tiles. How many tiles are there in total?" + extra
+        let pdf = try CitedPracticeTests().pdf([original])
+        let file = PracticeFile(name: "Sheet", kind: .exercises, questions: [.init(page: 1, text: original, type: "Exercise")],
+                                pageCount: 1, digest: PromptBuilder.hash(pdf))
+        _ = try await store.addPractice([(file, pdf)], moduleID: module.id)
+        let controller = TopicController(moduleID: module.id)
+        controller.workspace = try await store.changeWorkspace(module.id) { @Sendable workspace, _ in
+            var map = TopicMap()
+            map.contents.topics = [topic]
+            map.contents.evidence = [.init(fileID: file.id, question: 1, partID: skill.id)]
+            workspace.map = map
+        }
+        let opened = try await PracticeSession.openLinked(.topic(topic.id), store: store, controller: controller, topicModule: module)
+        let session = try #require(opened)
+        let round = try #require(session.round)
+        defer { round.stop() }
+        session.answers = [.text(mixed ? "5 tiles, 10 euros" : "private wrong answer")]
+        await session.submit()
+        session.verdict = mixed ? .gotIt : .missed
+        await session.advance { attempt in
+            controller.workspace = try await store.savePracticeAttempt(attempt, moduleID: module.id,
+                revision: controller.workspace.revision, pilot: session.source(for: attempt.taskID))
+        }
+        try #require(session.ended && session.finished.count == 1)
+
+        let goal = mixed ? "mixed" : "drill"
+        let question = "A tray has 7 red and 5 blue tiles. How many tiles are there in total?" + extra
+        let draft = #"{"skill":"\#(skill.id)","worthwhile":true,"variation":"\#(goal)","coverage":"tile counts","question":"\#(question)","key":{"kind":"number","value":"\#(mixed ? 24 : 12)"},"sources":[1]}"#
+        let provider = FakeAIProvider(responses: [.init(content: draft), .init(content: PracticeVariantTests().approved)])
+        let runner = JobRunner(store: store, providers: [provider])
+        round.drive(session, controller: controller, module: module, runner: runner, store: store, backend: .claudeCLI, model: "opus")
+        try await until { session.variant != nil || round.stage == .exhausted || round.stage == .failed }
+        let requests = await provider.requests
+        if mixed {
+            #expect(round.stage == .exhausted && requests.count == 1)
+            #expect(controller.workspace.variants == nil)
+        } else {
+            #expect(session.variant?.question == question && session.variant?.matchedKey == true)
+            try #require(requests.count >= 2)
+            #expect(requests[1].prompt.contains("Required variation: drill"))
+            for request in requests.prefix(2) {
+                #expect(request.prompt.contains("missed target skill") && request.prompt.contains("same method with fresh inputs"))
+                #expect(!request.prompt.contains("private wrong answer"))
+            }
+        }
+        #expect(try await store.workspace(module.id).practice?.attempts == session.finished)
     }
 
     @Test(arguments: ["current", "replaced", "excluded"])
