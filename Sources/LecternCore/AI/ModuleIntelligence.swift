@@ -11,6 +11,8 @@ package struct PracticeImportItem: Identifiable, Sendable {
 
 public enum PracticeImportEvent: Sendable {
     case reading, failed
+    case checking(UUID, ModuleWorkspace, Int, Int)
+    case reviewed(ModuleWorkspace)
     case duplicate(UUID, ModuleWorkspace)
     case saved(ModuleWorkspace)
 }
@@ -22,7 +24,7 @@ public struct PracticeImportFailure: LocalizedError, Sendable {
     public var errorDescription: String? {
         var lines = failures
         if unattempted > 0 { lines.append("Skipped the remaining \(unattempted) files.") }
-        lines.append("You can add the batch again. Saved files will be skipped.")
+        lines.append("You can add the batch again. Completed files will be skipped.")
         return lines.joined(separator: "\n")
     }
 }
@@ -96,8 +98,27 @@ extension JobRunner {
         var previousID: UUID?
         var selected = Set<UUID>()
         var failures: [String] = []
+        func check(_ runner: isolated JobRunner, _ file: PracticeFile, remaining: Int, fresh: Bool = false) async throws -> ModuleWorkspace {
+            do {
+                let value = try await runner.reviewExercises(file, moduleID: moduleID, backend: backend, model: model, freshImport: fresh) { value, current, total in
+                    await progress(.checking(file.id, value, current, total))
+                }
+                await progress(.reviewed(value))
+                return value
+            } catch {
+                if Task.isCancelled || error is CancellationError { throw CancellationError() }
+                let value = try await store.workspace(moduleID)
+                await progress(.reviewed(value))
+                failures.append("\(file.name): AI check incomplete. The original was saved. Retry the check in Practice material.")
+                switch error {
+                case is DecodingError, AIError.invalidResponse, AIError.refusal: return value
+                default: throw PracticeImportFailure(failures: failures, unattempted: remaining, stopped: true)
+                }
+            }
+        }
         for (index, item) in items.enumerated() {
             let url = item.url
+            let remaining = items.count - index - 1
             try Task.checkCancellation()
             do {
                 let pdf = try practiceData(url)
@@ -105,7 +126,8 @@ extension JobRunner {
                 if let index = workspace.files.firstIndex(where: { $0.digest == digest }) {
                     let existing = workspace.files[index]
                     // Only the first occurrence owns a slot. Retried files anchor later saves.
-                    if selected.insert(existing.id).inserted {
+                    let first = selected.insert(existing.id).inserted
+                    if first {
                         let position = selected.count - 1
                         if index != position {
                             workspace = try await store.movePractice(existing.id, moduleID: moduleID,
@@ -114,6 +136,7 @@ extension JobRunner {
                         previousID = existing.id
                     }
                     await progress(.duplicate(existing.id, workspace))
+                    if first && existing.interrupted { workspace = try await check(self, existing, remaining: remaining) }
                     continue
                 }
                 guard let document = PDFDocument(data: pdf), !document.isLocked, document.pageCount > 0 else {
@@ -125,7 +148,7 @@ extension JobRunner {
                 let file = PracticeFile(id: item.id, name: url.deletingPathExtension().lastPathComponent, kind: reading.kind,
                                         questions: reading.kind == .other ? [] : reading.questions, pageCount: count,
                                         digest: digest, notes: reading.kind == .other ? reading.notes : nil,
-                                        layouts: reading.layouts)
+                                        layouts: reading.layouts, review: reading.kind == .exercises ? .init() : nil)
                 guard file.validIndex else {
                     throw AIError.invalidResponse("The reading was empty or contained an invalid page reference.")
                 }
@@ -135,6 +158,9 @@ extension JobRunner {
                 previousID = file.id
                 selected.insert(file.id)
                 await progress(.saved(workspace))
+                if file.kind == .exercises { workspace = try await check(self, file, remaining: remaining, fresh: true) }
+            } catch let failure as PracticeImportFailure {
+                throw failure
             } catch {
                 if Task.isCancelled || error is CancellationError { throw CancellationError() }
                 let message = error is DecodingError ? "The AI returned an incomplete reading." : error.localizedDescription

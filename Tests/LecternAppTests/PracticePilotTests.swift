@@ -358,3 +358,44 @@ extension PracticePilotTests {
         return try #require(pdf.dataRepresentation())
     }
 }
+
+extension PracticePilotTests {
+    @Test func legacyCheckIsScopedAndRunsOnlyOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Review")
+        let text = "A jar holds tiles. (a) Count tiles. (b) Compare to (a) and explain."
+        let pdf = try Self.qaPDF(text), other = try Self.qaPDF("Unlinked sheet")
+        let file = PracticeFile(name: "Jar", kind: .exercises, questions: [.init(page: 1, text: text, type: "Task")],
+                                pageCount: 1, digest: PromptBuilder.hash(pdf))
+        let second = PracticeFile(name: "Other", kind: .exercises, questions: [.init(page: 1, text: "Unlinked sheet", type: "Task")],
+                                  pageCount: 1, digest: PromptBuilder.hash(other))
+        _ = try await store.addPractice([(file, pdf), (second, other)], moduleID: module.id)
+        let skill = TopicMap.Part(title: "Count", sources: [])
+        let topic = TopicMap.Topic(title: "Tiles", parts: [skill])
+        let old = try await store.changeWorkspace(module.id) { @Sendable value, _ in
+            var map = TopicMap()
+            map.contents.topics = [topic]
+            map.material = [file.id: .exercises, second.id: .exercises]
+            map.contents.evidence = [.init(fileID: file.id, question: 1, partID: skill.id)]
+            value.map = map
+        }
+        let reply = #"{"missingQuestions":false,"missingPages":[],"checks":[{"number":1,"decision":"correct","needsPage":false,"partStarts":["(a) Count","(b) Compare"],"mathSpans":[]}]}"#
+        let providers = AIBackend.allCases.map { FakeAIProvider(responses: [.init(content: reply)], backend: $0) }
+        let app = AppModel(store: store, fixtureProviders: providers)
+        let provider = try #require(providers.first { $0.backend == app.settings.backend })
+        let controller = app.topics(module.id)
+        controller.workspace = old
+        for _ in 0..<2 {
+            await controller.preparePractice(topic.id, app: app)
+            let session = try await PracticeSession.openTopic(topic.id, store: store, controller: controller)
+            #expect(session?.tasks.first?.parts.map(\.prompt) == ["Count tiles.", "Compare to (a) and explain."])
+            controller.workspace = try await store.workspace(module.id)
+        }
+        let requests = await provider.requests
+        #expect(requests.count == 1 && requests.first?.pdf == pdf)
+        #expect(controller.workspace.files[1] == second && controller.workspace.map == old.map)
+    }
+}

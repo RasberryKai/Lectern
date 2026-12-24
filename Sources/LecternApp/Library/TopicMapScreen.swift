@@ -34,6 +34,7 @@ struct TopicMapScreen: View {
     @State private var session: PracticeSession?
     @State private var pilotError: String?
     @State private var opening = false
+    @State private var preparation: Task<Void, Never>?
     @State private var activeSheets: [PracticePilot] = []
 
     private var start: ((PracticeScope) -> Void)? {
@@ -95,12 +96,21 @@ struct TopicMapScreen: View {
                         .accessibilityAddTraits(asking ? .isSelected : [])
                         .keyboardShortcut("a", modifiers: [.command, .shift])
                 }
+                if opening, let fileID = controller.formatting, let file = files.first(where: { $0.id == fileID }) {
+                    HStack(spacing: 12) {
+                        ProgressView().controlSize(.small)
+                        Text("\(controller.checkLabel) · \(file.name)").font(Theme.body).lineLimit(1)
+                        Button("Use indexed text") { controller.stopPractice() }.buttonStyle(SecondaryButtonStyle())
+                    }
+                }
                 if let error = controller.error { ErrorBanner(message: error) }
                 HStack(alignment: .top, spacing: 20) {
                     TopicIndex(topics: topics, groups: map.themes, progress: progress, practice: start,
                                names: Dictionary(uniqueKeysWithValues: app.lectureRows(in: controller.moduleID).map { ($0.id, $0.name) }),
                                current: unmatched && !extra.isEmpty ? nil : topic?.id, extra: extra.count, open: $openTheme) { id in
                         rememberedPages = [:]
+                        preparation?.cancel()
+                        if opening { controller.stopPractice() }
                         selected = id
                         unmatched = id == nil
                         hidden = false
@@ -181,6 +191,10 @@ struct TopicMapScreen: View {
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { screenWidth = $0 }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { screenHeight = $0 }
         .onChange(of: topic?.id) { rememberedPages = [:] }
+        .onDisappear {
+            preparation?.cancel()
+            if opening { controller.stopPractice() }
+        }
         .alert("Practice pilot", isPresented: Binding(get: { pilotError != nil }, set: { if !$0 { pilotError = nil } })) {
             Button("OK") { pilotError = nil }
         } message: { Text(pilotError ?? "") }
@@ -230,13 +244,16 @@ struct TopicMapScreen: View {
     private func practiceTopic(_ id: UUID) {
         guard !opening else { return }
         opening = true
-        Task {
-            defer { opening = false }
+        preparation = Task {
+            defer { opening = false; preparation = nil }
+            await controller.preparePractice(id, app: app)
+            guard !Task.isCancelled else { return }
             do {
                 guard let next = try await PracticeSession.openTopic(id, store: app.store, controller: controller, supplied: activeSheets) else {
                     pilotError = "No indexed exercises link to this topic. Update the topic map and try again."
                     return
                 }
+                guard !Task.isCancelled else { return }
                 activeSheets = next.sheets
                 session = next
             } catch {

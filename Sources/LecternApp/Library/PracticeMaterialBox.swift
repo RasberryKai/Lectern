@@ -20,7 +20,7 @@ struct PracticeMaterialBox: View {
                 Text("Practice material").font(Theme.heading(20))
                 Spacer()
                 if let batch = controller.practiceBatch {
-                    Text("\(batch.done) of \(batch.items.count) processed · \(batch.saved) saved")
+                    Text(controller.formatting == nil ? "\(batch.done) of \(batch.items.count) processed · \(batch.saved) saved" : "\(batch.saved) saved · Checking sheet")
                         .font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
                     Button("Stop") { controller.stopPractice() }
                         .buttonStyle(SecondaryButtonStyle()).disabled(batch.stopping)
@@ -84,11 +84,10 @@ struct PracticeMaterialBox: View {
         func saved(_ file: PracticeFile) -> MaterialRow {
             let type = file.kind == .exam ? "question" : "task"
             let count = file.kind == .other ? Format.count(file.pageCount, "page") : Format.count(file.questions.count, type)
-            let progress = file.kind == .exercises && file.formattedCount > 0
-                ? " · \(file.formattedCount)/\(file.questions.count) formatted" : ""
+            let progress = file.reviewLabel.map { " · " + $0 } ?? ""
             if controller.formatting == file.id {
                 return MaterialRow(id: file.id, name: file.name,
-                                   detail: "Formatting with AI · \(file.formattedCount)/\(file.questions.count) · ",
+                                   detail: controller.checkLabel,
                                    file: file, started: controller.reclassifyingSince)
             }
             return MaterialRow(id: file.id, name: file.name, detail: "\(file.kind.rawValue), \(count)" + progress, file: file,
@@ -137,9 +136,9 @@ struct PracticeMaterialBox: View {
                             }
                         }
                         Divider()
-                        if file.kind == .exercises && file.formattedCount < file.questions.count {
-                            Button(file.formattedCount == 0 ? "Reformat questions with AI" : "Format remaining questions with AI") {
-                                controller.formatExercises(file, app: model)
+                        if file.interrupted {
+                            Button("Retry AI check") {
+                                controller.retryReview(file, app: model)
                             }
                         }
                         Button("Remove", role: .destructive) { change(file, to: nil) }
@@ -162,7 +161,7 @@ struct PracticeMaterialBox: View {
                 }.font(Theme.small).foregroundStyle(Theme.quiet)
                 if started != nil {
                     ProgressView().progressViewStyle(.linear).tint(Theme.ai).controlSize(.small)
-                        .accessibilityLabel(controller.formatting == item.id ? "Formatting \(name)" : "Reading \(name)")
+                        .accessibilityLabel(controller.formatting == item.id ? "Checking \(name)" : "Reading \(name)")
                 }
             }
             Spacer()

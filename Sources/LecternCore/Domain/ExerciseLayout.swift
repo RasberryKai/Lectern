@@ -5,6 +5,18 @@ public struct ExerciseLayout: Codable, Equatable, Sendable {
     let partStarts: [String]
     let mathSpans: [String]
 
+    init(partStarts: [String], mathSpans: [String]) {
+        self.partStarts = partStarts
+        self.mathSpans = mathSpans
+    }
+
+    enum CodingKeys: CodingKey { case partStarts, mathSpans }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        partStarts = try values.decode([String].self, forKey: .partStarts)
+        mathSpans = (try? values.decode([String].self, forKey: .mathSpans)) ?? []
+    }
+
     struct Projection {
         let stem: String
         let prompts: [String]
@@ -15,7 +27,7 @@ public struct ExerciseLayout: Codable, Equatable, Sendable {
 
     func project(_ question: PracticeFile.Question) -> Projection? {
         let text = question.text
-        guard partStarts.count <= 26, partStarts.count != 1, mathSpans.count <= 128 else { return nil }
+        guard partStarts.count <= 26, partStarts.count != 1 else { return nil }
         let protected = FlashcardMathAnalyzer.analyze(text)
         func available(_ range: Range<String.Index>) -> Bool {
             let ns = NSRange(range, in: text)
@@ -60,21 +72,23 @@ public struct ExerciseLayout: Codable, Equatable, Sendable {
             else { return nil }
         }
 
-        // Reject ambiguous substrings and partial tokens. Only the local arithmetic grammar
+        // Ignore invalid hints independently of structure. Skip partial tokens. Only the local arithmetic grammar
         // can emit new TeX. Leave unsupported expressions and existing delimiters untouched.
         var math = [(Range<String.Index>, String)]()
-        for span in mathSpans {
-            guard !span.isEmpty, span.count <= 512 else { return nil }
-            let ranges = text.ranges(of: span)
-            guard ranges.count == 1, let range = ranges.first, available(range),
-                  !labels.contains(where: { $0.overlaps(range) }),
-                  !math.contains(where: { $0.0.overlaps(range) }) else { return nil }
-            let left = text[..<range.lowerBound].last
-            let right = text[range.upperBound...].first
-            guard left.map({ $0.isWhitespace || "([,:;".contains($0) }) ?? true,
-                  right.map({ $0.isWhitespace || ")],:;.?!".contains($0) }) ?? true else { return nil }
+        var seen = Set<String>()
+        for span in mathSpans.prefix(128) {
+            guard !span.isEmpty, span.count <= 512, seen.insert(span).inserted else { continue }
             let display = PracticeEquation.display(span)
-            if display.hasPrefix(#"\("#), display.hasSuffix(#"\)"#) { math.append((range, display)) }
+            guard display.hasPrefix(#"\("#), display.hasSuffix(#"\)"#) else { continue }
+            for range in text.ranges(of: span).prefix(128) {
+                guard math.count < 128, available(range), !labels.contains(where: { $0.overlaps(range) }),
+                      !math.contains(where: { $0.0.overlaps(range) }) else { continue }
+                let left = text[..<range.lowerBound].last
+                let right = text[range.upperBound...].first
+                guard left.map({ $0.isWhitespace || "([,:;".contains($0) }) ?? true,
+                      right.map({ $0.isWhitespace || ")],:;.?!".contains($0) }) ?? true else { continue }
+                math.append((range, display))
+            }
         }
         math.sort { $0.0.lowerBound < $1.0.lowerBound }
         func slice(_ range: Range<String.Index>) -> String {

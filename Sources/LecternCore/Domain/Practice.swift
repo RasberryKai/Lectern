@@ -25,6 +25,7 @@ public struct PracticeTask: Codable, Equatable, Identifiable, Sendable {
     public var source, title, facts: String
     public var table: [[String]] = []
     public var parts: [Part]
+    public var requiresOriginal: Bool?
 }
 
 public enum PracticeVerdict: String, Codable, CaseIterable, Sendable {

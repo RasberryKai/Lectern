@@ -82,7 +82,7 @@ extension LibraryStore {
                     guard let restored = questions ?? file.savedQuestions else {
                         throw LibraryError.invalid("Read the questions before changing this file.")
                     }
-                    if questions != nil { file.layouts = layouts }
+                    if questions != nil { file.layouts = layouts; file.review = nil }
                     file.questions = restored
                     file.savedQuestions = nil
                 }

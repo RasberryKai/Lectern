@@ -14,6 +14,9 @@ private actor PracticeGate: AIProvider {
     private(set) var active = 0
     private(set) var peak = 0
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        if request.outputSchemaOverride?.contains("missingQuestions") == true {
+            return AIResponse(content: #"{"missingQuestions":false,"checks":[]}"#)
+        }
         calls += 1
         active += 1
         peak = max(peak, active)
@@ -127,7 +130,7 @@ struct PracticeBatchTests {
             let rows = box.rows
             #expect(rows.map(\.id) == ids)
             #expect(rows.filter { $0.started != nil }.map(\.id) == [ids[index]])
-            #expect(rows.prefix(index).allSatisfy { $0.file != nil && $0.detail == "Exercises, 0 tasks" })
+            #expect(rows.prefix(index).allSatisfy { $0.file != nil && $0.detail == "Exercises, 0 tasks · Practice ready" })
             #expect(rows[index + 1].detail == "Queued")
             let preview = PracticePDFWindow(controller: controller, selection: existing)
             #expect(preview.neighbor(-1) == (index == 0 ? nil : ids[index - 1]))

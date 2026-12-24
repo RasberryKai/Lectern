@@ -19,7 +19,7 @@ import Observation
 
     func state(for item: PracticeSession.Item) -> State {
         if active == item.key { return .loading }
-        return cache[item.key] ?? (item.question?.needsSource == true ? .missingContext : .ready)
+        return cache[item.key] ?? (item.task.requiresOriginal == true || item.question?.needsSource == true ? .missingContext : .ready)
     }
 
     func cancel() {
