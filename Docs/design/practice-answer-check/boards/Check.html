@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Check (interactive)</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&amp;family=STIX+Two+Text:ital,wght@0,400;0,500;1,400&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-pm.css">
+<style>body{margin:0}
+.part{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:var(--radius-8);border:1px solid transparent}
+.part.cur{background:var(--surface);border-color:var(--line2)}
+.ans{position:relative;height:150px;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);font-size:13.5px;line-height:1.7;overflow:hidden}
+.ans:focus-within{border-color:var(--ink)}
+.ans>div,.ans>textarea{position:absolute;inset:0;padding:12px 14px;white-space:pre-wrap;overflow-wrap:break-word;font:inherit;letter-spacing:inherit}
+.ans>textarea{width:100%;height:100%;border:0;background:transparent;color:transparent;caret-color:var(--ink);resize:none;outline:none}
+.nt{border-left:3px solid var(--line2);padding:2px 0 2px 14px;display:flex;flex-direction:column;gap:7px;font-size:13.5px;line-height:1.55;max-width:600px}
+.nt .s{white-space:pre-line}
+.ld{height:3px;width:120px;border-radius:var(--radius-4);background:var(--line);overflow:hidden;position:relative}
+.ld i{position:absolute;inset:0 auto 0 0;width:40%;background:var(--pri);animation:ld 1.1s ease-in-out infinite}
+@keyframes ld{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+@media (prefers-reduced-motion:reduce){.ld i{animation:none;transform:translateX(75%)}}
+.vp{position:relative}
+.menu{position:absolute;right:0;bottom:40px;width:168px;padding:5px;background:var(--surface);border:1px solid var(--line2);border-radius:var(--radius-8);box-shadow:0 8px 24px rgb(0 0 0 / .14);display:flex;flex-direction:column}
+.mi{display:flex;align-items:center;gap:9px;height:32px;padding:0 9px;border:0;border-radius:var(--radius-4);background:transparent;text-align:left;cursor:pointer;font-size:13px}
+.mi:hover,.mi.on{background:var(--inset)}
+.mi .lec-key{margin-left:auto}
+.dt{width:7px;height:7px;border-radius:50%;flex:none}</style>
+</head>
+<body>
+<div id="root"></div>
+<template id="board">
+<div class="w {{theme}}" style="width:1440px;height:900px">
+  <div class="tb" aria-hidden="true"><i></i><i></i><i></i></div>
+  <header class="hdr">
+    <span class="back" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"></path></svg></span>
+    <span style="flex:1;min-width:0;display:flex;align-items:baseline;gap:12px"><span class="hd" style="font-size:18px;letter-spacing:-0.5px">Practice</span><span class="q">Three example tasks</span></span>
+    <span class="prog" aria-hidden="true"><i style="width:{{progW}}"></i></span>
+    <span style="font-variant-numeric:tabular-nums;width:52px">{{progT}}</span>
+    <span style="flex:1;display:flex;justify-content:flex-end"><span class="lec-btn lec-btn--secondary lec-btn--md">End session<span class="lec-key">Esc</span></span></span>
+  </header>
+  <div class="app"><main class="lec-canvas" style="flex:1;min-width:0;padding:24px 32px;display:flex;justify-content:center">
+    <div class="lec-panel" style="width:100%;max-width:1060px;height:762px;display:flex;overflow:hidden;border-radius:var(--radius-12)">
+      <section style="width:390px;flex:none;background:var(--sunk);border-right:1px solid var(--line);padding:26px;display:flex;flex-direction:column;align-items:flex-start;gap:14px">
+        <p class="lec-eyebrow" style="display:flex;align-items:center;gap:8px"><span class="tile" style="width:22px;height:22px;background:{{wash}};color:{{ink}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM9 11h6M9 15h6"></path></svg></span>{{src}}</p>
+        <p style="font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.35">{{facts}}</p>
+        <sc-if value="{{hasParts}}"><div style="align-self:stretch;display:flex;flex-direction:column;gap:4px;padding-top:8px"><p class="lec-eyebrow" style="padding-bottom:8px">Parts</p>
+          <div class="part"><span class="ring" style="border:5px solid transparent;background:var(--good) padding-box" aria-hidden="true"></span><b style="font-weight:600;font-size:13.5px">Part A</b></div>
+          <div class="part cur"><span class="ring" aria-hidden="true"></span><b style="font-weight:600;font-size:13.5px">Part B</b></div></div></sc-if>
+      </section>
+      <section style="flex:1;min-width:0;display:flex;flex-direction:column">
+        <div style="flex:1;min-height:0;overflow:auto;padding:26px 34px;display:flex;flex-direction:column;gap:16px">
+          <p class="lec-eyebrow">{{head}}</p>
+          <p style="font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.35">{{ask}}</p>
+          <div class="ans" style="flex:none;margin-top:6px;{{box}}"><div><sc-for list="{{segs}}" as="g"><span style="{{g.s}}">{{g.t}}</span></sc-for></div><sc-if value="{{edit}}"><textarea aria-label="Your answer" spellcheck="false" value="{{val}}" onChange="{{set}}"></textarea></sc-if></div>
+          <sc-if value="{{hasFb}}"><div class="nt" style="{{fbS}}" role="status"><p class="lec-eyebrow" style="{{fbHeadS}}">{{fbHead}}</p><p>{{fbText}}</p></div></sc-if>
+          <sc-if value="{{solOpen}}"><div class="nt"><p class="lec-eyebrow">Solution</p><p class="s">{{solution}}</p></div></sc-if>
+          <sc-if value="{{solLink}}"><button type="button" class="lec-btn lec-btn--quiet lec-btn--md" style="align-self:flex-start;margin-left:5px" onClick="{{openSol}}">Show solution<span class="lec-key">S</span></button></sc-if>
+        </div>
+        <footer style="height:64px;flex:none;border-top:1px solid var(--line);padding:0 34px;display:flex;align-items:center;gap:14px">
+          <sc-if value="{{checking}}"><span class="ld" aria-hidden="true"><i></i></span><span class="q" role="status">Checking your answer…</span></sc-if>
+          <sc-if value="{{failed}}"><button type="button" class="lec-btn lec-btn--quiet lec-btn--md" onClick="{{self}}">Decide myself</button></sc-if>
+          <sc-if value="{{again}}"><button type="button" class="lec-btn lec-btn--quiet lec-btn--md" onClick="{{retry}}">Try again<span class="lec-key">R</span></button></sc-if>
+          <span style="flex:1"></span>
+          <sc-if value="{{done}}"><span class="vp"><sc-if value="{{menu}}"><span class="menu" role="menu" aria-label="Change the verdict"><sc-for list="{{verdicts}}" as="v"><button type="button" role="menuitemradio" aria-checked="{{v.aria}}" class="{{v.cls}}" onClick="{{v.pick}}"><span class="dt" style="{{v.dot}}"></span>{{v.label}}<span class="lec-key" aria-hidden="true">{{v.k}}</span></button></sc-for></span></sc-if><button type="button" class="lec-btn lec-btn--secondary lec-btn--lg" aria-haspopup="menu" aria-expanded="{{menuOn}}" onClick="{{toggle}}" style="gap:9px;{{pickS}}"><span class="dt" style="{{pickDot}}"></span>{{pickT}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button></span><button type="button" class="lec-btn lec-btn--primary lec-btn--lg" disabled="{{none}}" onClick="{{next}}">Continue<span class="lec-key">↩</span></button></sc-if>
+          <sc-if value="{{writing}}"><button type="button" class="lec-btn lec-btn--primary lec-btn--lg" onClick="{{check}}">Check<span class="lec-key">⌘↩</span></button></sc-if>
+          <sc-if value="{{checking}}"><button type="button" class="lec-btn lec-btn--primary lec-btn--lg" disabled>Check<span class="lec-key">⌘↩</span></button></sc-if>
+          <sc-if value="{{failed}}"><button type="button" class="lec-btn lec-btn--primary lec-btn--lg" onClick="{{check}}">Check again<span class="lec-key">⌘↩</span></button></sc-if>
+        </footer>
+      </section>
+    </div>
+  </main></div>
+</div>
+</template>
+<script>
+// Stands in for the design tool's base class.
+class DCLogic { constructor(p) { this.props = p; } setState(x) { Object.assign(this.state, x); draw(); } }
+const TASKS = [
+  { src: 'Sheet 3', facts: 'Let f(x) = x³ − 12x + 5.', parts: true, head: 'Part B', ask: 'Find all local extrema of f.',
+    first: '3x² = 12, so x = 2\nf(2) = 8 − 24 + 5 = −11\nMinimum at (2, −11)', mark: 'so x = 2',
+    ok: t => /[−-]2\s*,\s*21/.test(t),
+    told: 'The minimum is right. x² = 4 has two solutions, so you lost x = −2 and with it the maximum.',
+    good: 'Both points and both types are right.',
+    solution: 'f′(x) = 3x² − 12 = 0 gives x = −2 and x = 2.\nf″(x) = 6x is negative at −2 and positive at 2.\nMaximum at (−2, 21), minimum at (2, −11).' },
+  { src: 'Tutorial 4', facts: 'Lena loves taking photos for the student paper. This term she gets €2 per picture.', head: 'Your answer', ask: 'Why might she enjoy it less now? Answer in two or three sentences.',
+    first: 'Because of the overjustification effect. She starts to do it for the money. When the money stops, she will stop too.', mark: 'She starts to do it for the money.',
+    ok: t => /(own|her) interest|because she (likes|loves|enjoys)/i.test(t),
+    told: 'The effect and its result are right. The reason is missing: she now explains her effort with the money and no longer with her own interest.',
+    good: 'Effect, reason and result are all there.',
+    solution: 'Overjustification: a reward for something you already enjoy makes you explain your effort with the reward. Your own interest counts for less, so you enjoy it less and stop when the reward ends.' },
+  { src: 'Exercise 2', facts: 'A customer pays €1,200 on 1 October for a 12-month subscription.', head: 'Your answer', ask: 'How much revenue is recorded by 31 December?',
+    first: '1,200 / 12 = 100 per month\n3 months, so €300', mark: '', wrong: 'The customer pays €1,200 on 1 October, so revenue is €1,200', off: 'so revenue is €1,200', ok: t => /(^|\D)300(\D|$)/.test(t),
+    told: 'Being paid is not enough. Revenue follows the months that are delivered, and by 31 December that is 3 of 12.',
+    good: 'Three of twelve months are delivered.',
+    solution: '1,200 × 3/12 = €300. The other €900 stay unearned revenue.' }
+];
+const SECOND = '3x² = 12, so x = 2 or x = −2\nf(2) = 8 − 24 + 5 = −11\nf(−2) = −8 + 24 + 5 = 21\nMinimum at (2, −11), maximum at (−2, 21)';
+const V = [['Got it', 'var(--good)'], ['Missed', 'var(--bad)'], ['Partly', 'var(--amber)']];
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = this.begin(p.task || 0, p.start); }
+  begin(i, go) {
+    const s = { i, st: 'writing', val: TASKS[i].first, verdict: null, tries: 0, open: false, menu: false };
+    if (go === 'checked') Object.assign(s, this.result(i, s.val, 0));
+    if (go === 'wrong') Object.assign(s, { val: TASKS[i].wrong }, this.result(i, TASKS[i].wrong, 0));
+    if (go === 'checking') s.st = 'checking';
+    if (go === 'self') s.st = 'self';
+    if (go === 'solved') Object.assign(s, { val: SECOND }, this.result(i, SECOND, 1));
+    if (go === 'failed') s.st = 'failed';
+    if (go === 'unsure') Object.assign(s, { st: 'unsure', open: true });
+    if (go === 'menu') Object.assign(s, this.result(i, s.val, 0), { menu: true });
+    return s;
+  }
+  componentWillUnmount() { clearTimeout(this.t); }
+  result(i, val, tries) {
+    const ok = TASKS[i].ok(val);
+    return { st: 'done', verdict: ok ? (tries ? 2 : 0) : TASKS[i].mark ? 2 : 1, tries: tries + 1, open: !ok, right: ok };
+  }
+  renderVals() {
+    const S = this.state, T = TASKS[S.i], dark = !!this.props.dark;
+    const done = S.st === 'done' || S.st === 'unsure' || S.st === 'self', edit = S.st === 'writing';
+    const run = () => {
+      if (!S.val.trim()) return;
+      const val = S.val;
+      this.setState({ st: 'checking', val, menu: false });
+      this.t = setTimeout(() => this.setState(this.result(S.i, val, S.tries)), 900);
+    };
+    const mark = T.mark || T.off, bad = !T.mark;
+    const at = (S.st === 'done' && !S.right) ? S.val.indexOf(mark) : -1;
+    const hot = bad ? 'background:var(--bad-wash);box-shadow:inset 0 -2px 0 var(--bad);border-radius:2px' : 'background:var(--amber-wash);box-shadow:inset 0 -2px 0 var(--amber);border-radius:2px';
+    const segs = at < 0 ? [{ t: S.val, s: '' }] : [{ t: S.val.slice(0, at), s: '' }, { t: mark, s: hot }, { t: S.val.slice(at + mark.length), s: '' }];
+    const fb = S.st === 'failed' ? ['Not checked', 'The AI didn’t respond. Your answer is still here.', 'var(--quiet)']
+      : S.st === 'unsure' ? ['The AI isn’t sure', 'Your way differs from its solution, and both could be right. Compare them and pick the verdict.', 'var(--quiet)']
+      : S.st === 'done' ? (S.right ? [S.tries > 1 ? 'Right on try ' + S.tries : 'Right', T.good, 'var(--good)'] : bad ? ['Not right', T.told, 'var(--bad)'] : ['Partly right', T.told, 'var(--amber)'])
+      : S.st === 'self' ? ['Not checked', 'Compare your answer with the sheet and pick the verdict.', 'var(--quiet)'] : null;
+    const pick = S.verdict === null ? ['Pick a verdict', 'var(--border-strong)'] : V[S.verdict];
+    return {
+      theme: dark ? 'dark' : '', wash: dark ? '#23263D' : '#EBECF7', ink: dark ? '#A9B0EA' : '#3D4790',
+      progW: (S.i + 1) / 3 * 100 + '%', progT: (S.i + 1) + ' of 3',
+      src: T.src, facts: T.facts, hasParts: !!T.parts, head: T.head, ask: T.ask, val: S.val, segs, edit,
+      still: !edit, set: e => this.setState({ val: e.target.value }), box: edit ? '' : 'background:var(--inset)',
+      hasFb: !!fb, fbHead: fb ? fb[0] : '', fbText: fb ? fb[1] : '', fbHeadS: 'color:' + (fb ? fb[2] : ''), fbS: 'border-left-color:' + (fb && fb[2] !== 'var(--quiet)' ? fb[2] : 'var(--line2)'),
+      solOpen: done && S.open, solution: T.solution, solLink: done && !S.open && S.st !== 'self', openSol: () => this.setState({ open: true }),
+      writing: S.st === 'writing', checking: S.st === 'checking', failed: S.st === 'failed', done,
+      again: S.st === 'done' && !S.right, retry: () => this.setState({ st: 'writing', open: false, tries: S.tries, menu: false }),
+      check: run, self: () => this.setState({ st: 'self', verdict: null, open: false }),
+      pickT: pick[0], pickDot: 'background:' + pick[1], pickS: S.verdict === null ? '' : 'color:' + pick[1] + ';font-weight:600', menu: S.menu, toggle: () => this.setState({ menu: !S.menu }), menuOn: S.menu ? 'true' : 'false',
+      verdicts: V.map((v, i) => ({ label: v[0], k: String(i + 1), dot: 'background:' + v[1], aria: S.verdict === i ? 'true' : 'false', cls: S.verdict === i ? 'mi on' : 'mi', pick: () => this.setState({ verdict: i, menu: false }) })),
+      none: S.verdict === null, next: () => S.verdict !== null && this.setState(Object.assign({ right: false }, this.begin((S.i + 1) % 3)))
+    };
+  }
+}
+
+// Small renderer for this board only. Nothing here belongs in the app.
+const look = (path, scope) => path.trim() === 'true' ? true : path.trim() === 'false' ? false : path.trim().split('.').reduce((o, k) => o == null ? o : o[k], scope);
+const fill = (text, scope) => text.replace(/\{\{(.*?)\}\}/g, (_, p) => look(p, scope) ?? '');
+function build(node, scope, into) {
+  if (node.nodeType === 3) return into.append(fill(node.data, scope));
+  if (node.nodeType !== 1) return;
+  const tag = node.localName, inner = (sc, to) => node.childNodes.forEach((n) => build(n, sc, to));
+  const hole = (a) => look(node.getAttribute(a).slice(2, -2), scope);
+  if (tag === 'sc-if') { if (hole('value')) inner(scope, into); return; }
+  if (tag === 'sc-for') { hole('list').forEach((x) => inner({ ...scope, [node.getAttribute('as')]: x }, into)); return; }
+  const el = node.cloneNode(false);
+  for (const { name, value } of [...node.attributes]) {
+    const one = /^\{\{(.*)\}\}$/.exec(value);
+    if (/^on(click|change)$/.test(name)) { el.removeAttribute(name); el.addEventListener(name === 'onchange' ? 'input' : 'click', look(one[1], scope)); }
+    else if (name === 'disabled' && one) { el.removeAttribute(name); el.toggleAttribute('disabled', !!look(one[1], scope)); }
+    else if (name === 'value' && tag === 'textarea') { el.removeAttribute(name); el.textContent = fill(value, scope); }
+    else if (value.includes('{{')) el.setAttribute(name, fill(value, scope));
+  }
+  inner(scope, el); into.append(el);
+}
+const root = document.getElementById('root'), q = new URLSearchParams(location.search);
+const board = new Component({ task: +(q.get('task') || 0), start: q.get('start') || 'work', dark: q.has('dark') });
+function draw() {
+  const fields = () => [...root.querySelectorAll('input, textarea')], at = fields().indexOf(document.activeElement), caret = at < 0 ? 0 : document.activeElement.selectionStart;
+  const next = document.createDocumentFragment();
+  document.getElementById('board').content.childNodes.forEach((n) => build(n, board.renderVals(), next));
+  root.replaceChildren(next);
+  if (at >= 0 && fields()[at]) { fields()[at].focus(); fields()[at].setSelectionRange(caret, caret); }
+}
+draw();
+</script>
+</body>
+</html>

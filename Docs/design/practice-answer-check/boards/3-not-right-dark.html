@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>3-not-right-dark</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&amp;family=STIX+Two+Text:ital,wght@0,400;0,500;1,400&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-pm.css">
+<style>body{margin:0}
+.part{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:var(--radius-8);border:1px solid transparent}
+.part.cur{background:var(--surface);border-color:var(--line2)}
+.ans{position:relative;height:150px;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);font-size:13.5px;line-height:1.7;overflow:hidden}
+.ans:focus-within{border-color:var(--ink)}
+.ans>div,.ans>textarea{position:absolute;inset:0;padding:12px 14px;white-space:pre-wrap;overflow-wrap:break-word;font:inherit;letter-spacing:inherit}
+.ans>textarea{width:100%;height:100%;border:0;background:transparent;color:transparent;caret-color:var(--ink);resize:none;outline:none}
+.nt{border-left:3px solid var(--line2);padding:2px 0 2px 14px;display:flex;flex-direction:column;gap:7px;font-size:13.5px;line-height:1.55;max-width:600px}
+.nt .s{white-space:pre-line}
+.ld{height:3px;width:120px;border-radius:var(--radius-4);background:var(--line);overflow:hidden;position:relative}
+.ld i{position:absolute;inset:0 auto 0 0;width:40%;background:var(--pri);animation:ld 1.1s ease-in-out infinite}
+@keyframes ld{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+@media (prefers-reduced-motion:reduce){.ld i{animation:none;transform:translateX(75%)}}
+.vp{position:relative}
+.menu{position:absolute;right:0;bottom:40px;width:168px;padding:5px;background:var(--surface);border:1px solid var(--line2);border-radius:var(--radius-8);box-shadow:0 8px 24px rgb(0 0 0 / .14);display:flex;flex-direction:column}
+.mi{display:flex;align-items:center;gap:9px;height:32px;padding:0 9px;border:0;border-radius:var(--radius-4);background:transparent;text-align:left;cursor:pointer;font-size:13px}
+.mi:hover,.mi.on{background:var(--inset)}
+.mi .lec-key{margin-left:auto}
+.dt{width:7px;height:7px;border-radius:50%;flex:none}</style>
+</head>
+<body>
+<div class="w dark" style="width:1440px;height:900px">
+  <div class="tb" aria-hidden="true"><i></i><i></i><i></i></div>
+  <header class="hdr">
+    <span class="back" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"></path></svg></span>
+    <span style="flex:1;min-width:0;display:flex;align-items:baseline;gap:12px"><span class="hd" style="font-size:18px;letter-spacing:-0.5px">Practice</span><span class="q">Three example tasks</span></span>
+    <span class="prog" aria-hidden="true"><i style="width:100%"></i></span>
+    <span style="font-variant-numeric:tabular-nums;width:52px">3 of 3</span>
+    <span style="flex:1;display:flex;justify-content:flex-end"><span class="lec-btn lec-btn--secondary lec-btn--md">End session<span class="lec-key">Esc</span></span></span>
+  </header>
+  <div class="app"><main class="lec-canvas" style="flex:1;min-width:0;padding:24px 32px;display:flex;justify-content:center">
+    <div class="lec-panel" style="width:100%;max-width:1060px;height:762px;display:flex;overflow:hidden;border-radius:var(--radius-12)">
+      <section style="width:390px;flex:none;background:var(--sunk);border-right:1px solid var(--line);padding:26px;display:flex;flex-direction:column;align-items:flex-start;gap:14px">
+        <p class="lec-eyebrow" style="display:flex;align-items:center;gap:8px"><span class="tile" style="width:22px;height:22px;background:#23263D;color:#A9B0EA"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM9 11h6M9 15h6"></path></svg></span>Exercise 2</p>
+        <p style="font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.35">A customer pays €1,200 on 1 October for a 12-month subscription.</p>
+        
+      </section>
+      <section style="flex:1;min-width:0;display:flex;flex-direction:column">
+        <div style="flex:1;min-height:0;overflow:auto;padding:26px 34px;display:flex;flex-direction:column;gap:16px">
+          <p class="lec-eyebrow">Your answer</p>
+          <p style="font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.35">How much revenue is recorded by 31 December?</p>
+          <div class="ans" style="flex:none;margin-top:6px;background:var(--inset)"><div><span style="">The customer pays €1,200 on 1 October, </span><span style="background:var(--bad-wash);box-shadow:inset 0 -2px 0 var(--bad);border-radius:2px">so revenue is €1,200</span><span style=""></span></div></div>
+          <div class="nt" style="border-left-color:var(--bad)" role="status"><p class="lec-eyebrow" style="color:var(--bad)">Not right</p><p>Being paid is not enough. Revenue follows the months that are delivered, and by 31 December that is 3 of 12.</p></div>
+          <div class="nt"><p class="lec-eyebrow">Solution</p><p class="s">1,200 × 3/12 = €300. The other €900 stay unearned revenue.</p></div>
+          
+        </div>
+        <footer style="height:64px;flex:none;border-top:1px solid var(--line);padding:0 34px;display:flex;align-items:center;gap:14px">
+          
+          
+          <button type="button" class="lec-btn lec-btn--quiet lec-btn--md">Try again<span class="lec-key">R</span></button>
+          <span style="flex:1"></span>
+          <span class="vp"><button type="button" class="lec-btn lec-btn--secondary lec-btn--lg" aria-haspopup="menu" aria-expanded="false" style="gap:9px;color:var(--bad);font-weight:600"><span class="dt" style="background:var(--bad)"></span>Missed<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button></span><button type="button" class="lec-btn lec-btn--primary lec-btn--lg">Continue<span class="lec-key">↩</span></button>
+          
+          
+          
+        </footer>
+      </section>
+    </div>
+  </main></div>
+</div>
+</body>
+</html>
