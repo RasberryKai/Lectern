@@ -11,6 +11,9 @@ private actor MapProvider: AIProvider {
     nonisolated let backend: AIBackend
     let lecture: UUID
     private var proposedEdits: String?
+    private var message = "**Revenue** comes first."
+    private(set) var lastPrompt: String?
+    func answer(_ text: String) { message = text; proposedEdits = "[]" }
     func propose(_ edits: String) { proposedEdits = edits }
     private(set) var firstRetryPrompt: String?
     init(_ backend: AIBackend, lecture: UUID) { self.backend = backend; self.lecture = lecture }
@@ -31,9 +34,10 @@ private actor MapProvider: AIProvider {
         if request.prompt.contains("Student: fail") { throw AIError.configuration("Sign in first.") }
         if request.outputSchemaOverride?.contains(#""edits""#) == true {
             if request.prompt.contains("Student: hold reply") { try await Task.sleep(for: .seconds(60)) }
+            lastPrompt = request.prompt
             let edits = proposedEdits ?? (request.prompt.contains("Student: hide")
                 ? #"[{"action":"hide","topic":"Revenue","part":"Price","value":"","sources":[]}]"# : "[]")
-            return AIResponse(content: #"{"message":"**Revenue** comes first.","edits":\#(edits)}"#)
+            return AIResponse(content: #"{"message":"\#(message)","edits":\#(edits)}"#)
         }
         return AIResponse(content: #"{"pages":[{"lectureID":"\#(lecture)","page":1}]}"#)
     }
@@ -387,6 +391,57 @@ struct TopicAskTests {
         try await settle(controller)
         let changed = try #require(controller.workspace.map?.topics.first)
         #expect(changed.id == topic.id && changed.parts[0].id == topic.parts[0].id && changed.parts[0].hidden)
+        controller.acknowledge(app, undo: true)
+        try await settle(controller)
+        #expect(controller.workspace.map?.topics == original.map?.topics)
+    }
+
+    @Test(arguments: [false, true])
+    func moveIntoFullTopicWithOrWithoutClarification(followUp: Bool) async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let id = controller.moduleID
+        let pages = try #require(controller.workspace.map?.topics.first?.parts.first?.sources)
+        let slope = TopicMap.Part(title: "Calculate a line slope", sources: pages, pinned: true)
+        let source = TopicMap.Topic(title: "Lines", parts: [
+            .init(title: "Use an intercept", sources: pages), slope])
+        let target = TopicMap.Topic(title: "Apply differentiation rules",
+                                    parts: (1...8).map { .init(title: "Rule \($0)", sources: pages) })
+        let original = try await app.store.changeWorkspace(id) { @Sendable value, _ in
+            value.map?.contents.topics = [source, target]
+        }
+        controller.workspace = original
+        let clarification = "Which Lines skill should move to Apply differentiation rules?"
+        if followUp {
+            for provider in fixture.providers { await provider.answer(clarification) }
+            controller.ask(app, "Move one of these skills to Apply differentiation rules", topicID: source.id)
+            try await settle(controller)
+            #expect(controller.mapProposal == nil && controller.workspace.map?.messages.last == clarification)
+        }
+        for provider in fixture.providers {
+            await provider.propose(#"[{"action":"move","topic":"Lines","part":"Calculate a line slope","value":"Apply differentiation rules","sources":[]}]"#)
+        }
+        let question = followUp ? "The first one" : "Please also go ahead and move the calculate a line ... skill to apply differentiation rules please"
+        controller.ask(app, question, topicID: source.id)
+        try await settle(controller)
+        let proposal = try #require(controller.mapProposal)
+        #expect(proposal.lines == ["Move “Calculate a line slope” in “Lines” → “Apply differentiation rules”"])
+        for provider in fixture.providers {
+            if let prompt = await provider.lastPrompt {
+                #expect(prompt.contains("Student: " + question) && prompt.contains(source.id.uuidString))
+                #expect(!prompt.contains("Never exceed 8"))
+                if followUp { #expect(prompt.contains(clarification)) }
+            }
+        }
+        #expect(try await app.store.workspace(id).map?.topics == original.map?.topics)
+        controller.applyProposal(app, id: proposal.id)
+        try await settle(controller)
+        let updated = try #require(try await app.store.workspace(id).map)
+        #expect(updated.topics[0].parts.map(\.id) == [source.parts[0].id])
+        #expect(updated.topics[1].id == target.id)
+        #expect(updated.topics[1].parts.map(\.id) == target.parts.map(\.id) + [slope.id])
+        #expect(updated.topics[1].visibleSkills.count == 9 && updated.topics[1].visibleSkills.first?.id == slope.id)
         controller.acknowledge(app, undo: true)
         try await settle(controller)
         #expect(controller.workspace.map?.topics == original.map?.topics)

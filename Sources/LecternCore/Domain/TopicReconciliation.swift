@@ -203,8 +203,13 @@ extension TopicMap {
             }
             result.topics.removeAll { $0.parts.isEmpty }
             // Ask AI addresses parts by title within a topic. Don't introduce ambiguity.
-            guard result.topics.allSatisfy({ $0.parts.count <= 8 && Set($0.parts.map(\.title)).count == $0.parts.count })
-            else { return nil }
+            // Only reviewed sections can merge. Preserve student-managed sections verbatim,
+            // including any larger than the automatic limit.
+            let reviewed = Set(sections.map { contents.topics[$0.number - 1].id })
+            for topic in result.topics where reviewed.contains(topic.id) {
+                guard topic.parts.count <= TopicMap.automaticSkillLimit,
+                      Set(topic.parts.map(\.title)).count == topic.parts.count else { return nil }
+            }
             return result
         }
     }

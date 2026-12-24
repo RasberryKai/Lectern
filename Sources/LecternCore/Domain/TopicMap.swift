@@ -1,6 +1,9 @@
 import Foundation
 
 public struct TopicMap: Codable, Equatable, Sendable {
+    // A generation constraint, never a limit on the student's own organization.
+    static let automaticSkillLimit = 8
+
     public struct Page: Codable, Hashable, Sendable {
         public var lectureID: UUID
         public var page: Int
@@ -48,7 +51,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
                 $0.pages.count == $1.pages.count ? $0.id.uuidString < $1.id.uuidString : $0.pages.count > $1.pages.count
             }
         }
-        var canRegroup: Bool { !edited && !pinned && !hidden }
+        var canRegroup: Bool { !edited && !pinned && !hidden && parts.count <= TopicMap.automaticSkillLimit }
         public var edited = false
         public var pinned = false
         public var hidden = false
@@ -226,9 +229,6 @@ extension TopicMap {
             if !automatic { try next.validateProposalTargets(edit) }
             try next.perform(edit, read: read, automatic: automatic)
         }
-        guard next.topics.allSatisfy({ $0.parts.count <= 8 }) else {
-            throw LibraryError.invalid("Split topics with more than eight parts.")
-        }
         next.trimThemes()
         self = next
     }
@@ -270,7 +270,7 @@ extension TopicMap {
             guard edit.action == .add else { throw LectureError.staleSnapshot }
             var split: Split?
             if let topic = next.topics.first(where: { $0.title == edit.topic }),
-               topic.parts.count == 8, topic.canRegroup,
+               topic.parts.count == Self.automaticSkillLimit, topic.canRegroup,
                topic.parts.filter(\.canRegroup).count >= 2,
                !topic.parts.contains(where: { $0.title == edit.part }) {
                 split = try? await choose(topic.title, topic.parts.map { $0.canRegroup ? $0.title : $0.title + " (edited)" } + [edit.part])
@@ -304,7 +304,7 @@ extension TopicMap {
                 contents.topics[i].parts[j].sources += edit.sources.filter { !old.contains($0) }
                 if !automatic { contents.topics[i].parts[j].edited = true }
             } else {
-                if automatic && topics[i].parts.count == 8 {
+                if automatic && topics[i].parts.count >= Self.automaticSkillLimit {
                     let movable = topics[i].parts.filter(\.canRegroup)
                     guard topics[i].canRegroup, movable.count >= 2 else {
                         // What the student changed stays put, so new parts collect in a follow-on topic.
@@ -319,13 +319,13 @@ extension TopicMap {
                         title = topics[i].title + " \(suffix)"
                     }
                     var ids = Set(movable.suffix(3).map(\.id))
-                    ids.insert(parts[8].id)
+                    ids.insert(parts[Self.automaticSkillLimit].id)
                     if let split {
                         let name = split.title.trimmingCharacters(in: .whitespacesAndNewlines)
                         let picks = Set(split.indices)
                         if !name.isEmpty, !topics.contains(where: { $0.title == name }),
                            (3...6).contains(picks.count), picks.count == split.indices.count,
-                           picks.allSatisfy({ (1...9).contains($0) && parts[$0 - 1].canRegroup }) {
+                           picks.allSatisfy({ (1...parts.count).contains($0) && parts[$0 - 1].canRegroup }) {
                             title = name
                             ids = Set(picks.map { parts[$0 - 1].id })
                         }
