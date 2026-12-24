@@ -1,20 +1,41 @@
 import Foundation
 
-/// The model selects exact source anchors. It never supplies replacement prose, TeX or answers.
+/// Persist exact source anchors only. Never execute or store model-proposed commands.
 public struct ExerciseLayout: Codable, Equatable, Sendable {
     let partStarts: [String]
     let mathSpans: [String]
+    var figures: [FigureBox]?
 
     init(partStarts: [String], mathSpans: [String]) {
         self.partStarts = partStarts
         self.mathSpans = mathSpans
     }
 
-    enum CodingKeys: CodingKey { case partStarts, mathSpans }
+    enum CodingKeys: CodingKey { case partStarts, mathSpans, figures }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        if values.contains(.figures) {
+            let boxes = try? values.decode([FigureBox].self, forKey: .figures)
+            if let boxes, boxes.count <= 27 { figures = boxes.isEmpty ? nil : boxes }
+            else { figures = [] } // malformed metadata requests a source fallback only
+        }
         partStarts = try values.decode([String].self, forKey: .partStarts)
-        mathSpans = (try? values.decode([String].self, forKey: .mathSpans)) ?? []
+        // Old layouts store strings. Decode hints independently so a bad expression can't
+        // discard a valid set of part boundaries. Only locally reproducible TeX is usable.
+        struct Hint: Decodable {
+            let source: String?
+            init(from decoder: Decoder) throws {
+                let value = try decoder.singleValueContainer()
+                if let legacy = try? value.decode(String.self) { source = legacy; return }
+                struct Pair: Decodable { let source: String; let latex: String }
+                guard let pair = try? value.decode(Pair.self), pair.source.count <= 512, pair.latex.count <= 1024,
+                      let local = PracticeEquation.typeset(pair.source),
+                      local.filter({ !$0.isWhitespace }) == pair.latex.filter({ !$0.isWhitespace })
+                else { source = nil; return }
+                source = pair.source
+            }
+        }
+        mathSpans = (try? values.decode([Hint].self, forKey: .mathSpans))?.compactMap(\.source) ?? []
     }
 
     struct Projection {
@@ -78,8 +99,7 @@ public struct ExerciseLayout: Codable, Equatable, Sendable {
         var seen = Set<String>()
         for span in mathSpans.prefix(128) {
             guard !span.isEmpty, span.count <= 512, seen.insert(span).inserted else { continue }
-            let display = PracticeEquation.display(span)
-            guard display.hasPrefix(#"\("#), display.hasSuffix(#"\)"#) else { continue }
+            guard let display = PracticeEquation.typeset(span) else { continue }
             for range in text.ranges(of: span).prefix(128) {
                 guard math.count < 128, available(range), !labels.contains(where: { $0.overlaps(range) }),
                       !math.contains(where: { $0.0.overlaps(range) }) else { continue }

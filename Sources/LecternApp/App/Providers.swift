@@ -132,14 +132,14 @@ actor AskFixtureProvider: AIProvider {
                     try await Task.sleep(for: .seconds(4))
                     guard request.pdf != nil else { throw AIError.invalidResponse("Missing evidence") }
                     if request.prompt.contains("amber beads") {
-                        return AIResponse(content: #"{"missingQuestions":false,"missingPages":[],"checks":[{"number":1,"decision":"correct","needsPage":false,"partStarts":["(a) Count","(b) Evaluate"],"mathSpans":["t² + 1","t = 3"]}]}"#)
+                        return AIResponse(content: #"{"missingQuestions":false,"missingPages":[],"checks":[{"number":1,"decision":"correct","needsPage":false,"partStarts":["(a) Count","(b) Evaluate"],"figures":[{"page":1,"part":0,"x":0.1,"y":0.34,"width":0.8,"height":0.36}],"mathSpans":[{"source":"t² + 1","latex":"\\(t^{2}+1\\)"},{"source":"t = 3","latex":"\\(t=3\\)"}]}]}"#)
                     }
                     return AIResponse(content: #"{"missingQuestions":false,"missingPages":[],"checks":[{"number":1,"decision":"correct","needsPage":false,"partStarts":["(a) Count","(b) Find","(c) Draw","(d) Contrast"],"mathSpans":[]}]}"#)
                 }
                 if schema.contains(#""partStarts""#) {
                     try await Task.sleep(for: .seconds(3))
                     if request.pdf != nil {
-                        return AIResponse(content: #"{"kind":"Exercises","questions":[{"page":1,"type":"Calculation","text":"An urn contains 9 amber beads. (a) Count the beads. (b) Evaluate t² + 1 for t = 3.","marks":null,"partStarts":[],"mathSpans":[]}],"notes":[]}"#)
+                        return AIResponse(content: #"{"kind":"Exercises","questions":[{"page":1,"type":"Calculation","text":"An urn contains 9 amber beads. (a) Count the beads. (b) Evaluate t² + 1 for t = 3.","marks":null,"partStarts":[],"figures":[{"page":1,"part":0,"x":0.1,"y":0.34,"width":0.8,"height":0.36}],"mathSpans":[]}],"notes":[]}"#)
                     }
                     throw AIError.invalidResponse("Missing exercise PDF")
                 }
@@ -157,6 +157,7 @@ actor AskFixtureProvider: AIProvider {
                 if request.prompt.contains("Add 2 and 3") { answer = #"Add the two values. \(2 + 3 = 5\)."# }
                 else if request.prompt.contains("Double 4") { answer = #"Double by adding. \(4 + 4 = 8\)."# }
                 else if request.prompt.contains("e^{bt}") { answer = #"Use the chain rule. The derivative of \(e^{bt}\) is \(b e^{bt}\)."# }
+                else if request.prompt.contains("h′ₓ(S)") { answer = "Compare h′ₓ(S) with ±7 at S(2,0)." }
                 else { answer = "" }
                 let result: [String: Any] = ["sufficientContext": !answer.isEmpty, "workedAnswer": answer]
                 return AIResponse(content: String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))

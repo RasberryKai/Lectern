@@ -49,6 +49,7 @@ public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
     // Zero-based positions in the immutable question index. Kept out of question prompts and digests.
     var layouts: [Int: ExerciseLayout]?
     struct Review: Codable, Equatable, Sendable {
+        var figures: [Int: [PracticeFigure]]?
         var version = 1
         var completed = 0
         var finished = false

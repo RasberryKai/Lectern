@@ -27,6 +27,7 @@ enum PracticePresentation {
     static func needsPage(_ item: PracticeSession.Item, comparison: PracticeComparison.State) -> Bool {
         let task = item.task
         if task.requiresOriginal == true || comparison == .missingContext || comparison == .failed { return true }
+        if PracticeEquation.needsSource(task.facts) || PracticeEquation.needsSource(item.part.prompt) { return true }
         let question = PracticeWorkedQuestion(stem: task.facts, question: item.part.prompt)
         return question.needsSource || (task.facts + "\n" + item.part.prompt).contains(
             /(?i)\b(?:fig\.|figure|diagram|graph|chart|table|illustration|exhibit|plot|image)\s*(?:\d+|below|above|provided|shown)\b/)
