@@ -4,6 +4,7 @@ import SwiftUI
 struct PracticeScreen: View {
     @Environment(AppModel.self) private var app
     @Bindable var session: PracticeSession
+    @State private var editingParts = false
     @State private var figures = PracticeFigureCache()
     @State private var preview: PagePreview?
     @State private var memory: [UUID: Int] = [:]
@@ -25,6 +26,16 @@ struct PracticeScreen: View {
             header
             if let item = session.current {
                 working(item)
+                    .disabled(editingParts)
+                    .overlay(alignment: .trailing) {
+                        if editingParts {
+                            PracticePartsPanel(session: session, controller: controller, item: item,
+                                               close: { editingParts = false })
+                                .id(item.task.id)
+                                .frame(width: 340)
+                                .overlay(alignment: .leading) { Divider() }
+                        }
+                    }
             } else if let round = session.round, round.stage.waiting {
                 VStack(spacing: 14) {
                     if !reduceMotion { ProgressView().controlSize(.small) }
@@ -47,7 +58,7 @@ struct PracticeScreen: View {
                 guard preview == nil else { return false }
                 return PracticePresentation.handleEscape(event, editing: editing)
             })
-            .onChange(of: session.position, initial: true) { drive() }
+            .onChange(of: session.position, initial: true) { editingParts = false; drive() }
             .onDisappear { session.comparison.cancel(); session.round?.stop() }
             .sheet(item: $preview) { item in
                 TopicPageWindow(item: item, memory: $memory).frame(minWidth: 820, minHeight: 540)
@@ -168,10 +179,15 @@ struct PracticeScreen: View {
                     }
                 }.panel(padding: 0)
             }
+            if item.fileID != nil || session.variant != nil {
+                Button("Edit exercise") { editingParts.toggle() }
+                    .buttonStyle(SecondaryButtonStyle()).disabled(session.checking || session.saving)
+                    .keyboardShortcut("a", modifiers: [.command, .shift])
+            }
             if task.parts.count > 1 {
                 Text("Parts").eyebrow().padding(.top, 8)
                 VStack(spacing: 4) {
-                    ForEach(task.parts.indices, id: \.self) { index in
+                    ForEach(task.visibleParts, id: \.self) { index in
                         let current = index == item.index
                         HStack(spacing: 12) {
                             if let response = item.responses[index] {

@@ -107,7 +107,7 @@ import SwiftUI
 
     init?(scope: PracticeScope, name: String, topics: [TopicMap.Topic], tasks: [PracticeTask],
           before: PracticeProgress, check: @escaping (PracticeTask.Part, [SolveAnswer]) async -> Feedback) {
-        guard let first = tasks.first?.parts.first, tasks.allSatisfy({ !$0.parts.isEmpty }),
+        guard !tasks.isEmpty, tasks.allSatisfy({ !$0.parts.isEmpty }),
               Set(tasks.map(\.id)).count == tasks.count else { return nil }
         self.scope = scope
         self.name = name
@@ -115,7 +115,9 @@ import SwiftUI
         self.tasks = tasks
         self.before = before
         self.check = check
-        answers = Self.blank(first)
+        let first = tasks[0].visibleParts.first ?? 0
+        partIndex = first
+        answers = Self.blank(tasks[0].parts[first])
     }
 
     private static func blank(_ part: PracticeTask.Part) -> [SolveAnswer] {
@@ -130,6 +132,26 @@ import SwiftUI
                 if let grid = field.grid { return .grid(grid.rows.map { $0.map { _ in "" } }) }
                 return .text("")
             }
+        }
+    }
+
+    func apply(_ proposal: PartProposal, controller: TopicController, store: LibraryStore) async throws {
+        guard let item = current, item.task.id == proposal.taskID,
+              let sheet = source(for: item.task.id), !checking, !saving else { throw LectureError.staleSnapshot }
+        saving = true
+        defer { saving = false }
+        let snapshot = try await store.applyParts(proposal, moduleID: controller.moduleID, pilot: sheet)
+        guard snapshot.revision >= controller.workspace.revision, isCurrent(item),
+              let revised = try sheet.material(in: snapshot).first(where: { $0.id == item.task.id }),
+              let first = revised.visibleParts.first else { throw LectureError.staleSnapshot }
+        comparison.cancel()
+        // A held variant was checked against the old workspace. Never publish it after an edit.
+        if let round, round.stage.waiting { round.retry() }
+        controller.workspace = snapshot
+        tasks[position] = revised
+        if !revised.visibleParts.contains(partIndex) {
+            drafts[partIndex] = Draft(answers: answers, feedback: feedback, verdict: verdict, helped: helped)
+            showPart(revised.visibleParts.first { $0 > partIndex } ?? first)
         }
     }
 
@@ -162,7 +184,7 @@ import SwiftUI
 
     func selectPart(_ index: Int) {
         guard let item = current, !sheets.isEmpty, !saving, !checking,
-              item.task.parts.indices.contains(index), index != partIndex else { return }
+              item.task.visibleParts.contains(index), index != partIndex else { return }
         drafts[partIndex] = Draft(answers: answers, feedback: feedback, verdict: verdict, helped: helped)
         showPart(index)
     }
@@ -190,9 +212,9 @@ import SwiftUI
         let response = PracticeAttempt.Response(answers: answers, verdict: verdict, helped: helped)
         var completed = responses
         completed[partIndex] = response
-        if completed.count == task.parts.count {
-            let ordered = task.parts.indices.compactMap { completed[$0] }
-            guard ordered.count == task.parts.count else { return }
+        if task.visibleParts.allSatisfy({ completed[$0] != nil }) {
+            let ordered = task.visibleParts.compactMap { completed[$0] }
+            guard ordered.count == task.visibleParts.count else { return }
             let attempt = PracticeAttempt(sessionID: id, scope: scope, task: task, responses: ordered,
                                           ownerTopic: source(for: task.id)?.topicID)
             saving = true
@@ -207,7 +229,7 @@ import SwiftUI
             return
         } else {
             responses = completed
-            if let next = task.parts.indices.first(where: { responses[$0] == nil }) { showPart(next) }
+            if let next = task.visibleParts.first(where: { responses[$0] == nil }) { showPart(next) }
         }
     }
 
@@ -219,8 +241,8 @@ import SwiftUI
     private func moveOn() {
         responses = [:]
         drafts = [:]
-        partIndex = 0
         position += 1
+        partIndex = tasks.indices.contains(position) ? tasks[position].visibleParts.first ?? 0 : 0
         resetPart()
     }
 

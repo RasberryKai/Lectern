@@ -1,0 +1,7 @@
+# Edit exercise
+
+Choose Edit exercise or ⌘⇧A on a saved question. This sidebar uses the shared chat composer with local English commands. No chat job, uploaded answer or model request is needed. Enter Remove Part B, Restore Part B or Undo, or use the corresponding action. Review the proposal and choose Apply. The latest change can be undone once, including after reopening. Cancel or Close dismisses a proposal without applying it.
+
+The overlay lives in the module workspace and applies to that original source question wherever it appears. The stable source ID includes PDF and question digests, original question number and page. Also require an unchanged ordered prompt and shared-stem fingerprint. Ignore a mismatched overlay. A revision conflict requires reviewing the current question again. Raw text, figure anchors and whole-question verified keys are unchanged. Original part offsets remain stable, even with one part left. The visible list alone determines which answers must be submitted, and new edited attempts record those original offsets and overlay version. Past attempts are never rewritten.
+
+Removing the final part, recognizable references to removed prerequisites, and editing a single-answer exercise are unsupported. Dependencies are conservatively detected from English references and labels. Review implicit dependencies before applying. Drafts are session-local. A held AI follow-up is discarded after a relevant edit. Existing generated exercises and whole-question answer keys have one answer, so there is no separate Part B to remove.
