@@ -23,6 +23,8 @@ public struct PracticeCatalog: Sendable {
         }
     }
 
+    package func hasWorksheet(_ skill: UUID) -> Bool { bySkill[skill] != nil }
+
     package func members(_ scope: PracticeScope) -> [TopicMap.Topic] {
         switch scope {
         case .module: return topics

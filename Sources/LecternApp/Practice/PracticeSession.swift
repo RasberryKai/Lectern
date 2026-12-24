@@ -106,8 +106,8 @@ import SwiftUI
     var isTheme: Bool { if case .theme = scope { true } else { false } }
 
     init?(scope: PracticeScope, name: String, topics: [TopicMap.Topic], tasks: [PracticeTask],
-          before: PracticeProgress, check: @escaping (PracticeTask.Part, [SolveAnswer]) async -> Feedback) {
-        guard !tasks.isEmpty, tasks.allSatisfy({ !$0.parts.isEmpty }),
+          before: PracticeProgress, waitingForFirst: Bool = false, check: @escaping (PracticeTask.Part, [SolveAnswer]) async -> Feedback) {
+        guard waitingForFirst || !tasks.isEmpty, tasks.allSatisfy({ !$0.parts.isEmpty }),
               Set(tasks.map(\.id)).count == tasks.count else { return nil }
         self.scope = scope
         self.name = name
@@ -115,6 +115,7 @@ import SwiftUI
         self.tasks = tasks
         self.before = before
         self.check = check
+        if tasks.isEmpty { answers = []; return }
         let first = tasks[0].visibleParts.first ?? 0
         partIndex = first
         answers = Self.blank(tasks[0].parts[first])
@@ -277,25 +278,35 @@ import SwiftUI
     }
 
     static func openLinked(_ scope: PracticeScope, store: LibraryStore, controller: TopicController,
-                           supplied: [PracticePilot] = [], now: Date = Date()) async throws -> PracticeSession? {
+                           supplied: [PracticePilot] = [], now: Date = Date(), topicModule: Module? = nil, extra: Bool = false) async throws -> PracticeSession? {
         try await store.assertModuleEditable(moduleID: controller.moduleID)
         let workspace = try await store.workspace(controller.moduleID)
         let catalog = PracticeCatalog(workspace)
         let plan = scope == .module ? ModulePractice(catalog: catalog, record: workspace.practice, settings: workspace.practiceSettings).plan(now: now) : nil
         let sheets = catalog.sheets(for: scope).filter { plan?.includes($0) ?? true }
             .map { $0.applying(supplied, in: workspace) }
-        guard !sheets.isEmpty else { return nil }
+        var cited = [UUID]()
+        if case .topic = scope, let module = topicModule, module.id == controller.moduleID,
+           let topic = catalog.members(scope).first {
+            cited = topic.visibleSkills.filter { !workspace.citations($0, module: module).isEmpty }.map(\.id)
+        }
+        guard !sheets.isEmpty || !cited.isEmpty else { return nil }
         var checked = Set<UUID>()
         for sheet in sheets where checked.insert(sheet.fileID).inserted {
             guard let file = workspace.files.first(where: { $0.id == sheet.fileID }) else { throw LectureError.staleSnapshot }
             _ = try await store.practicePDF(moduleID: controller.moduleID, file: file)
         }
         guard controller.workspace.revision == workspace.revision else { throw LectureError.staleSnapshot }
-        return try makeSession(sheets, scope: scope, workspace: workspace, catalog: catalog, plan: plan)
+        let session = try makeSession(sheets, scope: scope, workspace: workspace, catalog: catalog, plan: plan,
+                                      waitingForFirst: sheets.isEmpty)
+        if case .topic(let id) = scope, topicModule != nil {
+            session.round = TopicRound(topic: id, tasks: session.tasks, workspace: workspace, cited: cited, extra: extra)
+        }
+        return session
     }
 
     private static func makeSession(_ sheets: [PracticePilot], scope: PracticeScope, workspace: ModuleWorkspace,
-                                    catalog: PracticeCatalog, plan: ModulePractice.Plan? = nil) throws -> PracticeSession {
+                                    catalog: PracticeCatalog, plan: ModulePractice.Plan? = nil, waitingForFirst: Bool = false) throws -> PracticeSession {
         let topics = catalog.members(scope)
         let name: String?
         switch scope {
@@ -321,7 +332,7 @@ import SwiftUI
         let before = plan == nil ? PracticeProgress(workspace: workspace, material: tasks)
                                  : PracticeProgress(workspace: workspace, linked: catalog)
         guard let name, let session = PracticeSession(scope: scope, name: name, topics: topics,
-                                            tasks: tasks, before: before,
+                                            tasks: tasks, before: before, waitingForFirst: waitingForFirst,
                                             check: Feedback.deterministic) else { throw LectureError.staleSnapshot }
         session.sheets = sheets
         session.sources = sources

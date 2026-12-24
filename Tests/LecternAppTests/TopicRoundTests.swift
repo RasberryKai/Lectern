@@ -30,7 +30,7 @@ private actor PausedSolver: AIProvider {
         throw AIError.limit("Timed out waiting for the topic queue")
     }
 
-    @Test(arguments: ["early", "late", "skip", "mastered", "cancel", "stale", "disabled"])
+    @Test(arguments: ["early", "late", "skip", "mastered", "cancel", "stale"])
     func singleBuffer(_ path: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -59,7 +59,7 @@ private actor PausedSolver: AIProvider {
         let provider = PausedSolver(skill: skill.id)
         let runner = JobRunner(store: store, providers: [provider])
         let round = TopicRound(topic: topic.id, tasks: session.tasks, workspace: controller.workspace,
-                               enabled: path != "disabled", extra: false)
+                               extra: false)
         session.round = round
         func drive() {
             round.drive(session, controller: controller, module: module, runner: runner, store: store,
@@ -78,12 +78,6 @@ private actor PausedSolver: AIProvider {
         #expect(await provider.calls == 0)
         await finish(.gotIt)
         drive()
-        if path == "disabled" {
-            session.skip()
-            drive()
-            #expect(await provider.calls == 0 && round.stage == .offline)
-            return
-        }
         try await until { await provider.calls == 2 }
         #expect(session.current?.pages?.question == 2)
         #expect(controller.workspace.variants == nil)

@@ -4,7 +4,7 @@ import SwiftUI
 /// A one-place buffer owned by a single open topic. Nothing in the buffer is persisted.
 @MainActor @Observable final class TopicRound {
     enum Stage: Equatable {
-        case idle, drafting, checking, ready, saving, complete, stopped, failed, exhausted, offline
+        case idle, drafting, checking, ready, saving, complete, stopped, failed, exhausted, noSource
         var waiting: Bool { [.idle, .drafting, .checking, .ready, .saving].contains(self) }
         var label: String {
             switch self {
@@ -14,7 +14,7 @@ import SwiftUI
             case .stopped: "Topic practice stopped"
             case .failed: "Couldn’t check another exercise. Retry or return to the topic map."
             case .exhausted: "No further distinct exercise passed the checks. Some skills still need practice."
-            case .offline: "Worksheet finished. AI follow-ups are off."
+            case .noSource: "No readable cited slides. Check the lecture PDF and update the topic map."
             default: "Preparing the next exercise…"
             }
         }
@@ -24,7 +24,7 @@ import SwiftUI
     let topicID: UUID
     let skills: [UUID]
     let initial: [UUID: Int]
-    let enabled, extra: Bool
+    let extra: Bool
     private var token = UUID()
     private var work: Task<Void, Never>?
     private var held: PracticeVariant?
@@ -33,12 +33,11 @@ import SwiftUI
     private var count = 0
     private var declined = Set<UUID>()
 
-    init(topic: UUID, tasks: [PracticeTask], workspace: ModuleWorkspace, enabled: Bool, extra: Bool) {
+    init(topic: UUID, tasks: [PracticeTask], workspace: ModuleWorkspace, cited: [UUID] = [], extra: Bool) {
         topicID = topic
         var seen = Set<UUID>()
-        skills = tasks.compactMap { $0.parts.first?.skillID }.filter { seen.insert($0).inserted }
+        skills = (tasks.compactMap { $0.parts.first?.skillID } + cited).filter { seen.insert($0).inserted }
         initial = workspace.practice?.goodSessions ?? [:]
-        self.enabled = enabled
         self.extra = extra
     }
 
@@ -75,13 +74,13 @@ import SwiftUI
     func drive(_ session: PracticeSession, controller: TopicController, module: Module, runner: JobRunner,
                store: LibraryStore, backend: AIBackend, model: String) {
         guard stage != .stopped, stage != .complete, stage != .saving else { return }
+        guard !skills.isEmpty else { stop(.noSource); return }
         let weak = needed(session)
         if weak.isEmpty {
             stop(.complete)
             session.end()
             return
         }
-        guard enabled else { stage = .offline; return }
         let left = session.tasks.count - session.position
         guard left <= 1 else { return }
         if let request, !weak.contains(request.target) { stop(.idle) }
@@ -112,7 +111,10 @@ import SwiftUI
         let candidates = weak.filter { !declined.contains($0) }
         // Prefer a different skill while the final question may still close this one.
         let current = session.current?.part.skillID
-        let order = candidates.filter { $0 != current } + candidates.filter { $0 == current }
+        let presented = Set(session.tasks.compactMap { $0.parts.first?.skillID })
+        let order = candidates.filter { !presented.contains($0) }
+            + candidates.filter { presented.contains($0) && $0 != current }
+            + candidates.filter { $0 == current }
         guard let scope = order.lazy.compactMap({ skill in
             VariantScope(module: module, workspace: snapshot, catalog: controller.catalog,
                          topicID: self.topicID, skillID: skill, presented: seen)
@@ -136,10 +138,16 @@ import SwiftUI
                 }
             } catch {
                 guard token == id else { return }
-                if error as? VariantFailure == .unsuitable {
+                if error as? VariantFailure == .noSource {
+                    declined.insert(scope.target)
+                    stop(.noSource)
+                } else if error as? VariantFailure == .unsuitable {
                     declined.insert(scope.target)
                     stop(.exhausted)
-                } else { stop(.failed) }
+                } else { stop(.failed); return }
+                if session.ended && weak.contains(where: { !declined.contains($0) }) {
+                    drive(session, controller: controller, module: module, runner: runner, store: store, backend: backend, model: model)
+                }
             }
         }
     }

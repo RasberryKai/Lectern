@@ -149,7 +149,13 @@ struct PracticeScreen: View {
             }
             if let variant = session.variant {
                 ForEach(variant.references, id: \.taskID) { reference in
-                    if let file = controller.workspace.files.first(where: { $0.id == reference.fileID }),
+                    if reference.lectureDigest != nil,
+                       let row = app.lectureRows(in: controller.moduleID).first(where: { $0.id == reference.fileID && !$0.isArchived }) {
+                        Button("View \(row.name) · page \(reference.page)") {
+                            show(TopicSource(id: row.id, name: row.name, group: .lectures,
+                                             pages: [.init(number: reference.page, skills: [])]))
+                        }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
+                    } else if let file = controller.workspace.files.first(where: { $0.id == reference.fileID }),
                        let source = TopicSource.practice(file, numbers: [reference.number]) {
                         Button("View \(file.name) · page \(reference.page)") { show(source) }
                             .buttonStyle(LinkButtonStyle(color: Theme.quiet))
