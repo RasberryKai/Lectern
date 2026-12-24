@@ -556,7 +556,7 @@ extension PracticePilotTests {
         #expect(record.goodSessions == [a.id: 1])
         let reopened = try await open()
         #expect(reopened.tasks.map(\.id) == session.tasks.map(\.id) && reopened.answers == [.text("")])
-        #expect(reopened.before.levels[first.id] == .shaky)
+        #expect(reopened.before.levels[first.id] == .solid)
     }
 }
 

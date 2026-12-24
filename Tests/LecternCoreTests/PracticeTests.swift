@@ -104,7 +104,8 @@ struct PracticeTests {
             .generateMap(module.id, backend: .claudeCLI, model: "opus") { _, _, _ in }
         let map = try #require(result.map)
         #expect(map.themes.count == 3)
-        #expect(PracticeProgress(workspace: result).levels.isEmpty)
+        #expect(PracticeProgress(workspace: result).levels.count == 20)
+        #expect(PracticeProgress(workspace: result).levels.values.allSatisfy { $0 == .notYet })
         let old = try JSONEncoder().encode(result)
         #expect(try JSONDecoder().decode(ModuleWorkspace.self, from: old).practice == nil)
         let ids = names.flatMap { name in map.topics.first { $0.title == name }?.parts.map(\.id) ?? [] }
@@ -131,7 +132,7 @@ struct PracticeTests {
         let task = record.tasks[0]
         let topic = try #require(map.topics.first { $0.parts.contains { $0.id == ids[2] } })
         let scope = PracticeScope.topic(topic.id)
-        for (verdict, expected) in [(PracticeVerdict.gotIt, PracticeLevel.shaky), (.gotIt, .solid), (.missed, .shaky)] {
+        for (verdict, expected) in [(PracticeVerdict.gotIt, PracticeLevel.solid), (.gotIt, .solid), (.missed, .notYet)] {
             let attempt = PracticeAttempt(sessionID: UUID(), scope: scope, task: task,
                                           responses: [.init(answers: [.text("test")], verdict: verdict, helped: false)])
             workspace = try await store.savePracticeAttempt(attempt, moduleID: module.id, revision: workspace.revision)
@@ -153,12 +154,57 @@ struct PracticeTests {
         }
         #expect(PracticeProgress(workspace: changed).levels[topic.id] == nil)
         workspace = try await store.acknowledgeMap(module.id, revision: changed.revision, undo: true)
-        #expect(PracticeProgress(workspace: workspace).levels[topic.id] == .shaky)
+        #expect(PracticeProgress(workspace: workspace).levels[topic.id] == .notYet)
         let deleted = try await store.deleteMap(module.id, revision: workspace.revision)
         let restored = try await store.restoreMap(module.id, revision: deleted.revision)
         let reopened = try await LibraryStore(rootURL: root).workspace(module.id)
         #expect(restored.practice == reopened.practice && reopened.practice?.attempts.count == 3)
-        #expect(PracticeProgress(workspace: reopened).levels[topic.id] == .shaky)
+        #expect(PracticeProgress(workspace: reopened).levels[topic.id] == .notYet)
+    }
+
+    @Test func latestIndependentSessionDeterminesCircleFill() throws {
+        let a = TopicMap.Part(title: "A", sources: [])
+        let b = TopicMap.Part(title: "B", sources: [])
+        let c = TopicMap.Part(title: "C", sources: [])
+        let topic = TopicMap.Topic(title: "Visible", parts: [a, b, .init(title: "Hidden", sources: [], hidden: true)])
+        let other = TopicMap.Topic(title: "Other", parts: [c])
+        var workspace = ModuleWorkspace(), map = TopicMap(), record = PracticeRecord()
+        map.contents.topics = [topic, other]
+        workspace.map = map
+        func add(_ skill: UUID, _ verdict: PracticeVerdict?, session: UUID = UUID(), helped: Bool = false) throws {
+            let task = PracticeTask(source: "Test", title: "Practice", facts: "", parts: [
+                .init(skillID: skill, name: "Part", prompt: "Write your answer", hint: "", solution: "", field: .written)
+            ])
+            let response = verdict.map { PracticeAttempt.Response(answers: [.text("answer")], verdict: $0, helped: helped) }
+                ?? .init(answers: [.text("answer")], helped: false, observations: [])
+            try record.append(.init(sessionID: session, scope: .module, task: task, responses: [response]), material: [task])
+            workspace.practice = record
+        }
+        try add(a.id, .gotIt)
+        try add(c.id, .gotIt)
+        #expect(PracticeProgress(workspace: workspace).ratings[topic.id] == 0.5)
+        try add(b.id, .partly)
+        let partial = PracticeProgress(workspace: workspace)
+        #expect(partial.mastery(for: b.id).level == .shaky && partial.ratings[topic.id] == 0.75)
+        let summary = partial.summary([topic.id, other.id])
+        #expect(summary.solid == 1 && summary.shaky == 1 && summary.total == 2)
+        try add(b.id, .gotIt)
+        #expect(PracticeProgress(workspace: workspace).ratings[topic.id] == 1)
+        let same = UUID()
+        try add(a.id, .missed, session: same)
+        try add(a.id, .gotIt, session: same)
+        try add(a.id, .gotIt, session: same)
+        try add(a.id, .gotIt, helped: true)
+        try add(a.id, nil)
+        let mixed = PracticeProgress(workspace: workspace)
+        #expect(mixed.mastery(for: a.id).label == "Shaky" && mixed.ratings[topic.id] == 0.75)
+        #expect(record.skillHistory[a.id]?.verdict == .missed)
+        try add(a.id, .gotIt)
+        try add(a.id, .gotIt)
+        try add(a.id, .missed)
+        let missed = PracticeProgress(workspace: workspace)
+        #expect(missed.mastery(for: a.id).label == "Missed" && missed.ratings[topic.id] == 0.5)
+        #expect(record.goodSessions[a.id] == 1)
     }
 
     @Test func onlyOneStepPerSkillPerSession() throws {
@@ -169,7 +215,7 @@ struct PracticeTests {
         for i in 0...2 {
             let task = record.tasks[i]
             let responses = task.parts.map { _ in
-                PracticeAttempt.Response(answers: [], verdict: i == 2 ? .missed : .gotIt, helped: false)
+                PracticeAttempt.Response(answers: [.text("work")], verdict: i == 2 ? .missed : .gotIt, helped: false)
             }
             let attempt = PracticeAttempt(sessionID: session, scope: .theme(id), task: task, responses: responses)
             try record.append(attempt)

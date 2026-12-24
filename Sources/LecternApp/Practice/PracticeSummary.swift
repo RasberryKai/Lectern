@@ -1,7 +1,25 @@
 import LecternCore
 import SwiftUI
 
+struct SkillMasteryRing: View {
+    let progress: PracticeProgress
+    let skillID: UUID
+
+    var body: some View {
+        let mastery = progress.mastery(for: skillID)
+        let description = "Skill mastery · \(mastery.label)"
+        PracticeRing(level: mastery.level)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(description)
+            .help(description)
+    }
+}
+
 struct PracticeSummary: View {
+    @Environment(AppModel.self) private var app
+    @State private var activeVariant: UUID?
+    let controller: TopicController
+    let present: (PracticeSession) -> Void
     let session: PracticeSession
     let look: ModuleLook?
     let workspace: ModuleWorkspace
@@ -14,10 +32,10 @@ struct PracticeSummary: View {
     var body: some View {
         let after = session.isModule || session.variant != nil ? PracticeProgress(workspace: workspace, linked: catalog)
                                      : PracticeProgress(workspace: workspace, material: session.sheets.isEmpty ? nil : session.tasks)
-        let results = PracticeRecord.results(session.finished)
+        let results = PracticeRecord.masteryResults(session.finished)
         let topics = session.topics.filter { $0.visibleSkills.contains { results[$0.id] != nil } }
         let ups = topics.filter { (after.levels[$0.id]?.rawValue ?? 0) > (session.before.levels[$0.id]?.rawValue ?? 0) }
-        let heading = session.finished.isEmpty ? "No tasks completed" : title(after, ups.count)
+        let heading = session.finished.isEmpty ? "No tasks completed" : title(after, ups.count, results)
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
@@ -38,8 +56,26 @@ struct PracticeSummary: View {
                             PracticeRing(level: from, size: 18)
                             Image(systemName: "arrow.right").foregroundStyle(Theme.faint)
                             PracticeRing(level: to, size: 18)
+                            if let rating = after.ratings[topic.id] {
+                                Text(rating, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                            }
                             Text(to.label).foregroundStyle(Theme.quiet).frame(width: 64)
                         }.padding(.vertical, 11)
+                    }
+                }
+            }
+            if !results.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Skills this session").eyebrow()
+                    ForEach(topics.flatMap(\.visibleSkills)) { skill in
+                        if let verdict = results[skill.id] {
+                            HStack {
+                                SkillMasteryRing(progress: after, skillID: skill.id)
+                                Text(verbatim: skill.title)
+                                Spacer()
+                                Text(verdict.rawValue).foregroundStyle(verdict.color)
+                            }.accessibilityElement(children: .combine)
+                        }
                     }
                 }
             }
@@ -53,14 +89,26 @@ struct PracticeSummary: View {
                             PracticeText(task.title)
                             PracticeText("· \(task.source)", ink: Theme.quiet).foregroundStyle(Theme.quiet)
                             Spacer()
-                            Circle().fill(verdict.color).frame(width: 7, height: 7)
-                            Text(verdict.rawValue).font(Theme.body).foregroundStyle(Theme.quiet).frame(width: 56)
+                            if let rating = session.answerRating(for: task) {
+                                Text(rating.title).foregroundStyle(rating.color)
+                            } else if PracticeRecord.results([attempt]).isEmpty {
+                                Text("Unassessed").foregroundStyle(Theme.quiet)
+                            } else {
+                                Circle().fill(verdict.color).frame(width: 7, height: 7)
+                                Text(verdict.rawValue).font(Theme.body).foregroundStyle(Theme.quiet).frame(width: 56)
+                            }
                         }.padding(.vertical, 10)
                     }
                 }
             }
             if session.isModule {
-                ModulePracticeAction(queue: queue, start: restart, recap: true)
+                ModulePracticeAction(queue: queue, start: activeVariant == nil ? restart : nil, recap: true)
+                if let module = app.module(controller.moduleID),
+                   let scope = ModulePractice.challenge(module: module, workspace: workspace, catalog: catalog) {
+                    PracticeVariantAction(controller: controller, scope: scope, busy: restart == nil,
+                                          active: $activeVariant, moduleSession: true, present: present)
+                        .id(scope.target)
+                }
             }
             HStack(spacing: 8) {
                 Spacer()
@@ -80,9 +128,9 @@ struct PracticeSummary: View {
         }.padding(.horizontal, 34).padding(.top, 30).padding(.bottom, 24).panel(padding: 0)
     }
 
-    private func title(_ after: PracticeProgress, _ ups: Int) -> String {
+    private func title(_ after: PracticeProgress, _ ups: Int, _ results: [UUID: PracticeVerdict]) -> String {
         if session.isModule {
-            let missed = PracticeRecord.results(session.finished).values.filter { $0 == .missed }.count
+            let missed = results.values.filter { $0 != .gotIt }.count
             if missed > 0 { return "\(Format.count(missed, "skill")) to revisit" }
             if ups == 0 { return "Module practice complete" }
         }
@@ -97,23 +145,14 @@ struct PracticeSummary: View {
     }
 
     private func detail(_ after: PracticeProgress, _ results: [UUID: PracticeVerdict]) -> String {
-        if session.round != nil { return "Only completed questions count. Practice more starts a new round." }
-        if session.variant != nil { return "Your verdict counts toward this skill’s practice history." }
-        if case .topic(let id) = session.scope {
-            if after.levels[id] == .solid {
-                return session.before.levels[id] == .solid ? "Every skill went well again." : "Every skill went well in two sessions."
-            }
-            if (session.before.levels[id]?.rawValue ?? 0) > (after.levels[id]?.rawValue ?? 0) {
-                let missed = Format.count(results.values.filter { $0 == .missed }.count, "skill")
-                return "You missed \(missed). Do it well in another session to make the topic solid again."
-            }
-        }
+        if results.isEmpty { return "No independent skill evidence. Your ratings haven’t changed." }
         if session.isModule {
-            let misses = results.values.filter { $0 == .missed }.count
-            if misses > 0 { return "Missed skills are due now. You’ll get a different question on the same skill when available." }
-            return "Completed skills come back after 3 days, or 14 days once solid. New questions stay available."
+            return "Circles show the latest assessed session for each skill. Review dates also use earlier sessions."
+        }
+        if case .topic(let id) = session.scope, after.levels[id] == .solid {
+            return "Every visible skill has a full circle."
         }
         let well = results.values.filter { $0 == .gotIt }.count
-        return "\(well) of \(Format.count(results.count, "skill")) went well. A topic is solid once every skill went well in two sessions."
+        return "\(well) of \(Format.count(results.count, "skill")) went well. The topic percentage averages the visible skill circles."
     }
 }

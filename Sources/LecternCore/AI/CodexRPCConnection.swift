@@ -96,7 +96,8 @@ final class CodexRPCConnection: @unchecked Sendable {
     private let wireByteLimit = 512 * 1_024 * 1_024
 
     static var defaultHome: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        if let root = PreviewStorage.root { return root.appendingPathComponent("Codex", isDirectory: true) }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Lectern/Codex", isDirectory: true)
     }
 

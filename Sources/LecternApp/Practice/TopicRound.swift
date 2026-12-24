@@ -4,16 +4,15 @@ import SwiftUI
 /// A one-place buffer owned by a single open topic. Nothing in the buffer is persisted.
 @MainActor @Observable final class TopicRound {
     enum Stage: Equatable {
-        case idle, drafting, checking, ready, saving, complete, stopped, failed, exhausted, noSource
-        var waiting: Bool { [.idle, .drafting, .checking, .ready, .saving].contains(self) }
+        case idle, drafting, ready, saving, complete, stopped, failed, exhausted, noSource
+        var waiting: Bool { [.idle, .drafting, .ready, .saving].contains(self) }
         var label: String {
             switch self {
-            case .drafting: "Creating the next exercise…"
-            case .checking: "Solving and checking the exercise…"
+            case .drafting: "Creating the next exercise and solution…"
             case .complete: "All linked skills covered"
             case .stopped: "Topic practice stopped"
-            case .failed: "Couldn’t check another exercise. Retry or return to the topic map."
-            case .exhausted: "No further distinct exercise passed the checks. Some skills still need practice."
+            case .failed: "Couldn’t create another exercise. Retry or return to the topic map."
+            case .exhausted: "No more exercises are available for this round. Some skills still need practice."
             case .noSource: "No readable cited slides. Check the lecture PDF and update the topic map."
             default: "Preparing the next exercise…"
             }
@@ -36,7 +35,9 @@ import SwiftUI
     init(topic: UUID, tasks: [PracticeTask], workspace: ModuleWorkspace, cited: [UUID] = [], extra: Bool) {
         topicID = topic
         var seen = Set<UUID>()
-        skills = (tasks.compactMap { $0.parts.first?.skillID } + cited).filter { seen.insert($0).inserted }
+        let catalog = PracticeCatalog(workspace)
+        let links = catalog.sheets(for: .topic(topic)).flatMap(\.linkedSkills)
+        skills = (tasks.compactMap { $0.parts.first?.skillID } + links + cited).filter { seen.insert($0).inserted }
         initial = workspace.practice?.goodSessions ?? [:]
         self.extra = extra
     }
@@ -46,10 +47,10 @@ import SwiftUI
     func needed(_ session: PracticeSession) -> [UUID] {
         var wins = initial
         for result in session.finished {
-            guard let skill = result.skills.first else { continue }
-            if result.verdict == .gotIt && !result.responses.contains(where: \.helped) {
-                wins[skill, default: 0] += 1
-            } else { wins[skill] = 0 }
+            for (skill, verdict) in PracticeRecord.results([result]) {
+                if verdict == .gotIt { wins[skill, default: 0] += 1 }
+                else { wins[skill] = 0 }
+            }
         }
         let weak = skills.filter { wins[$0, default: 0] < 2 }
         if extra && weak.isEmpty && session.variant == nil { return skills }
@@ -72,7 +73,7 @@ import SwiftUI
     }
 
     func drive(_ session: PracticeSession, controller: TopicController, module: Module, runner: JobRunner,
-               store: LibraryStore, backend: AIBackend, model: String) {
+               store: LibraryStore, backend: AIBackend, model: String, template: String = PracticePrompt.generation.standard) {
         guard stage != .stopped, stage != .complete, stage != .saving else { return }
         guard !skills.isEmpty else { stop(.noSource); return }
         let weak = needed(session)
@@ -83,6 +84,8 @@ import SwiftUI
         }
         let left = session.tasks.count - session.position
         guard left <= 1 else { return }
+        // Wait for the learner's result before requesting another generated exercise.
+        if left == 1, session.variant != nil { return }
         if let request, !weak.contains(request.target) { stop(.idle) }
         if stage == .failed { return }
         if let held, let request, let baseline, left == 0 {
@@ -99,8 +102,9 @@ import SwiftUI
                     }
                     controller.workspace = saved
                     stop(.idle)
+                    session.revision = saved.revision
                     session.appendVariant(held)
-                    drive(session, controller: controller, module: module, runner: runner, store: store, backend: backend, model: model)
+                    drive(session, controller: controller, module: module, runner: runner, store: store, backend: backend, model: model, template: template)
                 } catch { if token == id { stop(.failed) } }
             }
             return
@@ -108,13 +112,10 @@ import SwiftUI
         guard work == nil, held == nil else { return }
         let snapshot = controller.workspace
         let seen = Set(session.tasks.map(\.id))
-        let candidates = weak.filter { !declined.contains($0) }
+        let candidates = PracticeRecord.priority(weak.filter { !declined.contains($0) }, record: snapshot.practice)
         // Prefer a different skill while the final question may still close this one.
         let current = session.current?.part.skillID
-        let presented = Set(session.tasks.compactMap { $0.parts.first?.skillID })
-        let order = candidates.filter { !presented.contains($0) }
-            + candidates.filter { presented.contains($0) && $0 != current }
-            + candidates.filter { $0 == current }
+        let order = candidates.filter { $0 != current } + candidates.filter { $0 == current }
         guard let scope = order.lazy.compactMap({ skill in
             VariantScope(module: module, workspace: snapshot, catalog: controller.catalog,
                          topicID: self.topicID, skillID: skill, presented: seen)
@@ -126,15 +127,13 @@ import SwiftUI
         let id = token
         work = Task {
             do {
-                let candidate = try await runner.prepareVariant(scope, workspace: snapshot, backend: backend, model: model) {
-                    await MainActor.run { if self.token == id { self.stage = .checking } }
-                }
+                let candidate = try await runner.prepareVariant(scope, workspace: snapshot, backend: backend, model: model, template: template)
                 guard !Task.isCancelled, token == id else { return }
                 work = nil
                 held = candidate
                 stage = .ready
                 if session.ended {
-                    drive(session, controller: controller, module: module, runner: runner, store: store, backend: backend, model: model)
+                    drive(session, controller: controller, module: module, runner: runner, store: store, backend: backend, model: model, template: template)
                 }
             } catch {
                 guard token == id else { return }
@@ -146,7 +145,7 @@ import SwiftUI
                     stop(.exhausted)
                 } else { stop(.failed); return }
                 if session.ended && weak.contains(where: { !declined.contains($0) }) {
-                    drive(session, controller: controller, module: module, runner: runner, store: store, backend: backend, model: model)
+                    drive(session, controller: controller, module: module, runner: runner, store: store, backend: backend, model: model, template: template)
                 }
             }
         }

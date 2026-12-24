@@ -12,13 +12,29 @@ public struct PracticeCatalog: Sendable {
         topics = (workspace.map?.topics ?? []).filter { !$0.hidden }.sorted { $0.pinned && !$1.pinned }
         groups = workspace.map?.themes ?? []
         guard let map = workspace.map else { return }
+        var observed = [UUID: Set<UUID>]()
+        for attempt in workspace.practice?.attempts ?? [] {
+            for (id, _) in attempt.independent { observed[attempt.taskID, default: []].insert(id) }
+        }
         let evidence = Dictionary(grouping: map.evidence, by: \.fileID)
         for file in workspace.files where file.kind == .exercises && file.validIndex && !file.digest.isEmpty {
             let linked = Set((evidence[file.id] ?? []).compactMap(\.partID))
             for topic in topics where topic.visibleSkills.contains(where: { linked.contains($0.id) }) {
-                guard let sheet = PracticePilot.template(topicID: topic.id, file: file, workspace: workspace) else { continue }
+                guard var sheet = PracticePilot.template(topicID: topic.id, file: file, workspace: workspace) else { continue }
+                // Only an actual, reviewed observation makes a legacy secondary
+                // skill eligible for a later worksheet review.
+                for i in sheet.entries.indices {
+                    let entry = sheet.entries[i]
+                    if let seen = observed[sheet.taskID(entry)] {
+                        sheet.entries[i].linkedSkills = entry.skills + topic.visibleSkills.map(\.id).filter {
+                            seen.contains($0) && !entry.skills.contains($0)
+                        }
+                    }
+                }
                 sheetsByTopic[topic.id, default: []].append(sheet)
-                for entry in sheet.entries { bySkill[entry.skillID, default: []].insert(sheet.taskID(entry)) }
+                for entry in sheet.entries {
+                    for skill in entry.skills { bySkill[skill, default: []].insert(sheet.taskID(entry)) }
+                }
             }
         }
     }

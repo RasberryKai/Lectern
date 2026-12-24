@@ -115,20 +115,41 @@ actor AskFixtureProvider: AIProvider {
             if let root = QAFixture.root,
                let target = try? String(contentsOf: root.appendingPathComponent("Library/lectern-format-target"), encoding: .utf8),
                UUID(uuidString: target) != nil {
-                if schema.contains(#""worthwhile""#) || schema.contains(#""correctWorkedSolution""#) {
-                    try await Task.sleep(for: .seconds(schema.contains(#""correctWorkedSolution""#) ? 7 : 2))
+                if schema.contains(#""observations""#), request.prompt.contains("Break-even volume"),
+                   let line = request.prompt.components(separatedBy: "Candidate rubrics: ").last?.components(separatedBy: "\n").first,
+                   let rows = try? JSONDecoder().decode([PracticeRubric].self, from: Data(line.utf8)) {
+                    try await Task.sleep(for: .milliseconds(500))
+                    let observations = rows.map { rubric -> [String: Any] in
+                        let margin = rubric.title == "Contribution margin"
+                        let volume = rubric.title == "Break-even volume"
+                        let quote = margin ? "20 - 12 = 6" : "120 / 6 = 20"
+                        let exact = (margin || volume) && request.prompt.components(separatedBy: "Current submission: ").last?.contains(quote) == true
+                        return ["id": rubric.id, "skillID": rubric.skillID.uuidString, "certain": exact,
+                                "decision": exact ? (margin ? "error" : "carried") : "unassessed", "quote": exact ? quote : "",
+                                "reason": !exact ? "No evidence for this skill." : margin ? "The difference should be 8." : "Correctly divided fixed costs by your earlier margin."]
+                    }
+                    let complete = request.prompt.contains(#"Current submission: "15""#)
+                    let data = try JSONSerialization.data(withJSONObject: [
+                        "rating": complete ? "correct" : "partial",
+                        "feedback": complete ? "15 sales cover the fixed costs." : "The unit margin is 8. Your division follows from your earlier result.",
+                        "observations": observations
+                    ])
+                    return AIResponse(content: String(decoding: data, as: UTF8.self))
+                }
+                if schema.contains(#""coverage""#) && schema.contains(#""rubrics""#) {
+                    try await Task.sleep(for: .seconds(2))
+                    let goal = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
+                    if request.prompt.contains("Break-even volume"),
+                       let line = request.prompt.components(separatedBy: "Available skills (data): ").last?.components(separatedBy: "\n").first,
+                       let skills = try? JSONDecoder().decode([[String: String]].self, from: Data(line.utf8)),
+                       let margin = skills.first(where: { $0["name"] == "Contribution margin" })?["id"],
+                       let volume = skills.first(where: { $0["name"] == "Break-even volume" })?["id"] {
+                        return AIResponse(content: #"{"skill":"\#(goal)","coverage":"shop rent","question":"A shop charges 20 per item, pays 12 for each unit and owes 120 in rent. Show the unit margin and sales needed to cover rent.","key":{"kind":"number","value":"15"},"sources":[1],"solution":"The unit margin is 8. Dividing 120 by 8 gives 15 sales.","rubrics":[{"skill":"\#(margin)","step":"unit margin","criterion":"Subtract variable cost from the unit price.","source":1},{"skill":"\#(volume)","step":"sales needed","criterion":"Divide rent by the margin, accepting an earlier margin error.","source":1}]}"#)
+                    }
                     if request.prompt.contains("Poisson counts") {
-                        if schema.contains(#""correctWorkedSolution""#) {
-                            return AIResponse(content: #"{"key":{"kind":"number","value":"6"},"solution":"Multiply the rate by time: \\(\\mathbb E[X] = 2 \\times 3 = 6\\) arrivals.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"matchesVariationGoal":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
-                        }
-                        let id = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
-                        return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"variation":"drill","coverage":"arrival rates","question":"A Poisson process averages \\(2\\) arrivals per hour. How many arrivals are expected in \\(3\\) hours?","key":{"kind":"number","value":"6"},"sources":[1]}"#)
+                        return AIResponse(content: #"{"skill":"\#(goal)","coverage":"arrival rates","question":"A Poisson process averages \\(2\\) arrivals per hour. How many arrivals are expected in \\(3\\) hours?","key":{"kind":"number","value":"6"},"sources":[1],"solution":"Multiply the rate by time: \\(\\mathbb E[X] = 2 \\times 3 = 6\\) arrivals.","rubrics":[{"skill":"\#(goal)","step":"How many arrivals","criterion":"Multiply the hourly rate by the duration.","source":1}]}"#)
                     }
-                    if schema.contains(#""correctWorkedSolution""#) {
-                        return AIResponse(content: #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"matchesVariationGoal":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
-                    }
-                    let id = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
-                    return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"variation":"drill","coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1]}"#)
+                    return AIResponse(content: #"{"skill":"\#(goal)","coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1],"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","rubrics":[{"skill":"\#(goal)","step":"How many tiles","criterion":"Combine both groups to find the total.","source":1}]}"#)
                 }
                 if schema.contains(#""explanation","question","answer""#) {
                     let chunks = [

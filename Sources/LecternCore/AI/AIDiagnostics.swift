@@ -44,7 +44,7 @@ enum AIDiagnostics {
     }
 
     static func fallbackRoot(jobID: UUID) -> URL {
-        let base = QAFixture.root?.appendingPathComponent("Logs", isDirectory: true)
+        let base = (QAFixture.root ?? PreviewStorage.root)?.appendingPathComponent("Logs", isDirectory: true)
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Lectern/AI", isDirectory: true)
         return base.appendingPathComponent(jobID.uuidString, isDirectory: true)
     }

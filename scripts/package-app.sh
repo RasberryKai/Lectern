@@ -6,13 +6,21 @@ ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 APP_DIR="$ROOT_DIR/.build/Lectern.app"
 
 QA_SLOT=
+SKILLS_PREVIEW=
 BUNDLE_ID=com.lectern.mac
 APP_NAME=Lectern
 
 cd "$ROOT_DIR"
-if [ "$#" -ne 0 ]; then
+if [ "$#" -eq 1 ] && [ "$1" = --skills-preview ]; then
+  SKILLS_PREVIEW=1
+  BUNDLE_ID=com.lectern.preview.skills
+  APP_NAME="Lectern Skills Preview"
+  OUTPUT_DIR="$ROOT_DIR/.build"
+  APP_DIR="$OUTPUT_DIR/$APP_NAME.app"
+  set --
+elif [ "$#" -ne 0 ]; then
   if [ "$#" -ne 3 ] || [ "$1" != --qa ]; then
-    printf 'Usage: %s [--qa a|b PRIVATE-STAGING-DIRECTORY]\n' "$0" >&2
+    printf 'Usage: %s [--qa a|b PRIVATE-STAGING-DIRECTORY | --skills-preview]\n' "$0" >&2
     exit 2
   fi
   case "$2" in
@@ -51,7 +59,7 @@ STAGED_APP="$STAGING_DIR/$APP_NAME.app"
 CONTENTS_DIR="$STAGED_APP/Contents"
 mkdir -p "$CONTENTS_DIR/MacOS" "$CONTENTS_DIR/Resources"
 cp "$EXECUTABLE" "$CONTENTS_DIR/MacOS/LecternApp"
-if [ -z "$QA_SLOT" ]; then
+if [ -z "$QA_SLOT" ] && [ -z "$SKILLS_PREVIEW" ]; then
   # Build the CLI used by both the library MCP and frozen source search.
   swift build -c release --product lectern
   TOOL_BIN_DIR=$(swift build -c release --product lectern --show-bin-path)
@@ -120,7 +128,10 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 </plist>
 PLIST
 
-if [ -n "$QA_SLOT" ]; then
+if [ -n "$SKILLS_PREVIEW" ]; then
+  /usr/libexec/PlistBuddy -c "Add :LecternPreviewRevision string $(git rev-parse HEAD)" "$CONTENTS_DIR/Info.plist"
+  codesign --force --sign - "$STAGED_APP"
+elif [ -n "$QA_SLOT" ]; then
   if [ "$REVISION" != "$(git rev-parse HEAD)" ]; then
     printf 'Checkout revision changed during QA packaging.\n' >&2
     exit 1

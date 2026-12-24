@@ -40,27 +40,24 @@ package struct ModulePractice: Sendable {
         for (index, attempt) in (record?.attempts ?? []).enumerated() { last[attempt.taskID] = index }
         var seen = Set<UUID>()
         var candidates = [Candidate]()
+        var groups = [UUID: [Candidate]]()
+        var skills = [UUID]()
         for sheet in catalog.sheets(for: .module) {
             for (index, entry) in sheet.entries.enumerated() {
                 let id = sheet.taskID(entry)
                 guard seen.insert(id).inserted else { continue }
-                candidates.append(Candidate(id: id, skill: entry.skillID, file: sheet.fileID,
-                                            topic: sheet.topicID, index: index))
+                for skill in entry.skills {
+                    let candidate = Candidate(id: id, skill: skill, file: sheet.fileID, topic: sheet.topicID, index: index)
+                    if skill == entry.skillID { candidates.append(candidate) }
+                    if groups[skill] == nil { skills.append(skill) }
+                    groups[skill, default: []].append(candidate)
+                }
             }
         }
         let sources = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0.file) })
-        let groups = Dictionary(grouping: candidates, by: \.skill)
-        var visited = Set<UUID>()
         var scheduled = [Review]()
-        for candidate in candidates where visited.insert(candidate.skill).inserted {
-            guard let result = history[candidate.skill], let choices = groups[candidate.skill] else { continue }
-            let solid = result.verdict == .gotIt && result.wins >= 2
-            let days: Int = switch result.verdict {
-            case .missed: 0
-            case .partly: 1
-            case .gotIt: solid ? 14 : 3
-            }
-            let due = result.finished.addingTimeInterval(Double(days) * 86400)
+        for skill in skills {
+            guard let result = history[skill], let choices = groups[skill] else { continue }
             // Prefer a new example, then a different sheet, then a different
             // question, then the least recently attempted. Stable source order breaks ties.
             func rank(_ c: Candidate) -> (Int, Int, Int, Int) {
@@ -68,12 +65,36 @@ package struct ModulePractice: Sendable {
                  c.id == result.lastTask ? 1 : 0, last[c.id] ?? -1)
             }
             if let pick = choices.min(by: { rank($0) < rank($1) }) {
-                scheduled.append(Review(candidate: pick, due: due, retention: solid))
+                scheduled.append(Review(candidate: pick, due: result.due, retention: result.retained))
             }
         }
-        reviews = scheduled.sorted { $0.due < $1.due }
+        // One worksheet can review several skills. Queue it once, at the earliest due date.
+        var queued = Set<UUID>()
+        reviews = scheduled.sorted { $0.due < $1.due }.filter { queued.insert($0.candidate.id).inserted }
         unseen = candidates.filter { last[$0.id] == nil }
         repeatOrder = candidates.sorted { last[$0.id, default: -1] < last[$1.id, default: -1] }
+    }
+
+    /// The module queue stays local. Only a separate, explicit recap action
+    /// starts generation, using the same scope, inventory and quota as a topic.
+    package static func challenge(module: Module, workspace: ModuleWorkspace, catalog: PracticeCatalog,
+                                  now: Date = Date()) -> VariantScope? {
+        var owners: [UUID: UUID] = [:]
+        var skills = [UUID]()
+        for topic in catalog.topics {
+            for skill in topic.visibleSkills where catalog.hasWorksheet(skill.id) || !workspace.citations(skill, module: module).isEmpty {
+                skills.append(skill.id)
+                owners[skill.id] = topic.id
+            }
+        }
+        let order = PracticeRecord.priority(skills, record: workspace.practice, now: now)
+        for id in order {
+            if let topic = owners[id],
+               let scope = VariantScope(module: module, workspace: workspace, catalog: catalog, topicID: topic, skillID: id) {
+                return scope
+            }
+        }
+        return nil
     }
 
     package func plan(now: Date) -> Plan {

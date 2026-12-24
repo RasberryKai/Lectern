@@ -166,7 +166,7 @@ final class AppModel {
         let environment = ProcessInfo.processInfo.environment
         if let fixtureStore {
             store = fixtureStore
-        } else if let fixture = QAFixture.root {
+        } else if let fixture = QAFixture.root ?? PreviewStorage.root {
             store = LibraryStore(rootURL: fixture.appendingPathComponent("Library", isDirectory: true))
         } else if let root = environment["LECTERN_LIBRARY_ROOT"], !root.isEmpty {
             store = LibraryStore(rootURL: URL(fileURLWithPath: (root as NSString).expandingTildeInPath, isDirectory: true))
@@ -183,7 +183,7 @@ final class AppModel {
         isPerformanceFixture = fixtureStore != nil || isFixture
         invalidPerformanceFixture = fixtureStore == nil && !QAFixture.isQA && fixtureMode != nil && !isFixture
         let keychain: KeychainStore
-        if QAFixture.isQA {
+        if QAFixture.isQA || PreviewStorage.root != nil {
             keychain = KeychainStore(service: Bundle.main.bundleIdentifier ?? "com.lectern.qa")
         } else if isPerformanceFixture {
             keychain = KeychainStore(service: "com.lectern.fixture.ai")
@@ -252,7 +252,7 @@ final class AppModel {
             return
         }
         backupRestoreNeedsRetry = false
-        let skipLegacy = QAFixture.isQA || restoredBackup || ProcessInfo.processInfo.environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
+        let skipLegacy = QAFixture.isQA || PreviewStorage.root != nil || restoredBackup || ProcessInfo.processInfo.environment["LECTERN_SKIP_LEGACY_IMPORT"] == "1"
         // Settings select the provider but reading Keychain status can wait.
         async let configuration: Void = loadAISettings()
         let reports: [MigrationReport]

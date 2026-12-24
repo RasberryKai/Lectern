@@ -15,10 +15,13 @@ package struct PracticeVariant: Codable, Equatable, Identifiable, Sendable {
     let question, solution, coverage: String
 
     package var matchedKey: Bool? = nil
+    var rubrics: [PracticeRubric]? = nil
 
     package var task: PracticeTask {
-        .init(id: id, source: "AI-generated exercise", title: title, facts: references.first?.lectureDigest == nil ? "Based on your linked exercises" : "Based on cited lecture slides",
-              parts: [.init(skillID: skillID, name: "Practice", prompt: question, hint: "", solution: solution, field: .written)])
+        let criteria = rubrics ?? [PracticeRubric(task: id, part: 0, skill: skillID, title: title,
+                                                 step: question, criterion: title)]
+        return .init(id: id, source: "AI-generated exercise", title: title, facts: references.first?.lectureDigest == nil ? "Based on your linked exercises" : "Based on cited lecture slides",
+              parts: [.init(skillID: skillID, name: "Practice", prompt: question, hint: "", solution: solution, field: .written, rubrics: criteria)])
     }
 }
 
@@ -27,12 +30,14 @@ package struct VariantScope: Sendable {
     let title, preferences: String
     let references: [PracticeVariant.Reference]
     let prior: [PracticeVariant]
+    let candidates: [UUID: String]
     package let pending: PracticeVariant?
     let revision: Int
     let presented: Set<UUID>
     package var target: UUID { skillID }
+    package var skillName: String { title }
 
-    static func preferenceID(_ module: Module) -> String {
+    package static func preferenceID(_ module: Module) -> String {
         PromptBuilder.hash(module.instructions + "\n" + String(describing: module.examDate))
     }
 
@@ -44,7 +49,7 @@ package struct VariantScope: Sendable {
         let completed = Set((workspace.practice?.attempts ?? []).map(\.taskID))
         var refs = [PracticeVariant.Reference]()
         for sheet in catalog.sheets(for: .topic(topicID)) {
-            for entry in sheet.entries where entry.skillID == skillID {
+            for entry in sheet.entries where entry.skills.contains(skillID) {
                 let task = sheet.taskID(entry)
                 guard completed.contains(task) || presented.contains(task) else { return nil }
                 refs.append(.init(fileID: sheet.fileID, taskID: task, number: entry.question, page: entry.page))
@@ -63,11 +68,14 @@ package struct VariantScope: Sendable {
             }
         }
         guard !refs.isEmpty else { return nil }
+        let names = Dictionary(uniqueKeysWithValues: topic.visibleSkills.map { ($0.id, $0.title) })
+        candidates = names
         let history = (workspace.variants ?? []).filter { $0.skillID == skillID }
         let fingerprint = Self.preferenceID(module)
         let existing = history.last {
             !completed.contains($0.id) && !presented.contains($0.id) && $0.preferences == fingerprint && $0.topicID == topicID &&
-            $0.title == skill.title && $0.inventory == refs.map(\.taskID)
+            $0.title == skill.title && $0.inventory == refs.map(\.taskID) &&
+            $0.rubrics?.allSatisfy { names[$0.skillID] == $0.title } != false
         }
         // Bound generation even if a provider keeps suggesting nominally different families.
         guard existing != nil || history.filter({ $0.inventory == refs.map(\.taskID) }).count < 3 else { return nil }
@@ -101,7 +109,7 @@ extension LibraryStore {
               let current = VariantScope(module: module, workspace: latest, catalog: PracticeCatalog(latest),
                                          topicID: scope.topicID, skillID: scope.skillID, presented: scope.presented),
               scope.preferences == current.preferences, current.references == scope.references,
-              current.title == scope.title, current.pending == scope.pending, current.prior == scope.prior,
+              current.title == scope.title, current.candidates == scope.candidates, current.pending == scope.pending, current.prior == scope.prior,
               candidate.topicID == scope.topicID, candidate.skillID == scope.skillID,
               candidate.inventory == scope.references.map(\.taskID), candidate.preferences == current.preferences,
               !scope.presented.contains(candidate.id) else { throw LectureError.staleSnapshot }
@@ -121,7 +129,9 @@ extension LibraryStore {
             guard let current = VariantScope(module: module, workspace: workspace, catalog: PracticeCatalog(workspace),
                                              topicID: scope.topicID, skillID: scope.skillID, presented: scope.presented),
                   current.pending == nil, current.preferences == scope.preferences,
-                  current.references == scope.references else { throw LectureError.staleSnapshot }
+                  current.references == scope.references, current.candidates == scope.candidates,
+                  candidate.rubrics?.contains(where: { $0.skillID == scope.skillID }) == true,
+                  candidate.rubrics?.allSatisfy({ current.candidates[$0.skillID] == $0.title }) == true else { throw LectureError.staleSnapshot }
             workspace.variants = (workspace.variants ?? []) + [candidate]
         }
     }

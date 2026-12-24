@@ -19,7 +19,7 @@ struct PracticeFields: View {
                     TextEditor(text: answer).scrollContentBackground(.hidden)
                         .overlay(alignment: .topLeading) {
                             if answer.wrappedValue.isEmpty {
-                                Text("Your answer").foregroundStyle(Theme.faint).padding(.leading, 5)
+                                Text(item.part.rubrics == nil ? "Your answer" : "Show your steps and any intermediate results.").foregroundStyle(Theme.faint).padding(.leading, 5)
                                     .allowsHitTesting(false)
                             }
                         }

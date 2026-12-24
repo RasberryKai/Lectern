@@ -1,0 +1,639 @@
+import PDFKit
+import Testing
+@testable import LecternApp
+@testable import LecternCore
+
+private actor DelayedGrade: AIProvider {
+    nonisolated let backend = AIBackend.claudeCLI
+    private var pending: CheckedContinuation<AIResponse, Never>?
+    var waiting: Bool { pending != nil }
+
+    func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        await withCheckedContinuation { pending = $0 }
+    }
+
+    func finish(_ content: String) {
+        pending?.resume(returning: .init(content: content))
+        pending = nil
+    }
+}
+
+@MainActor struct PracticeEvidenceTests {
+    let margin = TopicMap.Part(title: "Contribution margin", sources: [])
+    let volume = TopicMap.Part(title: "Break-even volume", sources: [])
+    let unrelated = TopicMap.Part(title: "Inventory turnover", sources: [])
+    let work = "20 - 12 = 6\n120 / 6 = 20"
+    let question = "Price is 20, variable cost 12 and fixed costs 120. Find the unit margin and break-even volume. Show both steps."
+
+    @MainActor struct Lab {
+        let store: LibraryStore
+        let module: Module
+        let controller: TopicController
+        let topic: TopicMap.Topic
+
+        func open() async throws -> PracticeSession {
+            let session = try await PracticeSession.openLinked(.module, store: store, controller: controller)
+            return try #require(session)
+        }
+
+        func save(_ session: PracticeSession) async {
+            await session.advance { try await session.save($0, controller: controller, store: store) }
+        }
+
+        func grade(_ session: PracticeSession, runner: JobRunner, template: String = PracticePrompt.grading.standard) async throws {
+            let item = try #require(session.current)
+            session.grade(item, controller: controller, module: module, runner: runner,
+                          backend: .claudeCLI, model: "opus", template: template)
+            await session.grading?.value
+        }
+    }
+
+    private func lab(_ root: URL, multipart: Bool = false) async throws -> Lab {
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let created = try await store.createModule(name: "Cost accounting")
+        let instruction = "Use consistent currency units."
+        let configured = try await store.updateModuleSettings(moduleID: created.id, name: created.name, plannedLectureCount: 1,
+                                                               examDate: nil, instructions: instruction)
+        let url = root.deletingLastPathComponent().appendingPathComponent("Margin.pdf")
+        let pdf = try CitedPracticeTests().pdf(["Contribution margin is price less variable cost. Divide fixed costs by margin."])
+        try pdf.write(to: url)
+        let lecture = try await store.importPDF(from: url, moduleID: configured.id)
+        let module = try await store.loadModule(moduleID: configured.id)
+        let digest = try LibraryLayout.assetHash(store.sourceURL(moduleID: module.id, lectureID: lecture.id))
+        let prompt = multipart ? "Price 20, variable cost 12, fixed costs 120. (a) Find the unit margin. (b) Use your result to find break-even volume." : question
+        let sheet = try CitedPracticeTests().pdf([prompt])
+        let file = PracticeFile(name: "Costs", kind: .exercises, questions: [.init(page: 1, text: prompt, type: "Exercise")],
+                                pageCount: 1, digest: PromptBuilder.hash(sheet))
+        _ = try await store.addPractice([(file, sheet)], moduleID: module.id)
+        let controller = TopicController(moduleID: module.id)
+        let topic = TopicMap.Topic(title: "Cost analysis", parts: [margin, volume, unrelated])
+        controller.workspace = try await store.changeWorkspace(module.id) { @Sendable workspace, _ in
+            var map = TopicMap()
+            map.readings[lecture.id] = .init(digest: digest, skills: [])
+            map.contents.themes = []
+            map.contents.topics = [topic]
+            map.contents.topics[0].detail = .init(explanation: "Work through price, unit cost and volume.",
+                                                  question: "What is margin?", answer: "Price less variable cost.")
+            map.contents.topics[0].parts[0].sources = [.init(lectureID: lecture.id, page: 1)]
+            // Exercise libraries created by the original matcher have just one link.
+            map.contents.evidence = [.init(fileID: file.id, question: 1, partID: topic.parts[0].id)]
+            map.material = [file.id: .exercises]
+            workspace.map = map
+            if multipart {
+                workspace.files[0].layouts = [0: ExerciseLayout(partStarts: ["(a) Find", "(b) Use"], mathSpans: [])]
+            }
+            workspace.files[0].review = .init(finished: true)
+        }
+        let refreshed = try await JobRunner(store: store, providers: []).generateMap(module.id, backend: .claudeCLI,
+            model: "opus", automatic: true) { _, _, _ in }
+        #expect(refreshed == controller.workspace)
+        return Lab(store: store, module: module, controller: controller, topic: topic)
+    }
+
+    private func diagnosis(_ session: PracticeSession, uncertain: Bool = false) throws -> String {
+        let rows = try #require(session.review?.rows)
+        let results = rows.map { row -> [String: Any] in
+            let first = margin.id == row.skillID
+            let other = unrelated.id == row.skillID
+            return ["id": row.id, "skillID": row.skillID.uuidString, "certain": !uncertain && !other,
+                    "decision": other ? "unassessed" : first ? "error" : "carried",
+                    "quote": other ? "" : first ? "20 - 12 = 6" : "120 / 6 = 20",
+                    "reason": other ? "No evidence." : first ? "Subtraction error." : "Correct method using the earlier value."]
+        }
+        return String(decoding: try JSONSerialization.data(withJSONObject: ["rating": uncertain ? "unassessed" : "partial", "feedback": "Check the unit margin.", "observations": results], options: [.withoutEscapingSlashes]), as: UTF8.self)
+    }
+
+    @Test func moduleEvidence() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        if let location = ProcessInfo.processInfo.environment["LECTERN_EVIDENCE_QA_FIXTURE"] {
+            let fixture = URL(fileURLWithPath: location).resolvingSymlinksInPath()
+            try #require(fixture.deletingLastPathComponent().lastPathComponent == "fixtures" && fixture.lastPathComponent.count == 64)
+            let root = fixture.appendingPathComponent("Library")
+            try #require(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+            _ = try await lab(root)
+            try Data(margin.id.uuidString.utf8).write(to: root.appendingPathComponent("lectern-format-target"))
+            try Data().write(to: root.appendingPathComponent("lectern-ask-fixture"))
+            return
+        }
+        let lab = try await lab(temp.appendingPathComponent("Library"))
+        let initial = lab.controller.workspace
+        let session = try await lab.open()
+        session.answers = [.text(work)]
+        await session.submit()
+        let reply = try diagnosis(session)
+        let fake = FakeAIProvider(responses: [.init(content: reply.replacingOccurrences(of: "20 - 12", with: "invented")),
+                                               .init(content: reply)])
+        let job = JobRunner(store: lab.store, providers: [fake])
+        let suite = "Lectern.PracticeEvidence.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prompt = PracticePrompt.grading
+        try prompt.save("GRADE CUSTOM\n" + prompt.standard, in: defaults)
+        try await lab.grade(session, runner: job, template: prompt.effective(in: defaults))
+        #expect(session.review?.failure == true)
+        #expect(session.review?.rows.compactMap(\.verdict).isEmpty == true)
+        try prompt.save(prompt.standard, in: defaults)
+        try await lab.grade(session, runner: job, template: prompt.effective(in: defaults))
+        let requests = await fake.requests
+        #expect(requests.count == 2 && requests[0].prompt.contains("GRADE CUSTOM") && !requests[1].prompt.contains("GRADE CUSTOM"))
+        #expect(requests.allSatisfy { $0.prompt.contains(lab.module.instructions) && $0.prompt.contains("120 / 6") && $0.pdf == nil })
+        #expect(session.review?.rows.map(\.verdict) == [.missed, .gotIt, nil])
+        #expect(session.review?.rows[1].carried == true)
+        #expect(try await lab.store.workspace(lab.module.id) == initial)
+        await lab.save(session)
+        let reopened = try await LibraryStore(rootURL: lab.store.rootURL).workspace(lab.module.id)
+        let record = try #require(reopened.practice)
+        #expect(session.finished == record.attempts && record.attempts.count == 1)
+        #expect(record.goodSessions == [margin.id: 0, volume.id: 1])
+        let results = record.skillHistory
+        let date = try #require(record.attempts.first?.finished)
+        #expect(results[margin.id]?.due == date && results[volume.id]?.due == date.addingTimeInterval(3 * 86400))
+        #expect(lab.controller.modulePractice.plan(now: date).reviews == 1)
+        let after = PracticeProgress(workspace: reopened)
+        #expect(after.ratings[lab.topic.id] == 1.0 / 3)
+        #expect(PracticeProgress(workspace: initial).mastery(for: margin.id).label == "Untested")
+        #expect(after.mastery(for: margin.id).level == .notYet && after.mastery(for: margin.id).label == "Missed")
+        #expect(after.mastery(for: volume.id).level == .solid && after.mastery(for: volume.id).label == "Good")
+        #expect(after.mastery(for: lab.topic.parts[2].id).label == "Untested")
+        for _ in 0..<2 {
+            let next = try await lab.open()
+            next.answers = [.text(work)]
+            await next.submit()
+            try await lab.grade(next, runner: JobRunner(store: lab.store, providers: [FakeAIProvider(responses: [.init(content: reply)])]))
+            next.review?.rows[0].verdict = .gotIt
+            await lab.save(next)
+        }
+        let final = lab.controller.workspace
+        #expect(final.practice?.goodSessions == [margin.id: 2, volume.id: 2])
+        let progress = PracticeProgress(workspace: final, linked: lab.controller.catalog)
+        #expect(progress.mastery(for: margin.id).level == .solid && progress.mastery(for: margin.id).label == "Good")
+        #expect(progress.ratings[lab.topic.id] == 4.0 / 6 && progress.levels[lab.topic.id] == .shaky)
+        #expect(final.files == initial.files && final.map == initial.map)
+    }
+
+    @Test(arguments: ["skip", "assisted", "empty", "uncertain", "revision", "instructions", "cancel"])
+    func boundaries(_ mode: String) async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let lab = try await lab(temp.appendingPathComponent("Library"))
+        let session = try await lab.open()
+        session.answers = [.text(mode == "empty" ? "  \n" : work)]
+        await session.submit()
+        if mode == "assisted" {
+            session.revise()
+            await session.submit()
+        }
+        let fake = FakeAIProvider(responses: [.init(content: try diagnosis(session, uncertain: mode == "uncertain"))])
+        let runner = JobRunner(store: lab.store, providers: [fake])
+        if mode == "cancel" {
+            let item = try #require(session.current)
+            session.grade(item, controller: lab.controller, module: lab.module, runner: runner,
+                          backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
+            session.skip()
+            await Task.yield()
+            #expect(session.review == nil && session.finished.isEmpty)
+        } else {
+            try await lab.grade(session, runner: runner)
+            if mode == "empty" || mode == "assisted" { #expect(await fake.requests.isEmpty) }
+            if mode == "revision" {
+                _ = try await lab.store.changeWorkspace(lab.module.id) { @Sendable workspace, _ in workspace.practiceOptions = PracticeSettings() }
+            }
+            if mode == "instructions" {
+                _ = try await lab.store.updateModuleSettings(moduleID: lab.module.id, name: lab.module.name,
+                                                            plannedLectureCount: 1, examDate: nil, instructions: "Changed after grading")
+            }
+            if mode == "skip" { session.skip() }
+            else { await lab.save(session) }
+        }
+        let latest = try await lab.store.workspace(lab.module.id)
+        if ["revision", "instructions", "skip", "cancel"].contains(mode) {
+            #expect(latest.practice == nil)
+        } else {
+            #expect(latest.practice?.attempts.count == 1)
+            #expect(latest.practice?.goodSessions.isEmpty == true)
+        }
+    }
+
+    @Test func powerRuleWithUnrelatedWorksheetSkill() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Calculus")
+        let question = "Differentiate each function. (a) Find the derivative of x/(x+1). (b) Find the derivative of g(w)=w^-5."
+        let pdf = try CitedPracticeTests().pdf([question])
+        let file = PracticeFile(name: "Sheet", kind: .exercises, questions: [.init(page: 1, text: question, type: "Exercise")],
+                                pageCount: 1, digest: PromptBuilder.hash(pdf))
+        let quotient = TopicMap.Part(title: "Differentiate quotients with the quotient rule", sources: [])
+        let topic = TopicMap.Topic(title: "Derivatives", parts: [quotient])
+        _ = try await store.addPractice([(file, pdf)], moduleID: module.id)
+        let controller = TopicController(moduleID: module.id)
+        controller.workspace = try await store.changeWorkspace(module.id) { @Sendable workspace, _ in
+            var map = TopicMap()
+            map.contents.topics = [topic]
+            map.contents.evidence = [.init(fileID: file.id, question: 1, partID: quotient.id)]
+            workspace.map = map
+            workspace.files[0].layouts = [0: ExerciseLayout(partStarts: ["(a) Find", "(b) Find"], mathSpans: [])]
+        }
+        let opened = try await PracticeSession.openLinked(.module, store: store, controller: controller)
+        let session = try #require(opened)
+        session.selectPart(1)
+        let item = try #require(session.current)
+        try #require(item.index == 1)
+        let rubric = try #require(item.part.rubrics?.first)
+        let reply = #"{"rating":"correct","feedback":"The power rule gives -5w^-6.","observations":[{"id":"\#(rubric.id)","skillID":"\#(quotient.id)","decision":"unassessed","certain":false,"quote":"","reason":"No quotient in this part."}]}"#
+        let provider = FakeAIProvider(responses: [.init(content: reply)])
+        let runner = JobRunner(store: store, providers: [provider])
+        session.answers = [.text("-5w^-6")]
+        for _ in 0..<2 {
+            await session.checkAnswer(item, controller: controller, module: module, runner: runner, backend: .claudeCLI,
+                                      model: "opus", template: "CUSTOM {{context}} {{work}}")
+        }
+        await session.grading?.value
+        let requests = await provider.requests
+        try #require(requests.count == 1)
+        #expect(requests[0].prompt.contains("CUSTOM") && requests[0].prompt.contains("-5w^-6"))
+        #expect(requests[0].prompt.contains("no rubric applies"))
+        #expect(session.review?.assessment?.rating == .correct)
+        #expect(session.review?.assessment?.feedback.contains("power rule") == true)
+        #expect(session.review?.rows.first?.verdict == nil && session.verdict == nil)
+        #expect(try await store.workspace(module.id).practice == nil)
+        await session.advance { _ in Issue.record("Part A remains unanswered") }
+        #expect(session.responses[1]?.observations?.first?.verdict == nil)
+        session.selectPart(1)
+        #expect(session.review?.assessment?.rating == .correct)
+        session.selectPart(0)
+        await session.submit()
+        await session.advance { try await session.save($0, controller: controller, store: store) }
+        #expect(session.finished.count == 1 && PracticeRecord.results(session.finished).isEmpty)
+    }
+
+    @Test(arguments: ["correct", "partial", "incorrect", "unassessed", "local", "blank", "helped", "stale", "retry", "cancel"])
+    func checkWithoutRubric(_ mode: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Writing")
+        let controller = TopicController(moduleID: module.id)
+        controller.workspace = try await store.workspace(module.id)
+        let field: PracticeTask.Field = mode == "local" ? .matching(rows: ["A"], columns: ["Yes", "No"], key: [0]) : .written
+        let task = PracticeTask(source: "Lab", title: "Essay", facts: "Study", parts: [
+            .init(skillID: UUID(), name: "Essay", prompt: "Explain the effect.", hint: "", solution: "PRIVATE", field: field)])
+        let session = try #require(PracticeSession(scope: .topic(UUID()), name: "Lab", topics: [], tasks: [task],
+                                                   before: PracticeProgress(workspace: controller.workspace),
+                                                   check: PracticeSession.Feedback.deterministic))
+        session.revision = controller.workspace.revision
+        let item = try #require(session.current)
+        let expected = PracticeAssessment.Rating(rawValue: mode) ?? .correct
+        let reply = #"{"rating":"\#(expected.rawValue)","feedback":"Review the mechanism.","observations":[]}"#
+        let fake = FakeAIProvider(responses: (mode == "retry" ? ["{}", reply] : [reply]).map { .init(content: $0) })
+        let runner = JobRunner(store: store, providers: [fake])
+        session.answers = [.text(mode == "local" ? "0" : mode == "blank" ? "   " : "An explanation.")]
+        session.helped = mode == "helped"
+        if mode == "stale" { session.revision = controller.workspace.revision + 1 }
+        await session.checkAnswer(item, controller: controller, module: module, runner: runner,
+                                  backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
+        let pending = session.grading
+        if mode == "cancel" { session.skip() }
+        await pending?.value
+        if ["local", "blank", "helped", "stale"].contains(mode) {
+            #expect(await fake.requests.isEmpty && session.review?.assessment == nil)
+            if mode == "local" { #expect(session.feedback?.suggestion == .gotIt) }
+            if mode == "stale" { #expect(session.error != nil) }
+            return
+        }
+        if mode == "cancel" {
+            #expect(session.review == nil && session.finished.isEmpty && session.grading == nil)
+            return
+        }
+        if mode == "retry" {
+            #expect(session.review?.failure == true && session.review?.assessment == nil)
+            for _ in 0..<2 {
+                session.grade(item, controller: controller, module: module, runner: runner,
+                              backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
+            }
+            await session.grading?.value
+        }
+        let calls = await fake.requests
+        #expect(calls.count == (mode == "retry" ? 2 : 1))
+        #expect(calls.allSatisfy { !$0.prompt.contains("PRIVATE") && $0.prompt.contains("Candidate rubrics: []") })
+        #expect(session.review?.assessment?.rating == expected && session.review?.rows.isEmpty == true)
+        await session.advance { attempt in
+            var record = PracticeRecord()
+            try record.append(attempt, material: [task])
+            #expect(record.goodSessions.isEmpty)
+        }
+        #expect(session.finished.count == 1 && session.answerRating(for: task) == expected)
+    }
+
+    @Test(arguments: ["revision", "edit", "cancel", "skip", "part"])
+    func lateGradesAreDiscarded(_ action: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await lab(root.appendingPathComponent("Library"), multipart: true)
+        let session = try await lab.open()
+        let item = try #require(session.current)
+        let provider = DelayedGrade()
+        let runner = JobRunner(store: lab.store, providers: [provider])
+        session.answers = [.text(work)]
+        await session.checkAnswer(item, controller: lab.controller, module: lab.module, runner: runner,
+                                  backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
+        let pending = try #require(session.grading)
+        for _ in 0..<400 {
+            if await provider.waiting { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await provider.waiting)
+        let reply = try diagnosis(session)
+        await session.advance { _ in Issue.record("Confirmed during grading") }
+        switch action {
+        case "revision":
+            lab.controller.workspace = try await lab.store.changeWorkspace(lab.module.id) { @Sendable value, _ in
+                value.practiceOptions = PracticeSettings()
+            }
+        case "edit": session.revise()
+        case "cancel": session.cancelGrading()
+        case "skip": session.skip()
+        default: session.selectPart(1)
+        }
+        await provider.finish(reply)
+        await pending.value
+        #expect(session.grading == nil && session.review?.assessment == nil)
+        #expect(session.responses.isEmpty && session.finished.isEmpty)
+        if action == "revision" { #expect(session.error != nil) }
+        if action == "cancel" { #expect(session.review?.cancelled == true) }
+        if action == "part" {
+            session.selectPart(0)
+            #expect(session.review?.cancelled == true && session.review?.assessment == nil)
+        }
+    }
+
+    @Test func validationAndTemplates() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let lab = try await lab(temp.appendingPathComponent("Library"))
+        let session = try await lab.open()
+        session.answers = [.text(work)]
+        await session.submit()
+        let item = try #require(session.current)
+        let input = try #require(PracticeSubmission(task: item.task, index: 0, answers: session.answers, earlier: [:], generated: false))
+        let good = try diagnosis(session)
+        let id = try #require(session.review?.rows.first?.id)
+        for bad in [good.replacingOccurrences(of: "partial", with: "unrecognized"),
+                    good.replacingOccurrences(of: "Check the unit margin.", with: "  "),
+                    good.replacingOccurrences(of: id, with: "foreign"),
+                    good.replacingOccurrences(of: margin.id.uuidString, with: UUID().uuidString),
+                    good.replacingOccurrences(of: "20 - 12", with: "invented"),
+                    good.replacingOccurrences(of: "\"certain\":", with: "\"extra\":0,\"certain\":"),
+                    good.replacingOccurrences(of: "carried", with: "unknown"), #"{"observations":[]}"#] {
+            #expect(throws: (any Error).self) {
+                try JSONDecoder().decode(PracticeDiagnosis.self, from: Data(bad.utf8)).validated(for: input)
+            }
+        }
+        for kind in PracticePrompt.allCases {
+            #expect(kind.valid(kind.standard))
+            for invalid in ["", "No fields", kind.standard + "{{context}}", kind.standard + "{{unknown}}",
+                            kind.standard + "{{", kind.standard + "}}", String(repeating: "a", count: 12_001) + kind.standard] {
+                #expect(!kind.valid(invalid))
+            }
+        }
+        #expect(!PracticePrompt.grading.valid("Only {{context}}"))
+        #expect(try PracticePrompt.grading.render("First {{context}} then {{work}}", context: "{{work}}", work: "{{context}}")
+                == "First {{work}} then {{context}}")
+    }
+
+    @Test func followThroughAcrossSubparts() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let lab = try await lab(temp.appendingPathComponent("Library"), multipart: true)
+        let session = try await lab.open()
+        try #require(session.current?.task.parts.count == 2)
+        session.answers = [.text("20 - 12 = 6")]
+        await session.submit()
+        session.review?.rows[0].verdict = .missed
+        await lab.save(session)
+        #expect(session.current?.index == 1)
+        session.answers = [.text("120 / 6 = 20")]
+        await session.submit()
+        let initial = try diagnosis(session)
+        var json = try #require(try JSONSerialization.jsonObject(with: Data(initial.utf8)) as? [String: Any])
+        var rows = try #require(json["observations"] as? [[String: Any]])
+        rows[0]["decision"] = "unassessed"
+        rows[0]["quote"] = ""
+        json["observations"] = rows
+        let second = try JSONSerialization.data(withJSONObject: json)
+        let fake = FakeAIProvider(responses: [.init(content: String(decoding: second, as: UTF8.self))])
+        try await lab.grade(session, runner: JobRunner(store: lab.store, providers: [fake]))
+        #expect(await fake.requests.first?.prompt.contains("20 - 12 = 6") == true)
+        #expect(session.review?.rows[1].carried == true)
+        await lab.save(session)
+        #expect(PracticeRecord.results(session.finished) == [margin.id: .missed, volume.id: .gotIt])
+    }
+
+    @Test func generatedMixedExercise() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let lab = try await lab(temp.appendingPathComponent("Library"))
+        let session = try await lab.open()
+        session.answers = [.text("First attempt")]
+        await session.submit()
+        session.review?.rows[0].verdict = .gotIt
+        await lab.save(session)
+        let baseline = lab.controller.workspace
+        let scope = try #require(ModulePractice.challenge(module: lab.module, workspace: baseline, catalog: lab.controller.catalog))
+        #expect(scope.target == margin.id)
+        let draft = #"{"skill":"\#(margin.id)","coverage":"pop up store","question":"A shop pays 120 in rent. Its sales ledger shows 200 in revenue and 120 in variable costs for 10 items. Find the unit margin and the break-even volume.","key":{"kind":"number","value":"15"},"sources":[1],"solution":"The margin is 8 per sale, so 15 sales cover the rent.","rubrics":[{"skill":"\#(margin.id)","step":"unit margin","criterion":"Subtract cost from selling price.","source":1},{"skill":"\#(volume.id)","step":"break-even volume","criterion":"Divide rent by the calculated margin, even if carried forward.","source":1}]}"#
+        let suite = "Lectern.PracticeGeneration.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prompt = PracticePrompt.generation
+        try prompt.save("GENERATE CUSTOM\n{{context}}", in: defaults)
+        for invalid in [draft.replacingOccurrences(of: volume.id.uuidString, with: UUID().uuidString),
+                        draft.replacingOccurrences(of: volume.id.uuidString, with: margin.id.uuidString),
+                        draft.replacingOccurrences(of: #""step":"unit margin""#, with: #""step":"nonexistent step""#),
+                        draft.replacingOccurrences(of: #""source":1"#, with: #""source":2"#)] {
+            let fake = FakeAIProvider(responses: [.init(content: invalid)])
+            let job = JobRunner(store: lab.store, providers: [fake])
+            do {
+                _ = try await job.practiceVariant(scope, backend: .claudeCLI, model: "opus", template: prompt.effective(in: defaults))
+                Issue.record("Invalid rubric persisted")
+            } catch VariantFailure.unsuitable {}
+            let requests = await fake.requests
+            try #require(requests.count == 1)
+            #expect(requests[0].prompt.contains("GENERATE CUSTOM"))
+            #expect(requests[0].prompt.contains("same or similar skills"))
+            #expect(requests.allSatisfy { $0.prompt.contains(lab.module.instructions) && !$0.prompt.contains("First attempt") })
+            #expect(try await lab.store.workspace(lab.module.id) == baseline)
+        }
+        try prompt.save(prompt.standard, in: defaults)
+        let fake = FakeAIProvider(responses: [.init(content: draft)])
+        let job = JobRunner(store: lab.store, providers: [fake])
+        let (variant, saved) = try await job.practiceVariant(scope, backend: .claudeCLI, model: "opus", template: prompt.effective(in: defaults))
+        #expect(await fake.requests.count == 1)
+        #expect(await fake.requests.first?.prompt.hasPrefix(prompt.standard.components(separatedBy: "{{context}}")[0]) == true)
+        lab.controller.workspace = saved
+        let generated = try #require(PracticeSession.generated(variant, workspace: saved, moduleSession: true))
+        generated.answers = [.text(work)]
+        await generated.submit()
+        let provider = FakeAIProvider(responses: [.init(content: try diagnosis(generated))])
+        try await lab.grade(generated, runner: JobRunner(store: lab.store, providers: [provider]))
+        #expect(generated.review?.rows.map(\.verdict) == [.missed, .gotIt])
+        let rows = try #require(generated.review?.rows)
+        let response = PracticeAttempt.Response(answers: [.text(work)], helped: false, observations: rows)
+        let wrongOwner = PracticeAttempt(sessionID: generated.id, scope: .module, task: variant.task,
+                                         responses: [response], ownerTopic: UUID())
+        let rightOwner = PracticeAttempt(sessionID: generated.id, scope: .module, task: variant.task,
+                                         responses: [response], ownerTopic: lab.topic.id)
+        for (attempt, revision) in [(wrongOwner, saved.revision), (rightOwner, baseline.revision)] {
+            await #expect(throws: LectureError.self) {
+                try await lab.store.savePracticeAttempt(attempt, moduleID: lab.module.id, revision: revision)
+            }
+        }
+        let stored = try #require(saved.files.first)
+        let pdf = try await lab.store.practicePDF(moduleID: lab.module.id, file: stored)
+        // Simulate file loss without modifying the workspace revision in a disposable library.
+        func replaceSource(_ data: Data) async throws {
+            let id = lab.module.id
+            _ = try await lab.store.changeWorkspace(id, newRevision: false) { @Sendable _, db in
+                try db.execute("UPDATE practice_pdfs SET pdf=? WHERE module_id=? AND id=?",
+                               [.blob(data), .text(id.uuidString), .text(stored.id.uuidString)])
+            }
+        }
+        try await replaceSource(Data("changed".utf8))
+        await lab.save(generated)
+        #expect(generated.error != nil && generated.finished.isEmpty)
+        #expect(try await lab.store.workspace(lab.module.id) == saved)
+        try await replaceSource(pdf)
+        await lab.save(generated)
+        let reopened = try await LibraryStore(rootURL: lab.store.rootURL).workspace(lab.module.id)
+        let mixed = try #require(reopened.practice?.attempts.last)
+        #expect(mixed.scope == .module && mixed.owner == lab.topic.id && mixed.verdict == .partly)
+        struct Previous: Decodable {
+            struct Response: Decodable { let answers: [SolveAnswer]; let verdict: PracticeVerdict; let helped: Bool }
+            let taskID: UUID
+            let scope: PracticeScope
+            let skills: [UUID]
+            let responses: [Response]
+        }
+        let oldView = try JSONDecoder().decode(Previous.self, from: JSONEncoder().encode(mixed))
+        #expect(oldView.taskID == variant.id && oldView.scope == .topic(lab.topic.id))
+        #expect(oldView.responses.first?.answers == [.text(work)] && oldView.responses.first?.verdict == .partly)
+        #expect(oldView.skills == [margin.id] && oldView.responses.first?.helped == false)
+        #expect(reopened.practice?.attempts.filter { $0.taskID == variant.id }.count == 1)
+        #expect(reopened.variants == [variant])
+        #expect(reopened.practice?.goodSessions == [margin.id: 0, volume.id: 1])
+        #expect(reopened.map == baseline.map && reopened.files == baseline.files)
+
+        // The overall verdict is Partly. A follow-up should use the specific missed skill.
+        let next = try #require(ModulePractice.challenge(module: lab.module, workspace: reopened, catalog: PracticeCatalog(reopened)))
+        #expect(next.target == margin.id)
+        let invalid = draft.replacingOccurrences(of: "[1]", with: "[2]")
+        let followUp = FakeAIProvider(responses: [.init(content: invalid)])
+        let runner = JobRunner(store: lab.store, providers: [followUp])
+        await #expect(throws: VariantFailure.unsuitable) {
+            try await runner.practiceVariant(next, backend: .claudeCLI, model: "opus")
+        }
+        let request = try #require(await followUp.requests.first)
+        #expect(request.prompt.contains("missed target skill") && !request.prompt.contains("20 - 12 = 6"))
+        #expect(try await lab.store.workspace(lab.module.id) == reopened)
+    }
+
+    @Test func legacyReopenAndPriorities() throws {
+        let task = PracticeTask(source: "Legacy", title: "Test", facts: "", parts: [.init(skillID: margin.id,
+            name: "Cost", prompt: question, hint: "", solution: "Subtract the unit cost.", field: .written)])
+        let legacy = PracticeAttempt(sessionID: UUID(), scope: .topic(UUID()), task: task,
+                                     responses: [.init(answers: [.text("20 - 12 = 8")], verdict: .gotIt, helped: false)])
+        let data = try JSONEncoder().encode(legacy)
+        #expect(!String(decoding: data, as: UTF8.self).contains("observations"))
+        let old = try JSONDecoder().decode(PracticeAttempt.self, from: data)
+        var record = PracticeRecord()
+        record.tasks = [task]
+        try record.append(old)
+        #expect(record.goodSessions == [margin.id: 1])
+        let ids = [margin.id, volume.id]
+        #expect(PracticeRecord.priority(ids, record: record, now: old.finished) == [volume.id, margin.id])
+        #expect(PracticeRecord.priority(ids, record: record, now: old.finished.addingTimeInterval(4 * 86400)) == ids)
+        let assisted = PracticeAttempt(sessionID: UUID(), scope: old.scope, task: task,
+                                       responses: [.init(answers: [.text("worked answer")], verdict: .gotIt, helped: true)])
+        try record.append(assisted)
+        #expect(record.goodSessions == [margin.id: 1] && record.skillHistory[margin.id]?.finished == old.finished)
+        let variant = PracticeVariant(id: UUID(), topicID: UUID(), skillID: margin.id, title: margin.title, preferences: "",
+                                      inventory: [], references: [], question: question, solution: "The margin is 8.", coverage: "costs")
+        let reopened = try JSONDecoder().decode(PracticeVariant.self, from: JSONEncoder().encode(variant))
+        #expect(reopened == variant && reopened.task.parts[0].rubrics?.map(\.skillID) == [margin.id])
+    }
+
+    @Test func generationSnapshotsPromptAndPreservesInventory() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let lab = try await lab(temp.appendingPathComponent("Library"))
+        let session = try await lab.open()
+        session.answers = [.text(work)]
+        await session.submit()
+        session.review?.rows[0].verdict = .missed
+        await lab.save(session)
+        func scope() throws -> VariantScope {
+            try #require(ModulePractice.challenge(module: lab.module, workspace: lab.controller.workspace, catalog: lab.controller.catalog))
+        }
+        let prompt = PracticePrompt.generation
+        let suite = "Lectern.Snapshot.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try prompt.save("VERSION A\n" + prompt.standard, in: defaults)
+        let draft = #"{"skill":"\#(margin.id)","coverage":"shop","question":"A shop charges 20 and pays 12 per unit. Find the unit margin.","key":{"kind":"number","value":"8"},"sources":[1],"solution":"The price minus variable cost gives 8.","rubrics":[{"skill":"\#(margin.id)","step":"unit margin","criterion":"Subtract cost from selling price.","source":1}]}"#
+        let fake = FakeAIProvider(responses: Array(repeating: .init(content: draft), count: 3))
+        let job = JobRunner(store: lab.store, providers: [fake])
+        let first = try scope()
+        let (a, saved) = try await job.practiceVariant(first, backend: .claudeCLI, model: "opus", template: prompt.effective(in: defaults))
+        try prompt.save("VERSION B\n" + prompt.standard, in: defaults)
+        lab.controller.workspace = saved
+        let b = prompt.effective(in: defaults)
+        #expect(b.hasPrefix("VERSION B"))
+        let (same, _) = try await job.practiceVariant(scope(), backend: .claudeCLI, model: "opus", template: b)
+        #expect(same == a && saved.variants?.count == 1 && same.inventory == a.inventory)
+        #expect(await fake.requests.count == 1)
+        var current = a
+        for _ in 0..<2 {
+            let next = try #require(PracticeSession.generated(current, workspace: lab.controller.workspace, moduleSession: true))
+            next.answers = [.text("20 - 12 = 8")]
+            await next.submit()
+            next.review?.rows[0].verdict = .gotIt
+            await lab.save(next)
+            let (variant, value) = try await job.practiceVariant(scope(), backend: .claudeCLI, model: "opus", template: b)
+            current = variant
+            lab.controller.workspace = value
+        }
+        let requests = await fake.requests
+        try #require(requests.count == 3)
+        #expect(requests[0].prompt.hasPrefix("VERSION A") && requests[1].prompt.hasPrefix("VERSION B"))
+        #expect(requests[0].prompt.contains("missed target skill"))
+        #expect(current.question == a.question && current.id != a.id)
+        #expect(lab.controller.workspace.variants?.count == 3 && lab.controller.workspace.variants?.first == a)
+        try prompt.save(prompt.standard, in: defaults)
+        let last = try #require(PracticeSession.generated(current, workspace: lab.controller.workspace, moduleSession: true))
+        last.answers = [.text("20 - 12 = 8")]
+        await last.submit()
+        last.review?.rows[0].verdict = .gotIt
+        await lab.save(last)
+        #expect(ModulePractice.challenge(module: lab.module, workspace: lab.controller.workspace, catalog: lab.controller.catalog) == nil)
+    }
+
+    @Test func previewUsesSeparateStorage() {
+        let support = URL(fileURLWithPath: "/synthetic/Application Support")
+        let root = PreviewStorage.directory(identifier: "com.lectern.preview.skills", support: support)
+        #expect(root?.lastPathComponent == "Lectern Skills Preview")
+        #expect(root != support.appendingPathComponent("Lectern"))
+        #expect(PreviewStorage.directory(identifier: "com.lectern.mac", support: support) == nil)
+        #expect(PreviewStorage.directory(identifier: "com.lectern.qa.a", support: support) == nil)
+    }
+}

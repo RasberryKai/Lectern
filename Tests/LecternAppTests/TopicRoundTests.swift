@@ -3,7 +3,7 @@ import Testing
 @testable import LecternApp
 @testable import LecternCore
 
-private actor PausedSolver: AIProvider {
+private actor PausedGenerator: AIProvider {
     nonisolated let backend = AIBackend.claudeCLI
     var calls = 0
     var released = false
@@ -13,12 +13,9 @@ private actor PausedSolver: AIProvider {
     func resume() { released = true }
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         calls += 1
-        if calls == 1 {
-            return .init(content: #"{"skill":"\#(skill)","worthwhile":true,"variation":"drill","coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[\#(source)]}"#)
-        }
-        if calls > 2 { throw AIError.configuration("No more fixtures") }
+        if calls > 1 { throw AIError.configuration("No more fixtures") }
         while !released { try await Task.sleep(for: .milliseconds(5)) }
-        return .init(content: #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"matchesVariationGoal":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
+        return .init(content: PracticeVariantTests.tiles(skill, source: source))
     }
 }
 
@@ -57,7 +54,7 @@ private actor PausedSolver: AIProvider {
         }
         let opened = try await PracticeSession.openTopic(topic.id, store: store, controller: controller)
         let session = try #require(opened)
-        let provider = PausedSolver(skill: skill.id)
+        let provider = PausedGenerator(skill: skill.id)
         let runner = JobRunner(store: store, providers: [provider])
         let round = TopicRound(topic: topic.id, tasks: session.tasks, workspace: controller.workspace,
                                extra: false)
@@ -67,6 +64,7 @@ private actor PausedSolver: AIProvider {
                         backend: .claudeCLI, model: "opus")
         }
         func finish(_ result: PracticeVerdict) async {
+            session.answers = [.text("4 + 5 = 9")]
             await session.submit()
             session.verdict = result
             await session.advance { attempt in
@@ -79,7 +77,7 @@ private actor PausedSolver: AIProvider {
         #expect(await provider.calls == 0)
         await finish(.gotIt)
         drive()
-        try await until { await provider.calls == 2 }
+        try await until { await provider.calls == 1 }
         #expect(session.current?.pages?.question == 2)
         #expect(controller.workspace.variants == nil)
         if path == "early" || path == "mastered" {
@@ -90,7 +88,7 @@ private actor PausedSolver: AIProvider {
         if path == "skip" || path == "cancel" || path == "stale" {
             session.skip()
             drive()
-            #expect(round.stage == .checking && session.ended)
+            #expect(round.stage == .drafting && session.ended)
         } else { await finish(path == "mastered" ? .gotIt : .missed) }
         if path == "stale" {
             try await store.updateModuleSettings(moduleID: module.id, name: module.name,
@@ -102,7 +100,7 @@ private actor PausedSolver: AIProvider {
             if path == "stale" { try await until { round.stage == .failed } }
             if path == "mastered" { #expect(round.stage == .complete) }
             #expect(try await store.workspace(module.id).variants == nil)
-            #expect(await provider.calls == 2)
+            #expect(await provider.calls == 1)
             return
         }
         try await until { session.current?.task.id == session.variant?.id && session.variant != nil }
@@ -110,19 +108,20 @@ private actor PausedSolver: AIProvider {
         #expect(saved.variants?.count == 1)
         #expect(saved.practice?.attempts.count == (path == "skip" ? 1 : 2))
         #expect(saved.practice?.attempts == session.finished)
-        #expect(session.variant?.matchedKey == true)
+        #expect(session.variant?.matchedKey == nil)
+        #expect(await provider.calls == 1)
         let generated = session.current?.task.id
         session.skip()
         drive()
         try await until { round.stage == .failed }
         #expect(session.current == nil && generated != nil)
         #expect(try await store.workspace(module.id) == saved)
-        #expect(await provider.calls == 3)
+        #expect(await provider.calls == 2)
         round.stop()
     }
 
     @Test(arguments: [false, true])
-    func changedInputsAfterWorksheet(mixed: Bool) async throws {
+    func repeatedWorksheetQuestionUsesOneRequest(mixed: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = LibraryStore(rootURL: root)
@@ -156,26 +155,21 @@ private actor PausedSolver: AIProvider {
         }
         try #require(session.ended && session.finished.count == 1)
 
-        let goal = mixed ? "mixed" : "drill"
-        let question = "A tray has 7 red and 5 blue tiles. How many tiles are there in total?" + extra
-        let draft = #"{"skill":"\#(skill.id)","worthwhile":true,"variation":"\#(goal)","coverage":"tile counts","question":"\#(question)","key":{"kind":"number","value":"\#(mixed ? 24 : 12)"},"sources":[1]}"#
-        let provider = FakeAIProvider(responses: [.init(content: draft), .init(content: PracticeVariantTests().approved)])
+        let extraRow = mixed ? #",{"skill":"\#(topic.parts[1].id)","step":"total cost","criterion":"Multiply the count by the unit price.","source":1}"# : ""
+        let solution = mixed ? "Add to get five tiles, then double to get ten euros." : "Two plus three gives five tiles."
+        let draft = #"{"skill":"\#(skill.id)","coverage":"tile counts","question":"\#(original)","key":{"kind":"number","value":"\#(mixed ? 10 : 5)"},"sources":[1],"solution":"\#(solution)","rubrics":[{"skill":"\#(skill.id)","step":"How many tiles","criterion":"Combine both groups to find the total.","source":1}\#(extraRow)]}"#
+        let provider = FakeAIProvider(responses: [.init(content: draft)])
         let runner = JobRunner(store: store, providers: [provider])
         round.drive(session, controller: controller, module: module, runner: runner, store: store, backend: .claudeCLI, model: "opus")
         try await until { session.variant != nil || round.stage == .exhausted || round.stage == .failed }
         let requests = await provider.requests
-        if mixed {
-            #expect(round.stage == .exhausted && requests.count == 1)
-            #expect(controller.workspace.variants == nil)
-        } else {
-            #expect(session.variant?.question == question && session.variant?.matchedKey == true)
-            try #require(requests.count >= 2)
-            #expect(requests[1].prompt.contains("Required variation: drill"))
-            for request in requests.prefix(2) {
-                #expect(request.prompt.contains("missed target skill") && request.prompt.contains("same method with fresh inputs"))
-                #expect(!request.prompt.contains("private wrong answer"))
-            }
-        }
+        try #require(requests.count == 1)
+        #expect(session.variant?.question == original && session.variant?.solution == solution)
+        #expect(session.variant?.rubrics?.count == (mixed ? 2 : 1))
+        #expect(requests[0].prompt.contains("same or similar skills"))
+        #expect(requests[0].prompt.contains("same method with fresh inputs"))
+        #expect(requests[0].prompt.contains("missed target skill") == !mixed)
+        #expect(!requests[0].prompt.contains("private wrong answer"))
         #expect(try await store.workspace(module.id).practice?.attempts == session.finished)
     }
 
@@ -207,11 +201,11 @@ private actor PausedSolver: AIProvider {
         let opened = try await PracticeSession.openLinked(.topic(topic.id), store: store, controller: controller, topicModule: module)
         let session = try #require(opened)
         let round = try #require(session.round)
-        let provider = PausedSolver(skill: skill.id, source: 2)
+        let provider = PausedGenerator(skill: skill.id, source: 2)
         let runner = JobRunner(store: store, providers: [provider])
         round.drive(session, controller: controller, module: module, runner: runner, store: store,
                     backend: .claudeCLI, model: "opus")
-        try await until { await provider.calls == 2 }
+        try await until { await provider.calls == 1 }
         if state == "replaced" {
             try CitedPracticeTests().pdf(Array(repeating: "Different course content.", count: 23)).write(to: url, options: .atomic)
         } else if state == "excluded" {
@@ -227,7 +221,7 @@ private actor PausedSolver: AIProvider {
             try await until { round.stage == .failed }
             #expect(session.current == nil)
             #expect(try await store.workspace(id).variants == nil)
-            #expect(await provider.calls == 2)
+            #expect(await provider.calls == 1)
         }
         round.stop()
     }

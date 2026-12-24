@@ -4,11 +4,13 @@ import SwiftUI
 struct PracticeScreen: View {
     @Environment(AppModel.self) private var app
     @Bindable var session: PracticeSession
+    @State private var checkTask: Task<Void, Never>?
     @State private var editingParts = false
     @State private var figures = PracticeFigureCache()
     @State private var preview: PagePreview?
     @State private var memory: [UUID: Int] = [:]
     let controller: TopicController
+    let present: (PracticeSession) -> Void
     let restart: ((PracticeScope) -> Void)?
     let close: () -> Void
 
@@ -18,7 +20,7 @@ struct PracticeScreen: View {
         guard let round = session.round else { return }
         guard let module = app.module(controller.moduleID) else { round.stop(.failed); return }
         round.drive(session, controller: controller, module: module, runner: app.runner, store: app.store,
-                    backend: app.settings.backend, model: app.settings.selectedModel)
+                    backend: app.settings.backend, model: app.settings.selectedModel, template: PracticePrompt.generation.effective())
     }
 
     var body: some View {
@@ -45,7 +47,7 @@ struct PracticeScreen: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    PracticeSummary(session: session, look: app.module(controller.moduleID)?.look,
+                    PracticeSummary(controller: controller, present: present, session: session, look: app.module(controller.moduleID)?.look,
                                     workspace: controller.workspace, catalog: controller.catalog,
                                     queue: controller.modulePractice,
                                     restart: session.round != nil || session.isModule || (session.sheets.isEmpty && session.variant == nil) ? restart : nil, close: close, retry: { session.round?.retry(); drive() })
@@ -59,7 +61,12 @@ struct PracticeScreen: View {
                 return PracticePresentation.handleEscape(event, editing: editing)
             })
             .onChange(of: session.position, initial: true) { editingParts = false; drive() }
-            .onDisappear { session.comparison.cancel(); session.round?.stop() }
+            .onDisappear {
+                checkTask?.cancel()
+                session.cancelGrading()
+                session.comparison.cancel()
+                session.round?.stop()
+            }
             .sheet(item: $preview) { item in
                 TopicPageWindow(item: item, memory: $memory).frame(minWidth: 820, minHeight: 540)
             }
@@ -86,6 +93,13 @@ struct PracticeScreen: View {
                 Rectangle().fill(Theme.border).frame(width: 1)
                 VStack(spacing: 0) {
                     ScrollView { question(item) }.id(item.index)
+                    if session.feedback == nil && session.usesAI(item) {
+                        Text("Check sends this exercise, skill criteria, module instructions and your work on this question to \(app.settings.backend.displayName).")
+                            .font(Theme.small).foregroundStyle(Theme.quiet)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 34).padding(.vertical, 10)
+                    }
                     footer(item)
                 }
             }.panel(padding: 0).clipShape(RoundedRectangle(cornerRadius: Radius.l))
@@ -97,6 +111,8 @@ struct PracticeScreen: View {
 
     private func end() {
         guard !session.saving else { return }
+        checkTask?.cancel()
+        session.cancelGrading()
         session.comparison.cancel()
         session.round?.stop()
         if session.ended || session.finished.isEmpty { close() }
@@ -187,7 +203,7 @@ struct PracticeScreen: View {
             }
             if item.fileID != nil || session.variant != nil {
                 Button("Edit exercise") { editingParts.toggle() }
-                    .buttonStyle(SecondaryButtonStyle()).disabled(session.checking || session.saving)
+                    .buttonStyle(SecondaryButtonStyle()).disabled(session.checking || session.saving || session.grading != nil)
                     .keyboardShortcut("a", modifiers: [.command, .shift])
             }
             if task.parts.count > 1 {
@@ -197,7 +213,7 @@ struct PracticeScreen: View {
                         let current = index == item.index
                         HStack(spacing: 12) {
                             if let response = item.responses[index] {
-                                Circle().fill(response.verdict.color).frame(width: 8, height: 8).padding(5)
+                                Circle().fill(session.assessment(for: task.id, part: index)?.rating.color ?? response.verdict.color).frame(width: 8, height: 8).padding(5)
                             } else {
                                 Circle().strokeBorder(current ? Theme.ink : Theme.borderStrong, lineWidth: 2)
                                     .frame(width: 18, height: 18)
@@ -244,14 +260,17 @@ struct PracticeScreen: View {
             PracticeFields(session: session, item: item).padding(.top, 6)
                 .disabled(session.checking || session.feedback != nil)
             if let feedback = session.feedback {
+                if let review = session.review {
+                    PracticeReview(session: session, item: item, controller: controller, review: review)
+                }
                 let title = switch feedback.suggestion {
                 case .gotIt: "Right"
                 case .partly: "Partly right"
                 case .missed: "Not right"
-                case nil: session.variant != nil ? (session.variant?.matchedKey == true ? "AI solution · answer keys matched" : "AI-reviewed solution · compare manually") : session.sheets.isEmpty ? "Compare with the solution" : "Check your work"
+                case nil: session.variant != nil ? "AI-generated worked solution" : session.sheets.isEmpty ? "Compare with the solution" : "Check your work"
                 }
                 if item.question != nil {
-                    comparison(item)
+                    if session.grading == nil { comparison(item) }
                 } else {
                     note(item.supplied && feedback.suggestion == nil ? "Supplied solution" : title,
                          part.solution, feedback.suggestion.map { $0 == .gotIt ? Theme.good : Theme.bad })
@@ -270,7 +289,7 @@ struct PracticeScreen: View {
         case .ready, .failed:
             note("Check your work", state == .failed
                  ? "Couldn’t get a worked answer. Check your AI settings or compare manually."
-                 : "Choose your verdict, or request a worked answer. Only this question and its shared stem go to \(app.settings.backend.displayName).", nil)
+                 : "Request a separate worked answer to compare. Only this question and its shared stem go to \(app.settings.backend.displayName).", nil)
             Button(state == .failed ? "Retry AI answer" : "Get AI worked answer") {
                 guard session.isCurrent(item), session.feedback != nil, !session.saving else { return }
                 session.comparison.request(item, runner: app.runner, backend: app.settings.backend,
@@ -303,11 +322,20 @@ struct PracticeScreen: View {
                 Button(action: session.revise) { HStack { Text("Revise"); ShortcutKey(text: "R") } }
                     .buttonStyle(QuietButtonStyle()).keyboardShortcut("r", modifiers: [])
                 Spacer(minLength: 0)
-                PracticeVerdicts(selection: $session.verdict, binary: session.variant != nil || !session.sheets.isEmpty)
+                if let review = session.review {
+                    let count = review.rows.compactMap(\.verdict).count
+                    if let rating = review.assessment?.rating {
+                        Text(rating.title).font(Theme.small).foregroundStyle(rating.color)
+                    } else if count > 0 {
+                        Text(Format.count(count, "skill")).font(Theme.small).foregroundStyle(Theme.quiet)
+                    }
+                } else {
+                    PracticeVerdicts(selection: $session.verdict, binary: session.variant != nil || !session.sheets.isEmpty)
+                }
                 Button { Task { if session.isCurrent(item) { await advance() } } } label: {
-                    HStack { Text("Continue"); ShortcutKey(text: "↩", primary: true) }
+                    HStack { Text(session.review?.proposed == true ? "Confirm" : "Continue"); ShortcutKey(text: "↩", primary: true) }
                 }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
-                    .disabled(session.verdict == nil)
+                    .disabled(session.grading != nil || (session.review == nil && session.verdict == nil))
             } else {
                 if session.loading {
                     CheckingBar()
@@ -321,7 +349,14 @@ struct PracticeScreen: View {
                 Button {
                     // A native editor can keep consuming verdict shortcuts after it is disabled.
                     NSApp.keyWindow?.makeFirstResponder(nil)
-                    Task { if session.isCurrent(item) { await session.submit() } }
+                    guard checkTask == nil else { return }
+                    checkTask = Task {
+                        defer { checkTask = nil }
+                        guard !Task.isCancelled else { return }
+                        await session.checkAnswer(item, controller: controller, module: app.module(controller.moduleID),
+                                                  runner: app.runner, backend: app.settings.backend,
+                                                  model: app.settings.selectedModel, template: PracticePrompt.grading.effective())
+                    }
                 } label: {
                     HStack { Text("Check"); ShortcutKey(text: "⌘↩", primary: true) }
                 }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.return, modifiers: .command)
@@ -333,9 +368,7 @@ struct PracticeScreen: View {
 
     private func advance() async {
         await session.advance { attempt in
-            let saved = try await app.store.savePracticeAttempt(attempt, moduleID: controller.moduleID,
-                                                               revision: controller.workspace.revision, pilot: session.source(for: attempt.taskID))
-            if saved.revision >= controller.workspace.revision { controller.workspace = saved }
+            try await session.save(attempt, controller: controller, store: app.store)
         }
     }
 }
