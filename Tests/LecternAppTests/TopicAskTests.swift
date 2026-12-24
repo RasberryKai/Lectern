@@ -10,6 +10,8 @@ import Testing
 private actor MapProvider: AIProvider {
     nonisolated let backend: AIBackend
     let lecture: UUID
+    private var restoreRequest: [String: String]?
+    func restore(_ args: [String: String]) { restoreRequest = args }
     private var proposedEdits: String?
     private var message = "**Revenue** comes first."
     private(set) var lastPrompt: String?
@@ -35,6 +37,10 @@ private actor MapProvider: AIProvider {
         if request.outputSchemaOverride?.contains(#""edits""#) == true {
             if request.prompt.contains("Student: hold reply") { try await Task.sleep(for: .seconds(60)) }
             lastPrompt = request.prompt
+            if let args = restoreRequest, let lookup = request.mapLookup {
+                let edit = try lookup.call("propose_unhide", args)
+                return AIResponse(content: #"{"message":"Review this change.","edits":[\#(edit)]}"#)
+            }
             let edits = proposedEdits ?? (request.prompt.contains("Student: hide")
                 ? #"[{"action":"hide","topic":"Revenue","part":"Price","value":"","sources":[]}]"# : "[]")
             return AIResponse(content: #"{"message":"\#(message)","edits":\#(edits)}"#)
@@ -445,6 +451,101 @@ struct TopicAskTests {
         controller.acknowledge(app, undo: true)
         try await settle(controller)
         #expect(controller.workspace.map?.topics == original.map?.topics)
+    }
+
+    @Test func restoreSkillRequiresApplyAndSupportsUndo() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let id = controller.moduleID
+        let original = try await app.store.changeWorkspace(id) { @Sendable value, _ in
+            value.map?.contents.topics[0].parts[0].hidden = true
+            value.map?.contents.topics[0].parts[1].hidden = true
+        }
+        let topic = try #require(original.map?.topics.first)
+        controller.workspace = original
+        controller.ask(app, "Which items are hidden?", topicID: topic.id)
+        try await settle(controller)
+        #expect(controller.mapProposal == nil && controller.workspace.map?.topics == original.map?.topics)
+        let args = ["kind":"skill", "topicID":topic.id.uuidString, "skillID":topic.parts[0].id.uuidString]
+        for provider in fixture.providers { await provider.restore(args) }
+        controller.ask(app, "Bring back Price", topicID: topic.id)
+        try await settle(controller)
+        let preview = try #require(controller.mapProposal)
+        #expect(preview.lines == ["Unhide “Price” in “Revenue”"])
+        #expect(try await app.store.workspace(id).map?.topics == original.map?.topics)
+        controller.cancelProposal(preview.id)
+        #expect(try await app.store.workspace(id).map?.topics == original.map?.topics)
+        controller.ask(app, "Bring back Price", topicID: topic.id)
+        try await settle(controller)
+        let second = try #require(controller.mapProposal)
+        controller.applyProposal(app, id: second.id)
+        try await settle(controller)
+        let current = try #require(try await app.store.workspace(id).map)
+        var expected = topic
+        expected.parts[0].hidden = false
+        expected.parts[0].edited = true
+        #expect(current.topics == [expected])
+        #expect(current.evidence == original.map?.evidence)
+        controller.acknowledge(app, undo: true)
+        try await settle(controller)
+        #expect(controller.workspace.map?.topics == original.map?.topics)
+        await #expect(throws: LectureError.self) {
+            _ = try await app.runner.applyMapProposal(second, backend: .claudeCLI, model: "test")
+        }
+    }
+
+    @Test func dormantThemeRestoresOriginalOrderAcrossThreshold() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let id = controller.moduleID
+        let pages = try #require(controller.workspace.map?.topics.first?.parts.first?.sources)
+        let topics = (1...22).map { TopicMap.Topic(title: "Topic \($0)", parts: [
+            .init(title: "Kept", sources: pages), .init(title: "Private", sources: pages, hidden: true)]) }
+        let groups = [TopicMap.Group(name: "First", topicIDs: topics.prefix(4).map(\.id)),
+                      TopicMap.Group(name: "Other", topicIDs: topics.dropFirst(4).map(\.id))]
+        controller.workspace = try await app.store.changeWorkspace(id) { @Sendable value, _ in
+            value.map?.contents.topics = topics
+            value.map?.contents.themes = groups
+        }
+        let edits = (1...4).map { #"{"action":"hide","topic":"Topic \#($0)","part":"","value":"","sources":[]}"# }
+        for provider in fixture.providers { await provider.propose("[" + edits.joined(separator: ",") + "]") }
+        controller.ask(app, "Hide the first four topics", topicID: topics[5].id)
+        try await settle(controller)
+        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
+        try await settle(controller)
+        let store = LibraryStore(rootURL: fixture.root.appendingPathComponent("Library"))
+        let hidden = try #require(try await store.workspace(id).map)
+        #expect(hidden.themes == [groups[1]] && hidden.contents.themes == groups)
+        let lookup = MapLookup(hidden, module: id)
+        #expect(try !lookup.call("list_themes", [:]).contains("First"))
+        let dormant = try lookup.call("list_themes", ["visibility":"hidden"])
+        #expect(dormant.contains(groups[0].id.uuidString) && dormant.contains("First"))
+        let results = try lookup.call("list_topics", ["visibility":"hidden","themeID":groups[0].id.uuidString])
+        #expect(topics.prefix(4).allSatisfy { results.contains($0.id.uuidString) })
+        for index in [3, 0] {
+            let args = ["kind":"topic","topicID":topics[index].id.uuidString]
+            for provider in fixture.providers { await provider.restore(args) }
+            controller.ask(app, "Bring back \(topics[index].title)", topicID: topics[5].id)
+            try await settle(controller)
+            let preview = try #require(controller.mapProposal)
+            #expect(preview.lines == ["Unhide “\(topics[index].title)”"])
+            #expect(try await store.workspace(id).map?.topics[index].hidden == true)
+            controller.applyProposal(app, id: preview.id)
+            try await settle(controller)
+            let saved = try #require(try await store.workspace(id).map)
+            #expect(saved.themes.map(\.id) == groups.map(\.id))
+            #expect(saved.contents.themes == groups)
+            #expect(saved.topics.map(\.id) == topics.map(\.id))
+            #expect(saved.topics[index].parts == topics[index].parts)
+            #expect(saved.themes.first?.topicIDs == (index == 3 ? [topics[3].id] : [topics[0].id, topics[3].id]))
+            #expect(saved.topics.filter { !$0.hidden }.count == (index == 3 ? 19 : 20))
+        }
+        controller.acknowledge(app, undo: true)
+        try await settle(controller)
+        let undone = try #require(try await store.workspace(id).map)
+        #expect(undone.themes.first?.topicIDs == [topics[3].id] && undone.contents.themes == groups)
     }
 
     @Test func invalidOrAmbiguousSkillCannotBecomeAProposal() async throws {

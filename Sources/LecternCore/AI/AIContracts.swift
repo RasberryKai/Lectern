@@ -29,7 +29,7 @@ public struct AIRequest: Codable, Equatable, Sendable {
         if kind == .generate { return sourceScopeHash != nil }
         return kind == .chat && chatSnapshot.map(ChatSourceToolContract.isEnabled) == true
     }
-    var mapLookup: MapLookup? = nil
+    package internal(set) var mapLookup: MapLookup? = nil
     var generationImages: [GenerationImageAsset]? = nil
     var outputSchema: String? {
         if let outputSchemaOverride { return outputSchemaOverride }

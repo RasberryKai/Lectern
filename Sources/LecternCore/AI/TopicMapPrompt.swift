@@ -33,7 +33,7 @@ enum TopicMapPrompt {
     with distinct titles. Only sections are eligible for merging. No target topic count.
     In the same response, assign themes AFTER choosing merges. The themeIndex lists visible
     topics, including protected topics that cannot be merged. Keep the original numbers of
-    survivors. Exclude merged-away numbers. If themeIndex is empty or fewer than 20 visible
+    survivors. Exclude merged-away numbers. If themeIndex is empty or no theme exists and fewer than 20 visible
     topics survive, return themes=[]. Otherwise assign only surviving numbers without a theme.
     An existing theme is fixed. Never return or move its assigned numbers.
     \(sortThemes)
@@ -99,6 +99,8 @@ enum TopicMapPrompt {
     For rename, value=new title. For move, value=target topic. For merge, value=target title at same level.
     For renameTheme, topic=exact theme name and value=new name. For moveTopic, topic=exact topic
     title and value=destination theme name (use the renamed name after a rename). Both use part="".
+    For restoration, call propose_unhide with exact IDs and copy its returned show edit verbatim,
+    including value. Restore one item per turn without other actions. Restore a hidden parent topic first.
     For questionType, value=type. Otherwise value="". Hide rather than delete. Manual edits have no topic size limit.
     """
     static let changes = #"{"type":"object","additionalProperties":false,"required":["message","edits"],"properties":{"message":{"type":"string"},"edits":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["action","topic","part","value","sources"],"properties":{"action":{"type":"string","enum":["add","rename","move","split","merge","hide","show","pin","unpin","questionType","renameTheme","moveTopic"]},"topic":{"type":"string"},"part":{"type":"string"},"value":{"type":"string"},"sources":{"type":"array","items":\#(page)}}}}}}"#

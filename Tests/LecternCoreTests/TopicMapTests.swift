@@ -290,7 +290,8 @@ struct TopicMapTests {
         #expect(initial)
         let groups = map.themes
         map.contents.topics[0].hidden = true
-        #expect(map.themes.isEmpty)
+        #expect(map.themes.map(\.id) == groups.map(\.id))
+        #expect(map.themes[0].topicIDs == Array(groups[0].topicIDs.dropFirst()))
         map.contents.topics[0].hidden = false
         let extra = TopicMap.Topic(title: "New")
         map.contents.topics.append(extra)
