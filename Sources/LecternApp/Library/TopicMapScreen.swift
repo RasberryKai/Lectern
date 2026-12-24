@@ -171,7 +171,7 @@ struct TopicMapScreen: View {
                     sidebarWidth = max(300, $0)
                 } focusChanged: { _ in
                 } collapse: { asking = false }
-                TopicAskPanel(controller: controller, map: map).frame(width: width)
+                TopicAskPanel(controller: controller, map: map, topicID: unmatched && !extra.isEmpty ? nil : topic?.id).frame(width: width)
             }
         }
         .task(id: map.needsThemeMigration && !busy) {

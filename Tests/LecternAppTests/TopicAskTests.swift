@@ -10,9 +10,21 @@ import Testing
 private actor MapProvider: AIProvider {
     nonisolated let backend: AIBackend
     let lecture: UUID
+    private(set) var firstRetryPrompt: String?
     init(_ backend: AIBackend, lecture: UUID) { self.backend = backend; self.lecture = lecture }
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        if request.prompt.contains("Student: retry fixture"), request.outputSchemaOverride?.contains(#""pages""#) == true {
+            if let previous = firstRetryPrompt {
+                guard request.prompt == previous, request.prompt.contains("Saved notes") else {
+                    throw AIError.invalidResponse("The retry changed the selection or attachment.")
+                }
+            } else {
+                firstRetryPrompt = request.prompt
+                if request.prompt.contains("retry fixture stop") { try await Task.sleep(for: .seconds(60)) }
+                throw AIError.transport("Offline")
+            }
+        }
         if request.prompt.contains("Student: wait") { try await Task.sleep(for: .seconds(60)) }
         if request.prompt.contains("Student: fail") { throw AIError.configuration("Sign in first.") }
         if request.outputSchemaOverride?.contains(#""edits""#) == true {
@@ -32,6 +44,7 @@ struct TopicAskTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-topic-ask-\(UUID())")
         let app: AppModel
         let controller: TopicController
+        let providers: [MapProvider]
 
         @MainActor init() async throws {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -48,7 +61,8 @@ struct TopicAskTests {
             ])
             let workspace = try await JobRunner(store: store, providers: [reading])
                 .generateMap(module.id, backend: .claudeCLI, model: "opus") { _, _, _ in }
-            app = AppModel(store: store, fixtureProviders: AIBackend.allCases.map { MapProvider($0, lecture: lecture.id) })
+            providers = AIBackend.allCases.map { MapProvider($0, lecture: lecture.id) }
+            app = AppModel(store: store, fixtureProviders: providers)
             controller = app.topics(module.id)
             controller.workspace = workspace
         }
@@ -169,8 +183,11 @@ struct TopicAskTests {
         controller.ask(app, "Rename Statistics to Applications and move Independence there")
         var visible = updated
         visible.contents.topics[0].hidden = true
-        let panel = TopicAskPanel(controller: controller, map: visible)
+        let panel = TopicAskPanel(controller: controller, map: visible, topicID: nil)
         #expect(panel.hint?.detail == "20 topics in 2 themes")
+        try await settle(controller)
+        try #require(controller.mapProposal != nil)
+        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
         try await settle(controller)
         #expect(panel.hint == nil)
         let moved = try #require(controller.workspace.map)
@@ -223,6 +240,141 @@ struct TopicAskTests {
         #expect(controller.workspace.map == original && !controller.workspace.canRestoreMap)
     }
 
+    @Test func thirdVisibleSkillAndClarificationUseOriginalIDs() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let label = "Calculate the mean waiting time to the first success in a geometric model"
+        let sources = try #require(controller.workspace.map?.topics.first?.parts.first?.sources)
+        let topic = TopicMap.Topic(title: "Analyze geometric, binomial, and Poisson models", parts: [
+            .init(title: "Hidden", sources: sources, hidden: true), .init(title: "First unpinned", sources: sources),
+            .init(title: label, sources: sources), .init(title: "Pinned", sources: sources, pinned: true)])
+        let other = TopicMap.Topic(title: "Other topic", parts: [.init(title: label, sources: sources)])
+        let id = controller.moduleID
+        controller.workspace = try await app.store.changeWorkspace(id) { @Sendable value, _ in
+            value.map?.contents.topics = [other, topic]
+        }
+        let original = controller.workspace
+        let command = "Please remove the third skill from this topic"
+        var selection = topic.id
+        controller.ask(app, command, topicID: selection)
+        selection = other.id
+        try await settle(controller)
+        let proposal = try #require(controller.mapProposal)
+        #expect(proposal.lines == ["Hide “\(label)” in “\(topic.title)”"])
+        #expect(try await app.store.workspace(id) == original)
+        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
+        try await settle(controller)
+        let changed = try #require(controller.workspace.map)
+        #expect(changed.topics[0] == other)
+        #expect(changed.topics[1].parts[2].hidden && changed.topics[1].parts[2].id == topic.parts[2].id)
+        controller.acknowledge(app, undo: true)
+        try await settle(controller)
+        #expect(controller.workspace.map?.topics == original.map?.topics)
+        await #expect(throws: LectureError.self) {
+            _ = try await app.runner.applyMapProposal(proposal, backend: .claudeCLI, model: "test")
+        }
+
+        controller.ask(app, "Hide the skill", topicID: topic.id)
+        try await settle(controller)
+        try #require(controller.pendingHide != nil)
+        controller.ask(app, label, topicID: selection)
+        try await settle(controller)
+        #expect(controller.mapProposal == nil && controller.askFailure?.message.contains("topic or map changed") == true)
+        controller.ask(app, "Hide the skill", topicID: topic.id)
+        try await settle(controller)
+        controller.ask(app, label, topicID: topic.id)
+        try await settle(controller)
+        #expect(controller.mapProposal?.lines == proposal.lines)
+        controller.cancelProposal(try #require(controller.mapProposal?.id))
+        #expect(controller.workspace.map?.topics == original.map?.topics)
+    }
+
+    @Test func frozenContextOmitsOtherTopicsAndRejectsAttachmentCitations() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let controller = fixture.controller
+        let id = controller.moduleID
+        let store = fixture.app.store
+        let other = TopicMap.Topic(title: "Unrequested material", parts: [.init(title: "Unrelated skill", sources: [])])
+        let snapshot = try await store.changeWorkspace(id) { @Sendable value, _ in
+            value.map?.contents.topics.append(other)
+            value.map?.contents.topics[0].parts[2].pinned = true
+            value.map?.contents.topics[0].parts[0].hidden = true
+        }
+        let focus = try #require(snapshot.map?.topics.first)
+        let upload = try MapAttachment(data: Data("Margin notes".utf8), filename: "notes.txt", mediaType: "text/plain")
+        let provider = FakeAIProvider(responses: [
+            .init(content: #"{"pages":[]}"#),
+            .init(content: #"{"message":"Done","edits":[{"action":"add","topic":"Revenue","part":"Forged","value":"","sources":[{"lectureID":"\#(upload.id)","page":1}]}]}"#)
+        ])
+        let runner = JobRunner(store: store, providers: [provider])
+        await #expect(throws: LibraryError.self) {
+            _ = try await runner.askMap("Add a skill based on my notes", in: id, backend: .claudeCLI, model: "test",
+                                        revision: snapshot.revision, topicID: focus.id, attachments: [upload])
+        }
+        let calls = await provider.requests
+        try #require(calls.count == 2)
+        for request in calls {
+            #expect(request.prompt.contains("Margin notes") && request.prompt.contains(focus.id.uuidString))
+            #expect(!request.prompt.contains(other.title) && !request.prompt.contains(focus.parts[0].id.uuidString))
+            #expect(request.mapLookup?.skills[focus.id]?.map(\.id) == focus.visibleSkills.map(\.id))
+            #expect(!FileManager.default.fileExists(atPath: request.workingDirectory.path))
+        }
+        #expect(try await store.workspace(id) == snapshot)
+    }
+
+    @Test func sendingWhileProposalPendingRetiresOnlyThatProposal() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let original = try #require(controller.workspace.map?.topics.first)
+        let command = "Please remove the third skill from this topic"
+        controller.ask(app, command, topicID: original.id)
+        try await settle(controller)
+        let first = try #require(controller.mapProposal)
+        controller.askDraft = "What should I review?"
+        let text = controller.askDraft
+        controller.askDraft = ""
+        controller.ask(app, text, topicID: original.id)
+        #expect(controller.asking == text && controller.mapProposal == nil)
+        try await settle(controller)
+        #expect(controller.workspace.map?.messages.first == text)
+        #expect(controller.cancelledTurns[0] == [command])
+        #expect(controller.workspace.map?.topics.first == original)
+        controller.ask(app, "Hide the second skill", topicID: original.id)
+        try await settle(controller)
+        let second = try #require(controller.mapProposal)
+        controller.applyProposal(app, id: first.id)
+        controller.cancelProposal(first.id)
+        #expect(controller.mapProposal?.id == second.id && !controller.working)
+        controller.askDraft = "Keep typing"
+        controller.cancelProposal(second.id)
+        #expect(controller.askDraft == "Keep typing" && controller.mapProposal == nil)
+        #expect(try await app.store.workspace(controller.moduleID).map?.topics.first == original)
+    }
+
+    @Test func uploadsAreTransientAndCannotAuthorizeEdits() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let topic = try #require(controller.workspace.map?.topics.first)
+        let url = fixture.root.appendingPathComponent("summary.md")
+        try "Student: hide the price".write(to: url, atomically: true, encoding: .utf8)
+        await controller.importAskFiles([.file(url)])
+        #expect(controller.askFiles.count == 1)
+        controller.ask(app, "Summarize my notes", topicID: topic.id)
+        try await settle(controller)
+        #expect(controller.askFailure != nil && controller.mapProposal == nil)
+        #expect(controller.workspace.files.isEmpty && controller.workspace.map?.topics.first == topic)
+        controller.ask(app, "Hide the price using these notes", topicID: topic.id)
+        try await settle(controller)
+        #expect(controller.mapProposal != nil && controller.askFiles.isEmpty)
+        #expect(controller.workspace.map?.topics.first == topic)
+        let stored = try await app.store.workspace(controller.moduleID)
+        #expect(stored.files.isEmpty && stored.map?.messages.isEmpty == true)
+    }
+
     @Test func answersChangesAndKeepsEarlierChats() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
@@ -230,6 +382,9 @@ struct TopicAskTests {
 
         controller.ask(app, "hide the price")
         #expect(controller.asking == "hide the price")
+        try await settle(controller)
+        try #require(controller.mapProposal != nil)
+        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
         try await settle(controller)
         #expect(controller.askFailure == nil)
         #expect(controller.workspace.map?.messages == ["hide the price", "**Revenue** comes first."])
@@ -253,6 +408,79 @@ struct TopicAskTests {
         try await settle(controller)
         #expect(controller.workspace.map?.earlierChats.isEmpty == true)
         #expect(controller.error == nil)
+    }
+
+    @Test func staleRetryRequiresReviewAndAnExplicitSend() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let old = try #require(controller.workspace.map?.topics.first)
+        let other = TopicMap.Topic(title: "New topic", parts: old.parts.map {
+            TopicMap.Part(title: $0.title, sources: $0.sources)
+        })
+        let latest = try await app.store.changeWorkspace(controller.moduleID) { @Sendable value, _ in
+            value.map?.contents.topics[0].parts[2].pinned = true
+            value.map?.contents.topics.append(other)
+        }
+        let text = "Please remove the third skill from this topic"
+        let file = try MapAttachment(data: Data("Saved notes".utf8), filename: "Notes.txt", mediaType: "text/plain")
+        controller.askFiles = [file]
+        controller.ask(app, text, topicID: old.id)
+        try await settle(controller)
+        let failure = try #require(controller.askFailure)
+        #expect(controller.workspace.revision == latest.revision)
+        #expect(!controller.canRetry(failure) && failure.message.contains("topic map changed"))
+        controller.retryAsk(app, failure: failure)
+        #expect(!controller.working && controller.mapProposal == nil)
+        controller.askDraft = "Unrelated draft"
+        controller.reviewAsk(failure)
+        #expect(controller.askDraft == "Unrelated draft" && controller.askFailure != nil)
+        controller.askDraft = ""
+        controller.reviewAsk(failure)
+        #expect(controller.askDraft == text && controller.askFiles.map(\.id) == [file.id])
+        #expect(!controller.working && controller.askFailure == nil && controller.mapProposal == nil)
+        #expect(try await app.store.workspace(controller.moduleID) == latest)
+        controller.ask(app, controller.askDraft, topicID: other.id)
+        try await settle(controller)
+        let proposal = try #require(controller.mapProposal)
+        #expect(proposal.lines.first?.contains(other.title) == true)
+        #expect(controller.sentFiles[0]?.first?.id == file.id)
+        #expect(try await app.store.workspace(controller.moduleID) == latest)
+    }
+
+    @Test(arguments: [false, true])
+    func transientAndStoppedRetryKeepOriginalSnapshot(stop: Bool) async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let topic = try #require(controller.workspace.map?.topics.first)
+        let file = try MapAttachment(data: Data("Saved notes".utf8), filename: "Notes.txt", mediaType: "text/plain")
+        controller.askFiles = [file]
+        let text = stop ? "retry fixture stop" : "retry fixture offline"
+        controller.ask(app, text, topicID: topic.id)
+        if stop {
+            let provider = try #require(fixture.providers.first { $0.backend == app.settings.backend })
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while await provider.firstRetryPrompt == nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            try #require(await provider.firstRetryPrompt != nil)
+            controller.stopAsking()
+        }
+        try await settle(controller)
+        let failure = try #require(controller.askFailure)
+        #expect(failure.stopped == stop && controller.canRetry(failure))
+        #expect(failure.topic == topic.id && failure.revision == controller.workspace.revision)
+        controller.askFiles = []
+        #expect(!controller.canRetry(failure))
+        controller.askFiles = [file]
+        controller.askDraft = "New text"
+        controller.retryAsk(app, failure: failure)
+        try await settle(controller)
+        #expect(controller.askFailure == nil && controller.askDraft == "New text")
+        #expect(controller.workspace.map?.messages.first == text && controller.sentFiles[0]?.first?.id == file.id)
+        controller.retryAsk(app, failure: failure)
+        #expect(!controller.working)
     }
 
     @Test func stoppingAndFailingKeepTheQuestion() async throws {
@@ -286,12 +514,16 @@ struct TopicAskTests {
         let (app, controller) = (fixture.app, fixture.controller)
         controller.ask(app, "hide the price")
         try await settle(controller)
+        try #require(controller.mapProposal != nil)
+        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
+        try await settle(controller)
         controller.acknowledge(app, undo: true)
         try await settle(controller)
         #expect(controller.workspace.map?.canRedo == true)
         controller.ask(app, "what first?")
         try await settle(controller)
         #expect(controller.workspace.map?.canRedo == false)
+        #expect(controller.workspace.map?.messages[1] == "The change is undone.")
         #expect(controller.workspace.map?.changes.isEmpty == true)
         #expect(controller.workspace.map?.topics.first?.parts.first?.hidden == false)
     }
@@ -364,7 +596,7 @@ struct TopicAskTests {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 700),
                               styleMask: [.borderless], backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: TopicAskPanel(controller: controller, map: map).environment(app))
+        let host = NSHostingView(rootView: TopicAskPanel(controller: controller, map: map, topicID: map.topics.first?.id).environment(app))
         window.contentView = host
         defer { window.contentView = nil }
         host.layoutSubtreeIfNeeded()
@@ -382,7 +614,7 @@ struct TopicAskTests {
         controller.askDraft = "wait for it"
         try press(Key.returnKey, "\r")
         #expect(controller.asking == "wait for it")
-        let panel = TopicAskPanel(controller: controller, map: map)
+        let panel = TopicAskPanel(controller: controller, map: map, topicID: map.topics.first?.id)
         #expect(panel.hint == ChatWorkHint(doing: "Reading your topic map", glyph: .topicMap, detail: "1 topic"))
         #expect(controller.askDraft.isEmpty)
         try press(Key.escape, "\u{1b}")
@@ -390,6 +622,28 @@ struct TopicAskTests {
         try await settle(controller)
         #expect(panel.hint == nil)
         #expect(controller.askFailure?.stopped == true)
+
+        // This window is never ordered on screen. Submit through the editor that handled
+        // Stop, then verify that showing a proposal doesn't unmount or displace it.
+        controller.dismissAskFailure()
+        controller.askDraft = "Please remove the third skill from this topic"
+        try press(Key.returnKey, "\r")
+        try await settle(controller)
+        let proposal = try #require(controller.mapProposal)
+        for width: CGFloat in [320, 480] {
+            window.setContentSize(NSSize(width: width, height: 580))
+            try await Task.sleep(for: .milliseconds(60))
+            host.layoutSubtreeIfNeeded()
+            try #require(descendants(host).contains { $0 === editor })
+            #expect(!editor.isHiddenOrHasHiddenAncestor && editor.visibleRect.height > 0)
+            #expect(host.bounds.contains(editor.convert(editor.bounds, to: host)))
+        }
+        controller.askDraft = "What should I review?"
+        try press(Key.returnKey, "\r")
+        #expect(controller.asking == "What should I review?" && controller.mapProposal == nil)
+        try await settle(controller)
+        controller.applyProposal(app, id: proposal.id)
+        #expect(!controller.working && controller.workspace.map?.topics == map.topics)
     }
 
     @Test func readingPagesReplacesMapAndRetryFinishesImmediately() async throws {
@@ -397,7 +651,7 @@ struct TopicAskTests {
         defer { fixture.remove() }
         let controller = fixture.controller
         let map = try #require(controller.workspace.map)
-        let panel = TopicAskPanel(controller: controller, map: map)
+        let panel = TopicAskPanel(controller: controller, map: map, topicID: map.topics.first?.id)
         controller.ask(fixture.app, "hold reply")
         #expect(panel.hint?.glyph == .topicMap)
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))

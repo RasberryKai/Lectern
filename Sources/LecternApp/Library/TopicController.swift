@@ -2,7 +2,12 @@ import LecternCore
 import SwiftUI
 
 @Observable final class TopicController {
-    struct AskFailure {
+    struct AskFailure: Identifiable {
+        let id = UUID()
+        let topic: UUID?
+        let revision: Int
+        let attachmentIDs: [UUID]
+        let reviewOnly: Bool
         let question: String
         let message: String
         let stopped: Bool
@@ -60,6 +65,72 @@ import SwiftUI
     private(set) var explainErrors: [UUID: String] = [:]
     /// Ask AI outlives the sidebar, so closing it keeps the draft, the running question and a failure.
     var askDraft = ""
+    var askFiles: [MapAttachment] = []
+    private(set) var mapProposal: MapProposal?
+    private(set) var cancelledTurns: [Int: [String]] = [:]
+    private(set) var sentFiles: [Int: [MapAttachment]] = [:]
+
+    func cancelProposal(_ id: UUID) {
+        guard let proposal = mapProposal, proposal.id == id else { return }
+        let index = workspace.map?.messages.count ?? 0
+        cancelledTurns[index, default: []].append(proposal.question)
+        sentFiles[index] = nil
+        mapProposal = nil
+    }
+
+    private func rememberAttachments(_ files: [MapAttachment]) {
+        let index = workspace.map?.messages.count ?? 0
+        sentFiles[index] = files.isEmpty ? nil : files
+        // Only the current conversation can preview uploads. Bound retained previews.
+        var bytes = 0
+        for key in sentFiles.keys.sorted(by: >) {
+            bytes += sentFiles[key, default: []].reduce(0) { $0 + $1.metadata.byteCount }
+            if bytes > 32 * 1024 * 1024 { sentFiles[key] = nil }
+        }
+    }
+    var pendingHide: PendingHide?
+    var importingAskFiles = false
+    var askFileError: String?
+    private var fileSession = UUID()
+
+    func importAskFiles(_ inputs: [ChatImageInput]) async {
+        guard !working, !importingAskFiles, !inputs.isEmpty else { return }
+        let session = fileSession
+        importingAskFiles = true
+        askFileError = nil
+        defer { importingAskFiles = false }
+        do {
+            let existing = askFiles
+            let files = try await Task.detached(priority: .userInitiated) {
+                var result = existing
+                for input in inputs {
+                    let item = try input.normalized()
+                    result.append(try MapAttachment(data: item.data, filename: item.filename, mediaType: item.mediaType))
+                    try ChatAttachment.validateSelection(result.map(\.metadata))
+                }
+                return result
+            }.value
+            if session == fileSession { askFiles = files }
+        } catch { if session == fileSession { askFileError = error.localizedDescription } }
+    }
+
+    private func clearAskContext() {
+        fileSession = UUID()
+        cancelledTurns = [:]
+        sentFiles = [:]
+        askFiles = []
+        askFileError = nil
+        mapProposal = nil
+        pendingHide = nil
+    }
+
+    func applyProposal(_ app: AppModel, id: UUID) {
+        guard let proposal = mapProposal, proposal.id == id, !working, !generating else { return }
+        mapProposal = nil
+        update(app) {
+            try await app.runner.applyMapProposal(proposal, backend: app.settings.backend, model: app.settings.selectedModel)
+        }
+    }
     private(set) var asking: String?
     private(set) var askStep = TopicMapAskStep.searching
     private(set) var stoppingAsk = false
@@ -277,6 +348,7 @@ import SwiftUI
         let revision = workspace.revision
         update(app) {
             let result = try await app.store.deleteMap(self.moduleID, revision: revision)
+            self.clearAskContext()
             self.askDraft = ""
             self.askFailure = nil
             self.explainErrors = [:]
@@ -412,8 +484,38 @@ import SwiftUI
         explaining[id] = draft
     }
 
-    func ask(_ app: AppModel, _ question: String) {
-        guard !working && !generating else { return }
+    func canRetry(_ failure: AskFailure) -> Bool {
+        !failure.reviewOnly && failure.revision == workspace.revision &&
+            failure.attachmentIDs == askFiles.map(\.id) &&
+            (failure.topic == nil || workspace.map?.topics.contains { $0.id == failure.topic && !$0.hidden } == true)
+    }
+
+    func retryAsk(_ app: AppModel, failure: AskFailure) {
+        guard failure.id == askFailure?.id, canRetry(failure) else { return }
+        ask(app, failure.question, topicID: failure.topic)
+    }
+
+    /// Never submit from here. The next explicit Send captures the selection in the panel.
+    func reviewAsk(_ failure: AskFailure) {
+        guard failure.id == askFailure?.id, !working, !generating, !importingAskFiles,
+              askDraft.isEmpty || askDraft == failure.question else { return }
+        askDraft = failure.question
+        pendingHide = nil
+        askFailure = nil
+    }
+
+    func ask(_ app: AppModel, _ question: String, topicID: UUID? = nil) {
+        guard !working && !generating && !importingAskFiles else { return }
+        // Sending a new message supersedes the preview. A late click must never resolve a newer card.
+        if let proposal = mapProposal { cancelProposal(proposal.id) }
+        let revision = workspace.revision
+        let target = topicID
+        let pending = pendingHide
+        pendingHide = nil
+        let files = askFiles
+        rememberAttachments(files)
+        askFiles = []
+        askFileError = nil
         working = true
         asking = question
         askStep = .searching
@@ -428,13 +530,27 @@ import SwiftUI
             }
             do {
                 let result = try await app.runner.askMap(question, in: moduleID, backend: app.settings.backend,
-                                                         model: app.settings.selectedModel) { step in
+                                                         model: app.settings.selectedModel, revision: revision,
+                                                         topicID: target, pending: pending, attachments: files) { step in
                     await MainActor.run { self.askStep = step }
                 }
-                if result.revision >= workspace.revision { workspace = result }
+                switch result {
+                case .answer(let value): if value.revision >= workspace.revision { workspace = value }
+                case .proposal(let proposal): mapProposal = proposal
+                case .clarify(let hide): pendingHide = hide
+                }
             } catch {
+                askFiles = files
                 let stopped = Task.isCancelled
-                askFailure = AskFailure(question: question, message: stopped ? "The topic map didn’t change." : error.localizedDescription,
+                let stale = (error as? LectureError) == .staleSnapshot
+                if stale, let latest = try? await app.store.workspace(moduleID), latest.revision > workspace.revision {
+                    workspace = latest
+                }
+                // A clarification has consumed its one-turn intent. Never replay it as a fresh command.
+                let message = stopped ? "The topic map didn’t change." : error.localizedDescription
+                askFailure = AskFailure(topic: target, revision: revision, attachmentIDs: files.map(\.id),
+                                        reviewOnly: stale || pending != nil, question: question,
+                                        message: stale ? "The topic map changed. Check the selected topic before sending again." : message,
                                         stopped: stopped)
             }
         }
@@ -452,12 +568,14 @@ import SwiftUI
     }
 
     func newChat(_ app: AppModel) {
+        clearAskContext()
         let revision = workspace.revision
         askFailure = nil
         update(app) { try await app.store.newMapChat(self.moduleID, revision: revision) }
     }
 
     func resumeChat(_ app: AppModel, _ chatID: UUID) {
+        clearAskContext()
         let revision = workspace.revision
         askFailure = nil
         update(app) { try await app.store.resumeMapChat(self.moduleID, chatID: chatID, revision: revision) }
@@ -545,5 +663,17 @@ struct TopicMapLine: View {
             }
         }.padding(.horizontal, 28).padding(.vertical, 8).frame(minHeight: 100)
             .disabled(app.isArchived(controller.moduleID))
+    }
+}
+
+extension TopicController: ChatAttachmentSource {
+    func dragURL(for attachment: ChatAttachment) -> URL? { nil }
+
+    func loadAttachmentPreview(_ attachment: ChatAttachment) async throws -> Data {
+        if let file = askFiles.first(where: { $0.metadata == attachment }) { return file.data }
+        for files in sentFiles.values {
+            if let file = files.first(where: { $0.metadata == attachment }) { return file.data }
+        }
+        throw LibraryError.invalid("This temporary attachment is no longer available.")
     }
 }

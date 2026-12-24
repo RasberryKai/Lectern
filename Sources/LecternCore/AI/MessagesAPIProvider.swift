@@ -65,7 +65,7 @@ public struct MessagesAPIProvider: AIProvider {
             }
 
             let response: AIResponse
-            if (request.kind == .chat && request.chatSnapshot != nil) || request.hasSourceTools {
+            if (request.kind == .chat && request.chatSnapshot != nil) || request.hasSourceTools || request.mapLookup != nil {
                 response = try await executeWithTools(request, apiKey: apiKey, onEvent: forwardEvent)
             } else {
                 let pdf = try Self.pdfData(for: request)
@@ -152,7 +152,12 @@ public struct MessagesAPIProvider: AIProvider {
             ChatSourceToolContract.reportPastedTextIfPresent(in: snapshot, onEvent: onEvent)
         }
         let sourceService = request.hasSourceTools ? try SourceSearchService(jobDirectory: request.workingDirectory) : nil
-        let tools = (context == nil ? [] : Self.chatTools) + (sourceService == nil ? [] : ChatSourceToolContract.messagesTools)
+        let mapTools: [[String: Any]] = request.mapLookup == nil ? [] : MapLookup.tools.map { tool in
+            var result = tool
+            result["input_schema"] = result.removeValue(forKey: "inputSchema")
+            return result
+        }
+        let tools = mapTools + (context == nil ? [] : Self.chatTools) + (sourceService == nil ? [] : ChatSourceToolContract.messagesTools)
         let maximumRounds = sourceService == nil ? 16 : 24
         let initial = try context?.initialContent() ?? (blocks: [], refs: [])
         var read = initial.refs
@@ -213,7 +218,10 @@ public struct MessagesAPIProvider: AIProvider {
                       let input = tool["input"] as? [String: Any] else { throw AIError.invalidResponse("Malformed chat tool call.") }
                 var content: [[String: Any]]
                 var isToolError = false
-                if let stage = ChatSourceToolContract.stage(for: name) {
+                if let lookup = request.mapLookup {
+                    guard tools.count <= 8 else { throw AIError.limit("Too many map lookups.") }
+                    content = [["type": "text", "text": try lookup.call(name, input)]]
+                } else if let stage = ChatSourceToolContract.stage(for: name) {
                     guard let sourceService else { throw AIError.invalidResponse("No source lectures attached.") }
                     onEvent(.stage(stage))
                     do {

@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - Shared chat card chrome
 
-private struct ChatChangeCard<Content: View>: View {
+struct ChatChangeCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -15,7 +15,7 @@ private struct ChatChangeCard<Content: View>: View {
     }
 }
 
-private struct ChatChangeHeader<Title: View>: View {
+struct ChatChangeHeader<Title: View>: View {
     var reason: String? = nil
     @ViewBuilder var title: Title
 
@@ -47,7 +47,7 @@ extension View {
     }
 }
 
-private struct ChatChangeButtons<Content: View>: View {
+struct ChatChangeButtons<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -145,7 +145,7 @@ private func chatCardNumber(_ id: UUID, job: Job?, model: LectureWindowModel) ->
     return frozen?.firstIndex(of: id).map { $0 + 1 } ?? model.cardNumbers[id]
 }
 
-private struct ChatChangeReceipt<Content: View>: View {
+struct ChatChangeReceipt<Content: View>: View {
     var symbol = "checkmark"
     @ViewBuilder var content: Content
 

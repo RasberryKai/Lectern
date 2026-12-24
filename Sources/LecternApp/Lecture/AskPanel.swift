@@ -176,19 +176,7 @@ struct AskPanel: View {
                             if !showsEmptyIntro { Color.clear.frame(height: 1).id("chat-end") }
                         }.padding(.horizontal, 18).padding(.vertical, 18)
                     }
-                    .scrollIndicators(showsEmptyIntro ? .hidden : .automatic)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .defaultScrollAnchor(.bottom, for: .initialOffset)
-                    .defaultScrollAnchor(followsTranscript ? .bottom : nil, for: .sizeChanges)
-                    .onScrollPhaseChange { old, new, context in
-                        switch new {
-                        case .interacting, .decelerating:
-                            followsTranscript = false
-                        case .idle where old != .animating:
-                            followsTranscript = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - 28
-                        default: break
-                        }
-                    }
+                    .chatTranscriptScroll(empty: showsEmptyIntro, follows: $followsTranscript)
                     .onChange(of: model.pendingChatMessage?.message.id) { _, id in
                         guard id != nil else { return }
                         followsTranscript = true
@@ -208,7 +196,7 @@ struct AskPanel: View {
                 // Let the menu cover the transcript without changing its viewport.
                 .overlay(alignment: .bottom) {
                     if let query = mentionQuery, let menu = matchedMentions {
-                        mentionMenu(menu).id(query)
+                        ChatMentionPicker(menu: menu, mentionDetail: mentionDetail, pick: pick).id(query)
                             .padding(.horizontal, 12)
                     }
                 }
@@ -525,66 +513,6 @@ struct AskPanel: View {
         }
     }
 
-    private func mentionMenu(_ menu: ChatMentionMenu) -> some View {
-        let rowHeight: CGFloat = 30
-        let padding: CGFloat = 4
-        let dividerHeight: CGFloat = 7
-        let hasDivider = menu.rows.contains { $0.action == .attachFile }
-            && menu.rows.contains { $0.action != .attachFile }
-        let menuHeight = CGFloat(max(1, menu.rows.count)) * rowHeight + padding * 2
-            + (hasDivider ? dividerHeight : 0)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if menu.rows.isEmpty {
-                        Text("No matching context").font(Theme.small)
-                            .padding(.horizontal, 9).frame(height: rowHeight)
-                    }
-                    ForEach(menu.rows) { mention in
-                        if hasDivider && mention.action == .attachFile {
-                            Divider().padding(.horizontal, 6).frame(height: dividerHeight)
-                        }
-                        mentionRow(mention, highlighted: mention.id == menu.highlighted?.id)
-                            .frame(height: rowHeight)
-                            .id(mention.id)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(padding)
-            }
-            .frame(maxHeight: min(menuHeight, 190))
-            .scrollBounceBehavior(.basedOnSize)
-            .focusable(false)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
-            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border).allowsHitTesting(false))
-            .onChange(of: menu.highlighted?.id, initial: true) { _, id in
-                if let id { proxy.scrollTo(id) }
-            }
-        }
-    }
-
-    private func mentionRow(_ mention: ChatMention, highlighted: Bool) -> some View {
-        let scopeBackground = mention.isSelected ? Theme.aiWash : Color.clear
-        return Button { pick(mention) } label: {
-            HStack {
-                Image(systemName: mention.icon)
-                Text(mention.action == .openSources ? "Sources…" : mention.label).lineLimit(1)
-                Spacer(minLength: 4)
-                if let detail = mentionDetail(mention) {
-                    Text(detail).font(Theme.caption).foregroundStyle(Theme.quiet).lineLimit(1)
-                }
-                if mention.isSelected { Image(systemName: "checkmark").accessibilityHidden(true) }
-            }
-            .font(Theme.small).padding(.horizontal, 9).frame(maxHeight: .infinity)
-            .foregroundStyle(mention.isSelected ? Theme.ai : Theme.ink)
-            .background(highlighted ? Theme.borderStrong.opacity(0.55) : scopeBackground,
-                        in: RoundedRectangle(cornerRadius: Radius.s))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).focusable(false).disabled(mention.isSelected)
-        .accessibilityAddTraits(mention.isSelected ? .isSelected : [])
-    }
-
     private func mentionDetail(_ mention: ChatMention) -> String? {
         switch mention.action {
         case .followScreen:
@@ -828,4 +756,89 @@ struct ChatHistoryButtons: View {
             }.frame(maxHeight: 330)
         }.padding(16).frame(width: 310)
     }
+}
+
+extension View {
+    func chatTranscriptScroll(empty showsEmptyIntro: Bool, follows: Binding<Bool>) -> some View {
+        self.scrollIndicators(showsEmptyIntro ? .hidden : .automatic)
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(follows.wrappedValue ? .bottom : nil, for: .sizeChanges)
+            .onScrollPhaseChange { old, new, context in
+                switch new {
+                case .interacting, .decelerating:
+                    follows.wrappedValue = false
+                case .idle where old != .animating:
+                    follows.wrappedValue = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - 28
+                default: break
+                }
+            }
+    }
+}
+
+struct ChatMentionPicker: View {
+    let menu: ChatMentionMenu
+    let mentionDetail: (ChatMention) -> String?
+    let pick: (ChatMention) -> Void
+
+    var body: some View {
+        let rowHeight: CGFloat = 30
+        let padding: CGFloat = 4
+        let dividerHeight: CGFloat = 7
+        let hasDivider = menu.rows.contains { $0.action == .attachFile }
+            && menu.rows.contains { $0.action != .attachFile }
+        let menuHeight = CGFloat(max(1, menu.rows.count)) * rowHeight + padding * 2
+            + (hasDivider ? dividerHeight : 0)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if menu.rows.isEmpty {
+                        Text("No matching context").font(Theme.small)
+                            .padding(.horizontal, 9).frame(height: rowHeight)
+                    }
+                    ForEach(menu.rows) { mention in
+                        if hasDivider && mention.action == .attachFile {
+                            Divider().padding(.horizontal, 6).frame(height: dividerHeight)
+                        }
+                        mentionRow(mention, highlighted: mention.id == menu.highlighted?.id)
+                            .frame(height: rowHeight)
+                            .id(mention.id)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(padding)
+            }
+            .frame(maxHeight: min(menuHeight, 190))
+            .scrollBounceBehavior(.basedOnSize)
+            .focusable(false)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.m))
+            .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.border).allowsHitTesting(false))
+            .onChange(of: menu.highlighted?.id, initial: true) { _, id in
+                if let id { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    private func mentionRow(_ mention: ChatMention, highlighted: Bool) -> some View {
+        let scopeBackground = mention.isSelected ? Theme.aiWash : Color.clear
+        return Button { pick(mention) } label: {
+            HStack {
+                Image(systemName: mention.icon)
+                Text(mention.action == .openSources ? "Sources…" : mention.label).lineLimit(1)
+                Spacer(minLength: 4)
+                if let detail = mentionDetail(mention) {
+                    Text(detail).font(Theme.caption).foregroundStyle(Theme.quiet).lineLimit(1)
+                }
+                if mention.isSelected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }
+            .font(Theme.small).padding(.horizontal, 9).frame(maxHeight: .infinity)
+            .foregroundStyle(mention.isSelected ? Theme.ai : Theme.ink)
+            .background(highlighted ? Theme.borderStrong.opacity(0.55) : scopeBackground,
+                        in: RoundedRectangle(cornerRadius: Radius.s))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).focusable(false).disabled(mention.isSelected)
+        .accessibilityAddTraits(mention.isSelected ? .isSelected : [])
+    }
+
 }

@@ -13,8 +13,9 @@ struct SourceMCPServer {
         self.output = output
     }
 
-    func run() throws {
-        let service = try SourceSearchService(jobDirectory: jobDirectory)
+    func run(mapOnly: Bool = false) throws {
+        let service = mapOnly ? nil : try SourceSearchService(jobDirectory: jobDirectory)
+        let lookup = mapOnly ? try JSONDecoder().decode(MapLookup.self, from: Data(contentsOf: jobDirectory.appendingPathComponent("map.json"))) : nil
         while let line = readLine() {
             let data = Data(line.utf8)
             guard let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -29,7 +30,7 @@ struct SourceMCPServer {
             }
             guard let id = request["id"], !(id is NSNull) else { continue }
             do {
-                let result = try handle(method: method, params: request["params"] as? [String: Any] ?? [:], service: service)
+                let result = try handle(method: method, params: request["params"] as? [String: Any] ?? [:], service: service, lookup: lookup)
                 try write(["jsonrpc": "2.0", "id": id, "result": result])
             } catch MCPServerError.methodNotFound(let method) {
                 try write(jsonRPCError(id: id, code: -32601, message: "Unsupported MCP method: \(method)."))
@@ -39,7 +40,7 @@ struct SourceMCPServer {
         }
     }
 
-    private func handle(method: String, params: [String: Any], service: SourceSearchService) throws -> [String: Any] {
+    private func handle(method: String, params: [String: Any], service: SourceSearchService?, lookup: MapLookup?) throws -> [String: Any] {
         switch method {
         case "initialize":
             let requested = params["protocolVersion"] as? String ?? "2025-11-25"
@@ -51,8 +52,16 @@ struct SourceMCPServer {
         case "ping":
             return [:]
         case "tools/list":
-            return ["tools": ChatSourceToolContract.mcpTools]
+            return ["tools": lookup == nil ? ChatSourceToolContract.mcpTools : MapLookup.tools]
         case "tools/call":
+            if let lookup {
+                guard let name = params["name"] as? String else { return toolError("Missing tool.") }
+                do {
+                    let result = try lookup.call(name, params["arguments"] as? [String: Any] ?? [:])
+                    return ["content": [["type": "text", "text": result]], "isError": false]
+                } catch { return toolError(error.localizedDescription) }
+            }
+            guard let service else { return toolError("No source service.") }
             return try callTool(params: params, service: service)
         default:
             throw MCPServerError.methodNotFound(method)

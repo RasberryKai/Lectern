@@ -78,6 +78,27 @@ struct ChatImageProviderTests {
         #expect(ChatProviderContext(request: request, snapshot: snapshot).allowedFiles == ["cards.json"])
     }
 
+    @Test func mapLookupAPI() async throws {
+        let (_, root, _, _) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var request = AIRequest(jobID: UUID(), kind: .generate, model: "opus", prompt: "Map", pdf: nil, workingDirectory: root)
+        request.mapLookup = MapLookup(TopicMap(), module: UUID())
+        ImageToolProtocol.state.configure([
+            Self.events([["type": "tool_use", "id": "lookup1", "name": "list_themes", "input": [:]]], stop: "tool_use"),
+            Self.events([["type": "text", "text": #"{"pages":[]}"#]], stop: "end_turn")
+        ])
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ImageToolProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let provider = MessagesAPIProvider(apiKey: { "offline-fixture" }, session: session, endpoint: URL(string: "https://image-provider.test/messages")!)
+        _ = try await provider.execute(request, onEvent: { _ in })
+        let bodies = ImageToolProtocol.state.bodies.map { String(decoding: $0, as: UTF8.self) }
+        try #require(bodies.count == 2)
+        #expect(bodies[0].contains("list_topics") && !bodies[0].contains("read_images"))
+        #expect(bodies[1].contains("All topics") && bodies[1].contains("tool_result"))
+    }
+
     @Test func apiLooksUpPriorUploadsAsImageToolResults() async throws {
         let (request, root, current, prior) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
         ImageToolProtocol.state.configure([

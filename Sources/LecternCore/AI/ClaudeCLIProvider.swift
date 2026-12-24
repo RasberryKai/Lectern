@@ -90,7 +90,7 @@ public struct ClaudeCLIProvider: AIProvider {
         let arguments = try Self.arguments(for: request,
                                            model: request.model.isEmpty ? defaultModel : request.model,
                                            pdfURL: pdfURL)
-        let scopedMCP = request.hasSourceTools
+        let scopedMCP = request.hasSourceTools || request.mapLookup != nil
         onEvent(.stage("Starting Claude"))
         if let snapshot = request.chatSnapshot {
             let context = ChatProviderContext(request: request, snapshot: snapshot)
@@ -275,7 +275,7 @@ public struct ClaudeCLIProvider: AIProvider {
         var tools = pdfURL == nil && request.chatSnapshot == nil && images.isEmpty ? [] : ["Read"]
         let webTools = request.allowsWebSearch ? ["WebSearch", "WebFetch"] : []
         tools += webTools
-        let sourcesEnabled = request.hasSourceTools
+        let sourcesEnabled = request.hasSourceTools || request.mapLookup != nil
         var arguments = [
             "-p",
             sourcesEnabled ? "--restricted" : "--safe-mode",
@@ -295,11 +295,17 @@ public struct ClaudeCLIProvider: AIProvider {
             guard let executable = sourceMCPExecutableURL ?? resolveSourceMCPExecutableURL() else {
                 throw AIError.configuration("The Lectern source-search helper is missing. Run the packaged app or build the lectern command-line tool alongside the app.")
             }
-            arguments += ["--strict-mcp-config", "--mcp-config", try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory),
-                          "--allowedTools", "mcp__lectern__search_sources",
-                          "--allowedTools", "mcp__lectern__read_source",
-                          "--allowedTools", "mcp__lectern__read_lecture",
-                          "--max-turns", "32"]
+            if request.mapLookup != nil {
+                let config = try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory, mapOnly: true)
+                arguments += ["--strict-mcp-config", "--mcp-config", config, "--max-turns", "16"]
+                for name in MapLookup.names { arguments += ["--allowedTools", "mcp__lectern__" + name] }
+            } else {
+                arguments += ["--strict-mcp-config", "--mcp-config", try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory),
+                              "--allowedTools", "mcp__lectern__search_sources",
+                              "--allowedTools", "mcp__lectern__read_source",
+                              "--allowedTools", "mcp__lectern__read_lecture",
+                              "--max-turns", "32"]
+            }
         }
         if let snapshot = request.chatSnapshot {
             let context = ChatProviderContext(request: request, snapshot: snapshot)
@@ -341,10 +347,10 @@ public struct ClaudeCLIProvider: AIProvider {
         return arguments
     }
 
-    static func sourceMCPConfiguration(executableURL: URL, jobDirectory: URL) throws -> String {
+    static func sourceMCPConfiguration(executableURL: URL, jobDirectory: URL, mapOnly: Bool = false) throws -> String {
         let configuration: [String: Any] = ["mcpServers": [ChatSourceToolContract.mcpServerName: [
             "command": executableURL.standardizedFileURL.path,
-            "args": ["mcp-sources", "--job", jobDirectory.standardizedFileURL.path]
+            "args": [mapOnly ? "mcp-map" : "mcp-sources", "--job", jobDirectory.standardizedFileURL.path]
         ]]]
         let data = try JSONSerialization.data(withJSONObject: configuration,
                                               options: [.sortedKeys, .withoutEscapingSlashes])

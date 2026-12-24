@@ -162,7 +162,11 @@ struct TopicMapTests {
             _ = try await runner.generateMap(module.id, backend: .claudeCLI, model: "opus") { _,_,_ in }
             _ = try await runner.explainTopic(topic.id, in: module.id, backend: .claudeCLI, model: "opus")
         }
-        let changed = try await runner.askMap("Hide Price and rename Timing", in: module.id, backend: .claudeCLI, model: "opus")
+        let revision = try await store.workspace(module.id).revision
+        let turn = try await runner.askMap("Hide Price and rename Timing", in: module.id, backend: .claudeCLI,
+                                           model: "opus", revision: revision, topicID: topic.id)
+        guard case .proposal(let proposal) = turn else { Issue.record("Missing proposal"); return }
+        let changed = try await runner.applyMapProposal(proposal, backend: .claudeCLI, model: "opus")
         #expect(changed.map?.topics.first?.parts.first?.hidden == true)
         #expect(changed.map?.topics.first?.parts[1].title == "When to post")
         #expect(changed.map?.changedMessage == 1)

@@ -66,7 +66,16 @@ struct TopicMapFixtureTests {
         for number in 1...6 {
             let url = folder.appendingPathComponent("FS \(number).pdf")
             try lecturePDF(url, number: number)
-            _ = try await store.importPDF(from: url, moduleID: ready.id)
+            let lecture = try await store.importPDF(from: url, moduleID: ready.id)
+            if number == 1 {
+                // Let QA compare the same Ask controls in Review, Study and the map.
+                _ = try await store.updateLecture(moduleID: ready.id, lectureID: lecture.id) { value in
+                    value.cards = [
+                        Card(sourcePages: [1], front: "What is depreciation?", back: "An allocation of cost.", verdict: .good),
+                        Card(sourcePages: [1], front: "When is revenue recognised?", back: "As obligations are satisfied.")
+                    ]
+                }
+            }
             _ = try await store.importPDF(from: url, moduleID: pending.id)
             _ = try await runner.generateMap(ready.id, backend: .claudeCLI, model: "opus") { _,_,_ in }
         }
