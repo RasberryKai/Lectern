@@ -33,7 +33,7 @@ public enum PracticeVerdict: String, Codable, CaseIterable, Sendable {
 }
 
 public enum PracticeScope: Codable, Equatable, Sendable {
-    case topic(UUID), theme(UUID)
+    case topic(UUID), theme(UUID), module
 }
 
 public struct PracticeAttempt: Codable, Equatable, Sendable {
@@ -50,16 +50,26 @@ public struct PracticeAttempt: Codable, Equatable, Sendable {
     }
 
     public let sessionID, taskID: UUID
-    public let scope: PracticeScope
+    // Older builds can still read this as an attempt on the owning topic.
+    // The additive flag distinguishes a mixed module session on current builds.
+    private let sourceScope: PracticeScope
+    private let moduleSession: Bool?
+    public var scope: PracticeScope { moduleSession == true ? .module : sourceScope }
+    var owner: UUID? { if case .topic(let id) = sourceScope { id } else { nil } }
+    private enum CodingKeys: String, CodingKey {
+        case sessionID, taskID, sourceScope = "scope", moduleSession, finished, skills, responses
+    }
     public let finished: Date
     public let skills: [UUID]
     public let responses: [Response]
 
-    public init(sessionID: UUID, scope: PracticeScope, task: PracticeTask, responses: [Response]) {
+    public init(sessionID: UUID, scope: PracticeScope, task: PracticeTask, responses: [Response],
+                finished: Date = Date(), ownerTopic: UUID? = nil) {
         self.sessionID = sessionID
-        self.scope = scope
+        sourceScope = scope == .module ? ownerTopic.map(PracticeScope.topic) ?? scope : scope
+        moduleSession = scope == .module ? true : nil
         taskID = task.id
-        finished = Date()
+        self.finished = finished
         skills = task.parts.map(\.skillID)
         self.responses = responses
     }
@@ -88,18 +98,38 @@ public struct PracticeRecord: Codable, Equatable, Sendable {
 
     /// Replay in first-save order. A later task can change this session's outcome,
     /// even at the 0/2 bounds. Never apply two deltas for the same skill and session.
-    public var goodSessions: [UUID: Int] {
+    public var goodSessions: [UUID: Int] { skillHistory.mapValues(\.wins) }
+
+    struct SkillHistory {
+        let wins: Int
+        let verdict: PracticeVerdict
+        let lastTask: UUID
+        let finished: Date
+    }
+
+    var skillHistory: [UUID: SkillHistory] {
         let sessions = Dictionary(grouping: attempts, by: \.sessionID)
         var seen = Set<UUID>()
-        var counts = [UUID: Int]()
+        var history = [UUID: SkillHistory]()
         for attempt in attempts where seen.insert(attempt.sessionID).inserted {
-            let results = Self.results(sessions[attempt.sessionID] ?? [])
+            let group = sessions[attempt.sessionID] ?? []
+            let results = Self.results(group)
+            var last = [UUID: UUID]()
+            var finished = [UUID: Date]()
+            for task in group {
+                for (skill, response) in zip(task.skills, task.responses) {
+                    if response.verdict == results[skill] { last[skill] = task.taskID }
+                    finished[skill] = task.finished
+                }
+            }
             for (id, verdict) in results {
+                guard let task = last[id], let date = finished[id] else { continue }
                 let step = verdict == .missed ? -1 : verdict == .gotIt ? 1 : 0
-                counts[id] = min(2, max(0, counts[id, default: 0] + step))
+                let wins = min(2, max(0, (history[id]?.wins ?? 0) + step))
+                history[id] = SkillHistory(wins: wins, verdict: verdict, lastTask: task, finished: date)
             }
         }
-        return counts
+        return history
     }
 
     public static func results(_ attempts: [PracticeAttempt]) -> [UUID: PracticeVerdict] {
@@ -176,7 +206,8 @@ extension LibraryStore {
                 switch attempt.scope {
                 case .topic(let topic):
                     guard topic == pilot.topicID else { throw LectureError.staleSnapshot }
-                case .theme:
+                case .theme, .module:
+                    if attempt.scope == .module, attempt.owner != pilot.topicID { throw LectureError.staleSnapshot }
                     let owner = PracticeCatalog(workspace).sheets(for: attempt.scope).first { sheet in
                         sheet.entries.contains { sheet.taskID($0) == attempt.taskID }
                     }
@@ -184,6 +215,7 @@ extension LibraryStore {
                 }
                 try record.append(attempt, material: pilot.material(in: workspace))
             } else {
+                guard attempt.scope != .module else { throw LectureError.staleSnapshot }
                 try record.append(attempt)
             }
             workspace.practice = record

@@ -25,6 +25,7 @@ public struct PracticeCatalog: Sendable {
 
     package func members(_ scope: PracticeScope) -> [TopicMap.Topic] {
         switch scope {
+        case .module: return topics
         case .topic(let id): return topics.filter { $0.id == id }
         case .theme(let id):
             guard let group = groups.first(where: { $0.id == id }) else { return [] }

@@ -55,8 +55,10 @@ struct TopicMapScreen: View {
 
     var body: some View {
         if let session {
-            PracticeScreen(session: session, controller: controller, restart: start) { self.session = nil }
-                .id(session.id)
+            PracticeScreen(session: session, controller: controller, restart: session.isModule ? practiceAction : start) {
+                preparation?.cancel()
+                self.session = nil
+            }.id(session.id)
         } else {
             mapBody
         }
@@ -110,7 +112,7 @@ struct TopicMapScreen: View {
                 if let error = controller.error { ErrorBanner(message: error) }
                 HStack(alignment: .top, spacing: 20) {
                     TopicIndex(topics: topics, groups: map.themes, progress: progress,
-                               practice: practiceAction,
+                               practice: practiceAction, practiceController: app.isArchived(controller.moduleID) ? nil : controller,
                                names: Dictionary(uniqueKeysWithValues: app.lectureRows(in: controller.moduleID).map { ($0.id, $0.name) }),
                                current: unmatched && !extra.isEmpty ? nil : topic?.id, extra: extra.count, open: $openTheme) { id in
                         rememberedPages = [:]
@@ -246,20 +248,25 @@ struct TopicMapScreen: View {
     }
 
     private func practiceLinked(_ scope: PracticeScope) {
-        guard !opening else { return }
+        guard !opening, !app.isArchived(controller.moduleID) else { return }
         opening = true
         preparation = Task {
             defer { opening = false; preparation = nil }
-            await controller.preparePractice(scope, app: app)
+            // Module selection is local only. Use existing projections or the indexed-text fallback.
+            if scope != .module { await controller.preparePractice(scope, app: app) }
             guard !Task.isCancelled else { return }
             do {
                 guard let next = try await PracticeSession.openLinked(scope, store: app.store, controller: controller, supplied: activeSheets) else {
-                    pilotError = "No indexed exercises link to this topic. Update the topic map and try again."
+                    guard !Task.isCancelled else { return }
+                    session = nil
+                    pilotError = "No linked exercises are available. Add an Exercises PDF and update the topic map."
                     return
                 }
                 guard !Task.isCancelled else { return }
                 session = next
             } catch {
+                guard !Task.isCancelled else { return }
+                session = nil
                 pilotError = "Could not open the linked exercises. Check the PDFs in Practice material and reopen the topic map."
             }
         }

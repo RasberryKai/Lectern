@@ -10,10 +10,12 @@ import SwiftUI
 
     let moduleID: UUID
     private(set) var catalog = PracticeCatalog(ModuleWorkspace())
+    private(set) var modulePractice = ModulePractice(catalog: PracticeCatalog(ModuleWorkspace()), record: nil)
     var workspace = ModuleWorkspace() {
         didSet {
             if workspace.revision != oldValue.revision || (workspace.map == nil) != (oldValue.map == nil) {
                 catalog = PracticeCatalog(workspace)
+                modulePractice = ModulePractice(catalog: catalog, record: workspace.practice, settings: workspace.practiceSettings)
             }
         }
     }
