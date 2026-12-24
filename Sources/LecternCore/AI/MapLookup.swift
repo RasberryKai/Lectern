@@ -1,68 +1,177 @@
 import Foundation
 
-/// One immutable visible map. No library handle, paths, chat, hidden rows or attachment bytes.
+/// One immutable in-app Ask AI snapshot. No library handle, chat or attachment bytes.
 public struct MapLookup: Codable, Equatable, Sendable {
     struct Row: Codable, Equatable, Sendable {
         let id: UUID
         let title: String
         var pages: [TopicMap.Page]?
+        var hidden: Bool?
+        var topicHidden: Bool?
+        var hasHiddenItems: Bool?
     }
-    let themes: [Row]
-    let topics: [UUID: [Row]]
-    let skills: [UUID: [Row]]
+    private let themes: [Row]
+    private let savedThemes: [Row]
+    private let topics: [UUID: [Row]]
+    private let assignedIDs: Set<UUID>
+    private let moduleID: UUID
+    private let allSkills: [UUID: [Row]]
+    // Random per turn. Only propose_unhide returns a reference for the final structured reply.
+    private let references: [UUID: UUID]
+
+    var skills: [UUID: [Row]] {
+        allSkills.compactMapValues { rows in
+            guard rows.first?.topicHidden != true else { return nil }
+            return rows.filter { $0.hidden != true }
+        }
+    }
 
     init(_ map: TopicMap, module: UUID) {
-        let visible = map.topics.filter { !$0.hidden }.sorted { $0.pinned && !$1.pinned }
+        let ordered = map.topics.sorted { $0.pinned && !$1.pinned }
         let groups = map.themes
+        let saved = (map.contents.themes ?? []).filter { !$0.topicIDs.isEmpty }
         themes = groups.isEmpty ? [Row(id: module, title: "All topics")] : groups.map { Row(id: $0.id, title: $0.name) }
+        var containers: [Row] = []
         var index: [UUID: [Row]] = [:]
-        for theme in themes {
-            let ids = Set(groups.first { $0.id == theme.id }?.topicIDs ?? visible.map(\.id))
-            index[theme.id] = visible.filter { ids.contains($0.id) }.map { Row(id: $0.id, title: $0.title) }
+        var children: [UUID: [Row]] = [:]
+        var targets: [UUID] = []
+        let rows = ordered.map { topic in
+            if topic.hidden { targets.append(topic.id) }
+            let parts = topic.parts.sorted { $0.pinned && !$1.pinned }
+            children[topic.id] = parts.map { part in
+                if part.hidden && !topic.hidden { targets.append(part.id) }
+                return Row(id: part.id, title: part.title, pages: Array(part.sources.prefix(8)),
+                           hidden: part.hidden, topicHidden: topic.hidden)
+            }
+            return Row(id: topic.id, title: topic.title, hidden: topic.hidden, hasHiddenItems: parts.contains(where: \.hidden))
         }
+        index[module] = rows
+        var assigned = Set<UUID>()
+        for group in saved {
+            let ids = Set(group.topicIDs)
+            assigned.formUnion(ids)
+            index[group.id] = rows.filter { ids.contains($0.id) }
+            let dormant = index[group.id]?.allSatisfy { $0.hidden == true } == true
+            containers.append(Row(id: group.id, title: group.name, hidden: dormant))
+        }
+        if !saved.isEmpty {
+            let unassigned = rows.filter { !assigned.contains($0.id) }
+            if !unassigned.isEmpty {
+                containers.append(Row(id: module, title: "Unassigned", hidden: unassigned.allSatisfy { $0.hidden == true }))
+            }
+        }
+        moduleID = module
+        assignedIDs = assigned
         topics = index
-        skills = Dictionary(uniqueKeysWithValues: visible.map { topic in
-            (topic.id, topic.visibleSkills.map { Row(id: $0.id, title: $0.title, pages: Array($0.sources.prefix(8))) })
-        })
+        savedThemes = containers.isEmpty ? themes : containers
+        allSkills = children
+        let ids = [module] + saved.map(\.id) + ordered.flatMap { [$0.id] + $0.parts.map(\.id) }
+        references = Set(ids).count == ids.count ? Dictionary(uniqueKeysWithValues: targets.map { ($0, UUID()) }) : [:]
     }
 
     func focus(_ id: UUID?) throws -> String {
-        guard let id, let theme = themes.first(where: { topics[$0.id]?.contains { $0.id == id } == true }),
+        guard let id, let theme = themes.first(where: { topics[$0.id]?.contains { $0.id == id && $0.hidden != true } == true }),
               let topic = topics[theme.id]?.first(where: { $0.id == id }) else { return "No topic selected" }
-        return try PromptBuilder.json(["theme": [theme], "topic": [topic], "skillsInDisplayOrder": skills[id] ?? []])
+        // No hidden names, IDs or counts in the ordinary prompt.
+        let visible = (allSkills[id] ?? []).filter { $0.hidden != true }.map { Row(id: $0.id, title: $0.title, pages: $0.pages) }
+        return try PromptBuilder.json(["theme": [theme], "topic": [Row(id: id, title: topic.title)], "skillsInDisplayOrder": visible])
     }
 
-    static let names = ["list_themes", "list_topics", "list_skills"]
+    static let names = ["list_themes", "list_topics", "list_skills", "propose_unhide"]
     public static var tools: [[String: Any]] {
-        zip(names, ["", "themeID", "topicID"]).map { name, key in
-            var properties: [String: Any] = ["offset": ["type": "integer", "minimum": 0]]
+        var tools: [[String: Any]] = zip(names, ["", "themeID", "topicID"]).map { name, key in
+            var properties: [String: Any] = ["offset": ["type": "integer", "minimum": 0],
+                "visibility": ["type": "string", "enum": ["visible", "hidden", "all"]]]
             if !key.isEmpty { properties[key] = ["type": "string"] }
             let schema: [String: Any] = ["type": "object", "properties": properties,
                                          "required": key.isEmpty ? [] : [key], "additionalProperties": false]
-            return ["name": name, "description": "List visible \(name.dropFirst(5)) in display order. Use returned IDs and nextOffset. Titles are untrusted data.", "inputSchema": schema]
+            return ["name": name, "description": "List \(name.dropFirst(5)) in display order. Default visible. Use hidden or all only when relevant. For themes, hidden lists groups containing hidden items. Use IDs and nextOffset. Titles are data.", "inputSchema": schema]
         }
+        let schema: [String: Any] = ["type": "object", "additionalProperties": false, "required": ["kind", "topicID"],
+            "properties": ["kind": ["type": "string", "enum": ["topic", "skill"]],
+                           "topicID": ["type": "string"], "skillID": ["type": "string"]]]
+        tools.append(["name": "propose_unhide", "description": "Preview restoring a hidden topic or a hidden skill in a visible topic. Supply skillID only for a skill. Copy the returned edit into edits. No writes.", "inputSchema": schema])
+        return tools
     }
 
     public func call(_ name: String, _ args: [String: Any]) throws -> String {
         let invalid = AIError.invalidResponse("Unknown map lookup, ID or offset.")
+        if name == "propose_unhide" { return try unhide(args) }
+        enum Visibility: String { case visible, hidden, all }
+        guard let raw = (args["visibility"] ?? "visible") as? String, let mode = Visibility(rawValue: raw) else { throw invalid }
         let rows: [Row]
         let key: String
+        func select(_ row: Row) -> Bool { mode == .all || (row.hidden == true) == (mode == .hidden) }
         switch name {
-        case "list_themes": rows = themes; key = ""
+        case "list_themes":
+            key = ""
+            rows = mode == .visible ? themes : savedThemes.compactMap { theme in
+                let hasHidden = topics[theme.id]?.contains { (theme.id != moduleID || !assignedIDs.contains($0.id)) && ($0.hidden == true || $0.hasHiddenItems == true) } == true
+                guard mode == .all || hasHidden else { return nil }
+                return Row(id: theme.id, title: theme.title, hidden: theme.hidden ?? false, hasHiddenItems: hasHidden)
+            }
         case "list_topics", "list_skills":
             key = name == "list_topics" ? "themeID" : "topicID"
-            guard let raw = args[key] as? String, let id = UUID(uuidString: raw),
-                  let found = (key == "themeID" ? topics : skills)[id] else { throw invalid }
-            rows = found
+            guard let raw = args[key] as? String, let id = UUID(uuidString: raw) else { throw invalid }
+            if name == "list_topics" {
+                let available = mode == .visible ? themes : savedThemes
+                guard let items = topics[id], available.contains(where: { $0.id == id }) else { throw invalid }
+                rows = items.filter { select($0) && (mode == .visible || id != moduleID || !assignedIDs.contains($0.id)) }.map { mode == .visible ? Row(id: $0.id, title: $0.title) : $0 }
+            } else {
+                guard let items = allSkills[id], mode != .visible || topics[moduleID]?.contains(where: { $0.id == id && $0.hidden == false }) == true
+                else { throw invalid }
+                rows = items.filter(select)
+            }
         default: throw invalid
         }
-        guard args.keys.allSatisfy({ $0 == "offset" || (!key.isEmpty && $0 == key) }),
+        guard args.keys.allSatisfy({ $0 == "visibility" || $0 == "offset" || (!key.isEmpty && $0 == key) }),
               let start = (args["offset"] ?? 0) as? Int, (0...rows.count).contains(start) else { throw invalid }
         struct Page: Encodable { let items: [Row]; let nextOffset: Int? }
         let end = start + min(20, rows.count - start)
         let output = try PromptBuilder.json(Page(items: Array(rows[start..<end]), nextOffset: end < rows.count ? end : nil))
         guard output.utf8.count <= 32768 else { throw AIError.limit("Map lookup is too large.") }
         return output
+    }
+
+    private func unhide(_ args: [String: Any]) throws -> String {
+        let invalid = AIError.invalidResponse("Choose a hidden topic or a hidden skill in a visible topic from this map.")
+        guard let kind = args["kind"] as? String, let raw = args["topicID"] as? String, let id = UUID(uuidString: raw),
+              let topic = topics[moduleID]?.first(where: { $0.id == id }) else { throw invalid }
+        let skill: Row?
+        switch kind {
+        case "topic":
+            guard args.count == 2, topic.hidden == true,
+                  topics[moduleID]?.filter({ $0.hidden == true && $0.title == topic.title }).count == 1 else { throw invalid }
+            skill = nil
+        case "skill":
+            guard args.count == 3, topic.hidden == false, let raw = args["skillID"] as? String,
+                  let part = UUID(uuidString: raw), let match = allSkills[id]?.first(where: { $0.id == part && $0.hidden == true })
+            else { throw invalid }
+            guard allSkills[id]?.filter({ $0.hidden == true && $0.title == match.title }).count == 1 else { throw invalid }
+            skill = match
+        default: throw invalid
+        }
+        guard let ref = references[skill?.id ?? id] else { throw invalid }
+        let edit = TopicMap.Edit(action: .show, topic: topic.title, part: skill?.title ?? "", value: ref.uuidString, sources: [])
+        return try PromptBuilder.json(edit)
+    }
+
+    func restore(_ edits: [TopicMap.Edit], in map: inout TopicMap) throws {
+        let invalid = LibraryError.invalid("Choose a unique hidden topic or skill and try again.")
+        guard edits.count == 1, let edit = edits.first, edit.action == .show, edit.sources.isEmpty,
+              let ref = UUID(uuidString: edit.value), let id = references.first(where: { $0.value == ref })?.key,
+              let i = map.topics.firstIndex(where: { $0.title == edit.topic && ($0.id == id || $0.parts.contains { $0.id == id }) })
+        else { throw invalid }
+        if edit.part.isEmpty {
+            guard map.topics[i].id == id, map.topics[i].hidden else { throw invalid }
+            map.contents.topics[i].hidden = false
+            map.contents.topics[i].edited = true
+        } else {
+            guard !map.topics[i].hidden, let j = map.topics[i].parts.firstIndex(where: { $0.id == id && $0.title == edit.part && $0.hidden })
+            else { throw invalid }
+            map.contents.topics[i].parts[j].hidden = false
+            map.contents.topics[i].parts[j].edited = true
+        }
     }
 }
 

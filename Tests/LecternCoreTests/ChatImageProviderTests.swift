@@ -82,9 +82,14 @@ struct ChatImageProviderTests {
         let (_, root, _, _) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         var request = AIRequest(jobID: UUID(), kind: .generate, model: "opus", prompt: "Map", pdf: nil, workingDirectory: root)
-        request.mapLookup = MapLookup(TopicMap(), module: UUID())
+        var map = TopicMap()
+        let hidden = TopicMap.Topic(title: "Private row", hidden: true)
+        map.contents.topics = [hidden]
+        request.mapLookup = MapLookup(map, module: UUID())
         ImageToolProtocol.state.configure([
             Self.events([["type": "tool_use", "id": "lookup1", "name": "list_themes", "input": [:]]], stop: "tool_use"),
+            Self.events([["type": "tool_use", "id": "restore", "name": "propose_unhide",
+                          "input": ["kind":"topic", "topicID":hidden.id.uuidString]]], stop: "tool_use"),
             Self.events([["type": "text", "text": #"{"pages":[]}"#]], stop: "end_turn")
         ])
         let config = URLSessionConfiguration.ephemeral
@@ -94,7 +99,9 @@ struct ChatImageProviderTests {
         let provider = MessagesAPIProvider(apiKey: { "offline-fixture" }, session: session, endpoint: URL(string: "https://image-provider.test/messages")!)
         _ = try await provider.execute(request, onEvent: { _ in })
         let bodies = ImageToolProtocol.state.bodies.map { String(decoding: $0, as: UTF8.self) }
-        try #require(bodies.count == 2)
+        try #require(bodies.count == 3)
+        #expect(!bodies[0].contains("Private row") && !bodies[1].contains("Private row"))
+        #expect(bodies[2].contains("Private row") && bodies[2].contains("show"))
         #expect(bodies[0].contains("list_topics") && !bodies[0].contains("read_images"))
         #expect(bodies[1].contains("All topics") && bodies[1].contains("tool_result"))
     }
