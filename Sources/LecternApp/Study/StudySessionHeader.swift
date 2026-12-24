@@ -26,7 +26,7 @@ struct StudySessionHeader: View {
             let spacing: CGFloat = 16
             let columnWidth = max(0, (geometry.size.width - 2 * spacing) / 3)
 
-            if practice { practiceHeader }
+            if practice { practiceHeader(width: geometry.size.width) }
             else { HStack(spacing: spacing) {
                 sessionTitle.frame(width: columnWidth, alignment: .leading)
                 Group {
@@ -68,16 +68,22 @@ struct StudySessionHeader: View {
         }
     }
 
-    private var practiceHeader: some View {
-        HStack(spacing: 16) {
+    private func practiceHeader(width: CGFloat) -> some View {
+        // Reserve the fixed controls first. The title and actions share the rest,
+        // with space for both buttons before the track shrinks in narrow windows.
+        let track = min(200, max(50, width - 600))
+        let available = width - 38 - 4 * 16 - track - 98
+        let trailing = max(available / 2, skillCount > 0 ? 268 : 110)
+        return HStack(spacing: 16) {
             WorkspaceBackButton(label: "Back to \(backLabel)", action: goBack).disabled(isEditing)
+                .frame(width: 38)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("Practice").font(Theme.heading(17)).tracking(-0.3).fixedSize()
                 PracticeText(scopeLabel, ink: Theme.quiet).foregroundStyle(Theme.quiet).lineLimit(1)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            PracticeProgressTrack(fraction: practiceProgress).frame(minWidth: 50, idealWidth: 200, maxWidth: 200)
+            }.frame(width: max(0, available - trailing), alignment: .leading)
+            PracticeProgressTrack(fraction: practiceProgress).frame(width: track)
             Text(practiceDone ? "Done" : "Exercise \(completedCount) of \(totalCount)")
-                .monospacedDigit().fixedSize().frame(minWidth: 98, alignment: .leading)
+                .monospacedDigit().fixedSize().frame(width: 98, alignment: .leading)
             HStack(spacing: 10) {
                 if skillCount > 0, let showSkills {
                     Button(action: showSkills) {
@@ -90,7 +96,7 @@ struct StudySessionHeader: View {
                 if let endSession {
                     Button("End session", action: endSession).buttonStyle(SecondaryButtonStyle()).disabled(isEditing)
                 }
-            }.fixedSize().frame(maxWidth: .infinity, alignment: .trailing).layoutPriority(1)
+            }.fixedSize().frame(width: trailing, alignment: .trailing)
         }.font(Theme.body).frame(maxHeight: .infinity)
     }
 

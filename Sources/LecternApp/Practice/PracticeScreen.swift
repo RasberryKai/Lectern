@@ -58,16 +58,19 @@ struct PracticeScreen: View {
         }.foregroundStyle(Theme.ink).font(Theme.body)
             .overlay(alignment: .topTrailing) {
                 if showingSkills && !done && !run.rows.isEmpty {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { showingSkills = false }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Skills this run").font(Theme.heading(15, weight: .semibold))
-                        ScrollView { PracticeRunList(run: run) }.scrollBounceBehavior(.basedOnSize)
-                            .frame(height: min(400, CGFloat(run.rows.count * 52)))
-                    }.padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 8).frame(width: 560)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
-                        .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.borderStrong))
-                        .shadow(color: .black.opacity(0.22), radius: 32, y: 12)
-                        .padding(.trailing, 16).padding(.top, 86)
+                    ZStack(alignment: .topTrailing) {
+                        Color.clear.contentShape(Rectangle()).onTapGesture { showingSkills = false }
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Skills this run").font(Theme.heading(15, weight: .semibold))
+                            ScrollView { PracticeRunList(run: run) }.scrollBounceBehavior(.basedOnSize)
+                                .frame(height: min(400, CGFloat(run.rows.count * 52)))
+                        }.padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 8).frame(width: 560)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.borderStrong))
+                            .shadow(color: .black.opacity(0.22), radius: 32, y: 12)
+                            // The board's 86-point inset includes 34 points of native title bar.
+                            .padding(.trailing, 16).padding(.top, 52)
+                    }
                 }
             }
             .background(KeyMonitor(allowsShortcutsInReadOnlyText: true) { event, editing in
