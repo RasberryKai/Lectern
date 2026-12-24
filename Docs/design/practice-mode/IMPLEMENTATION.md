@@ -75,3 +75,22 @@ Check first shows any verified text or solution-page link on the loaded sheet. A
 Without a supplied solution, **Get AI worked answer** explicitly sends the question text and any shared stem to the configured provider. The request excludes the learner response, PDF, file name, other indexed questions and sibling parts. No request runs on Check alone. AI answers are for comparison and remain in this session. They never become a grade or answer key. Moving away cancels an in-flight request. You can always choose a verdict yourself.
 
 For native QA, the synthetic Pilot fixture opts into a local mock provider inside the QA slot. Check Arithmetic A, request the worked answer, cancel, then retry. Expect rendered math and no verdict selected. Arithmetic B lacks context. C fails once and supports retry. In Growth models request part A, switch to B while loading and verify the result cannot cross parts. Return to A, request again and verify that the successful answer survives changing parts. With Pilot.json loaded, A and C use their verified solutions without an AI button.
+
+## Module practice and spacing
+
+On **Topic map**, choose **Practice module** above the topic search field. The adjacent sliders open **Practice settings**. Save a session length from 1 to 30 questions and optionally shuffle within priorities. The default is 10 in stable order. A 30-question ceiling keeps each round bounded even on large maps. The settings apply only to module practice in this module. **Reset to defaults** stages the defaults until Save. Cancel leaves the stored values alone.
+
+**Practice more** on the recap builds a new round from saved attempts. Topic and theme sessions still follow their existing sequential order. The flashcard planner, settings and queue are separate. No provider call, sheet review, migration or schedule write is needed for selection.
+
+- Use indexed Exercises with visible question-to-skill links. The first visible topic in displayed order owns a duplicate. Its original file, question index, skill and matching local key stay together. File and question order break ties.
+- Continue on the last part saves the question. Every linked skill receives at most one step per session, using its worst result across completed responses. Missed subtracts one, Got it adds one, and Partly leaves the score unchanged. Scores stay between zero and two. Two is solid. Skip, partial drafts and Check alone never change progress or due dates.
+- Due time starts at the last saved answer for that skill in the session. A miss is due immediately on the next launch. Partly waits 24 hours, Got it waits 72 hours, and Got it at two wins waits 14 days. These are elapsed intervals. There is no daily limit or exam-date adjustment.
+- Take one review per due skill, earliest due first within each group by default. Prefer an unseen question, then a different file, then a different question, then the least recently attempted item. Compare alternatives with the last question that received the session's worst verdict. Reserve each review before picking new questions. Cycle through review, new, review, new and solid retention. Other available groups fill gaps. Spread unseen questions across linked skills. Shuffle randomizes order inside each group while preserving the slot pattern and the chosen review example.
+- Stop at the selected length or when useful work runs out. When nothing is new or due, the caption says **Nothing due**. Starting another session explicitly repeats the least recently attempted questions up to the limit, optionally shuffling that selection. With no eligible exercises the action is disabled.
+- Module attempts store the owning topic and an optional module-session flag. The settings use optional workspace metadata. Older workspaces require no conversion. Older builds can read completed module questions as topic attempts but may drop the new metadata on save.
+
+For isolated QA, seed an empty slot using the following command. Build and run that lease.
+
+    LECTERN_MODULE_QA=1 LECTERN_PILOT_QA_FIXTURE="/path/to/fixtures/TOKEN" swift test --filter PracticePilotTests.sheetLifecycle
+
+Open **Math Pilot → Topic map → Practice module**. Expect three questions. Mark the addition question Missed, then skip the graph and the other addition question. **Practice more** should lead with the alternate addition on More.pdf. After completing that and the graph with Got it, try another round from **Nothing due**. Check that a skip-only round changes no attempts.

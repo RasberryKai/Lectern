@@ -35,6 +35,8 @@ struct TopicMapScreen: View {
     @State private var pilotError: String?
     @State private var opening = false
     @State private var preparation: Task<Void, Never>?
+    @State private var followUps = true
+    @State private var activeVariant: UUID?
     @State private var activeSheets: [PracticePilot] = []
 
     private var practiceAction: ((PracticeScope) -> Void)? {
@@ -55,8 +57,10 @@ struct TopicMapScreen: View {
 
     var body: some View {
         if let session {
-            PracticeScreen(session: session, controller: controller, restart: start) { self.session = nil }
-                .id(session.id)
+            PracticeScreen(session: session, controller: controller, restart: session.round != nil ? { practiceLinked($0, extra: true) } : session.isModule ? practiceAction : start) {
+                preparation?.cancel()
+                self.session = nil
+            }.id(session.id)
         } else {
             mapBody
         }
@@ -110,7 +114,7 @@ struct TopicMapScreen: View {
                 if let error = controller.error { ErrorBanner(message: error) }
                 HStack(alignment: .top, spacing: 20) {
                     TopicIndex(topics: topics, groups: map.themes, progress: progress,
-                               practice: practiceAction,
+                               practice: practiceAction, practiceController: app.isArchived(controller.moduleID) ? nil : controller,
                                names: Dictionary(uniqueKeysWithValues: app.lectureRows(in: controller.moduleID).map { ($0.id, $0.name) }),
                                current: unmatched && !extra.isEmpty ? nil : topic?.id, extra: extra.count, open: $openTheme) { id in
                         rememberedPages = [:]
@@ -220,6 +224,9 @@ struct TopicMapScreen: View {
                 }
                 Button("Practice topic") { practiceLinked(.topic(id)) }
                     .buttonStyle(PrimaryButtonStyle()).disabled(opening || busy)
+                Toggle("AI follow-ups", isOn: $followUps)
+                    .toggleStyle(.checkbox).disabled(opening)
+                    .help("With one question left, AI can create and check one more using linked prompts, prior variants and module instructions.")
                 Menu {
                     Button("Open local answer key…") { choosePilot(id) }
                     Menu("Save pilot template") {
@@ -245,21 +252,30 @@ struct TopicMapScreen: View {
         }
     }
 
-    private func practiceLinked(_ scope: PracticeScope) {
-        guard !opening else { return }
+    private func practiceLinked(_ scope: PracticeScope, extra: Bool = false) {
+        guard !opening, !app.isArchived(controller.moduleID) else { return }
         opening = true
         preparation = Task {
             defer { opening = false; preparation = nil }
-            await controller.preparePractice(scope, app: app)
+            // Module selection is local only. Use existing projections or the indexed-text fallback.
+            if scope != .module { await controller.preparePractice(scope, app: app) }
             guard !Task.isCancelled else { return }
             do {
                 guard let next = try await PracticeSession.openLinked(scope, store: app.store, controller: controller, supplied: activeSheets) else {
-                    pilotError = "No indexed exercises link to this topic. Update the topic map and try again."
+                    guard !Task.isCancelled else { return }
+                    session = nil
+                    pilotError = "No linked exercises are available. Add an Exercises PDF and update the topic map."
                     return
                 }
                 guard !Task.isCancelled else { return }
+                if case .topic(let id) = scope {
+                    next.round = TopicRound(topic: id, tasks: next.tasks, workspace: controller.workspace,
+                                            enabled: followUps, extra: extra)
+                }
                 session = next
             } catch {
+                guard !Task.isCancelled else { return }
+                session = nil
                 pilotError = "Could not open the linked exercises. Check the PDFs in Practice material and reopen the topic map."
             }
         }
@@ -438,6 +454,13 @@ struct TopicMapScreen: View {
                         Rectangle().fill(Theme.border).frame(height: 1)
                         Text(skill.title).font(Theme.topicBody).lineSpacing(5).strikethrough(skill.hidden)
                             .foregroundStyle(skill.hidden ? Theme.faint : Theme.ink).padding(.vertical, 11)
+                        if let module = app.module(controller.moduleID),
+                           let scope = VariantScope(module: module, workspace: controller.workspace, catalog: controller.catalog,
+                                                    topicID: topic.id, skillID: skill.id) {
+                            PracticeVariantAction(controller: controller, scope: scope, busy: opening || busy,
+                                                  active: $activeVariant, session: $session)
+                                .id(skill.id)
+                        }
                     }
                     let count = topic.parts.filter(\.hidden).count
                     if count > 0 {

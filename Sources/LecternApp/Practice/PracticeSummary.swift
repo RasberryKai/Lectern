@@ -5,11 +5,15 @@ struct PracticeSummary: View {
     let session: PracticeSession
     let look: ModuleLook?
     let workspace: ModuleWorkspace
+    let catalog: PracticeCatalog
+    let queue: ModulePractice
     let restart: ((PracticeScope) -> Void)?
     let close: () -> Void
+    var retry: (() -> Void)? = nil
 
     var body: some View {
-        let after = PracticeProgress(workspace: workspace, material: session.sheets.isEmpty ? nil : session.tasks)
+        let after = session.isModule || session.variant != nil ? PracticeProgress(workspace: workspace, linked: catalog)
+                                     : PracticeProgress(workspace: workspace, material: session.sheets.isEmpty ? nil : session.tasks)
         let results = PracticeRecord.results(session.finished)
         let topics = session.topics.filter { $0.visibleSkills.contains { results[$0.id] != nil } }
         let ups = topics.filter { (after.levels[$0.id]?.rawValue ?? 0) > (session.before.levels[$0.id]?.rawValue ?? 0) }
@@ -20,8 +24,9 @@ struct PracticeSummary: View {
                     if let look { ModuleTile(look: look, size: 22) }
                     Text("Session done · \(Format.count(session.finished.count, "task"))").eyebrow()
                 }
-                Text(heading).font(Theme.heading(22))
-                Text(session.finished.isEmpty ? "Nothing was saved. You can try these questions again." : detail(after, results)).foregroundStyle(Theme.quiet)
+                Text(session.round?.stage.label ?? heading).font(Theme.heading(22))
+                Text(session.round != nil ? detail(after, results) : session.finished.isEmpty ? (session.variant == nil ? "Nothing was saved. You can try these questions again."
+                      : "No attempt recorded. Resume this exercise from the skill.") : detail(after, results)).foregroundStyle(Theme.quiet)
             }
             VStack(spacing: 0) {
                 ForEach(topics) { topic in
@@ -54,9 +59,17 @@ struct PracticeSummary: View {
                     }
                 }
             }
+            if session.isModule {
+                ModulePracticeAction(queue: queue, start: restart, recap: true)
+            }
             HStack(spacing: 8) {
                 Spacer()
-                if case .topic(let id) = session.scope,
+                if let round = session.round {
+                    if round.stage == .failed || round.stage == .exhausted {
+                        Button("Try again") { retry?() }.buttonStyle(SecondaryButtonStyle())
+                    }
+                    Button("Practice more") { restart?(session.scope) }.buttonStyle(SecondaryButtonStyle())
+                } else if case .topic(let id) = session.scope,
                    let group = workspace.map?.themes.first(where: { $0.topicIDs.contains(id) }), let restart {
                     Button("Practice theme") { restart(.theme(group.id)) }.buttonStyle(SecondaryButtonStyle())
                 }
@@ -68,6 +81,11 @@ struct PracticeSummary: View {
     }
 
     private func title(_ after: PracticeProgress, _ ups: Int) -> String {
+        if session.isModule {
+            let missed = PracticeRecord.results(session.finished).values.filter { $0 == .missed }.count
+            if missed > 0 { return "\(Format.count(missed, "skill")) to revisit" }
+            if ups == 0 { return "Module practice complete" }
+        }
         guard case .topic(let id) = session.scope else {
             return ups == 0 ? "No topic moved up yet" : "\(Format.count(ups, "topic")) moved up"
         }
@@ -79,6 +97,8 @@ struct PracticeSummary: View {
     }
 
     private func detail(_ after: PracticeProgress, _ results: [UUID: PracticeVerdict]) -> String {
+        if session.round != nil { return "Only completed questions count. Practice more starts a new round with the worksheet." }
+        if session.variant != nil { return "Your verdict counts toward this skill’s practice history." }
         if case .topic(let id) = session.scope {
             if after.levels[id] == .solid {
                 return session.before.levels[id] == .solid ? "Every skill went well again." : "Every skill went well in two sessions."
@@ -87,6 +107,11 @@ struct PracticeSummary: View {
                 let missed = Format.count(results.values.filter { $0 == .missed }.count, "skill")
                 return "You missed \(missed). Do it well in another session to make the topic solid again."
             }
+        }
+        if session.isModule {
+            let misses = results.values.filter { $0 == .missed }.count
+            if misses > 0 { return "Missed skills are due now. You’ll get a different question on the same skill when available." }
+            return "Completed skills come back after 3 days, or 14 days once solid. New questions stay available."
         }
         let well = results.values.filter { $0 == .gotIt }.count
         return "\(well) of \(Format.count(results.count, "skill")) went well. A topic is solid once every skill went well in two sessions."

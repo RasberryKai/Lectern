@@ -267,7 +267,7 @@ private struct ProposedSolveVariants: Decodable {
     var cases: [Proposal]
 }
 
-private struct IndependentlySolvedVariants: Decodable {
+struct IndependentlySolvedVariants: Decodable {
     struct Solution: Decodable {
         var index: Int
         var explanation: String
@@ -315,7 +315,7 @@ private struct IndependentlySolvedVariants: Decodable {
             return SolveChecker.check(exercise, answers: [.grid(rows)]).isCorrect ? field : nil
         }
 
-        private func agreesWithInput(_ input: SolveInput) -> Bool {
+        func agreesWithInput(_ input: SolveInput) -> Bool {
             guard !answers.isEmpty else { return false }
             switch input.kind {
             case .number:

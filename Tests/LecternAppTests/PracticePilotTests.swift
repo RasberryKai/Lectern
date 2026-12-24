@@ -138,6 +138,24 @@ struct PracticePilotTests {
                 value.map?.contents.evidence.append(.init(fileID: sheet.id, question: 1, partID: target))
                 value.map?.material = Dictionary(uniqueKeysWithValues: value.files.map { ($0.id, $0.kind) })
             }
+            if ProcessInfo.processInfo.environment["LECTERN_MODULE_QA"] == "1" {
+                _ = try await store.changeWorkspace(module.id) { @Sendable value, _ in
+                    if var topics = value.map?.contents.topics {
+                        for idx in topics.indices {
+                            topics[idx].detail = .init(explanation: "Practice the linked examples.", question: "How many?", answer: "Count the examples.")
+                        }
+                        value.map?.contents.topics = topics
+                    }
+                    value.map?.contents.evidence = [
+                        .init(fileID: file.id, question: 1, partID: skill.id),
+                        .init(fileID: second.id, question: 1, partID: skill.id),
+                        .init(fileID: file.id, question: 5, partID: algebra.parts[0].id),
+                        .init(fileID: file.id, question: 1, partID: algebra.parts[0].id),
+                        .init(fileID: exam.id, question: 1, partID: skill.id)
+                    ]
+                }
+                template.entries = Array(template.entries.prefix(1))
+            }
             let fresh = "An urn contains 9 amber beads. (a) Count the beads. (b) Evaluate t² + 1 for t = 3."
             let graph = try Self.chartPage()
             let note = PDFAnnotation(bounds: CGRect(x: 40, y: 430, width: 420, height: 120), forType: .freeText, withProperties: nil)
@@ -148,7 +166,7 @@ struct PracticePilotTests {
             try #require(freshPDF.write(to: root.deletingLastPathComponent().appendingPathComponent("Beads.pdf")))
             try Data(target.uuidString.utf8).write(to: root.appendingPathComponent("lectern-format-target"))
             try Data().write(to: root.appendingPathComponent("lectern-ask-fixture"), options: .withoutOverwriting)
-            try bytes.write(to: root.deletingLastPathComponent().appendingPathComponent("Pilot.json"), options: .withoutOverwriting)
+            try JSONEncoder().encode(template).write(to: root.deletingLastPathComponent().appendingPathComponent("Pilot.json"), options: .withoutOverwriting)
             return
         }
         let pilot = try JSONDecoder().decode(PracticePilot.self, from: bytes)
@@ -539,5 +557,138 @@ extension PracticePilotTests {
         let reopened = try await open()
         #expect(reopened.tasks.map(\.id) == session.tasks.map(\.id) && reopened.answers == [.text("")])
         #expect(reopened.before.levels[first.id] == .shaky)
+    }
+}
+
+extension PracticePilotTests {
+    @Test func moduleEntryAndPersistence() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let id = try await store.createModule(name: "Practice").id
+        let controller = TopicController(moduleID: id)
+        #expect(try await PracticeSession.openLinked(.module, store: store, controller: controller) == nil)
+        let pdf = PDFDocument()
+        pdf.insert(try Self.chartPage(), at: 0)
+        let data = try #require(pdf.dataRepresentation())
+        var sheet = PracticeFile(name: "Chart", kind: .exercises,
+                                 questions: ["Read: (a) Find v². (b) Explain.", "Add.", "Check.", "Hidden.", "Concealed."]
+                                    .map { .init(page: 1, text: $0, type: "Task") },
+                                 pageCount: 1, digest: PromptBuilder.hash(data))
+        var layout = ExerciseLayout(partStarts: ["(a) Find","(b) Explain"], mathSpans: [])
+        let box = FigureBox(page: 1, part: 0, x: 0.1, y: 0.34, width: 0.8, height: 0.36)
+        layout.figures = [box]
+        sheet.layouts = [0: layout]
+        let graphic = PracticeFigure(file: sheet, index: 0, box: box, adjusted: false)
+        sheet.review = .init(figures: [0: [graphic]], finished: true)
+        let file = sheet
+        let alt = try Self.qaPDF("Other example"), exam = try Self.qaPDF("Exam"), note = try Self.qaPDF("Notes")
+        let more = PracticeFile(name: "Alternate", kind: .exercises,
+                                questions: [.init(page: 1, text: "A different question.", type: "Task")],
+                                pageCount: 1, digest: PromptBuilder.hash(alt))
+        let final = PracticeFile(name: "Exam", kind: .exam, questions: more.questions, pageCount: 1, digest: PromptBuilder.hash(exam))
+        let other = PracticeFile(name: "Notes", kind: .other, questions: [], pageCount: 1, digest: PromptBuilder.hash(note),
+                                 notes: [.init(page: 1, text: "Notes")])
+        _ = try await store.addPractice([(file,data),(more,alt),(final,exam),(other,note)], moduleID: id)
+        let a = TopicMap.Part(title: "A", sources: []), b = TopicMap.Part(title: "B", sources: [])
+        let hidden = TopicMap.Part(title: "Hidden", sources: [], hidden: true)
+        let first = TopicMap.Topic(title: "One", parts: [a,hidden], pinned: true)
+        let later = TopicMap.Topic(title: "Two", parts: [b])
+        let concealed = TopicMap.Topic(title: "Concealed", parts: [.init(title: "C", sources: [])], hidden: true)
+        let initial = try await store.changeWorkspace(id) { @Sendable value, _ in
+            var map = TopicMap()
+            map.contents.topics = [later,concealed,first]
+            map.contents.evidence = [
+                .init(fileID: file.id, question: 1, partID: b.id),
+                .init(fileID: file.id, question: 1, partID: a.id),
+                .init(fileID: file.id, question: 2, partID: a.id),
+                .init(fileID: file.id, question: 3, partID: b.id),
+                .init(fileID: file.id, question: 4, partID: hidden.id),
+                .init(fileID: file.id, question: 5, partID: concealed.parts[0].id),
+                .init(fileID: file.id, question: 88, partID: b.id),
+                .init(fileID: more.id, question: 1, partID: a.id),
+                .init(fileID: final.id, question: 1, partID: a.id),
+                .init(fileID: other.id, question: 1, partID: a.id)
+            ]
+            value.map = map
+        }
+        var key = try #require(PracticePilot.template(topicID: later.id, file: file, workspace: initial))
+        for i in key.entries.indices {
+            key.entries[i].verified = true
+            key.entries[i].solutionPage = 1
+            key.entries[i].solution = "Verified"
+        }
+        func open() async throws -> PracticeSession {
+            controller.workspace = try await store.workspace(id)
+            let session = try await PracticeSession.openLinked(.module, store: store, controller: controller, supplied: [key])
+            return try #require(session)
+        }
+        func finish(_ session: PracticeSession, _ verdict: PracticeVerdict) async throws {
+            session.answers = [.text("work")]
+            await session.submit()
+            session.verdict = verdict
+            await session.advance { attempt in
+                controller.workspace = try await store.savePracticeAttempt(attempt, moduleID: id, revision: controller.workspace.revision,
+                                                                          pilot: session.source(for: attempt.taskID))
+            }
+            try #require(session.error == nil)
+        }
+        let skipped = try await open()
+        #expect(skipped.tasks.map(\.title) == ["Question 1","Question 3","Question 2","Question 1"])
+        #expect(skipped.tasks.map(\.source) == ["Chart","Chart","Chart","Alternate"])
+        #expect(skipped.tasks.map(\.id) == controller.modulePractice.plan(now: Date()).ids)
+        try await finish(skipped, .missed)
+        while !skipped.ended { skipped.skip() }
+        #expect(try await store.workspace(id) == initial)
+        let one = try await open()
+        let q = try #require(one.current)
+        #expect(!q.supplied && q.task.parts.count == 2 && q.part.skillID == a.id)
+        #expect(one.source(for: q.task.id)?.topicID == first.id)
+        #expect(one.visuals(q, file: file).images == [graphic] && PracticeText(q.part.prompt).preview != nil)
+        try await finish(one, .missed)
+        try await finish(one, .gotIt)
+        #expect(one.current?.supplied == true && one.current?.pages?.solution == 1 && one.current?.part.solution == "Verified")
+        try await finish(one, .gotIt)
+        one.skip()
+        one.skip()
+        #expect(one.ended && one.finished.count == 2)
+        let saved = try await LibraryStore(rootURL: root).workspace(id)
+        #expect(saved.practice?.attempts == one.finished)
+        #expect(one.finished.allSatisfy { $0.scope == .module && $0.sessionID == one.id })
+        #expect(saved.practice?.goodSessions == [a.id: 0, b.id: 1])
+        #expect(saved.files == initial.files && saved.map == initial.map)
+        // Old readers see the appropriate source topic, even in a mixed session.
+        struct Previous: Decodable { let scope: PracticeScope }
+        let legacy = try JSONDecoder().decode([Previous].self, from: JSONEncoder().encode(one.finished))
+        #expect(legacy.map(\.scope) == [.topic(first.id), .topic(later.id)])
+        let two = try await open()
+        #expect(two.tasks.map(\.source) == ["Alternate","Chart"])
+        #expect(two.current?.part.skillID == a.id && two.id != one.id)
+        try await finish(two, .gotIt)
+        try await finish(two, .gotIt)
+        #expect(controller.workspace.practice?.goodSessions[a.id] == 1)
+        let repeatPlan = controller.modulePractice.plan(now: Date())
+        #expect(repeatPlan.repeating && repeatPlan.count == 4)
+        #expect(ModulePracticeAction.caption(repeatPlan).contains("Nothing due"))
+        let three = try await open()
+        #expect(three.tasks.map(\.id) == repeatPlan.ids)
+        try await finish(three, .gotIt)
+        try await finish(three, .gotIt)
+        #expect(controller.workspace.practice?.goodSessions[a.id] == 2)
+        let options = try #require(PracticeSettings(length: 1, shuffle: true))
+        let prior = controller.workspace
+        let configured = try await store.setPracticeSettings(options, moduleID: id, revision: prior.revision)
+        #expect(configured.practice == prior.practice && configured.map == prior.map && configured.files == prior.files)
+        let short = try await open()
+        #expect(short.tasks.count == 1 && controller.modulePractice.plan(now: Date()).count == 1)
+        short.skip()
+        #expect(try await store.workspace(id) == configured)
+        let sequential = try await PracticeSession.openTopic(first.id, store: store, controller: controller)
+        #expect(sequential?.tasks.map(\.title) == ["Question 1","Question 2","Question 1"])
+        let snapshot = try await store.workspace(id)
+        _ = try await store.setModuleArchived(moduleID: id, archived: true)
+        await #expect(throws: LibraryError.self) { _ = try await open() }
+        #expect(try await store.workspace(id) == snapshot)
     }
 }
