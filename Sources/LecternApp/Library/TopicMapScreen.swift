@@ -37,6 +37,11 @@ struct TopicMapScreen: View {
     @State private var preparation: Task<Void, Never>?
     @State private var activeSheets: [PracticePilot] = []
 
+    private var practiceAction: ((PracticeScope) -> Void)? {
+        guard !opening, !busy, !app.isArchived(controller.moduleID) else { return nil }
+        return { scope in practiceLinked(scope) }
+    }
+
     private var start: ((PracticeScope) -> Void)? {
         guard QAFixture.isQA, !app.isArchived(controller.moduleID) else { return nil }
         return { scope in
@@ -58,8 +63,7 @@ struct TopicMapScreen: View {
     }
 
     @ViewBuilder private var mapBody: some View {
-        let material = activeSheets.isEmpty ? nil : try? activeSheets.flatMap { try $0.material(in: controller.workspace) }
-        let progress = PracticeProgress(workspace: controller.workspace, material: material)
+        let progress = PracticeProgress(workspace: controller.workspace, linked: controller.catalog)
         // Worked out once per update. Large maps have hundreds of parts.
         let topics = topics, extra = extra
         let topic = topics.first { $0.id == selected } ?? topics.first
@@ -105,7 +109,8 @@ struct TopicMapScreen: View {
                 }
                 if let error = controller.error { ErrorBanner(message: error) }
                 HStack(alignment: .top, spacing: 20) {
-                    TopicIndex(topics: topics, groups: map.themes, progress: progress, practice: start,
+                    TopicIndex(topics: topics, groups: map.themes, progress: progress,
+                               practice: practiceAction,
                                names: Dictionary(uniqueKeysWithValues: app.lectureRows(in: controller.moduleID).map { ($0.id, $0.name) }),
                                current: unmatched && !extra.isEmpty ? nil : topic?.id, extra: extra.count, open: $openTheme) { id in
                         rememberedPages = [:]
@@ -205,16 +210,15 @@ struct TopicMapScreen: View {
     }
 
     @ViewBuilder private func controls(_ id: UUID, _ progress: PracticeProgress) -> some View {
-        let skills = Set(map.topics.first(where: { $0.id == id })?.visibleSkills.map(\.id) ?? [])
-        let linked = Set(map.evidence.filter { $0.partID.map(skills.contains) == true }.map(\.fileID))
+        let linked = Set(controller.catalog.sheets(for: .topic(id)).map(\.fileID))
         let eligible = files.filter { $0.kind == .exercises && linked.contains($0.id) }
         if !eligible.isEmpty && !app.isArchived(controller.moduleID) {
             HStack(spacing: 12) {
-                if activeSheets.first?.topicID == id, let level = progress.levels[id] {
+                if let level = progress.levels[id] {
                     PracticeRing(level: level)
                     Text(level.label)
                 }
-                Button("Practice topic") { practiceTopic(id) }
+                Button("Practice topic") { practiceLinked(.topic(id)) }
                     .buttonStyle(PrimaryButtonStyle()).disabled(opening || busy)
                 Menu {
                     Button("Open local answer key…") { choosePilot(id) }
@@ -241,20 +245,19 @@ struct TopicMapScreen: View {
         }
     }
 
-    private func practiceTopic(_ id: UUID) {
+    private func practiceLinked(_ scope: PracticeScope) {
         guard !opening else { return }
         opening = true
         preparation = Task {
             defer { opening = false; preparation = nil }
-            await controller.preparePractice(id, app: app)
+            await controller.preparePractice(scope, app: app)
             guard !Task.isCancelled else { return }
             do {
-                guard let next = try await PracticeSession.openTopic(id, store: app.store, controller: controller, supplied: activeSheets) else {
+                guard let next = try await PracticeSession.openLinked(scope, store: app.store, controller: controller, supplied: activeSheets) else {
                     pilotError = "No indexed exercises link to this topic. Update the topic map and try again."
                     return
                 }
                 guard !Task.isCancelled else { return }
-                activeSheets = next.sheets
                 session = next
             } catch {
                 pilotError = "Could not open the linked exercises. Check the PDFs in Practice material and reopen the topic map."
@@ -291,7 +294,8 @@ struct TopicMapScreen: View {
                 let data = try Data(contentsOf: url)
                 session = try await PracticeSession.openSheet(data, topicID: id,
                                                                store: app.store, controller: controller)
-                activeSheets = session?.sheets ?? []
+                activeSheets.removeAll { $0.topicID == id && $0.fileID == session?.sheets.first?.fileID }
+                activeSheets += session?.sheets ?? []
             } catch {
                 pilotError = "Check that the template and answer key match this topic and exercise revision. Save a new template if the source changed."
             }
@@ -494,6 +498,7 @@ private struct TopicExplanation: View {
 }
 
 struct ExplanationContent: View {
+    @Environment(\.self) private var environment
     let detail: TopicMap.Explanation
     let writing: Bool
 
@@ -510,16 +515,18 @@ struct ExplanationContent: View {
     }
 
     @ViewBuilder private func field(_ text: String, caret: Bool, emphasized: Bool = false, paragraphs: Bool = false) -> some View {
-        // Keep streaming native. Once saved, never split a formula or load a web view per paragraph.
-        if !writing, let preview = MathPreviewAnalysis(text: text).mathText {
-            ExplanationMath(text: text, preview: preview, emphasized: emphasized).id(text)
+        let color = Theme.ai.resolve(in: environment)
+        let stream = TopicMathStream(text, writing: caret, caret: caret, still: environment.accessibilityReduceMotion,
+                                     ink: "color(srgb \(color.red) \(color.green) \(color.blue) / \(color.opacity))")
+        if stream.hasMath {
+            ExplanationMath(text: text, stream: stream, emphasized: emphasized)
         } else if paragraphs {
-            let parts = text.components(separatedBy: "\n\n")
+            let parts = stream.placeholder.components(separatedBy: "\n\n")
             ForEach(Array(parts.enumerated()), id: \.offset) { i, part in
                 ExplanationText(text: part, writing: caret && i == parts.count - 1)
             }
         } else {
-            ExplanationText(text: text, writing: caret, emphasized: emphasized)
+            ExplanationText(text: stream.placeholder, writing: caret, emphasized: emphasized)
         }
     }
 }

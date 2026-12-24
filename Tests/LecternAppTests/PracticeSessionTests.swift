@@ -205,3 +205,55 @@ extension PracticeSessionTests {
         }
     }
 }
+
+extension PracticeSessionTests {
+    @Test func contextIsDisplayOnly() throws {
+        let session = try fixture([.written, .written])
+        var task = session.tasks[0]
+        let cite = "7. Chapter 4.2, Problem 6, p. 122"
+        let stem = #"Evaluate \(r^2\) below."#
+        task.facts = "Page 2\n\n" + cite + "\n" + stem
+        #expect(PracticePresentation.context(task) == stem)
+        #expect(task.facts.contains(cite))
+        task.parts.removeLast()
+        #expect(PracticePresentation.context(task).isEmpty)
+        #expect(PracticePresentation.prompt(cite + "\n" + stem) == stem)
+        for literal in [cite, "2. Compare Chapter 4.\nExplain.", cite + " when x = 2.\nExplain.", "See page 2.\nExplain."] {
+            #expect(PracticePresentation.prompt(literal) == literal)
+        }
+        let item = try #require(session.current)
+        #expect(!PracticePresentation.needsPage(item, comparison: .ready))
+        #expect(PracticePresentation.needsPage(item, comparison: .missingContext))
+    }
+
+    @Test func escapeClearsEditorWithoutChangingPractice() async throws {
+        let app = NSApplication.shared
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 640, height: 440), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        let session = try fixture([.written])
+        session.answers = [.text("draft")]
+        let host = NSHostingView(rootView: KeyMonitor(handler: PracticePresentation.handleEscape))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        defer { window.contentView = nil }
+        let editor = NSTextView(frame: .init(x: 0, y: 0, width: 240, height: 180))
+        host.addSubview(editor)
+        editor.string = "draft"
+        func escape() throws {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: Key.escape))
+            try #require(event.window === window)
+            app.sendEvent(event)
+        }
+        for _ in 0..<2 {
+            try #require(window.makeFirstResponder(editor))
+            try escape()
+            #expect(window.firstResponder !== editor && editor.string == "draft")
+            try escape()
+            #expect(!session.ended && session.finished.isEmpty && session.answers == [.text("draft")])
+            await session.submit()
+            session.revise()
+        }
+    }
+}

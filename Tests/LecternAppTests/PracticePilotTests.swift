@@ -96,7 +96,7 @@ struct PracticePilotTests {
         }
         let bytes = try JSONEncoder().encode(template)
         if path != nil {
-            let draw = "A jar holds 8 green and 4 blue tiles. (a) Count all tiles. (b) Find the blue fraction. (c) Draw twice without replacement. (d) Contrast your estimate with (a) and explain."
+            let draw = "7. Chapter 4.2, Problem 6, p. 122\nA jar holds 8 green and 4 blue tiles. (a) Count all tiles. (b) Find the blue fraction. (c) Draw twice without replacement using the diagram below. (d) Contrast your estimate with (a) and explain."
             let data = try Self.qaPDF(draw)
             let sheet = PracticeFile(name: "Tiles", kind: .exercises,
                                      questions: [.init(page: 1, text: draw, type: "Calculation")],
@@ -104,8 +104,22 @@ struct PracticePilotTests {
             _ = try await store.addPractice([(sheet, data)], moduleID: module.id)
             let draws = TopicMap.Topic(title: "Random draws", parts: [.init(title: "Count outcomes", sources: skill.sources)])
             let target = draws.parts[0].id
+            let review = TopicMap.Topic(title: "Mixed review", parts: [.init(title: "Compare", sources: skill.sources)])
+            let extras = (1...15).map { TopicMap.Topic(title: "Reading \($0)", parts: [.init(title: "Review", sources: skill.sources)]) }
+            let hash = try LibraryLayout.assetHash(store.sourceURL(moduleID: module.id, lectureID: lecture.id))
             _ = try await store.changeWorkspace(module.id) { @Sendable value, _ in
-                value.map?.contents.topics.append(draws)
+                value.map?.readings[lecture.id] = .init(digest: hash, skills: [])
+                value.map?.contents.topics = [draws, review, topic, other, algebra, empty] + extras
+                value.map?.contents.themes = [
+                    .init(name: "Draws and models", topicIDs: [review.id, draws.id]),
+                    .init(name: "Calculations", topicIDs: [topic.id, other.id, algebra.id]),
+                    .init(name: "Reading only", topicIDs: [empty.id] + extras.map(\.id))
+                ]
+                value.map?.contents.evidence.append(.init(fileID: sheet.id, question: 1, partID: review.parts[0].id))
+                value.map?.contents.evidence.append(.init(fileID: file.id, question: 6, partID: review.parts[0].id))
+                for i in value.files.indices where value.files[i].id != sheet.id {
+                    value.files[i].review = .init(finished: true)
+                }
                 value.map?.contents.evidence.append(.init(fileID: sheet.id, question: 1, partID: target))
                 value.map?.material = Dictionary(uniqueKeysWithValues: value.files.map { ($0.id, $0.kind) })
             }
@@ -397,5 +411,84 @@ extension PracticePilotTests {
         let requests = await provider.requests
         #expect(requests.count == 1 && requests.first?.pdf == pdf)
         #expect(controller.workspace.files[1] == second && controller.workspace.map == old.map)
+    }
+}
+
+extension PracticePilotTests {
+    @Test func themeUsesDisplayedOrderAndPreservesFirstOwnership() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let id = try await store.createModule(name: "Themes").id
+        let pdf = try Self.qaPDF("Exercises"), examPDF = try Self.qaPDF("Final")
+        let questions = ["Only later.", "Pick colours: (a) Count reds. (b) Count blues.", "Hidden.", "Only first."]
+        let file = PracticeFile(name: "One", kind: .exercises, questions: questions.map { .init(page: 1, text: $0, type: "Task") },
+                                pageCount: 1, digest: PromptBuilder.hash(pdf))
+        let exam = PracticeFile(name: "Exam", kind: .exam, questions: file.questions, pageCount: 1, digest: PromptBuilder.hash(examPDF))
+        _ = try await store.addPractice([(file, pdf), (exam, examPDF)], moduleID: id)
+        let a = TopicMap.Part(title: "A", sources: []), b = TopicMap.Part(title: "B", sources: [])
+        let hidden = TopicMap.Part(title: "Concealed", sources: [], hidden: true)
+        let first = TopicMap.Topic(title: "Pinned", parts: [a, hidden], pinned: true)
+        let later = TopicMap.Topic(title: "Later", parts: [b])
+        let rest = (1...18).map { TopicMap.Topic(title: "Other \($0)") }
+        let theme = TopicMap.Group(name: "Mix", topicIDs: [later.id, first.id])
+        let empty = TopicMap.Group(name: "Empty", topicIDs: rest.map(\.id))
+        let workspace = try await store.changeWorkspace(id) { @Sendable value, _ in
+            var map = TopicMap()
+            map.contents.topics = [later, first] + rest
+            map.contents.themes = [theme, empty]
+            map.contents.evidence = [
+                .init(fileID: file.id, question: 2, partID: b.id),
+                .init(fileID: file.id, question: 4, partID: a.id),
+                .init(fileID: file.id, question: 1, partID: b.id),
+                .init(fileID: file.id, question: 3, partID: hidden.id),
+                .init(fileID: file.id, question: 2, partID: a.id),
+                .init(fileID: file.id, question: 99, partID: b.id),
+                .init(fileID: exam.id, question: 3, partID: b.id)
+            ]
+            value.map = map
+        }
+        let controller = TopicController(moduleID: id)
+        controller.workspace = workspace
+        let progress = PracticeProgress(workspace: workspace, linked: controller.catalog)
+        #expect(progress.summary(theme.topicIDs).taskIDs.count == 3)
+        #expect(try await PracticeSession.openLinked(.theme(empty.id), store: store, controller: controller) == nil)
+        var key = try #require(PracticePilot.template(topicID: later.id, file: file, workspace: workspace))
+        for i in key.entries.indices {
+            key.entries[i].verified = true
+            key.entries[i].solution = "Later key"
+        }
+        func open() async throws -> PracticeSession {
+            let session = try await PracticeSession.openLinked(.theme(theme.id), store: store, controller: controller, supplied: [key])
+            return try #require(session)
+        }
+        let skipped = try await open()
+        #expect(skipped.tasks.map(\.title) == ["Question 2", "Question 4", "Question 1"])
+        while !skipped.ended { skipped.skip() }
+        #expect(try await store.workspace(id) == workspace)
+        let session = try await open()
+        #expect(session.current?.supplied == false && session.current?.task.parts.count == 2)
+        #expect(session.source(for: session.tasks[0].id)?.topicID == first.id)
+        #expect(session.current?.pages?.question == 2)
+        for _ in 0..<2 {
+            session.answers = [.text("attempt")]
+            await session.submit()
+            session.verdict = .gotIt
+            await session.advance { attempt in
+                controller.workspace = try await store.savePracticeAttempt(attempt, moduleID: id, revision: workspace.revision,
+                                                                          pilot: session.source(for: attempt.taskID))
+            }
+        }
+        #expect(session.current?.pages?.question == 4)
+        session.skip()
+        #expect(session.current?.pages?.question == 1 && session.current?.supplied == true)
+        session.skip()
+        let record = try #require(controller.workspace.practice)
+        #expect(record.attempts.count == 1 && record.attempts[0].scope == .theme(theme.id))
+        #expect(record.goodSessions == [a.id: 1])
+        let reopened = try await open()
+        #expect(reopened.tasks.map(\.id) == session.tasks.map(\.id) && reopened.answers == [.text("")])
+        #expect(reopened.before.levels[first.id] == .shaky)
     }
 }

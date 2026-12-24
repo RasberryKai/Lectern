@@ -138,12 +138,12 @@ public struct PracticeProgress: Sendable {
     public private(set) var levels = [UUID: PracticeLevel]()
     private var taskIDs = [UUID: Set<UUID>]()
 
-    public init(workspace: ModuleWorkspace, material: [PracticeTask]? = nil) {
+    public init(workspace: ModuleWorkspace, material: [PracticeTask]? = nil, linked: PracticeCatalog? = nil) {
         guard let map = workspace.map else { return }
         let record = workspace.practice ?? PracticeRecord()
         let counts = record.goodSessions
-        var bySkill = [UUID: Set<UUID>]()
-        for task in material ?? record.tasks {
+        var bySkill = linked?.bySkill ?? [:]
+        for task in material ?? (linked == nil ? record.tasks : []) {
             for part in task.parts { bySkill[part.skillID, default: []].insert(task.id) }
         }
         for topic in map.topics where !topic.hidden {
@@ -173,7 +173,15 @@ extension LibraryStore {
         try changeWorkspace(moduleID, expected: revision) { workspace, _ in
             var record = workspace.practice ?? PracticeRecord()
             if let pilot {
-                guard attempt.scope == .topic(pilot.topicID) else { throw LectureError.staleSnapshot }
+                switch attempt.scope {
+                case .topic(let topic):
+                    guard topic == pilot.topicID else { throw LectureError.staleSnapshot }
+                case .theme:
+                    let owner = PracticeCatalog(workspace).sheets(for: attempt.scope).first { sheet in
+                        sheet.entries.contains { sheet.taskID($0) == attempt.taskID }
+                    }
+                    guard owner?.topicID == pilot.topicID, owner?.fileID == pilot.fileID else { throw LectureError.staleSnapshot }
+                }
                 try record.append(attempt, material: pilot.material(in: workspace))
             } else {
                 try record.append(attempt)

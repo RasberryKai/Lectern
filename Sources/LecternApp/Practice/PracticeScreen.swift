@@ -24,6 +24,10 @@ struct PracticeScreen: View {
                 }
             }
         }.foregroundStyle(Theme.ink).font(Theme.selectionLabel)
+            .background(KeyMonitor(allowsShortcutsInReadOnlyText: true) { event, editing in
+                guard preview == nil else { return false }
+                return PracticePresentation.handleEscape(event, editing: editing)
+            })
             .onDisappear { session.comparison.cancel() }
             .sheet(item: $preview) { item in
                 TopicPageWindow(item: item, memory: $memory).frame(minWidth: 820, minHeight: 540)
@@ -78,20 +82,26 @@ struct PracticeScreen: View {
                 if let module = app.module(controller.moduleID) { ModuleTile(look: module.look, size: 22) }
                 PracticeText(task.source, ink: Theme.quiet, emphasized: true).eyebrow()
             }
-            VStack(alignment: .leading, spacing: 6) {
-                PracticeText(task.title, emphasized: true).font(Theme.heading(24))
-                if session.isTheme, let topic = session.topics.first(where: { topic in
-                    topic.visibleSkills.contains { $0.id == item.part.skillID }
-                }) { PracticeText(topic.title, ink: Theme.quiet).font(Theme.body).foregroundStyle(Theme.quiet) }
-            }
-            PracticeText(task.facts).lineSpacing(6)
-            if task.requiresOriginal == true {
-                Text("Use the original PDF for this question.").font(Theme.small).foregroundStyle(Theme.quiet)
+            if item.fileID != nil {
+                let context = PracticePresentation.context(task)
+                if !context.isEmpty {
+                    PracticeText(context, emphasized: true)
+                        .font(Theme.heading(20, weight: .semibold)).lineSpacing(3)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    PracticeText(task.title, emphasized: true).font(Theme.heading(24))
+                    if session.isTheme, let topic = session.topics.first(where: { topic in
+                        topic.visibleSkills.contains { $0.id == item.part.skillID }
+                    }) { PracticeText(topic.title, ink: Theme.quiet).font(Theme.body).foregroundStyle(Theme.quiet) }
+                }
+                PracticeText(task.facts).lineSpacing(6)
             }
             if let fileID = item.fileID, let pages = item.pages,
                let file = controller.workspace.files.first(where: { $0.id == fileID }) {
-                if let source = TopicSource.practice(file, numbers: [pages.question]) {
-                    Button("Open original page") { show(source) }.buttonStyle(SecondaryButtonStyle())
+                if PracticePresentation.needsPage(item, comparison: session.comparison.state(for: item)),
+                   let source = TopicSource.practice(file, numbers: [pages.question]) {
+                    Button("View source page") { show(source) }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
                 }
                 if session.feedback != nil, let page = pages.solution {
                     Button("Open solution · page \(page)") {
@@ -163,7 +173,9 @@ struct PracticeScreen: View {
             PracticeText(item.task.parts.count > 1 ? "Part " + letter(item.index) + suffix : "Your answer",
                          ink: Theme.quiet, emphasized: true)
                 .eyebrow()
-            PracticeText(part.prompt, emphasized: true)
+            let prompt = item.fileID != nil && item.task.parts.count == 1
+                ? PracticePresentation.prompt(part.prompt) : part.prompt
+            PracticeText(prompt, emphasized: true)
                 .font(Theme.heading(20, weight: .semibold)).lineSpacing(3)
             if let given = part.given { PracticeText(given).panel(padding: 10, fill: Theme.inset) }
             PracticeFields(session: session, item: item).padding(.top, 6)

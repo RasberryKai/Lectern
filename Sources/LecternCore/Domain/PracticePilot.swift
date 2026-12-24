@@ -48,6 +48,21 @@ public struct PracticePilot: Codable, Sendable {
         return Self(topicID: topicID, fileID: file.id, digest: file.digest, entries: entries)
     }
 
+    func taskID(_ entry: Entry) -> UUID {
+        // Stable across sessions and key edits, distinct after source or index replacement.
+        let identity = "\(fileID)/\(digest)/\(entry.question)/\(entry.page)/\(entry.questionDigest)"
+        let hash = PromptBuilder.hash(identity)
+        let uuid = [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map { range in
+            String(hash.dropFirst(range.lowerBound).prefix(range.count))
+        }.joined(separator: "-")
+        return UUID(uuidString: uuid)!
+    }
+
+    // Keep the winning topic's exact sheet and key together, even on overlapping links.
+    package func applying(_ supplied: [Self], in workspace: ModuleWorkspace) -> Self {
+        supplied.first { $0.topicID == topicID && $0.fileID == fileID && (try? $0.material(in: workspace)) != nil } ?? self
+    }
+
     public func material(in workspace: ModuleWorkspace) throws -> [PracticeTask] {
         let invalid = LibraryError.invalid("This pilot does not match the linked exercise questions. Save a fresh template and verify the key.")
         guard let file = workspace.files.first(where: { $0.id == fileID && $0.digest == digest }),
@@ -79,13 +94,7 @@ public struct PracticePilot: Codable, Sendable {
                     field = .solve(content)
                 }
             }
-            // Stable across sessions and key edits, distinct after source or index replacement.
-            let identity = "\(fileID)/\(digest)/\(entry.question)/\(entry.page)/\(entry.questionDigest)"
-            let hash = PromptBuilder.hash(identity)
-            let uuid = [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map { range in
-                String(hash.dropFirst(range.lowerBound).prefix(range.count))
-            }.joined(separator: "-")
-            guard let id = UUID(uuidString: uuid) else { throw invalid }
+            let id = taskID(entry)
             // A verified key describes the entire question. Never infer a key-to-part mapping.
             let raw = file.review?.raw.contains(entry.question - 1) == true
             let needsPage = file.review?.needsPage.contains(entry.question - 1)

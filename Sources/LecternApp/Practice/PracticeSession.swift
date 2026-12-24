@@ -218,40 +218,47 @@ import SwiftUI
     }
 
     static func sheet(_ pilot: PracticePilot, topicID: UUID, workspace: ModuleWorkspace) throws -> PracticeSession {
-        try makeSession([pilot], topicID: topicID, workspace: workspace)
+        try makeSession([pilot], scope: .topic(topicID), workspace: workspace, catalog: PracticeCatalog(workspace))
     }
 
     static func openTopic(_ topicID: UUID, store: LibraryStore, controller: TopicController,
                           supplied: [PracticePilot] = []) async throws -> PracticeSession? {
+        try await openLinked(.topic(topicID), store: store, controller: controller, supplied: supplied)
+    }
+
+    static func openLinked(_ scope: PracticeScope, store: LibraryStore, controller: TopicController,
+                           supplied: [PracticePilot] = []) async throws -> PracticeSession? {
         let workspace = try await store.workspace(controller.moduleID)
-        let sheets = workspace.files.compactMap { file -> PracticePilot? in
-            guard let blank = PracticePilot.template(topicID: topicID, file: file, workspace: workspace) else { return nil }
-            // Reuse a deliberately opened local key only while the exact original still matches.
-            if let loaded = supplied.first(where: { $0.fileID == file.id && $0.topicID == topicID }),
-               (try? loaded.material(in: workspace)) != nil { return loaded }
-            return blank
-        }
+        let catalog = PracticeCatalog(workspace)
+        let sheets = catalog.sheets(for: scope).map { $0.applying(supplied, in: workspace) }
         guard !sheets.isEmpty else { return nil }
-        for sheet in sheets {
+        var checked = Set<UUID>()
+        for sheet in sheets where checked.insert(sheet.fileID).inserted {
             guard let file = workspace.files.first(where: { $0.id == sheet.fileID }) else { throw LectureError.staleSnapshot }
             _ = try await store.practicePDF(moduleID: controller.moduleID, file: file)
         }
         guard controller.workspace.revision == workspace.revision else { throw LectureError.staleSnapshot }
-        return try makeSession(sheets, topicID: topicID, workspace: workspace)
+        return try makeSession(sheets, scope: scope, workspace: workspace, catalog: catalog)
     }
 
-    private static func makeSession(_ sheets: [PracticePilot], topicID: UUID, workspace: ModuleWorkspace) throws -> PracticeSession {
+    private static func makeSession(_ sheets: [PracticePilot], scope: PracticeScope, workspace: ModuleWorkspace,
+                                    catalog: PracticeCatalog) throws -> PracticeSession {
+        let topics = catalog.members(scope)
+        let name: String?
+        switch scope {
+        case .topic: name = topics.first?.title
+        case .theme(let id): name = workspace.map?.themes.first { $0.id == id }?.name
+        }
         var tasks = [PracticeTask]()
         var sources = [UUID: (sheet: PracticePilot, index: Int)]()
         for sheet in sheets {
-            guard sheet.topicID == topicID else { throw LectureError.staleSnapshot }
-            for (index, task) in try sheet.material(in: workspace).enumerated() {
+            guard topics.contains(where: { $0.id == sheet.topicID }) else { throw LectureError.staleSnapshot }
+            for (index, task) in try sheet.material(in: workspace).enumerated() where sources[task.id] == nil {
                 tasks.append(task)
                 sources[task.id] = (sheet, index)
             }
         }
-        guard let topic = workspace.map?.topics.first(where: { $0.id == topicID }),
-              let session = PracticeSession(scope: .topic(topicID), name: topic.title, topics: [topic],
+        guard let name, let session = PracticeSession(scope: scope, name: name, topics: topics,
                                             tasks: tasks, before: PracticeProgress(workspace: workspace, material: tasks),
                                             check: Feedback.deterministic) else { throw LectureError.staleSnapshot }
         session.sheets = sheets

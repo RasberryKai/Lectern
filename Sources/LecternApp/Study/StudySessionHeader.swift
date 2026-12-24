@@ -37,9 +37,13 @@ struct StudySessionHeader: View {
                             .accessibilityLabel("Session settings: \(custom.accessibilitySummary)")
                     }
                     if let endSession {
-                        Button(action: endSession) {
-                            HStack { Text("End session"); ShortcutKey(text: "Esc") }
-                        }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+                        if practice {
+                            Button("End session", action: endSession).buttonStyle(SecondaryButtonStyle())
+                        } else {
+                            Button(action: endSession) {
+                                HStack { Text("End session"); ShortcutKey(text: "Esc") }
+                            }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+                        }
                     }
                     if isStudying { paneToggle }
                 }

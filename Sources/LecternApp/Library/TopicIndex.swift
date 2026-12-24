@@ -57,16 +57,16 @@ struct TopicIndex: View {
                                 }
                                 if expanded {
                                     VStack(spacing: 2) {
-                                        if showLevels && !summary.taskIDs.isEmpty {
+                                        if words.isEmpty {
                                             Button { practice?(.theme(group.id)) } label: {
                                                 HStack(spacing: 8) {
                                                     Image(systemName: "pencil")
                                                     Text("Practice theme").font(Theme.selectionLabel.bold())
                                                     Spacer()
-                                                    Text(Format.count(summary.taskIDs.count, "task"))
+                                                    Text(summary.taskIDs.isEmpty ? "No exercises" : Format.count(summary.taskIDs.count, "question"))
                                                         .font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
                                                 }.padding(.horizontal, 10)
-                                            }.buttonStyle(QuietButtonStyle(color: Theme.accentText)).disabled(practice == nil)
+                                            }.buttonStyle(QuietButtonStyle(color: Theme.accentText)).disabled(practice == nil || summary.taskIDs.isEmpty)
                                         }
                                         ForEach(members) { hit in row(hit, group: group.id) }
                                     }.padding(.leading, 8)
