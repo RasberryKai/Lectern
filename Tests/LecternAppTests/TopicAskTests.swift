@@ -10,9 +10,21 @@ import Testing
 private actor MapProvider: AIProvider {
     nonisolated let backend: AIBackend
     let lecture: UUID
+    private(set) var firstRetryPrompt: String?
     init(_ backend: AIBackend, lecture: UUID) { self.backend = backend; self.lecture = lecture }
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        if request.prompt.contains("Student: retry fixture"), request.outputSchemaOverride?.contains(#""pages""#) == true {
+            if let previous = firstRetryPrompt {
+                guard request.prompt == previous, request.prompt.contains("Saved notes") else {
+                    throw AIError.invalidResponse("The retry changed the selection or attachment.")
+                }
+            } else {
+                firstRetryPrompt = request.prompt
+                if request.prompt.contains("retry fixture stop") { try await Task.sleep(for: .seconds(60)) }
+                throw AIError.transport("Offline")
+            }
+        }
         if request.prompt.contains("Student: wait") { try await Task.sleep(for: .seconds(60)) }
         if request.prompt.contains("Student: fail") { throw AIError.configuration("Sign in first.") }
         if request.outputSchemaOverride?.contains(#""edits""#) == true {
@@ -32,6 +44,7 @@ struct TopicAskTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-topic-ask-\(UUID())")
         let app: AppModel
         let controller: TopicController
+        let providers: [MapProvider]
 
         @MainActor init() async throws {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -48,7 +61,8 @@ struct TopicAskTests {
             ])
             let workspace = try await JobRunner(store: store, providers: [reading])
                 .generateMap(module.id, backend: .claudeCLI, model: "opus") { _, _, _ in }
-            app = AppModel(store: store, fixtureProviders: AIBackend.allCases.map { MapProvider($0, lecture: lecture.id) })
+            providers = AIBackend.allCases.map { MapProvider($0, lecture: lecture.id) }
+            app = AppModel(store: store, fixtureProviders: providers)
             controller = app.topics(module.id)
             controller.workspace = workspace
         }
@@ -394,6 +408,79 @@ struct TopicAskTests {
         try await settle(controller)
         #expect(controller.workspace.map?.earlierChats.isEmpty == true)
         #expect(controller.error == nil)
+    }
+
+    @Test func staleRetryRequiresReviewAndAnExplicitSend() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let old = try #require(controller.workspace.map?.topics.first)
+        let other = TopicMap.Topic(title: "New topic", parts: old.parts.map {
+            TopicMap.Part(title: $0.title, sources: $0.sources)
+        })
+        let latest = try await app.store.changeWorkspace(controller.moduleID) { @Sendable value, _ in
+            value.map?.contents.topics[0].parts[2].pinned = true
+            value.map?.contents.topics.append(other)
+        }
+        let text = "Please remove the third skill from this topic"
+        let file = try MapAttachment(data: Data("Saved notes".utf8), filename: "Notes.txt", mediaType: "text/plain")
+        controller.askFiles = [file]
+        controller.ask(app, text, topicID: old.id)
+        try await settle(controller)
+        let failure = try #require(controller.askFailure)
+        #expect(controller.workspace.revision == latest.revision)
+        #expect(!controller.canRetry(failure) && failure.message.contains("topic map changed"))
+        controller.retryAsk(app, failure: failure)
+        #expect(!controller.working && controller.mapProposal == nil)
+        controller.askDraft = "Unrelated draft"
+        controller.reviewAsk(failure)
+        #expect(controller.askDraft == "Unrelated draft" && controller.askFailure != nil)
+        controller.askDraft = ""
+        controller.reviewAsk(failure)
+        #expect(controller.askDraft == text && controller.askFiles.map(\.id) == [file.id])
+        #expect(!controller.working && controller.askFailure == nil && controller.mapProposal == nil)
+        #expect(try await app.store.workspace(controller.moduleID) == latest)
+        controller.ask(app, controller.askDraft, topicID: other.id)
+        try await settle(controller)
+        let proposal = try #require(controller.mapProposal)
+        #expect(proposal.lines.first?.contains(other.title) == true)
+        #expect(controller.sentFiles[0]?.first?.id == file.id)
+        #expect(try await app.store.workspace(controller.moduleID) == latest)
+    }
+
+    @Test(arguments: [false, true])
+    func transientAndStoppedRetryKeepOriginalSnapshot(stop: Bool) async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let topic = try #require(controller.workspace.map?.topics.first)
+        let file = try MapAttachment(data: Data("Saved notes".utf8), filename: "Notes.txt", mediaType: "text/plain")
+        controller.askFiles = [file]
+        let text = stop ? "retry fixture stop" : "retry fixture offline"
+        controller.ask(app, text, topicID: topic.id)
+        if stop {
+            let provider = try #require(fixture.providers.first { $0.backend == app.settings.backend })
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while await provider.firstRetryPrompt == nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            try #require(await provider.firstRetryPrompt != nil)
+            controller.stopAsking()
+        }
+        try await settle(controller)
+        let failure = try #require(controller.askFailure)
+        #expect(failure.stopped == stop && controller.canRetry(failure))
+        #expect(failure.topic == topic.id && failure.revision == controller.workspace.revision)
+        controller.askFiles = []
+        #expect(!controller.canRetry(failure))
+        controller.askFiles = [file]
+        controller.askDraft = "New text"
+        controller.retryAsk(app, failure: failure)
+        try await settle(controller)
+        #expect(controller.askFailure == nil && controller.askDraft == "New text")
+        #expect(controller.workspace.map?.messages.first == text && controller.sentFiles[0]?.first?.id == file.id)
+        controller.retryAsk(app, failure: failure)
+        #expect(!controller.working)
     }
 
     @Test func stoppingAndFailingKeepTheQuestion() async throws {

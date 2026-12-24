@@ -2,7 +2,12 @@ import LecternCore
 import SwiftUI
 
 @Observable final class TopicController {
-    struct AskFailure {
+    struct AskFailure: Identifiable {
+        let id = UUID()
+        let topic: UUID?
+        let revision: Int
+        let attachmentIDs: [UUID]
+        let reviewOnly: Bool
         let question: String
         let message: String
         let stopped: Bool
@@ -84,7 +89,6 @@ import SwiftUI
         }
     }
     var pendingHide: PendingHide?
-    private var askOrigin: (topic: UUID?, revision: Int)?
     var importingAskFiles = false
     var askFileError: String?
     private var fileSession = UUID()
@@ -118,7 +122,6 @@ import SwiftUI
         askFileError = nil
         mapProposal = nil
         pendingHide = nil
-        askOrigin = nil
     }
 
     func applyProposal(_ app: AppModel, id: UUID) {
@@ -481,13 +484,32 @@ import SwiftUI
         explaining[id] = draft
     }
 
-    func ask(_ app: AppModel, _ question: String, topicID: UUID? = nil, retry: Bool = false) {
+    func canRetry(_ failure: AskFailure) -> Bool {
+        !failure.reviewOnly && failure.revision == workspace.revision &&
+            failure.attachmentIDs == askFiles.map(\.id) &&
+            (failure.topic == nil || workspace.map?.topics.contains { $0.id == failure.topic && !$0.hidden } == true)
+    }
+
+    func retryAsk(_ app: AppModel, failure: AskFailure) {
+        guard failure.id == askFailure?.id, canRetry(failure) else { return }
+        ask(app, failure.question, topicID: failure.topic)
+    }
+
+    /// Never submit from here. The next explicit Send captures the selection in the panel.
+    func reviewAsk(_ failure: AskFailure) {
+        guard failure.id == askFailure?.id, !working, !generating, !importingAskFiles,
+              askDraft.isEmpty || askDraft == failure.question else { return }
+        askDraft = failure.question
+        pendingHide = nil
+        askFailure = nil
+    }
+
+    func ask(_ app: AppModel, _ question: String, topicID: UUID? = nil) {
         guard !working && !generating && !importingAskFiles else { return }
         // Sending a new message supersedes the preview. A late click must never resolve a newer card.
         if let proposal = mapProposal { cancelProposal(proposal.id) }
-        let revision = retry ? askOrigin?.revision ?? workspace.revision : workspace.revision
-        let target = retry ? askOrigin?.topic : topicID
-        askOrigin = (target, revision)
+        let revision = workspace.revision
+        let target = topicID
         let pending = pendingHide
         pendingHide = nil
         let files = askFiles
@@ -520,7 +542,15 @@ import SwiftUI
             } catch {
                 askFiles = files
                 let stopped = Task.isCancelled
-                askFailure = AskFailure(question: question, message: stopped ? "The topic map didn’t change." : error.localizedDescription,
+                let stale = (error as? LectureError) == .staleSnapshot
+                if stale, let latest = try? await app.store.workspace(moduleID), latest.revision > workspace.revision {
+                    workspace = latest
+                }
+                // A clarification has consumed its one-turn intent. Never replay it as a fresh command.
+                let message = stopped ? "The topic map didn’t change." : error.localizedDescription
+                askFailure = AskFailure(topic: target, revision: revision, attachmentIDs: files.map(\.id),
+                                        reviewOnly: stale || pending != nil, question: question,
+                                        message: stale ? "The topic map changed. Check the selected topic before sending again." : message,
                                         stopped: stopped)
             }
         }

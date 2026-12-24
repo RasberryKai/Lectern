@@ -182,9 +182,21 @@ struct TopicAskPanel: View {
     }
 
     private func banner(_ failure: TopicController.AskFailure) -> some View {
-        Banner(.bad, title: failure.stopped ? "Stopped" : "AI couldn’t finish", message: failure.message) {
-            HStack {
-                Button("Try again") { controller.ask(app, failure.question, retry: true) }.buttonStyle(SecondaryButtonStyle())
+        let retry = controller.canRetry(failure)
+        let message = failure.revision != controller.workspace.revision
+            ? "The topic map changed. Check the selected topic before sending again." : failure.message
+        return Banner(.bad, title: failure.stopped ? "Stopped" : "AI couldn’t finish", message: message) {
+            ChatChipFlow {
+                if retry {
+                    Button("Try again") { controller.retryAsk(app, failure: failure) }.buttonStyle(SecondaryButtonStyle())
+                } else {
+                    Button("Review message") {
+                        controller.reviewAsk(failure)
+                        focus = .ask
+                    }.buttonStyle(SecondaryButtonStyle())
+                        .disabled(!controller.askDraft.isEmpty && controller.askDraft != failure.question)
+                        .help("Clear any other draft first. Review the message, choose a topic and press Send.")
+                }
                 if ChatFailure.needsSettings(failure.message) {
                     Button("Open Settings") { app.showSettings = true }.buttonStyle(SecondaryButtonStyle())
                 }
