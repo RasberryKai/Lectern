@@ -77,7 +77,7 @@ struct TopicAskPanel: View {
                 if let question { bubble(question) }
                 if let proposal = controller.mapProposal { bubble(proposal.question) }
                 if let pending = controller.pendingHide { bubble(pending.question) }
-                if controller.asking != nil { ChatWorkingIndicator(hint) }
+                if let hint { ChatWorkingIndicator(hint) }
                 if let failure = controller.askFailure { banner(failure) }
             }.padding(18)
         }
@@ -108,14 +108,18 @@ struct TopicAskPanel: View {
         .onHover { hoveredAnswer = $0 ? index : hoveredAnswer == index ? nil : hoveredAnswer }
     }
 
-    private var hint: ChatWorkHint {
+    var hint: ChatWorkHint? {
+        guard controller.asking != nil else { return nil }
         if controller.stoppingAsk { return ChatWorkHint(doing: "Stopping") }
         switch controller.askStep {
         case .searching:
-            return ChatWorkHint(doing: "Searching your lectures", glyph: .slides)
+            let topics = Format.count(map.topics.count { !$0.hidden }, "topic")
+            let themes = map.themes.count
+            let detail = themes == 0 ? topics : "\(topics) in \(Format.count(themes, "theme"))"
+            return ChatWorkHint(doing: "Reading your topic map", glyph: .topicMap, detail: detail)
         case .answering(let pages):
             return ChatWorkHint(doing: pages == 0 ? "Writing the answer" : "Reading \(Format.count(pages, "page"))",
-                                done: "Searched your lectures", glyph: pages == 0 ? .writing : .slides, groups: 2)
+                                done: "Read your topic map", glyph: pages == 0 ? .writing : .slides, groups: 2)
         }
     }
 

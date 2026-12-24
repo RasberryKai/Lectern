@@ -2,7 +2,7 @@ import LecternCore
 import SwiftUI
 
 struct ChatWorkHint: Equatable {
-    enum Glyph: Equatable { case mark, slides, deck, card, web, writing }
+    enum Glyph: Equatable { case mark, topicMap, slides, deck, card, web, writing }
     var doing: String
     var done: String?
     var glyph: Glyph = .mark
@@ -20,16 +20,18 @@ struct ChatWorkingIndicator: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .top, spacing: 9) {
+            HStack(alignment: hint.glyph == .topicMap ? .center : .top, spacing: 9) {
                 glyph.frame(width: 18, height: 18).accessibilityHidden(true)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 5) { title; chips }
                     VStack(alignment: .leading, spacing: 5) { title; chips }
                 }
             }
+            .frame(minHeight: hint.glyph == .topicMap ? 20 : nil)
             if let detail = hint.detail {
                 Text(detail).font(.system(size: 12)).foregroundStyle(Theme.quiet)
                     .lineLimit(1).padding(.leading, 27)
+                    .padding(.top, hint.glyph == .topicMap ? -3 : 0)
             }
             HStack(spacing: 8) {
                 HStack(spacing: 3) {
@@ -106,6 +108,8 @@ private struct ActivityGlyph: View {
             ZStack {
                 switch kind {
                 case .mark: Color.clear
+                case .topicMap:
+                    TopicMapGlyph(date: context.date, reduceMotion: reduceMotion)
                 case .slides:
                     RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.ai, lineWidth: 1.4)
                         .background(alignment: .top) {
@@ -137,7 +141,7 @@ private struct ActivityGlyph: View {
                         }
                     }
                 }
-            }.frame(width: 16, height: 16)
+            }.frame(width: kind == .topicMap ? 18 : 16, height: kind == .topicMap ? 18 : 16)
         }
     }
 
@@ -153,6 +157,69 @@ private struct ActivityGlyph: View {
 
     private func line(_ width: CGFloat) -> some View {
         Capsule().fill(Theme.ai).frame(width: width, height: 1.5)
+    }
+}
+
+/// The sidebar owns the clock origin, so each map read starts with the theme alone.
+private struct TopicMapGlyph: View {
+    let date: Date
+    let reduceMotion: Bool
+    @State private var start = Date.now
+
+    var body: some View {
+        let frame = TopicMapFrame(elapsed: date.timeIntervalSince(start), reduceMotion: reduceMotion)
+        Canvas { context, _ in
+            let ink = GraphicsContext.Shading.color(Theme.ai)
+            context.fill(Path(roundedRect: CGRect(x: 1, y: 1, width: 4, height: 4), cornerSize: CGSize(width: 1, height: 1)), with: ink)
+
+            // Scale the strokes around the SVG origins, including their round caps.
+            func line(x: Double, y: Double, from start: CGPoint = .zero, to end: CGPoint,
+                      scaleX: Double = 1, scaleY: Double = 1,
+                      opacity: Double = 1) {
+                guard scaleX > 0, scaleY > 0, opacity > 0 else { return }
+                var layer = context
+                layer.opacity = opacity
+                layer.translateBy(x: x, y: y)
+                layer.scaleBy(x: scaleX, y: scaleY)
+                var path = Path()
+                path.move(to: start)
+                path.addLine(to: end)
+                layer.stroke(path, with: ink, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+            }
+            line(x: 7.5, y: 3, to: CGPoint(x: 8.5, y: 0))
+            line(x: 3, y: 6, from: CGPoint(x: 0, y: 1), to: CGPoint(x: 0, y: 10), scaleY: frame.stem, opacity: 0.5)
+            for (index, length) in [8.5, 6, 7.5].enumerated() {
+                let row = frame.row(index)
+                line(x: 6.5, y: 8 + 4 * Double(index), to: CGPoint(x: length, y: 0),
+                     scaleX: row.width, opacity: row.opacity)
+            }
+        }
+    }
+}
+
+/// Normalized keyframes from lectern-map.css (vln and rwl).
+struct TopicMapFrame {
+    let elapsed: TimeInterval
+    let reduceMotion: Bool
+
+    private func phase(delay: Double = 0) -> Double {
+        max(0, elapsed - delay).truncatingRemainder(dividingBy: 2.4) / 2.4
+    }
+
+    var stem: Double {
+        if reduceMotion { return 1 }
+        let t = phase()
+        if t < 0.30 { return UnitCurve.easeInOut.value(at: t / 0.30) }
+        if t > 0.85 { return 1 - UnitCurve.easeInOut.value(at: (t - 0.85) / 0.15) }
+        return 1
+    }
+
+    func row(_ index: Int) -> (width: Double, opacity: Double) {
+        if reduceMotion { return (1, 1) }
+        let t = phase(delay: Double(index) * 0.22)
+        let growth = min(1, max(0, (t - 0.08) / 0.22))
+        let fade = min(1, max(0, (t - 0.72) / 0.12))
+        return (UnitCurve.easeOut.value(at: growth), 1 - UnitCurve.easeOut.value(at: fade))
     }
 }
 
