@@ -83,10 +83,11 @@ import Testing
         let provider = makeProvider(executable: executable, root: root)
         var request = try makeRequest(root: root)
         var map = TopicMap()
-        map.contents.topics = [.init(title: "Revenue", parts: [.init(title: "Price", sources: [])])]
+        map.contents.topics = [.init(title: "Revenue", parts: [.init(title: "Price", sources: []), .init(title: "Archived", sources: [], hidden: true)])]
         request.mapLookup = MapLookup(map, module: UUID())
         _ = try await provider.execute(request, onEvent: { _ in })
         let record = try String(contentsOf: executable.deletingLastPathComponent().appendingPathComponent("requests.jsonl"), encoding: .utf8)
+        #expect(record.contains("Archived") && record.contains("propose_unhide"))
         #expect(record.contains("Price") && record.contains("list_topics") && !record.contains("read_slides"))
     }
 
@@ -632,7 +633,16 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                     send({"id": 500+j, "method": "item/tool/call", "params": {
                         "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": name, "arguments": args}})
                     row = json.loads(read()["result"]["contentItems"][0]["text"])["items"][0]
-                    args = {"themeID" if j == 0 else "topicID": row["id"]}
+                    if j < 2: args = {"themeID" if j == 0 else "topicID": row["id"]}
+                topic = args["topicID"]
+                send({"id": 503, "method": "item/tool/call", "params": {
+                    "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": "list_skills",
+                    "arguments": {"topicID": topic, "visibility": "hidden"}}})
+                skill = json.loads(read()["result"]["contentItems"][0]["text"])["items"][0]
+                send({"id": 504, "method": "item/tool/call", "params": {
+                    "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": "propose_unhide",
+                    "arguments": {"topicID": topic, "kind": "skill", "skillID": skill["id"]}}})
+                assert json.loads(read()["result"]["contentItems"][0]["text"])["action"] == "show"
             if mode == "toolRoundTrip":
                 send({"id": 9001, "method": "item/tool/call", "params": {
                     "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": "read_slides", "arguments": {"pages": [1]}}})

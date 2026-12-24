@@ -224,6 +224,15 @@ actor AskFixtureProvider: AIProvider {
             }
             if schema.contains(#""message","edits""#) {
                 try await Task.sleep(for: .seconds(2))
+                if let root = QAFixture.root, let lookup = request.mapLookup,
+                   let command = request.prompt.components(separatedBy: "\nStudent: ").last?.split(separator: "\n").first,
+                   command == "qa-unhide-topic" || command == "qa-unhide-skill" {
+                    let file = root.appendingPathComponent("Library/lectern-unhide.json")
+                    let targets = try JSONDecoder().decode([String: [String: String]].self, from: Data(contentsOf: file))
+                    let args = targets[command == "qa-unhide-topic" ? "topic" : "skill"] ?? [:]
+                    let edit = try lookup.call("propose_unhide", args)
+                    return AIResponse(content: #"{"message":"Review this change.","edits":[\#(edit)]}"#)
+                }
                 if request.prompt.contains("Student: qa-fail") {
                     throw AIError.configuration("Sign in to your AI provider to continue.")
                 }
