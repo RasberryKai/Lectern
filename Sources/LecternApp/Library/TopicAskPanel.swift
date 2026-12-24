@@ -6,10 +6,12 @@ struct TopicAskPanel: View {
     @Environment(AppModel.self) private var app
     @Bindable var controller: TopicController
     let map: TopicMap
+    let topicID: UUID?
+    @State private var choosingFiles = false
     @State private var hoveredAnswer: Int?
     @FocusState private var focus: EditorField?
 
-    private var busy: Bool { controller.working || controller.generating }
+    private var busy: Bool { controller.working || controller.generating || controller.importingAskFiles }
     private var prompt: String { controller.askDraft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var question: String? { controller.asking ?? controller.askFailure?.question }
 
@@ -27,9 +29,28 @@ struct TopicAskPanel: View {
             }
         } content: {
             transcript
-            composer
+            if let proposal = controller.mapProposal {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(proposal.lines.indices, id: \.self) { Text(proposal.lines[$0]).font(Theme.body) }
+                    HStack {
+                        Button("Apply") { controller.applyProposal(app) }.buttonStyle(PrimaryButtonStyle())
+                        Button("Cancel") { controller.mapProposal = nil }.buttonStyle(SecondaryButtonStyle())
+                    }.disabled(busy)
+                }.panel(padding: 12).padding(12)
+            } else {
+                if controller.pendingHide != nil {
+                    Text("Which skill? Send its exact title in the same topic.").font(Theme.body).padding(.horizontal, 12)
+                    Button("Cancel") { controller.pendingHide = nil }.buttonStyle(QuietButtonStyle(size: .sm))
+                }
+                composer
+            }
         }
         .task { focus = .ask }
+        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: ChatImageInput.allowedTypes,
+                      allowsMultipleSelection: true) { result in
+            do { attach(try result.get().map(ChatImageInput.file)) }
+            catch { controller.askFileError = error.localizedDescription }
+        }
         .background(KeyMonitor { event, _ in
             guard !app.showSettings, Key.modifiers(event) == .command, Key.letter(event) == "n" else { return false }
             newChat()
@@ -95,7 +116,7 @@ struct TopicAskPanel: View {
     private func banner(_ failure: TopicController.AskFailure) -> some View {
         Banner(.bad, title: failure.stopped ? "Stopped" : "AI couldn’t finish", message: failure.message) {
             HStack {
-                Button("Try again") { controller.ask(app, failure.question) }.buttonStyle(SecondaryButtonStyle())
+                Button("Try again") { controller.ask(app, failure.question, retry: true) }.buttonStyle(SecondaryButtonStyle())
                 if ChatFailure.needsSettings(failure.message) {
                     Button("Open Settings") { app.showSettings = true }.buttonStyle(SecondaryButtonStyle())
                 }
@@ -139,12 +160,27 @@ struct TopicAskPanel: View {
         }.font(Theme.body).panel(padding: 0, stroke: Theme.borderStrong)
     }
 
+    private func attach(_ inputs: [ChatImageInput]) {
+        Task { await controller.importAskFiles(inputs) }
+    }
+
     private var composer: some View {
         ChatComposerSurface(focused: focus == .ask) {
+            if let error = controller.askFileError { Text(error).font(Theme.small).foregroundStyle(Theme.bad) }
+            if controller.importingAskFiles { ProgressView().controlSize(.small) }
+            ForEach(controller.askFiles) { file in
+                HStack {
+                    Text(file.metadata.filename).font(Theme.small).lineLimit(1)
+                    Button("Remove") { controller.askFiles.removeAll { $0.id == file.id } }
+                        .buttonStyle(QuietButtonStyle(size: .sm)).disabled(busy)
+                }
+            }
             ChatComposerRow {
+                ChatComposerAction(icon: "paperclip", label: "Attach file for this message", disabled: busy) { choosingFiles = true }
+
                 ChatComposerInput(text: $controller.askDraft,
                                   placeholder: controller.asking == nil ? "Ask or change the topic map" : "Ask a follow-up",
-                                  editable: true, focus: $focus, onSend: send, onMenuKey: menuKey)
+                                  editable: true, focus: $focus, onSend: send, onMenuKey: menuKey, onImages: attach)
             } action: {
                 if controller.asking != nil {
                     ChatComposerAction(icon: "stop.fill", label: controller.stoppingAsk ? "Stopping…" : "Stop answer",
@@ -164,7 +200,7 @@ struct TopicAskPanel: View {
 
     private func newChat() {
         focus = .ask
-        guard !busy, !map.messages.isEmpty || controller.askFailure != nil else { return }
+        guard !busy, !map.messages.isEmpty || controller.askFailure != nil || controller.pendingHide != nil || controller.mapProposal != nil || !controller.askFiles.isEmpty else { return }
         controller.newChat(app)
     }
 
@@ -172,6 +208,6 @@ struct TopicAskPanel: View {
         let text = prompt
         guard !text.isEmpty, !busy else { return }
         controller.askDraft = ""
-        controller.ask(app, text)
+        controller.ask(app, text, topicID: topicID)
     }
 }
