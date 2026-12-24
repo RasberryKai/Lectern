@@ -16,6 +16,7 @@ private actor MapProvider: AIProvider {
         if request.prompt.contains("Student: wait") { try await Task.sleep(for: .seconds(60)) }
         if request.prompt.contains("Student: fail") { throw AIError.configuration("Sign in first.") }
         if request.outputSchemaOverride?.contains(#""edits""#) == true {
+            if request.prompt.contains("Student: hold reply") { try await Task.sleep(for: .seconds(60)) }
             let edits = request.prompt.contains("Student: hide")
                 ? #"[{"action":"hide","topic":"Revenue","part":"Price","value":"","sources":[]}]"# : "[]"
             return AIResponse(content: #"{"message":"**Revenue** comes first.","edits":\#(edits)}"#)
@@ -166,7 +167,12 @@ struct TopicAskTests {
         controller.explain(topic, app: app)
         for _ in 0..<1000 where !controller.explaining.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         controller.ask(app, "Rename Statistics to Applications and move Independence there")
+        var visible = updated
+        visible.contents.topics[0].hidden = true
+        let panel = TopicAskPanel(controller: controller, map: visible)
+        #expect(panel.hint?.detail == "20 topics in 2 themes")
         try await settle(controller)
+        #expect(panel.hint == nil)
         let moved = try #require(controller.workspace.map)
         #expect(moved.changes.map(\.title) == ["Theme renamed", "Topic moved to Applications"])
         #expect(moved.themes.last?.topicIDs.contains(topic.id) == true)
@@ -376,10 +382,59 @@ struct TopicAskTests {
         controller.askDraft = "wait for it"
         try press(Key.returnKey, "\r")
         #expect(controller.asking == "wait for it")
+        let panel = TopicAskPanel(controller: controller, map: map)
+        #expect(panel.hint == ChatWorkHint(doing: "Reading your topic map", glyph: .topicMap, detail: "1 topic"))
         #expect(controller.askDraft.isEmpty)
         try press(Key.escape, "\u{1b}")
+        #expect(panel.hint == ChatWorkHint(doing: "Stopping"))
         try await settle(controller)
+        #expect(panel.hint == nil)
         #expect(controller.askFailure?.stopped == true)
+    }
+
+    @Test func readingPagesReplacesMapAndRetryFinishesImmediately() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let controller = fixture.controller
+        let map = try #require(controller.workspace.map)
+        let panel = TopicAskPanel(controller: controller, map: map)
+        controller.ask(fixture.app, "hold reply")
+        #expect(panel.hint?.glyph == .topicMap)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while controller.askStep == .searching, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(panel.hint == ChatWorkHint(doing: "Reading 1 page", done: "Read your topic map", glyph: .slides, groups: 2))
+        controller.stopAsking()
+        try await settle(controller)
+        #expect(panel.hint == nil)
+        controller.ask(fixture.app, "what first?")
+        #expect(panel.hint?.glyph == .topicMap)
+        try await settle(controller)
+        #expect(panel.hint == nil)
+        #expect(controller.askFailure == nil)
+    }
+
+    @Test func outlineLoopsWithIndependentRowDelays() {
+        func frame(_ seconds: Double) -> TopicMapFrame {
+            TopicMapFrame(elapsed: seconds, reduceMotion: false)
+        }
+        #expect(frame(0).stem == 0)
+        #expect(abs(frame(0.36).stem - 0.5) < 0.001)
+        #expect(frame(1.3).stem == 1)
+        #expect(abs(frame(2.22).stem - 0.5) < 0.001)
+        #expect(frame(2.4).stem == 0)
+        for index in 0..<3 {
+            let delay = Double(index) * 0.22
+            #expect(frame(delay + 0.19).row(index).width == 0)
+            #expect(frame(delay + 0.46).row(index).width > 0.5)
+            #expect(frame(delay + 0.73).row(index).width == 1)
+            #expect(frame(delay + 1.72).row(index).opacity == 1)
+            #expect(frame(delay + 1.90).row(index).opacity < 0.5)
+            #expect(frame(delay + 2.02).row(index).opacity == 0)
+            let still = TopicMapFrame(elapsed: 0, reduceMotion: true)
+            #expect(still.stem == 1 && still.row(index).width == 1 && still.row(index).opacity == 1)
+        }
     }
 
     @Test func mapsSavedBeforeEarlierChatsStillOpen() throws {
