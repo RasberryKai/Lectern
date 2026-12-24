@@ -119,16 +119,16 @@ actor AskFixtureProvider: AIProvider {
                     try await Task.sleep(for: .seconds(schema.contains(#""correctWorkedSolution""#) ? 7 : 2))
                     if request.prompt.contains("Poisson counts") {
                         if schema.contains(#""correctWorkedSolution""#) {
-                            return AIResponse(content: #"{"key":{"kind":"number","value":"6"},"solution":"Multiply the rate by time: \\(\\mathbb E[X] = 2 \\times 3 = 6\\) arrivals.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
+                            return AIResponse(content: #"{"key":{"kind":"number","value":"6"},"solution":"Multiply the rate by time: \\(\\mathbb E[X] = 2 \\times 3 = 6\\) arrivals.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"matchesVariationGoal":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
                         }
                         let id = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
-                        return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"coverage":"arrival rates","question":"A Poisson process averages \\(2\\) arrivals per hour. How many arrivals are expected in \\(3\\) hours?","key":{"kind":"number","value":"6"},"sources":[1]}"#)
+                        return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"variation":"drill","coverage":"arrival rates","question":"A Poisson process averages \\(2\\) arrivals per hour. How many arrivals are expected in \\(3\\) hours?","key":{"kind":"number","value":"6"},"sources":[1]}"#)
                     }
                     if schema.contains(#""correctWorkedSolution""#) {
-                        return AIResponse(content: #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
+                        return AIResponse(content: #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"matchesVariationGoal":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
                     }
                     let id = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
-                    return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1]}"#)
+                    return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"variation":"drill","coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1]}"#)
                 }
                 if schema.contains(#""explanation","question","answer""#) {
                     let chunks = [

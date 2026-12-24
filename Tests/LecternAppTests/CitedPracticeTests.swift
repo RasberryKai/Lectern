@@ -86,7 +86,7 @@ import Testing
         #expect(isolated.styleExamples(for: skill.id).isEmpty)
         isolated.excludedLectures = [lecture.id]
         #expect(isolated.citations(skill, module: module).isEmpty)
-        let draft = #"{"skill":"\#(skill.id)","worthwhile":true,"coverage":"rate","question":"How many arrivals are expected in three hours at two arrivals per hour?","key":{"kind":"number","value":"6"},"sources":[1]}"#
+        let draft = #"{"skill":"\#(skill.id)","worthwhile":true,"variation":"drill","coverage":"rate","question":"How many arrivals are expected in three hours at two arrivals per hour?","key":{"kind":"number","value":"6"},"sources":[1]}"#
         let solution = PracticeVariantTests().approved.replacingOccurrences(of: "12", with: "6")
             .replacingOccurrences(of: "7 + 5", with: "2 + 2 + 2")
         let provider = FakeAIProvider(responses: [.init(content: draft), .init(content: solution)])
