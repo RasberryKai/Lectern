@@ -76,6 +76,20 @@ import Testing
         }
     }
 
+    @Test func mapLookupRoundTrip() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = try fixture(in: root, mode: "mapLookup")
+        let provider = makeProvider(executable: executable, root: root)
+        var request = try makeRequest(root: root)
+        var map = TopicMap()
+        map.contents.topics = [.init(title: "Revenue", parts: [.init(title: "Price", sources: [])])]
+        request.mapLookup = MapLookup(map, module: UUID())
+        _ = try await provider.execute(request, onEvent: { _ in })
+        let record = try String(contentsOf: executable.deletingLastPathComponent().appendingPathComponent("requests.jsonl"), encoding: .utf8)
+        #expect(record.contains("Price") && record.contains("list_topics") && !record.contains("read_slides"))
+    }
+
     @Test func structuredGenerateRecordsJSONRPCDiagnostics() async throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -612,6 +626,13 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                 break
             if mode == "missingCompletion":
                 break
+            if mode == "mapLookup":
+                args = {}
+                for j, name in enumerate(["list_themes","list_topics","list_skills"]):
+                    send({"id": 500+j, "method": "item/tool/call", "params": {
+                        "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": name, "arguments": args}})
+                    row = json.loads(read()["result"]["contentItems"][0]["text"])["items"][0]
+                    args = {"themeID" if j == 0 else "topicID": row["id"]}
             if mode == "toolRoundTrip":
                 send({"id": 9001, "method": "item/tool/call", "params": {
                     "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": "read_slides", "arguments": {"pages": [1]}}})

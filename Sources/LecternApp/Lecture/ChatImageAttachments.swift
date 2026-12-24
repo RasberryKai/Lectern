@@ -65,14 +65,8 @@ extension LectureWindowModel {
     var canAttachChatImages: Bool { !readOnly && !isImportingChatImages && !isStartingChat && pendingNewChat == nil }
     func chooseChatAttachments() {
         guard canAttachChatImages else { return }
-        let panel = NSOpenPanel()
-        panel.title = "Attach images, PDFs or text files"
-        panel.message = "Choose searchable PDFs or UTF-8 or UTF-16 text files up to 20 MiB. Long documents attach as text excerpts. Images may be up to 5 MiB after resizing."
-        panel.prompt = "Attach"
-        panel.allowedContentTypes = ChatImageInput.allowedTypes
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        if panel.runModal() == .OK { Task { await importChatImages(panel.urls.map(ChatImageInput.file)) } }
+        let inputs = ChatImageInput.chooseFiles()
+        if !inputs.isEmpty { Task { await importChatImages(inputs) } }
     }
 
     @discardableResult
@@ -156,5 +150,19 @@ extension LectureWindowModel {
         chatDraftAttachments.removeAll { $0.id == id }
         chatAttachmentError = nil
         setChatDraft(chatDraft)
+    }
+}
+
+
+extension ChatImageInput {
+    @MainActor static func chooseFiles() -> [ChatImageInput] {
+        let panel = NSOpenPanel()
+        panel.title = "Attach images, PDFs or text files"
+        panel.message = "Choose searchable PDFs or UTF-8 or UTF-16 text files up to 20 MiB. Long documents attach as text excerpts. Images may be up to 5 MiB after resizing."
+        panel.prompt = "Attach"
+        panel.allowedContentTypes = ChatImageInput.allowedTypes
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        return panel.runModal() == .OK ? panel.urls.map(ChatImageInput.file) : []
     }
 }

@@ -9,7 +9,7 @@ struct ChatAttachmentStrip: View {
         var trailing = false
     }
 
-    let model: LectureWindowModel
+    let model: any ChatAttachmentSource
     let attachments: [ChatAttachment]
     var isDraft = false
     var pendingCount = 0
@@ -19,7 +19,7 @@ struct ChatAttachmentStrip: View {
     let open: (ChatAttachment) -> Void
     @State private var overflow = ScrollEdges()
 
-    init(model: LectureWindowModel, attachments: [ChatAttachment], isDraft: Bool = false,
+    init(model: any ChatAttachmentSource, attachments: [ChatAttachment], isDraft: Bool = false,
          pendingCount: Int = 0, error: String? = nil, remove: ((UUID) -> Void)? = nil,
          dismissError: (() -> Void)? = nil, open: @escaping (ChatAttachment) -> Void) {
         self.model = model
@@ -142,7 +142,7 @@ private struct ChatAttachmentTile<Content: View>: View {
 }
 
 private struct ChatAttachmentArtwork: View {
-    let model: LectureWindowModel
+    let model: any ChatAttachmentSource
     let attachment: ChatAttachment
     let open: () -> Void
     @State private var thumbnail: CGImage?
@@ -150,11 +150,9 @@ private struct ChatAttachmentArtwork: View {
 
     var body: some View {
         Group {
-            if thumbnail != nil {
+            if thumbnail != nil, let url = model.dragURL(for: attachment) {
                 button.onDrag {
-                    NSItemProvider(contentsOf: model.app.store.chatAttachmentURL(
-                        moduleID: model.ref.moduleID, lectureID: model.ref.lectureID, attachment: attachment
-                    )) ?? NSItemProvider()
+                    NSItemProvider(contentsOf: url) ?? NSItemProvider()
                 }
             } else {
                 button
@@ -205,7 +203,7 @@ struct ChatAttachmentPreviewSelection {
 }
 
 struct ChatAttachmentPreview: View {
-    let model: LectureWindowModel
+    let model: any ChatAttachmentSource
     let attachment: ChatAttachment
     let close: () -> Void
     var remove: (() -> Void)?
@@ -290,7 +288,17 @@ struct ChatAttachmentPreview: View {
     }
 }
 
-private extension LectureWindowModel {
+/// Shared attachment UI. Only saved lecture attachments expose a file URL for dragging out.
+@MainActor protocol ChatAttachmentSource {
+    func loadAttachmentPreview(_ attachment: ChatAttachment) async throws -> Data
+    func dragURL(for attachment: ChatAttachment) -> URL?
+}
+
+extension LectureWindowModel: ChatAttachmentSource {
+    func dragURL(for attachment: ChatAttachment) -> URL? {
+        app.store.chatAttachmentURL(moduleID: ref.moduleID, lectureID: ref.lectureID, attachment: attachment)
+    }
+
     func loadAttachmentPreview(_ attachment: ChatAttachment) async throws -> Data {
         try await app.store.loadChatAttachment(moduleID: ref.moduleID, lectureID: ref.lectureID, attachment: attachment)
     }
