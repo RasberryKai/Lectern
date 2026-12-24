@@ -223,6 +223,7 @@ extension TopicMap {
         var next = self
         for edit in edits {
             guard !automatic || edit.action == .add else { throw LectureError.staleSnapshot }
+            if !automatic { try next.validateProposalTargets(edit) }
             try next.perform(edit, read: read, automatic: automatic)
         }
         guard next.topics.allSatisfy({ $0.parts.count <= 8 }) else {
@@ -230,6 +231,30 @@ extension TopicMap {
         }
         next.trimThemes()
         self = next
+    }
+
+    // Validate against each intermediate state. A preceding move or rename can change
+    // which titles are unique, including the destination of a merge.
+    private func validateProposalTargets(_ edit: Edit) throws {
+        let ambiguous = LibraryError.invalid("Ambiguous title. Select the topic and specify a skill number.")
+        guard edit.sources.isEmpty || edit.action == .add || edit.action == .split else {
+            throw LibraryError.invalid("Only adding or splitting a skill takes lecture pages.")
+        }
+        if edit.action == .renameTheme || edit.action == .moveTopic {
+            let name = edit.action == .renameTheme ? edit.topic : edit.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard contents.themes?.filter({ $0.name == name }).count == 1 else {
+                throw LibraryError.invalid("Choose a unique theme from this map.")
+            }
+            if edit.action == .renameTheme { return }
+        }
+        let matches = topics.filter { $0.title == edit.topic }
+        guard matches.count <= 1, (matches.first?.parts.filter { $0.title == edit.part }.count ?? 0) <= 1
+        else { throw ambiguous }
+        if edit.action == .move || (edit.action == .merge && edit.part.isEmpty) {
+            guard topics.filter({ $0.title == edit.value }).count <= 1 else { throw ambiguous }
+        } else if edit.action == .merge {
+            guard (matches.first?.parts.filter { $0.title == edit.value }.count ?? 0) <= 1 else { throw ambiguous }
+        }
     }
 
     struct Split: Decodable, Sendable {
