@@ -5,6 +5,48 @@ import LecternCore
 import SwiftUI
 import WebKit
 
+// NewCM ships its SVG chunks under js/svg/dynamic. MathJax appends /svg/dynamic.
+enum BundledMathJax {
+    // Only on a failed batch, recover each intact TeX span independently.
+    // Use the configured TeX finder so escaped currency and display math stay intact.
+    static let recovery = """
+    async function recoverMath(roots) {
+        const mj = window.MathJax;
+        const tex = mj.startup.input[0];
+        mj.typesetClear(roots);
+        for (const root of roots) {
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            const nodes = [];
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                if (!node.parentElement.closest('code,pre,mjx-container,script,style,textarea')) nodes.push(node);
+            }
+            for (const node of nodes) {
+                const text = node.data, parts = tex.findMath([text]);
+                if (!parts.length) continue;
+                const fragment = document.createDocumentFragment();
+                let start = 0;
+                for (const part of parts) {
+                    fragment.append(text.slice(start,part.start.n));
+                    const original = text.slice(part.start.n,part.end.n);
+                    start = part.end.n;
+                    if (!part.open || !part.close) { fragment.append(original); continue; }
+                    try {
+                        const svg = await mj._.mathjax.mathjax.handleRetriesFor(
+                            () => mj.tex2svg(part.math,{display:part.display}));
+                        fragment.append(svg);
+                    } catch { fragment.append(original); }
+                }
+                fragment.append(text.slice(start));
+                if (node.isConnected) node.replaceWith(fragment);
+            }
+        }
+    }
+    """
+
+    static let svg = "{fontPath:'[mathjax]/fonts/%%FONT%%-font/js',fontCache:'local'}"
+}
+
 enum ChatCitation: Equatable {
     case slide(Int)
     case card(Int)
@@ -176,7 +218,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
         mjx-container{max-width:100%}mjx-container[display=true] svg{max-width:100%;height:auto}#status{color:#9b722f;font-size:11px}
         </style><script>
         function post(o){window.webkit.messageHandlers.chat.postMessage(o)}
-        window.MathJax={loader:{paths:{tex:'[mathjax]/input/tex/extensions',fonts:'[mathjax]/fonts','@mathjax':'[mathjax]/fonts'}},tex:{inlineMath:{'[+]':[['$','$']]},processEscapes:true,processEnvironments:false},svg:{fontPath:'[mathjax]/fonts/%%FONT%%-font',fontCache:'local'},startup:{typeset:false}};
+        window.MathJax={loader:{paths:{tex:'[mathjax]/input/tex/extensions',fonts:'[mathjax]/fonts','@mathjax':'[mathjax]/fonts'}},tex:{inlineMath:{'[+]':[['$','$']]},processEscapes:true,processEnvironments:false},svg:\(BundledMathJax.svg),startup:{typeset:false}};
         </script><script src="./tex-svg.js"></script></head><body><div id="content"><main>\(html)</main><div id="status"></div></div><script>
         const content=document.getElementById('content'), main=content.querySelector('main');
         const caret=document.createElement('span');
@@ -199,6 +241,7 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
                 (last.matches('p,h4')?last:main).append(caret);
             }
         }
+        \(BundledMathJax.recovery)
         function typeset(added,removed=[]){
             math=math.then(async()=>{
                 if(!window.MathJax.typeset)return;
@@ -210,8 +253,9 @@ private struct ChatMarkdownWeb: NSViewRepresentable {
                     const live=added.filter(node=>node.isConnected);
                     if(live.length)window.MathJax.typeset(live);
                 });
-            }).then(resize).catch(()=>{
-                document.getElementById('status').textContent='Math could not be rendered; source is shown.';resize();
+            }).then(resize).catch(async()=>{
+                document.getElementById('status').textContent='Some math could not be rendered; source is shown.';
+                try { await recoverMath(added.filter(n=>n.isConnected)); } finally { resize(); }
             });
         }
         function updateAnswer(html,streaming){

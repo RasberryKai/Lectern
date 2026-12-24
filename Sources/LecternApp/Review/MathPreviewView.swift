@@ -293,10 +293,7 @@ struct MathPreviewWebView: NSViewRepresentable {
                       return jax.formatError(error);
                     }
                   },
-                  svg: {
-                    fontPath: '[mathjax]/fonts/%%FONT%%-font',
-                    fontCache: 'local'
-                  },
+                  svg: \(BundledMathJax.svg),
                   startup: { typeset: false }
                 };
               </script>
@@ -336,6 +333,7 @@ struct MathPreviewWebView: NSViewRepresentable {
                   \(topic == nil ? "" : TopicMathStream.script)
                   window.updateTopic?.('\(topic?.encoded ?? "")');
                 } else {
+                \(BundledMathJax.recovery)
                 window.MathJax.startup.promise?.then(() => window.MathJax.typesetPromise([content]))
                   .then(() => {
                     if (window.__mathJaxErrors.length) {
@@ -344,9 +342,11 @@ struct MathPreviewWebView: NSViewRepresentable {
                     }
                     window.reportPreviewHeight();
                   })
-                  .catch(error => {
+                  .catch(async error => {
                     const detail = error && error.message ? error.message : 'TeX could not be rendered.';
                     window.showMathStatus('Math preview error: ' + detail);
+                    await recoverMath([content]);
+                    window.reportPreviewHeight();
                   });
                 }
               </script>
