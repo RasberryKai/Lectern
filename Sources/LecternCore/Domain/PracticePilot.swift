@@ -108,6 +108,7 @@ public struct PracticePilot: Codable, Sendable {
                 }
                 return PracticeTask(id: id, source: file.name, title: "Question \(entry.question)",
                                     facts: "Page \(entry.page)\n\n" + stem, parts: parts, requiresOriginal: needsPage)
+                        .projecting(workspace.partEdits)
             }
             let single = layout?.prompts.count == 1 ? layout?.prompts.first : nil
             let part = PracticeTask.Part(skillID: entry.skillID, name: "Answer", prompt: single ?? ExerciseStatement.equation(question.text),

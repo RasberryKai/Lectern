@@ -26,6 +26,7 @@ public struct PracticeTask: Codable, Equatable, Identifiable, Sendable {
     public var table: [[String]] = []
     public var parts: [Part]
     public var requiresOriginal: Bool?
+    var overlay: PartOverlay? = nil
 }
 
 public enum PracticeVerdict: String, Codable, CaseIterable, Sendable {
@@ -57,8 +58,11 @@ public struct PracticeAttempt: Codable, Equatable, Sendable {
     public var scope: PracticeScope { moduleSession == true ? .module : sourceScope }
     var owner: UUID? { if case .topic(let id) = sourceScope { id } else { nil } }
     private enum CodingKeys: String, CodingKey {
+        case partVersion, sourceParts
         case sessionID, taskID, sourceScope = "scope", moduleSession, finished, skills, responses
     }
+    let partVersion: UUID?
+    let sourceParts: [Int]?
     public let finished: Date
     public let skills: [UUID]
     public let responses: [Response]
@@ -70,7 +74,9 @@ public struct PracticeAttempt: Codable, Equatable, Sendable {
         moduleSession = scope == .module ? true : nil
         taskID = task.id
         self.finished = finished
-        skills = task.parts.map(\.skillID)
+        partVersion = task.overlay?.version
+        sourceParts = task.overlay == nil ? nil : task.visibleParts
+        skills = task.visibleParts.map { task.parts[$0].skillID }
         self.responses = responses
     }
 
@@ -151,8 +157,10 @@ public struct PracticeRecord: Codable, Equatable, Sendable {
             return
         }
         guard let task = (material ?? tasks).first(where: { $0.id == attempt.taskID }),
-              !task.parts.isEmpty, task.parts.map(\.skillID) == attempt.skills,
-              attempt.responses.count == task.parts.count,
+              !task.visibleParts.isEmpty, task.visibleParts.map({ task.parts[$0].skillID }) == attempt.skills,
+              attempt.partVersion == task.overlay?.version,
+              attempt.sourceParts == (task.overlay == nil ? nil : task.visibleParts),
+              attempt.responses.count == task.visibleParts.count,
               previous.allSatisfy({ $0.scope == attempt.scope }) else { throw LectureError.staleSnapshot }
         attempts.append(attempt)
     }
