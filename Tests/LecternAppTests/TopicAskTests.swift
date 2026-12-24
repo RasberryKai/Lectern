@@ -535,6 +535,28 @@ struct TopicAskTests {
         try await settle(controller)
         #expect(panel.hint == nil)
         #expect(controller.askFailure?.stopped == true)
+
+        // This window is never ordered on screen. Submit through the editor that handled
+        // Stop, then verify that showing a proposal doesn't unmount or displace it.
+        controller.dismissAskFailure()
+        controller.askDraft = "Please remove the third skill from this topic"
+        try press(Key.returnKey, "\r")
+        try await settle(controller)
+        let proposal = try #require(controller.mapProposal)
+        for width: CGFloat in [320, 480] {
+            window.setContentSize(NSSize(width: width, height: 580))
+            try await Task.sleep(for: .milliseconds(60))
+            host.layoutSubtreeIfNeeded()
+            try #require(descendants(host).contains { $0 === editor })
+            #expect(!editor.isHiddenOrHasHiddenAncestor && editor.visibleRect.height > 0)
+            #expect(host.bounds.contains(editor.convert(editor.bounds, to: host)))
+        }
+        controller.askDraft = "What should I review?"
+        try press(Key.returnKey, "\r")
+        #expect(controller.asking == "What should I review?" && controller.mapProposal == nil)
+        try await settle(controller)
+        controller.applyProposal(app, id: proposal.id)
+        #expect(!controller.working && controller.workspace.map?.topics == map.topics)
     }
 
     @Test func readingPagesReplacesMapAndRetryFinishesImmediately() async throws {
