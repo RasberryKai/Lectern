@@ -144,3 +144,75 @@ struct TopicExampleTests {
         }
     }
 }
+
+extension TopicExampleTests {
+    @Test func streamBoundaries() {
+        let inline = #"First \(x^{2}\) then "#
+        for suffix in [#"\("#, #"\(\frac{1}"#, #"\[a_{"#, "$$t^", "$x_"] {
+            let stream = TopicMathStream(inline + suffix, writing: true, caret: true)
+            #expect(stream.pieces.filter(\.math).count == 1)
+            #expect(stream.placeholder == "First … then ")
+        }
+        let code = "\u{60}" + #"\(doNotRender\)"# + "\u{60}"
+        let stream = TopicMathStream(code + #" \\(escaped\\) $5 and $9, \(x^{2}\) \[\frac{1}{2}\] $t$ $$y$$"#,
+                                     writing: true, caret: true)
+        #expect(stream.pieces.filter(\.math).count == 4)
+        #expect(stream.placeholder.hasPrefix(code))
+        #expect(stream.placeholder.contains("$5 and $9"))
+    }
+
+    @Test func closedMathStaysInTheSameLiveDocument() async throws {
+        _ = NSApplication.shared
+        let resources = try #require(Bundle.appResources.resourceURL).appendingPathComponent("MathJax")
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.copyItem(at: resources, to: fixture)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        func field(_ text: String, writing: Bool = true) -> some View {
+            ExplanationContent(detail: .init(explanation: text, question: "", answer: ""), writing: writing)
+                .frame(width: 340)
+        }
+        let first = #"First \(x^2\)"#
+        let host = NSHostingView(rootView: field(first))
+        func layout() {
+            host.frame.size = host.fittingSize
+            host.layoutSubtreeIfNeeded()
+        }
+        func find(_ view: NSView) -> WKWebView? {
+            if let web = view as? WKWebView { return web }
+            return view.subviews.compactMap(find).first
+        }
+        layout()
+        let web = try #require(find(host))
+        let coordinator = try #require(web.navigationDelegate as? MathPreviewWebView.Coordinator)
+        let page = fixture.appendingPathComponent("live.html")
+        try #require(coordinator.documentHTML).write(to: page, atomically: true, encoding: .utf8)
+        web.loadFileURL(page, allowingReadAccessTo: fixture)
+        func wait(_ condition: String) async throws {
+            for _ in 0..<160 {
+                layout()
+                if !web.isLoading, (try? await web.evaluateJavaScript(condition) as? Bool) == true { return }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            let diagnostics = try await web.evaluateJavaScript("""
+                [content.textContent,content.lastChild.style?.width ?? 'none',window.firstNode?.isConnected ?? false,content.querySelector('span')?.style.cssText ?? '',
+                 content.querySelectorAll('mjx-container').length, window.__mathJaxErrors.join(),content.innerHTML.slice(-300)]
+                """)
+            Issue.record("Timed out waiting for \(condition): \(diagnostics)")
+        }
+        try await wait("!!document.querySelector('mjx-container > svg') && !content.querySelector('span').style.visibility && content.lastChild.style?.width === '7px'")
+        _ = try await web.evaluateJavaScript("window.firstNode = document.querySelector('mjx-container'); true")
+        let pending = first + #" and then \(\frac{1}"#
+        for text in [first + " and", pending] {
+            host.rootView = field(text)
+            layout()
+            #expect(find(host) === web)
+        }
+        try await wait("content.textContent.includes('and then') && !content.textContent.includes('frac') && firstNode.isConnected")
+        let complete = pending + #"{3}\)"#
+        host.rootView = field(complete)
+        try await wait("firstNode.isConnected && !!document.querySelector('[data-mml-node=mfrac]') && content.lastChild.style?.width === '7px'")
+        host.rootView = field(complete, writing: false)
+        try await wait("firstNode.isConnected && content.lastChild.style?.width !== '7px' && innerHeight >= content.offsetHeight")
+        #expect(find(host) === web)
+    }
+}

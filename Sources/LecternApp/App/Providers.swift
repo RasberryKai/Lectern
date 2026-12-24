@@ -115,6 +115,19 @@ actor AskFixtureProvider: AIProvider {
             if let root = QAFixture.root,
                let target = try? String(contentsOf: root.appendingPathComponent("Library/lectern-format-target"), encoding: .utf8),
                UUID(uuidString: target) != nil {
+                if schema.contains(#""explanation","question","answer""#) {
+                    let chunks = [
+                        #"{"explanation":"First square \\(t^2\\). "#,
+                        #"Then add \\(\\frac{1}"#,
+                        #"{2}\\) to the result. "#,
+                        #"Check the units.","question":"What is \\(2^2\\)?","answer":"It is \\(4\\)."#
+                    ]
+                    for chunk in chunks {
+                        onEvent(.text(chunk))
+                        try await Task.sleep(for: .seconds(3))
+                    }
+                    return AIResponse(content: chunks.joined() + #""}"#)
+                }
                 if schema.contains(#""missingQuestions""#) {
                     try await Task.sleep(for: .seconds(4))
                     guard request.pdf != nil else { throw AIError.invalidResponse("Missing evidence") }

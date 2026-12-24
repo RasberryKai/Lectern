@@ -9,7 +9,14 @@ import SwiftUI
     }
 
     let moduleID: UUID
-    var workspace = ModuleWorkspace()
+    private(set) var catalog = PracticeCatalog(ModuleWorkspace())
+    var workspace = ModuleWorkspace() {
+        didSet {
+            if workspace.revision != oldValue.revision || (workspace.map == nil) != (oldValue.map == nil) {
+                catalog = PracticeCatalog(workspace)
+            }
+        }
+    }
     var error: String?
     private(set) var scan: TopicScan?
     var reading: String { generating && scan?.sorting == nil ? scan?.lecture?.name ?? "" : "" }
@@ -172,10 +179,13 @@ import SwiftUI
 
     /// Only the sheets linked to the selected topic are eligible for automatic legacy preparation.
     func preparePractice(_ topic: UUID, app: AppModel) async {
+        await preparePractice(.topic(topic), app: app)
+    }
+
+    func preparePractice(_ scope: PracticeScope, app: AppModel) async {
         guard !working, !generating, !app.isArchived(moduleID) else { return }
-        let pending = workspace.files.filter {
-            $0.needsPreparation && PracticePilot.template(topicID: topic, file: $0, workspace: workspace) != nil
-        }
+        let linked = Set(catalog.sheets(for: scope).map(\.fileID))
+        let pending = workspace.files.filter { $0.needsPreparation && linked.contains($0.id) }
         guard !pending.isEmpty else { return }
         working = true
         defer {

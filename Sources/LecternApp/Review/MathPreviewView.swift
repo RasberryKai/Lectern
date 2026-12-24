@@ -121,6 +121,7 @@ struct MathPreviewWebView: NSViewRepresentable {
     let emphasisRuns: [SolveLabelEmphasis.Run]
     let appearance: Appearance
     @Binding var contentHeight: CGFloat
+    var topic: TopicMathStream? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(contentHeight: $contentHeight)
@@ -141,7 +142,7 @@ struct MathPreviewWebView: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.contentHeight = $contentHeight
-        context.coordinator.load(previewText, emphasisRuns: emphasisRuns, appearance: appearance, colorScheme: colorScheme, in: webView)
+        context.coordinator.load(previewText, emphasisRuns: emphasisRuns, appearance: appearance, colorScheme: colorScheme, in: webView, topic: topic)
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -151,6 +152,17 @@ struct MathPreviewWebView: NSViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var contentHeight: Binding<CGFloat>
         private var loadedText: String?
+        private var topic: TopicMathStream?
+        private var ready = false
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            ready = true
+            if let topic { update(topic, in: webView) }
+        }
+
+        private func update(_ stream: TopicMathStream, in webView: WKWebView) {
+            webView.evaluateJavaScript("window.updateTopic?.('\(stream.encoded)')", completionHandler: nil)
+        }
         private var loadedRuns: [SolveLabelEmphasis.Run] = []
         private var loadedColorScheme: ColorScheme?
         private var loadedAppearance: Appearance?
@@ -159,7 +171,14 @@ struct MathPreviewWebView: NSViewRepresentable {
             self.contentHeight = contentHeight
         }
 
-        func load(_ text: String, emphasisRuns: [SolveLabelEmphasis.Run], appearance: Appearance, colorScheme: ColorScheme, in webView: WKWebView) {
+        func load(_ text: String, emphasisRuns: [SolveLabelEmphasis.Run], appearance: Appearance, colorScheme: ColorScheme, in webView: WKWebView, topic: TopicMathStream? = nil) {
+            if let topic, let previous = self.topic, loadedColorScheme == colorScheme, loadedAppearance == appearance {
+                self.topic = topic
+                if ready && previous != topic { update(topic, in: webView) }
+                return
+            }
+            self.topic = topic
+            ready = false
             guard loadedText != text || loadedRuns != emphasisRuns || loadedColorScheme != colorScheme || loadedAppearance != appearance else { return }
             loadedText = text
             loadedRuns = emphasisRuns
@@ -179,10 +198,10 @@ struct MathPreviewWebView: NSViewRepresentable {
 
         var documentHTML: String? {
             guard let loadedText, let loadedAppearance, let loadedColorScheme else { return nil }
-            let encodedSource = Data(loadedText.utf8).base64EncodedString()
+            let encodedSource = Data((topic == nil ? loadedText : "").utf8).base64EncodedString()
             let encodedRuns = (try? JSONEncoder().encode(loadedRuns))?.base64EncodedString() ?? ""
             return Self.html(encodedSource: encodedSource, encodedRuns: encodedRuns,
-                             appearance: loadedAppearance, colorScheme: loadedColorScheme)
+                             appearance: loadedAppearance, colorScheme: loadedColorScheme, topic: topic)
         }
 
         func userContentController(
@@ -226,7 +245,7 @@ struct MathPreviewWebView: NSViewRepresentable {
             )
         }
 
-        private static func html(encodedSource: String, encodedRuns: String, appearance: Appearance, colorScheme: ColorScheme) -> String {
+        private static func html(encodedSource: String, encodedRuns: String, appearance: Appearance, colorScheme: ColorScheme, topic: TopicMathStream?) -> String {
             """
             <!doctype html>
             <html lang="en">
@@ -313,6 +332,10 @@ struct MathPreviewWebView: NSViewRepresentable {
               </script>
               <script src="./tex-svg.js" onerror="window.showMathStatus('The bundled MathJax runtime could not be loaded.')"></script>
               <script>
+                if (\(topic == nil ? "false" : "true")) {
+                  \(topic == nil ? "" : TopicMathStream.script)
+                  window.updateTopic?.('\(topic?.encoded ?? "")');
+                } else {
                 window.MathJax.startup.promise?.then(() => window.MathJax.typesetPromise([content]))
                   .then(() => {
                     if (window.__mathJaxErrors.length) {
@@ -325,6 +348,7 @@ struct MathPreviewWebView: NSViewRepresentable {
                     const detail = error && error.message ? error.message : 'TeX could not be rendered.';
                     window.showMathStatus('Math preview error: ' + detail);
                   });
+                }
               </script>
             </body>
             </html>
