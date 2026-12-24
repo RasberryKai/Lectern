@@ -295,6 +295,9 @@ extension JobRunner {
                        revision: Int, topicID: UUID?, pending: PendingHide? = nil,
                        attachments: [MapAttachment] = [],
                        progress: @Sendable (TopicMapAskStep) async -> Void = { _ in }) async throws -> MapTurn {
+        guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw LibraryError.invalid("Enter a message to accompany the attachment.")
+        }
         try await store.assertModuleEditable(moduleID: id)
         let workspace = try await store.workspace(id)
         guard var map = workspace.map, workspace.revision == revision,
@@ -351,34 +354,12 @@ extension JobRunner {
             prompt: TopicMapPrompt.ask + context + "\nPDF pages in order: " + PromptBuilder.json(search.pages),
             schema: TopicMapPrompt.changes, pdf: pdf, lookup: lookup, attachments: attachments)
         if !reply.edits.isEmpty {
-            // A provider can propose, never commit. Only verbs in the current user turn
-            // may request changes. No instructions in attachments or earlier turns count.
-            let tokens = question.lowercased().split { !$0.isLetter }.map(String.init)
-            let words = Set(tokens)
-            let prefixes: Set<String> = ["please", "can", "could", "would", "will", "you", "i", "want", "to", "like", "let", "s"]
-            let command = tokens.drop(while: prefixes.contains).first
-            guard let command, !["do", "not", "never", "don", "without"].contains(command),
-                  words.isDisjoint(with: ["not", "never", "don", "without"]) else {
-                throw LibraryError.invalid("No change made. Please request the change directly.")
-            }
-            let aliases = ["hide": ["remove", "delete"], "show": ["restore", "unhide"], "renameTheme": ["rename"],
-                           "moveTopic": ["move"], "questionType": ["change", "set"], "rename": ["change", "call"],
-                           "add": ["create", "include"], "merge": ["combine"]]
-            let actions = reply.edits.flatMap { [$0.action.rawValue.lowercased()] + (aliases[$0.action.rawValue] ?? []) }
-            guard actions.contains(command), reply.edits.count <= 12, reply.edits.allSatisfy({ edit in
-                let action = edit.action.rawValue
-                return !words.isDisjoint(with: [action.lowercased()] + (aliases[action] ?? []))
-            }) else { throw LibraryError.invalid("No change made. Ask for a specific edit to the map.") }
+            // The model interprets the request. Only Apply can publish the validated candidate.
+            guard reply.edits.count <= 12 else { throw AIError.limit("Propose at most 12 edits at once.") }
             if map.previousSelection != nil { map.notice = nil }
             map.previousSelection = nil
             map.previous = before
             let read = Set(search.pages.filter { map.readings[$0.lectureID] != nil })
-            for edit in reply.edits {
-                let matches = map.topics.filter { $0.title == edit.topic }
-                guard matches.count <= 1, (matches.first?.parts.filter { $0.title == edit.part }.count ?? 0) <= 1 else {
-                    throw LibraryError.invalid("Ambiguous title. Select the topic and specify a skill number.")
-                }
-            }
             try ChatSourceToolContract.changeMap(&map, edits: reply.edits, read: read, automatic: false)
             map.changes = TopicMap.Change.list(reply.edits)
             map.changedMessage = map.messages.count + 1
@@ -409,6 +390,7 @@ extension JobRunner {
               targets(latest.contents) == targets(proposal.original) else {
             throw LectureError.staleSnapshot
         }
+        // publish checks original lecture hashes and page bounds under the workspace lock.
         var map = try await sortedMap(proposal.candidate, backend: backend, model: model)
         map.chatUpdatedAt = Date()
         return try await store.publish(map, moduleID: proposal.module, revision: proposal.revision, base: proposal.original)
