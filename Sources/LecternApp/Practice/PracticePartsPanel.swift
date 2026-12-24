@@ -59,6 +59,7 @@ struct PracticePartsPanel: View {
                 ChatComposerSurface(focused: focus == .ask) {
                     ChatComposerRow {
                         ChatComposerInput(text: $command, placeholder: "Remove or restore a part",
+                                          inputLabel: "Local exercise command",
                                           editable: !session.saving, focus: $focus, onSend: send, onMenuKey: { _ in false })
                     } action: {
                         ChatComposerAction(icon: "arrow.up", label: "Preview change", disabled: command.isEmpty, action: send)

@@ -11,6 +11,7 @@ struct ChatComposerTextView: NSViewRepresentable {
     @Binding var height: CGFloat
     @Binding var hasContentAbove: Bool
     var placeholder: String
+    var inputLabel = "Ask AI message"
     var sourceRange: NSRange?
     var focused: Bool
     var editable: Bool
@@ -40,7 +41,7 @@ struct ChatComposerTextView: NSViewRepresentable {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.textContainerInset = NSSize(width: 0, height: 5)
         editor.textContainer?.lineFragmentPadding = 0
-        editor.setAccessibilityLabel("Ask AI message")
+        editor.setAccessibilityLabel(inputLabel)
         editor.isVerticallyResizable = true
         editor.isHorizontallyResizable = false
         editor.autoresizingMask = [.width]
