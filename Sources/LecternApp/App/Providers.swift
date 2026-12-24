@@ -119,7 +119,7 @@ actor AskFixtureProvider: AIProvider {
                     try await Task.sleep(for: .seconds(schema.contains(#""correctWorkedSolution""#) ? 7 : 2))
                     if request.prompt.contains("Poisson counts") {
                         if schema.contains(#""correctWorkedSolution""#) {
-                            return AIResponse(content: #"{"key":{"kind":"number","value":"6"},"solution":"Multiply the rate by time: \\(2 \\times 3 = 6\\) arrivals.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
+                            return AIResponse(content: #"{"key":{"kind":"number","value":"6"},"solution":"Multiply the rate by time: \\(\\mathbb E[X] = 2 \\times 3 = 6\\) arrivals.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
                         }
                         let id = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
                         return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"coverage":"arrival rates","question":"A Poisson process averages \\(2\\) arrivals per hour. How many arrivals are expected in \\(3\\) hours?","key":{"kind":"number","value":"6"},"sources":[1]}"#)
@@ -170,6 +170,7 @@ actor AskFixtureProvider: AIProvider {
                 }
                 let answer: String
                 if request.prompt.contains("Add 2 and 3") { answer = #"Add the two values. \(2 + 3 = 5\)."# }
+                else if request.prompt.contains("Add two and three") { answer = #"In \(\mathbb N\), \(\operatorname{sum}(2,3)=5\)."# }
                 else if request.prompt.contains("Double 4") { answer = #"Double by adding. \(4 + 4 = 8\)."# }
                 else if request.prompt.contains("e^{bt}") { answer = #"Use the chain rule. The derivative of \(e^{bt}\) is \(b e^{bt}\)."# }
                 else if request.prompt.contains("h′ₓ(S)") { answer = "Compare h′ₓ(S) with ±7 at S(2,0)." }

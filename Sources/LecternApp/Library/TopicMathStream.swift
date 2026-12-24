@@ -104,13 +104,8 @@ struct TopicMathStream: Encodable, Equatable {
           const display = part.text.startsWith('$$') || part.text.startsWith('\\\\[');
           const width = !display && part.text.startsWith('$') ? 1 : 2;
           const tex = part.text.slice(width, -width);
-          let svg;
-          try { svg = window.MathJax.tex2svg(tex, {display}); }
-          catch (error) {
-            if (!error.retry) throw error;
-            await error.retry;
-            svg = window.MathJax.tex2svg(tex, {display});
-          }
+          const svg = await window.MathJax._.mathjax.mathjax.handleRetriesFor(
+            () => window.MathJax.tex2svg(tex, {display}));
           if (node.isConnected) node.replaceChildren(svg);
         }).catch(() => { node.textContent = part.text; }).finally(() => {
           if (!node.isConnected) return;
