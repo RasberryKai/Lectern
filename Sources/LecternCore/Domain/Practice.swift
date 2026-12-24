@@ -214,6 +214,13 @@ extension LibraryStore {
                     guard owner?.topicID == pilot.topicID, owner?.fileID == pilot.fileID else { throw LectureError.staleSnapshot }
                 }
                 try record.append(attempt, material: pilot.material(in: workspace))
+            } else if let variant = workspace.variants?.first(where: { $0.id == attempt.taskID }) {
+                let current = VariantScope(module: try moduleUnlocked(moduleID), workspace: workspace,
+                                           catalog: PracticeCatalog(workspace), topicID: variant.topicID, skillID: variant.skillID,
+                                           presented: Set(variant.inventory))
+                guard attempt.scope == .topic(variant.topicID), attempt.verdict != .partly,
+                      current?.pending == variant || record.attempts.contains(attempt) else { throw LectureError.staleSnapshot }
+                try record.append(attempt, material: [variant.task])
             } else {
                 guard attempt.scope != .module else { throw LectureError.staleSnapshot }
                 try record.append(attempt)

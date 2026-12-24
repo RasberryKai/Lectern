@@ -9,9 +9,10 @@ struct PracticeSummary: View {
     let queue: ModulePractice
     let restart: ((PracticeScope) -> Void)?
     let close: () -> Void
+    var retry: (() -> Void)? = nil
 
     var body: some View {
-        let after = session.isModule ? PracticeProgress(workspace: workspace, linked: catalog)
+        let after = session.isModule || session.variant != nil ? PracticeProgress(workspace: workspace, linked: catalog)
                                      : PracticeProgress(workspace: workspace, material: session.sheets.isEmpty ? nil : session.tasks)
         let results = PracticeRecord.results(session.finished)
         let topics = session.topics.filter { $0.visibleSkills.contains { results[$0.id] != nil } }
@@ -23,8 +24,9 @@ struct PracticeSummary: View {
                     if let look { ModuleTile(look: look, size: 22) }
                     Text("Session done · \(Format.count(session.finished.count, "task"))").eyebrow()
                 }
-                Text(heading).font(Theme.heading(22))
-                Text(session.finished.isEmpty ? "Nothing was saved. You can try these questions again." : detail(after, results)).foregroundStyle(Theme.quiet)
+                Text(session.round?.stage.label ?? heading).font(Theme.heading(22))
+                Text(session.round != nil ? detail(after, results) : session.finished.isEmpty ? (session.variant == nil ? "Nothing was saved. You can try these questions again."
+                      : "No attempt recorded. Resume this exercise from the skill.") : detail(after, results)).foregroundStyle(Theme.quiet)
             }
             VStack(spacing: 0) {
                 ForEach(topics) { topic in
@@ -62,7 +64,12 @@ struct PracticeSummary: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                if case .topic(let id) = session.scope,
+                if let round = session.round {
+                    if round.stage == .failed || round.stage == .exhausted {
+                        Button("Try again") { retry?() }.buttonStyle(SecondaryButtonStyle())
+                    }
+                    Button("Practice more") { restart?(session.scope) }.buttonStyle(SecondaryButtonStyle())
+                } else if case .topic(let id) = session.scope,
                    let group = workspace.map?.themes.first(where: { $0.topicIDs.contains(id) }), let restart {
                     Button("Practice theme") { restart(.theme(group.id)) }.buttonStyle(SecondaryButtonStyle())
                 }
@@ -90,6 +97,8 @@ struct PracticeSummary: View {
     }
 
     private func detail(_ after: PracticeProgress, _ results: [UUID: PracticeVerdict]) -> String {
+        if session.round != nil { return "Only completed questions count. Practice more starts a new round with the worksheet." }
+        if session.variant != nil { return "Your verdict counts toward this skill’s practice history." }
         if case .topic(let id) = session.scope {
             if after.levels[id] == .solid {
                 return session.before.levels[id] == .solid ? "Every skill went well again." : "Every skill went well in two sessions."

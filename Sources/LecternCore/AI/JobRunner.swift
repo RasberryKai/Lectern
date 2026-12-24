@@ -128,6 +128,7 @@ public actor JobRunner {
     var pending: [Work] = []
     var active: [UUID: Task<Void, Never>] = [:]
     var stoppingLectureChats: Set<UUID> = []
+    var generatingSkills = Set<UUID>()
     var solveVariantSlotBusy = false
     var solveVariantWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
     /// Parts of the topic map the student has opened. They never wait for background work.

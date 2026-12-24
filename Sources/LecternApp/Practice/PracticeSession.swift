@@ -10,12 +10,34 @@ import SwiftUI
         }
     }
 
+    private(set) var variant: PracticeVariant?
+
+    static func generated(_ variant: PracticeVariant, workspace: ModuleWorkspace) -> PracticeSession? {
+        let catalog = PracticeCatalog(workspace)
+        let scope = PracticeScope.topic(variant.topicID)
+        guard let topic = catalog.members(scope).first else { return nil }
+        let session = PracticeSession(scope: scope, name: topic.title, topics: [topic], tasks: [variant.task],
+                                      before: PracticeProgress(workspace: workspace, linked: catalog)) { _, _ in
+            Feedback(marks: [])
+        }
+        session?.variant = variant
+        return session
+    }
+
     let comparison = PracticeComparison()
     let id = UUID()
     let scope: PracticeScope
     let name: String
     let topics: [TopicMap.Topic]
-    let tasks: [PracticeTask]
+    private(set) var tasks: [PracticeTask]
+    var round: TopicRound?
+
+    func appendVariant(_ next: PracticeVariant) {
+        guard !stopped, position == tasks.count, !tasks.contains(where: { $0.id == next.id }) else { return }
+        variant = next
+        tasks.append(next.task)
+        resetPart()
+    }
     private(set) var position = 0
     private(set) var sheets: [PracticePilot] = []
     private var sources: [UUID: (sheet: PracticePilot, index: Int)] = [:]

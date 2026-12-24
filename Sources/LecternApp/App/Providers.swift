@@ -115,6 +115,14 @@ actor AskFixtureProvider: AIProvider {
             if let root = QAFixture.root,
                let target = try? String(contentsOf: root.appendingPathComponent("Library/lectern-format-target"), encoding: .utf8),
                UUID(uuidString: target) != nil {
+                if schema.contains(#""worthwhile""#) || schema.contains(#""correctWorkedSolution""#) {
+                    try await Task.sleep(for: .seconds(schema.contains(#""correctWorkedSolution""#) ? 7 : 2))
+                    if schema.contains(#""correctWorkedSolution""#) {
+                        return AIResponse(content: #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
+                    }
+                    let id = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
+                    return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1]}"#)
+                }
                 if schema.contains(#""explanation","question","answer""#) {
                     let chunks = [
                         #"{"explanation":"First square \\(t^2\\). "#,
