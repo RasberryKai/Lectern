@@ -21,7 +21,7 @@ struct PracticePilotTests {
         try await store.initializeEmptyLibrary()
         let module = try await store.createModule(name: "Math Pilot")
         let functions = "Compare the rates ηₓʸ for these models: (a) z = e^(bt) (b) z = ln t (c) z = t^q e^(bt) (d) z = t^q ln t"
-        let models = """
+        let models = path == nil ? """
         Algebra workshop
         Reference 12/04/2025
         r(u) = u² − 3u
@@ -30,11 +30,17 @@ struct PracticePilotTests {
         (b) m(u) = (4u − 3)/(u² + 7)
         (c) w = ln u − 7u, for u > 0
         (d) ψ(t) = αt⁻¹² + βt³
+        """ : """
+        For the surface w = h(u,v), consider R(−4,6) and S(2,0):
+        (a) h(u,v) = √(u² + sqrt(v² + 9)).
+        (b) Compare e^(u² + 3v) ln(u + 1) with ±7.
+        (c) Evaluate h′ₓ(S) and report the units.
+        (d) Assess √u + 4.
         """
         let single = "q(s) = (s² + 9)/(s − 4)"
         let pdf = PDFDocument()
         for (index, text) in ["A. Add 2 and 3.   B. Explain your method.\n" + functions, "C. Double 4.", "A. Five.   C. Eight.", models, single].enumerated() {
-            let page = PDFPage()
+            let page = try path != nil && index == 2 ? Self.chartPage() : PDFPage()
             let annotation = PDFAnnotation(bounds: CGRect(x: 50, y: 450, width: 480, height: 100),
                                            forType: .freeText, withProperties: nil)
             annotation.contents = text
@@ -119,12 +125,27 @@ struct PracticePilotTests {
                 value.map?.contents.evidence.append(.init(fileID: file.id, question: 6, partID: review.parts[0].id))
                 for i in value.files.indices where value.files[i].id != sheet.id {
                     value.files[i].review = .init(finished: true)
+                    if value.files[i].id == file.id {
+                        var layout = ExerciseLayout(partStarts: ["(a) h", "(b) Compare", "(c) Evaluate", "(d) Assess"], mathSpans: [])
+                        let shared = FigureBox(page: 3, part: 0, x: 0.1, y: 0.34, width: 0.8, height: 0.36)
+                        let detail = FigureBox(page: 3, part: 2, x: 0.1, y: 0.75, width: 0.8, height: 0.15)
+                        layout.figures = [shared, detail]
+                        value.files[i].layouts = [4: layout]
+                        let figures = [shared, detail].map { PracticeFigure(file: value.files[i], index: 4, box: $0, adjusted: false) }
+                        value.files[i].review?.figures = [4: figures]
+                    }
                 }
                 value.map?.contents.evidence.append(.init(fileID: sheet.id, question: 1, partID: target))
                 value.map?.material = Dictionary(uniqueKeysWithValues: value.files.map { ($0.id, $0.kind) })
             }
             let fresh = "An urn contains 9 amber beads. (a) Count the beads. (b) Evaluate t² + 1 for t = 3."
-            try Self.qaPDF(fresh).write(to: root.deletingLastPathComponent().appendingPathComponent("Beads.pdf"))
+            let graph = try Self.chartPage()
+            let note = PDFAnnotation(bounds: CGRect(x: 40, y: 430, width: 420, height: 120), forType: .freeText, withProperties: nil)
+            note.contents = fresh
+            graph.addAnnotation(note)
+            let freshPDF = PDFDocument()
+            freshPDF.insert(graph, at: 0)
+            try #require(freshPDF.write(to: root.deletingLastPathComponent().appendingPathComponent("Beads.pdf")))
             try Data(target.uuidString.utf8).write(to: root.appendingPathComponent("lectern-format-target"))
             try Data().write(to: root.appendingPathComponent("lectern-ask-fixture"), options: .withoutOverwriting)
             try bytes.write(to: root.deletingLastPathComponent().appendingPathComponent("Pilot.json"), options: .withoutOverwriting)
@@ -359,6 +380,34 @@ extension PracticePilotTests {
         await pending.value
         #expect(pending.isCancelled && comparison.state(for: third) == .ready)
         #expect(session.finished.isEmpty && session.ended)
+    }
+
+    private static func chartPage() throws -> PDFPage {
+        let bytes = NSMutableData()
+        var bounds = CGRect(x: 0, y: 0, width: 500, height: 600)
+        let consumer = try #require(CGDataConsumer(data: bytes))
+        let c = try #require(CGContext(consumer: consumer, mediaBox: &bounds, nil))
+        c.beginPDFPage(nil)
+        c.setLineWidth(3)
+        c.move(to: CGPoint(x: 85, y: 380))
+        c.addLine(to: CGPoint(x: 85, y: 210))
+        c.addLine(to: CGPoint(x: 425, y: 210))
+        for x in stride(from: 125, through: 405, by: 40) {
+            c.move(to: CGPoint(x: x, y: 205))
+            c.addLine(to: CGPoint(x: x, y: 215))
+        }
+        c.strokePath()
+        c.setStrokeColor(red: 0.1, green: 0.3, blue: 0.7, alpha: 1)
+        c.move(to: CGPoint(x: 90, y: 358))
+        c.addCurve(to: CGPoint(x: 410, y: 370), control1: CGPoint(x: 200, y: 170), control2: CGPoint(x: 310, y: 205))
+        c.strokePath()
+        for x in stride(from: 100, through: 400, by: 50) {
+            c.strokeEllipse(in: CGRect(x: x, y: 95, width: 22, height: 22))
+        }
+        c.endPDFPage()
+        c.closePDF()
+        let pdf = try #require(PDFDocument(data: bytes as Data))
+        return try #require(pdf.page(at: 0))
     }
 
     private static func qaPDF(_ text: String) throws -> Data {

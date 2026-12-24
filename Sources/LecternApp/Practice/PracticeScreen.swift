@@ -4,6 +4,7 @@ import SwiftUI
 struct PracticeScreen: View {
     @Environment(AppModel.self) private var app
     @Bindable var session: PracticeSession
+    @State private var figures = PracticeFigureCache()
     @State private var preview: PagePreview?
     @State private var memory: [UUID: Int] = [:]
     let controller: TopicController
@@ -99,9 +100,14 @@ struct PracticeScreen: View {
             }
             if let fileID = item.fileID, let pages = item.pages,
                let file = controller.workspace.files.first(where: { $0.id == fileID }) {
-                if PracticePresentation.needsPage(item, comparison: session.comparison.state(for: item)),
+                let visuals = session.visuals(item, file: file)
+                if !visuals.pages.isEmpty || PracticePresentation.needsPage(item, comparison: session.comparison.state(for: item)),
                    let source = TopicSource.practice(file, numbers: [pages.question]) {
-                    Button("View source page") { show(source) }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
+                    Button("View source page") {
+                        let extra = visuals.pages.filter { $0 != source.pages.first?.number }
+                        show(TopicSource(id: file.id, name: file.name, group: .practice,
+                                         pages: extra.map { .init(number: $0, skills: []) } + source.pages, file: file))
+                    }.buttonStyle(LinkButtonStyle(color: Theme.quiet))
                 }
                 if session.feedback != nil, let page = pages.solution {
                     Button("Open solution · page \(page)") {
@@ -143,11 +149,7 @@ struct PracticeScreen: View {
                                 Circle().strokeBorder(current ? Theme.ink : Theme.borderStrong, lineWidth: 2)
                                     .frame(width: 18, height: 18)
                             }
-                            let name = task.parts[index].name
-                            let abbreviate = name.count > 58 && !session.sheets.isEmpty
-                                && PracticeText(name).preview == nil
-                            let label = abbreviate ? "Part " + letter(index) : letter(index) + " · " + name
-                            PracticeText(label, emphasized: true).fontWeight(.semibold)
+                            Text(verbatim: "Part " + letter(index)).fontWeight(.semibold)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12).padding(.vertical, 11)
                             .background(current ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.m))
@@ -178,6 +180,14 @@ struct PracticeScreen: View {
             PracticeText(prompt, emphasized: true)
                 .font(Theme.heading(20, weight: .semibold)).lineSpacing(3)
             if let given = part.given { PracticeText(given).panel(padding: 10, fill: Theme.inset) }
+            if let file = controller.workspace.files.first(where: { $0.id == item.fileID }) {
+                ForEach(session.visuals(item, file: file).images, id: \.self) { figure in
+                    PracticeFigureView(figure: figure, file: file, module: controller.moduleID, cache: figures) {
+                        show(TopicSource(id: file.id, name: file.name, group: .practice,
+                                         pages: [.init(number: figure.page, skills: [])], file: file))
+                    }
+                }
+            }
             PracticeFields(session: session, item: item).padding(.top, 6)
                 .disabled(session.checking || session.feedback != nil)
             if let feedback = session.feedback {

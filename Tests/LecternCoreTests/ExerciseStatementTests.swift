@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import LecternCore
 
@@ -38,5 +39,28 @@ extension ExerciseStatementTests {
         #expect(model.project(variable)?.prompts == ["Find x.", "Use it."])
         let literal = #"Use \(f(x)=x^2\). Pay $8 on 12/04/2025."#
         #expect(ExerciseLayout(partStarts: [], mathSpans: []).project(.init(page: 1, text: literal, type: "Task"))?.prompts == [literal])
+    }
+}
+
+extension ExerciseStatementTests {
+    @Test func groundedInlineMathPairs() throws {
+        let json = #"""
+        {"partStarts":["(a) Set","(b) Compare","(c) See"],"mathSpans":[
+          {"source":"R(−4,6)","latex":"\\(R(-4,6)\\)"},
+          {"source":"±3","latex":"\\(\\pm 7\\)"},
+          {"source":"g′ₓ(R)","latex":"\\(\\href{bad}{1}\\)"},
+          {"source":"w = g(u,v)","latex":"\\(w=g(u,v)\\)"}, null]}
+        """#
+        let layout = try JSONDecoder().decode(ExerciseLayout.self, from: Data(json.utf8))
+        #expect(layout.mathSpans == ["R(−4,6)", "w = g(u,v)"])
+        let raw = "At R(−4,6):\n(a) Set w = g(u,v). (b) Compare g′ₓ(R) with ±3.\n(c) See (a) and comment."
+        let source = PracticeFile.Question(page: 2, text: raw, type: "Calculation")
+        let parts = try #require(layout.project(source))
+        #expect(parts.stem == #"At \(R(-4, 6)\):"#)
+        #expect(parts.prompts.map(PracticeEquation.display) == [
+            #"Set \(w = g(u, v)\)."#, #"Compare \(g'_{x}(R)\) with \(\pm 3\)."#, "See (a) and comment."
+        ])
+        #expect(source.text == raw)
+        #expect(try JSONDecoder().decode(ExerciseLayout.self, from: JSONEncoder().encode(layout)) == layout)
     }
 }

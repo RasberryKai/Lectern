@@ -198,7 +198,10 @@ extension JobRunner {
             guard kind == .exercises else { return nil }
             var result = [Int: ExerciseLayout]()
             for (index, item) in questionsWithLayout.enumerated() {
-                if let layout = item.layout, layout.project(item.question) != nil { result[index] = layout }
+                guard let layout = item.layout else { continue }
+                // A missed part label doesn't invalidate a question-level figure.
+                // Keep the draft for review. Practice still requires a valid projection.
+                if layout.figures != nil || layout.project(item.question) != nil { result[index] = layout }
             }
             return result
         }
@@ -206,21 +209,20 @@ extension JobRunner {
 
     private func practiceIndex(_ pdf: Data, backend: AIBackend, model: String, kind: PracticeFile.Kind?,
                                onStart: @Sendable () async -> Void) async throws -> PracticeIndex {
-        let schema = #"{"type":"object","additionalProperties":false,"required":["kind","questions","notes"],"properties":{"kind":{"type":"string","enum":["Exam","Exercises","Other"]},"questions":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["page","text","type","marks","partStarts","mathSpans"],"properties":{"page":{"type":"integer"},"text":{"type":"string"},"type":{"type":"string"},"marks":{"type":["integer","null"]},"partStarts":{"type":"array","items":{"type":"string"}},"mathSpans":{"type":"array","items":{"type":"string"}}}}},"notes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["page","text"],"properties":{"page":{"type":"integer"},"text":{"type":"string"}}}}}}"#
+        let schema = #"{"type":"object","additionalProperties":false,"required":["kind","questions","notes"],"properties":{"kind":{"type":"string","enum":["Exam","Exercises","Other"]},"questions":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["page","text","type","marks","partStarts","mathSpans","figures"],"properties":{"page":{"type":"integer"},"text":{"type":"string"},"type":{"type":"string"},"marks":{"type":["integer","null"]},"partStarts":{"type":"array","items":{"type":"string"}},"mathSpans":\#(Self.mathSchema),"figures":\#(Self.figureSchema)}}},"notes":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["page","text"],"properties":{"page":{"type":"integer"},"text":{"type":"string"}}}}}}"#
         let instruction = kind.map { "The student chose \($0.rawValue). Use that exact kind." } ??
             "Classify the PDF by its main purpose. Exam means a past or mock exam, Exercises means a task sheet or tutorial, Other means supplemental information such as summaries, notes or mind maps."
         let prompt = """
         \(instruction)
         For Exam or Exercises list every distinct question with its one-based PDF page, complete task text,
         question type such as Calculation, and marks (null if unspecified). Return notes=[].
-        For Exercises keep each shared stem and its subparts together in one question. Preserve existing
-        lettered subparts on separate lines as (a), (b), etc. Use \\( ... \\) for inline LaTeX math.
-        Delimit each complete formula and domain condition separately, including powers, fractions and
-        named functions. Check balanced delimiters and braces. Keep prose, prices and references outside.
-        Preserve unclear notation literally instead of guessing.
+        For Exercises transcribe each shared stem and ALL its labeled parts together as one question.
+        Keep original notation, spacing, labels and text. Store LaTeX separately in mathSpans.
         For every Exercises question, after transcribing its complete text, apply this formatting step:
         \(Self.formatInstructions)
-        For Exam use empty partStarts and mathSpans arrays.
+        \(Self.figureCoordinates)
+        For Exercises locate each necessary original figure on this question's page or either adjacent
+        page. Use [] if absent or unsafe to locate. For Exam return empty partStarts, mathSpans and figures.
         For Other return questions=[] even if there are example questions. Inspect text AND visual pages,
         including diagrams and handwritten mind maps. Give a concise factual note for each informative
         one-based PDF page, preserving key concepts and relationships. Do not invent illegible content.

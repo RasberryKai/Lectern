@@ -49,6 +49,7 @@ public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
     // Zero-based positions in the immutable question index. Kept out of question prompts and digests.
     var layouts: [Int: ExerciseLayout]?
     struct Review: Codable, Equatable, Sendable {
+        var figures: [Int: [PracticeFigure]]?
         var version = 1
         var completed = 0
         var finished = false
@@ -67,7 +68,11 @@ public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
         if !review.uncertain.isEmpty { return "Check original PDF" }
         return "Practice ready"
     }
-    public var formattedCount: Int { layouts?.count ?? 0 }
+    public var formattedCount: Int {
+        layouts?.filter { index, layout in
+            questions.indices.contains(index) && layout.project(questions[index]) != nil
+        }.count ?? 0
+    }
 
     public var supplementalNotes: [Note] { kind == .other ? notes ?? [] : [] }
     var validIndex: Bool {

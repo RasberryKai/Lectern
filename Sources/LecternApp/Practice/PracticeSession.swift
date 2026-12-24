@@ -20,6 +20,10 @@ import SwiftUI
     private(set) var sheets: [PracticePilot] = []
     private var sources: [UUID: (sheet: PracticePilot, index: Int)] = [:]
     func source(for taskID: UUID) -> PracticePilot? { sources[taskID]?.sheet }
+    func visuals(_ item: Item, file: PracticeFile) -> (images: [PracticeFigure], pages: [Int]) {
+        guard let source = sources[item.task.id] else { return ([], []) }
+        return source.sheet.visuals(at: source.index, in: file, part: item.index, multipart: item.task.parts.count > 1)
+    }
     let before: PracticeProgress
     let check: (PracticeTask.Part, [SolveAnswer]) async -> Feedback
     private(set) var finished: [PracticeAttempt] = []
