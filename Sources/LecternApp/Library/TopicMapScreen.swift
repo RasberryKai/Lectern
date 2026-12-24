@@ -35,6 +35,7 @@ struct TopicMapScreen: View {
     @State private var pilotError: String?
     @State private var opening = false
     @State private var preparation: Task<Void, Never>?
+    @State private var activeVariant: UUID?
     @State private var activeSheets: [PracticePilot] = []
 
     private var practiceAction: ((PracticeScope) -> Void)? {
@@ -445,6 +446,13 @@ struct TopicMapScreen: View {
                         Rectangle().fill(Theme.border).frame(height: 1)
                         Text(skill.title).font(Theme.topicBody).lineSpacing(5).strikethrough(skill.hidden)
                             .foregroundStyle(skill.hidden ? Theme.faint : Theme.ink).padding(.vertical, 11)
+                        if let module = app.module(controller.moduleID),
+                           let scope = VariantScope(module: module, workspace: controller.workspace, catalog: controller.catalog,
+                                                    topicID: topic.id, skillID: skill.id) {
+                            PracticeVariantAction(controller: controller, scope: scope, busy: opening || busy,
+                                                  active: $activeVariant, session: $session)
+                                .id(skill.id)
+                        }
                     }
                     let count = topic.parts.filter(\.hidden).count
                     if count > 0 {

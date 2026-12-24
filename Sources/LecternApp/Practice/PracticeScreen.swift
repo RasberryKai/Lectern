@@ -21,7 +21,7 @@ struct PracticeScreen: View {
                     PracticeSummary(session: session, look: app.module(controller.moduleID)?.look,
                                     workspace: controller.workspace, catalog: controller.catalog,
                                     queue: controller.modulePractice,
-                                    restart: session.isModule || session.sheets.isEmpty ? restart : nil, close: close)
+                                    restart: session.isModule || (session.sheets.isEmpty && session.variant == nil) ? restart : nil, close: close)
                         .frame(maxWidth: 760).padding(.horizontal, 32).padding(.vertical, 40)
                         .frame(maxWidth: .infinity)
                 }
@@ -117,6 +117,17 @@ struct PracticeScreen: View {
                                          pages: [.init(number: page, skills: [])], file: file))
                     }.buttonStyle(SecondaryButtonStyle())
                 }
+            }
+            if let variant = session.variant {
+                ForEach(variant.references, id: \.taskID) { reference in
+                    if let file = controller.workspace.files.first(where: { $0.id == reference.fileID }),
+                       let source = TopicSource.practice(file, numbers: [reference.number]) {
+                        Button("View \(file.name) · page \(reference.page)") { show(source) }
+                            .buttonStyle(LinkButtonStyle(color: Theme.quiet))
+                    }
+                }
+            }
+            if item.fileID != nil || session.variant != nil {
                 Button(item.task.parts.count > 1 ? "Skip question" : "Skip") {
                     NSApp.keyWindow?.makeFirstResponder(nil)
                     if session.isCurrent(item) { session.skip() }
@@ -197,7 +208,7 @@ struct PracticeScreen: View {
                 case .gotIt: "Right"
                 case .partly: "Partly right"
                 case .missed: "Not right"
-                case nil: session.sheets.isEmpty ? "Compare with the solution" : "Check your work"
+                case nil: session.variant != nil ? "AI-generated worked answer" : session.sheets.isEmpty ? "Compare with the solution" : "Check your work"
                 }
                 if item.question != nil {
                     comparison(item)
@@ -252,7 +263,7 @@ struct PracticeScreen: View {
                 Button(action: session.revise) { HStack { Text("Revise"); ShortcutKey(text: "R") } }
                     .buttonStyle(QuietButtonStyle()).keyboardShortcut("r", modifiers: [])
                 Spacer(minLength: 0)
-                PracticeVerdicts(selection: $session.verdict, binary: !session.sheets.isEmpty)
+                PracticeVerdicts(selection: $session.verdict, binary: session.variant != nil || !session.sheets.isEmpty)
                 Button { Task { if session.isCurrent(item) { await advance() } } } label: {
                     HStack { Text("Continue"); ShortcutKey(text: "↩", primary: true) }
                 }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)

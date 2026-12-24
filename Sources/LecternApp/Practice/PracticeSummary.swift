@@ -11,7 +11,7 @@ struct PracticeSummary: View {
     let close: () -> Void
 
     var body: some View {
-        let after = session.isModule ? PracticeProgress(workspace: workspace, linked: catalog)
+        let after = session.isModule || session.variant != nil ? PracticeProgress(workspace: workspace, linked: catalog)
                                      : PracticeProgress(workspace: workspace, material: session.sheets.isEmpty ? nil : session.tasks)
         let results = PracticeRecord.results(session.finished)
         let topics = session.topics.filter { $0.visibleSkills.contains { results[$0.id] != nil } }
@@ -24,7 +24,8 @@ struct PracticeSummary: View {
                     Text("Session done · \(Format.count(session.finished.count, "task"))").eyebrow()
                 }
                 Text(heading).font(Theme.heading(22))
-                Text(session.finished.isEmpty ? "Nothing was saved. You can try these questions again." : detail(after, results)).foregroundStyle(Theme.quiet)
+                Text(session.finished.isEmpty ? (session.variant == nil ? "Nothing was saved. You can try these questions again."
+                      : "No attempt recorded. Resume this exercise from the skill.") : detail(after, results)).foregroundStyle(Theme.quiet)
             }
             VStack(spacing: 0) {
                 ForEach(topics) { topic in
@@ -90,6 +91,7 @@ struct PracticeSummary: View {
     }
 
     private func detail(_ after: PracticeProgress, _ results: [UUID: PracticeVerdict]) -> String {
+        if session.variant != nil { return "Your verdict counts toward this skill’s practice history." }
         if case .topic(let id) = session.scope {
             if after.levels[id] == .solid {
                 return session.before.levels[id] == .solid ? "Every skill went well again." : "Every skill went well in two sessions."

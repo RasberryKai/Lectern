@@ -10,6 +10,20 @@ import SwiftUI
         }
     }
 
+    private(set) var variant: PracticeVariant?
+
+    static func generated(_ variant: PracticeVariant, workspace: ModuleWorkspace) -> PracticeSession? {
+        let catalog = PracticeCatalog(workspace)
+        let scope = PracticeScope.topic(variant.topicID)
+        guard let topic = catalog.members(scope).first else { return nil }
+        let session = PracticeSession(scope: scope, name: topic.title, topics: [topic], tasks: [variant.task],
+                                      before: PracticeProgress(workspace: workspace, linked: catalog)) { _, _ in
+            Feedback(marks: [])
+        }
+        session?.variant = variant
+        return session
+    }
+
     let comparison = PracticeComparison()
     let id = UUID()
     let scope: PracticeScope
