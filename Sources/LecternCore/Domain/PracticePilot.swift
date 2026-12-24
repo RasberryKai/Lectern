@@ -87,8 +87,10 @@ public struct PracticePilot: Codable, Sendable {
             }.joined(separator: "-")
             guard let id = UUID(uuidString: uuid) else { throw invalid }
             // A verified key describes the entire question. Never infer a key-to-part mapping.
-            let layout = file.layouts?[entry.question - 1]?.project(question)
-            let legacy = layout == nil ? ExerciseStatement(question.text, type: question.type) : nil
+            let raw = file.review?.raw.contains(entry.question - 1) == true
+            let needsPage = file.review?.needsPage.contains(entry.question - 1)
+            let layout = raw ? nil : file.layouts?[entry.question - 1]?.project(question)
+            let legacy = !raw && layout == nil ? ExerciseStatement(question.text, type: question.type) : nil
             if !entry.verified, let prompts = layout?.prompts ?? legacy?.prompts, prompts.count > 1 {
                 let stem = layout?.stem ?? legacy?.stem ?? ""
                 let parts = prompts.map { prompt in
@@ -96,13 +98,13 @@ public struct PracticePilot: Codable, Sendable {
                                       hint: "", solution: solution, field: .written)
                 }
                 return PracticeTask(id: id, source: file.name, title: "Question \(entry.question)",
-                                    facts: "Page \(entry.page)\n\n" + stem, parts: parts)
+                                    facts: "Page \(entry.page)\n\n" + stem, parts: parts, requiresOriginal: needsPage)
             }
             let single = layout?.prompts.count == 1 ? layout?.prompts.first : nil
             let part = PracticeTask.Part(skillID: entry.skillID, name: "Answer", prompt: single ?? ExerciseStatement.equation(question.text),
                                          hint: "", solution: solution, field: field)
             return PracticeTask(id: id, source: file.name, title: "Question \(entry.question)",
-                                facts: "Page \(entry.page)", parts: [part])
+                                facts: "Page \(entry.page)", parts: [part], requiresOriginal: needsPage)
         }
     }
 

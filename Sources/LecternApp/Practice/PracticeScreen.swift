@@ -85,6 +85,9 @@ struct PracticeScreen: View {
                 }) { PracticeText(topic.title, ink: Theme.quiet).font(Theme.body).foregroundStyle(Theme.quiet) }
             }
             PracticeText(task.facts).lineSpacing(6)
+            if task.requiresOriginal == true {
+                Text("Use the original PDF for this question.").font(Theme.small).foregroundStyle(Theme.quiet)
+            }
             if let fileID = item.fileID, let pages = item.pages,
                let file = controller.workspace.files.first(where: { $0.id == fileID }) {
                 if let source = TopicSource.practice(file, numbers: [pages.question]) {

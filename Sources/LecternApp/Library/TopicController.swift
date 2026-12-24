@@ -26,6 +26,7 @@ import SwiftUI
         var failed = 0
         var readingSince: Date?
         var stopping = false
+        var checked = false
         var done: Int { saved + skipped + failed }
         var pending: ArraySlice<PracticeImportItem> { items.dropFirst(done) }
         func started(at index: Int) -> Date? {
@@ -99,10 +100,13 @@ import SwiftUI
                         if savedIDs.contains(id) { retryIDs[item.url] = id }
                     }
                 }
+                formatting = nil
+                reclassifyingSince = nil
+                let checked = practiceBatch?.checked == true
                 practiceBatch = nil
                 practiceTask = nil
                 working = false
-                if refresh && saved > 0 && workspace.map != nil { refreshPending = true }
+                if refresh && (saved > 0 || checked) && workspace.map != nil { refreshPending = true }
                 resume(app)
             }
             do {
@@ -122,10 +126,23 @@ import SwiftUI
     }
 
     private func recordPractice(_ event: PracticeImportEvent) {
+        switch event {
+        case .checking(let id, let value, let current, let total):
+            checking(id, value, current, total)
+            return
+        case .reviewed(let value):
+            practiceBatch?.checked = true
+            if value.revision >= workspace.revision { workspace = value }
+            formatting = nil
+            reclassifyingSince = nil
+            return
+        default: break
+        }
         guard let index = practiceBatch?.done else { return }
         practiceBatch?.existingIDs[index] = nil
         practiceBatch?.readingSince = nil
         switch event {
+        case .checking, .reviewed: break
         case .reading: practiceBatch?.readingSince = Date()
         case .duplicate(let id, let value):
             practiceBatch?.existingIDs[index] = id
@@ -145,12 +162,52 @@ import SwiftUI
 
     private(set) var formatting: UUID?
 
-    func formatExercises(_ file: PracticeFile, app: AppModel) {
+    private(set) var checkLabel = "Checking with AI…"
+    private func checking(_ id: UUID, _ value: ModuleWorkspace, _ current: Int, _ total: Int) {
+        if value.revision >= workspace.revision { workspace = value }
+        if formatting != id { reclassifyingSince = Date() }
+        formatting = id
+        checkLabel = total > 1 ? "AI check \(current) of \(total)" : "Checking with AI…"
+    }
+
+    /// Only the sheets linked to the selected topic are eligible for automatic legacy preparation.
+    func preparePractice(_ topic: UUID, app: AppModel) async {
+        guard !working, !generating, !app.isArchived(moduleID) else { return }
+        let pending = workspace.files.filter {
+            $0.needsPreparation && PracticePilot.template(topicID: topic, file: $0, workspace: workspace) != nil
+        }
+        guard !pending.isEmpty else { return }
+        working = true
+        defer {
+            formatting = nil
+            reclassifyingSince = nil
+            working = false
+            practiceTask = nil
+            resume(app)
+        }
+        practiceTask = Task {
+            for file in pending {
+                guard !Task.isCancelled else { return }
+                checking(file.id, workspace, 0, 0)
+                do {
+                    _ = try await app.runner.reviewExercises(file, moduleID: moduleID, backend: app.settings.backend,
+                                                           model: app.settings.selectedModel) { value, current, total in
+                        await self.checking(file.id, value, current, total)
+                    }
+                } catch {
+                    practiceError = "AI check incomplete. The indexed questions are still available."
+                    return
+                }
+            }
+        }
+        await practiceTask?.value
+    }
+
+    func retryReview(_ file: PracticeFile, app: AppModel) {
         guard !working, !generating, file.kind == .exercises else { return }
         working = true
         practiceError = nil
-        formatting = file.id
-        reclassifyingSince = Date()
+        checking(file.id, workspace, 0, 0)
         practiceTask = Task {
             defer {
                 formatting = nil
@@ -160,17 +217,16 @@ import SwiftUI
                 resume(app)
             }
             do {
-                // Formatting is display metadata. Do not trigger a new topic map or matching run.
-                _ = try await app.runner.formatExercises(file, moduleID: moduleID, backend: app.settings.backend,
-                                                         model: app.settings.selectedModel) { value in
-                    await MainActor.run {
-                        if value.revision >= self.workspace.revision { self.workspace = value }
-                    }
+                // A stopped import may still need its first topic match.
+                _ = try await app.runner.reviewExercises(file, moduleID: moduleID, backend: app.settings.backend,
+                                                         model: app.settings.selectedModel) { value, current, total in
+                    await self.checking(file.id, value, current, total)
                 }
+                if workspace.needsMatching(file) { refreshPending = true }
             } catch {
                 practiceError = Task.isCancelled || error is CancellationError
-                    ? "Formatting stopped. Saved questions are intact. Resume from the file menu."
-                    : "Formatting incomplete. Retry from the file menu. " + error.localizedDescription
+                    ? "Check stopped. The indexed questions are safe."
+                    : "AI check incomplete. You can still use the indexed questions."
             }
         }
     }

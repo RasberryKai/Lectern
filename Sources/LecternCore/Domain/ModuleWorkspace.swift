@@ -48,6 +48,25 @@ public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
     var savedQuestions: [Question]?
     // Zero-based positions in the immutable question index. Kept out of question prompts and digests.
     var layouts: [Int: ExerciseLayout]?
+    struct Review: Codable, Equatable, Sendable {
+        var version = 1
+        var completed = 0
+        var finished = false
+        var missing = false
+        var raw = Set<Int>()
+        var needsPage = Set<Int>()
+        var uncertain = Set<Int>()
+    }
+    var review: Review?
+    public var needsPreparation: Bool { kind == .exercises && review == nil && !questions.isEmpty }
+    public var interrupted: Bool { kind == .exercises && review?.finished == false }
+    public var reviewLabel: String? {
+        guard kind == .exercises, let review else { return nil }
+        if !review.finished { return "Check incomplete" }
+        if review.missing { return "Possible missing questions · check PDF" }
+        if !review.uncertain.isEmpty { return "Check original PDF" }
+        return "Practice ready"
+    }
     public var formattedCount: Int { layouts?.count ?? 0 }
 
     public var supplementalNotes: [Note] { kind == .other ? notes ?? [] : [] }
@@ -78,6 +97,9 @@ public struct ModuleWorkspace: Codable, Equatable, Sendable {
         let excluded: Set<UUID>
     }
     var deleted: DeletedMap?
+    package func needsMatching(_ file: PracticeFile) -> Bool {
+        map != nil && map?.material[file.id] == nil
+    }
     public var canRestoreMap: Bool { deleted != nil }
     public init() {}
 

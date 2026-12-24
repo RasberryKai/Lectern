@@ -30,7 +30,7 @@ extension ExerciseStatementTests {
             for bad in [[], Array(anchors.prefix(2)), anchors + ["(a) and"], ["(a) Count", "(b) Alter"], anchors.reversed().map { $0 }] {
                 #expect(ExerciseLayout(partStarts: bad, mathSpans: []).project(q) == nil)
             }
-            #expect(ExerciseLayout(partStarts: anchors, mathSpans: ["t² + 7"]).project(q) == nil)
+            #expect(ExerciseLayout(partStarts: anchors, mathSpans: ["t² + 7"]).project(q)?.prompts.count == 4)
             #expect(ExerciseLayout(partStarts: anchors, mathSpans: []).project(.init(page: 1, text: raw, type: "Multiple choice")) == nil)
         }
         let model = ExerciseLayout(partStarts: ["(a) Find", "(b) Use"], mathSpans: [])

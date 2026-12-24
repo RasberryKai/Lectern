@@ -1,10 +1,11 @@
 import Foundation
+import CoreText
 import PDFKit
 import Testing
 @testable import LecternCore
 
 struct PracticeImportTests {
-    private let good = AIResponse(content: #"{"kind":"Exercises","questions":[{"page":1,"text":"Find x","type":"Calculation","marks":null}]}"#)
+    private let good = AIResponse(content: #"{"kind":"Exam","questions":[{"page":1,"text":"Find x","type":"Calculation","marks":null}]}"#)
 
     private func fixture(_ root: URL) async throws -> (LibraryStore, UUID, [URL]) {
         let store = LibraryStore(rootURL: root)
@@ -70,7 +71,7 @@ struct PracticeImportTests {
         func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
             count += 1
             if count == 2 { throw AIError.limit(reason) }
-            return AIResponse(content: #"{"kind":"Exercises","questions":[]}"#)
+            return AIResponse(content: #"{"kind":"Exam","questions":[]}"#)
         }
     }
 
@@ -97,16 +98,22 @@ struct PracticeImportTests {
 }
 
 extension PracticeImportTests {
-    @Test func indexAndRetryOnlyUnverifiedQuestions() async throws {
+    private var reading: AIResponse {
+        .init(content: #"{"kind":"Exercises","questions":[{"page":1,"text":"A pool has 3 disks. (a) Draw two. (b) Evaluate t² + 4 today. (c) Repeat t² + 4 twice. (d) Refer to (a) and comment.","type":"Task","marks":3,"partStarts":[],"mathSpans":[]},{"page":1,"text":"Report 9.","type":"Task","marks":null,"partStarts":[],"mathSpans":[]}]}"#)
+    }
+    private var correction: AIResponse {
+        .init(content: #"{"missingQuestions":false,"missingPages":[],"checks":[{"number":1,"decision":"correct","needsPage":false,"partStarts":["(a) Draw","(b) Evaluate","(c) Repeat","(d) Refer"],"mathSpans":["t² + 4","t² + 4","bad span"]},{"number":2,"decision":"confirm","needsPage":true,"partStarts":[],"mathSpans":[]}]}"#)
+    }
+
+    @Test func checkedImportPersistsAndKeepsSourceIdentity() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let (store, id, urls) = try await fixture(root)
-        let reading = #"{"kind":"Exercises","questions":[{"page":1,"text":"A pool has 3 disks. (a) Draw two. (b) Refer to (a) and comment.","type":"Task","marks":3,"partStarts":["(a) Draw","(b) Refer"],"mathSpans":[]},{"page":1,"text":"Report 9.","type":"Task","marks":null,"partStarts":false}]}"#
-        let provider = FakeAIProvider(responses: [.init(content: reading), .init(content: #"{"formats":[{"number":2,"partStarts":[],"mathSpans":[]}]}"#)])
+        let provider = FakeAIProvider(responses: [reading, correction])
         let runner = JobRunner(store: store, providers: [provider])
-        let saved = try await runner.importPractice([urls[0]], moduleID: id, backend: .claudeCLI, model: "test")
+        let saved = try await runner.importPractice([urls[0], urls[0]], moduleID: id, backend: .claudeCLI, model: "test")
         let file = try #require(saved.files.first)
-        #expect(file.formattedCount == 1)
+        #expect(file.formattedCount == 2 && file.review?.finished == true && saved.files.count == 1)
         #expect(file.questions.first?.marks == 3)
         let skill = TopicMap.Part(title: "Draw", sources: [])
         let topic = TopicMap.Topic(title: "Sampling", parts: [skill])
@@ -116,46 +123,142 @@ extension PracticeImportTests {
             map.contents.evidence = [1,2].map { .init(fileID: file.id, question: $0, partID: skill.id) }
             value.map = map
         }
-        var pilot = try #require(PracticePilot.template(topicID: topic.id, file: file, workspace: linked))
-        let before = try pilot.material(in: linked)
-        #expect(before[0].parts.map(\.prompt) == ["Draw two.", "Refer to (a) and comment."])
-        let after = try await runner.formatExercises(file, moduleID: id, backend: .claudeCLI, model: "test")
-        #expect(after.map == linked.map && after.practice == linked.practice)
-        #expect(after.files[0].questions == file.questions && after.files[0].formattedCount == 2)
-        #expect(try pilot.material(in: after).map(\.id) == before.map(\.id))
+        var original = linked
+        original.files[0].layouts = nil
+        original.files[0].review = nil
+        var pilot = try #require(PracticePilot.template(topicID: topic.id, file: original.files[0], workspace: original))
+        let before = try pilot.material(in: original)
+        let tasks = try pilot.material(in: linked)
+        #expect(tasks.map(\.id) == before.map(\.id))
+        #expect(tasks[0].parts.count == 4 && tasks[0].parts.last?.prompt == "Refer to (a) and comment.")
+        #expect(tasks[0].parts.filter { $0.prompt.contains(#"\(t^{2} + 4\)"#) }.count == 2)
+        #expect(tasks[1].requiresOriginal == true)
         pilot.entries[0].verified = true
         pilot.entries[0].solution = "Supplied"
-        #expect(try pilot.material(in: after)[0].parts.count == 1)
+        #expect(try pilot.material(in: linked)[0].parts.count == 1)
+        let reopened = try await LibraryStore(rootURL: root).workspace(id)
+        #expect(reopened == linked)
+        _ = try await runner.reviewExercises(reopened.files[0], moduleID: id, backend: .claudeCLI, model: "test")
         let requests = await provider.requests
-        #expect(requests.count == 2)
-        #expect(requests[0].outputSchemaOverride?.contains("partStarts") == true)
-        #expect(requests[1].pdf == nil && requests[1].prompt.contains("Report 9.") && !requests[1].prompt.contains("3 disks"))
-        #expect(try await LibraryStore(rootURL: root).workspace(id) == after)
+        try #require(requests.count == 2)
+        #expect(requests[0].pdf != nil && requests[0].pdf == requests[1].pdf)
+        #expect(requests[1].prompt.contains("3 disks") && requests[1].prompt.contains("draft="))
     }
 
-    @Test func cancelledBatchResumesWithoutReformattingSavedItems() async throws {
+    @Test func cancelledBetweenPassesThenRetryWithoutDuplicate() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let (store, id, urls) = try await fixture(root)
-        let questions = (1...13).map { #"{"page":1,"text":"Count \#($0) tiles.","type":"Task"}"# }.joined(separator: ",")
-        let layouts = (1...13).map { #"{"number":\#($0),"partStarts":[],"mathSpans":[]}"# }
-        let provider = FakeAIProvider(responses: [
-            .init(content: #"{"kind":"Exercises","questions":[\#(questions)]}"#),
-            .init(content: #"{"formats":[\#(layouts.prefix(12).joined(separator: ","))]}"#),
-            .init(content: #"{"formats":[\#(layouts[12])]}"#)
-        ])
+        let provider = FakeAIProvider(responses: [reading, correction])
         let runner = JobRunner(store: store, providers: [provider])
-        let saved = try await runner.importPractice([urls[0]], moduleID: id, backend: .claudeCLI, model: "test")
         let task = Task {
-            try await runner.formatExercises(saved.files[0], moduleID: id, backend: .claudeCLI, model: "test") { _ in
-                withUnsafeCurrentTask { $0?.cancel() }
+            try await runner.importPractice([urls[0]], moduleID: id, backend: .claudeCLI, model: "test") { event in
+                if case .saved = event { withUnsafeCurrentTask { $0?.cancel() } }
             }
         }
         await #expect(throws: CancellationError.self) { _ = try await task.value }
         let partial = try await store.workspace(id)
-        #expect(partial.files[0].formattedCount == 12)
-        let complete = try await runner.formatExercises(partial.files[0], moduleID: id, backend: .claudeCLI, model: "test")
-        #expect(complete.files[0].formattedCount == 13)
-        #expect(await provider.requests.count == 3)
+        #expect(partial.files[0].interrupted && !partial.files[0].needsPreparation)
+        #expect(await provider.requests.count == 1)
+        let complete = try await runner.importPractice([urls[0]], moduleID: id, backend: .claudeCLI, model: "test")
+        #expect(complete.files.count == 1 && complete.files[0].questions == partial.files[0].questions)
+        #expect(complete.files[0].id == partial.files[0].id && complete.files[0].review?.finished == true)
+        #expect(await provider.requests.count == 2)
+    }
+
+    @Test func reorderedCheckDoesNotOverwriteDraft() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (store, id, urls) = try await fixture(root)
+        let bad = #"{"missingQuestions":false,"checks":[{"number":2,"decision":"choices","needsPage":false},{"number":1,"decision":"extra","needsPage":true}]}"#
+        let provider = FakeAIProvider(responses: [reading, .init(content: bad)])
+        let runner = JobRunner(store: store, providers: [provider])
+        await #expect(throws: PracticeImportFailure.self) {
+            _ = try await runner.importPractice([urls[0]], moduleID: id, backend: .claudeCLI, model: "test")
+        }
+        let file = try #require(try await store.workspace(id).files.first)
+        #expect(file.interrupted && file.review?.raw.isEmpty == true && file.questions.count == 2)
+        #expect(await provider.requests.count == 2)
+    }
+
+    @Test(arguments: ["Q2. How many beads remain?", "Continuation without an identity."])
+    func omittedPageUsesOnlyIndependentPDFText(_ second: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (store, id, urls) = try await fixture(root)
+        var box = CGRect(x: 0, y: 0, width: 500, height: 500)
+        let context = try #require(CGContext(urls[0] as CFURL, mediaBox: &box, nil))
+        for line in ["Q1. Count beads?", second] {
+            context.beginPDFPage(nil)
+            context.textPosition = CGPoint(x: 20, y: 320)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: line)), context)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        let draft = #"{"kind":"Exercises","questions":[{"page":1,"text":"Q1. Count beads?","type":"Task","partStarts":[],"mathSpans":[]}]}"#
+        let report = #"{"missingQuestions":true,"missingPages":[2],"checks":[{"number":1,"decision":"confirm","needsPage":false,"partStarts":[],"mathSpans":[]}]}"#
+        let provider = FakeAIProvider(responses: [.init(content: draft), .init(content: report)])
+        let runner = JobRunner(store: store, providers: [provider])
+        let saved = try await runner.importPractice([urls[0], urls[0]], moduleID: id, backend: .claudeCLI, model: "test")
+        let requests = await provider.requests
+        try #require(requests.count == 2)
+        let source = try #require(requests[1].pdf)
+        #expect(!requests[1].prompt.contains(second))
+        #expect(PDFDocument(data: source)?.page(at: 1)?.string == second)
+        let file = try #require(saved.files.first)
+        #expect(saved.files.count == 1 && file.questions.first?.text == "Q1. Count beads?")
+        if second.hasPrefix("Q2.") {
+            #expect(file.questions.map(\.page) == [1,2] && file.questions.last?.text == second)
+            #expect(file.review?.missing == false)
+        } else {
+            #expect(file.questions.count == 1 && file.review?.missing == true)
+        }
+        #expect(try await store.workspace(id) == saved)
+    }
+
+    @Test func longSheetReviewsEveryWindowAndResumes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (store, id, urls) = try await fixture(root)
+        let pdf = PDFDocument()
+        for n in 0..<18 { pdf.insert(PDFPage(), at: n) }
+        try #require(pdf.write(to: urls[0]))
+        let questions = (1...18).map { #"{"page":\#($0),"text":"Count \#($0) tiles.","type":"Task","partStarts":[],"mathSpans":[]}"# }
+        var replies = [AIResponse(content: #"{"kind":"Exercises","questions":[\#(questions.joined(separator: ","))]}"#)]
+        for range in [1...8, 9...16, 17...18] {
+            let checks = range.map { #"{"number":\#($0),"decision":"confirm","needsPage":false,"partStarts":[],"mathSpans":[]}"# }
+            replies.append(.init(content: #"{"missingQuestions":false,"missingPages":[],"checks":[\#(checks.joined(separator: ","))]}"#))
+        }
+        let provider = FakeAIProvider(responses: replies)
+        let runner = JobRunner(store: store, providers: [provider])
+        let task = Task {
+            try await runner.importPractice([urls[0]], moduleID: id, backend: .claudeCLI, model: "test") { event in
+                if case .checking(_, let value, _, _) = event, value.files.first?.review?.completed == 1 {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+        }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        let saved = try await runner.importPractice([urls[0]], moduleID: id, backend: .claudeCLI, model: "test")
+        #expect(saved.files.first?.review?.completed == 3)
+        let requests = await provider.requests
+        #expect(requests.compactMap { $0.pdf.flatMap { PDFDocument(data: $0)?.pageCount } } == [18,9,10,3])
+    }
+}
+
+extension PracticeImportTests {
+    @Test func reviewerRejectsChoiceSplittingAndKeepsValidDraftOnBadCorrection() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (store, id, urls) = try await fixture(root)
+        let draft = #"{"kind":"Exercises","questions":[{"page":1,"type":"Task","text":"Pick: (a) Low (b) High","partStarts":["(a) Low","(b) High"],"mathSpans":[]},{"page":1,"type":"Task","text":"Roll twice. (a) Count. (b) Repeat.","partStarts":["(a) Count","(b) Repeat"],"mathSpans":[]}]}"#
+        let report = #"{"missingQuestions":false,"missingPages":[],"checks":[{"number":1,"decision":"choices","needsPage":false,"partStarts":[],"mathSpans":[]},{"number":2,"decision":"correct","needsPage":false,"partStarts":["(b) Repeat","(a) Count"],"mathSpans":[]}]}"#
+        let provider = FakeAIProvider(responses: [.init(content: draft), .init(content: report)])
+        let runner = JobRunner(store: store, providers: [provider])
+        let result = try await runner.importPractice([urls[0]], moduleID: id, backend: .claudeCLI, model: "test")
+        let file = try #require(result.files.first)
+        #expect(file.review?.raw == [0] && file.review?.uncertain == [1])
+        #expect(file.layouts?[1]?.project(file.questions[1])?.prompts == ["Count.", "Repeat."])
+        #expect(await provider.requests.count == 2)
     }
 }
