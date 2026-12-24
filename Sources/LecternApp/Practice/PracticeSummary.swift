@@ -5,11 +5,14 @@ struct PracticeSummary: View {
     let session: PracticeSession
     let look: ModuleLook?
     let workspace: ModuleWorkspace
+    let catalog: PracticeCatalog
+    let queue: ModulePractice
     let restart: ((PracticeScope) -> Void)?
     let close: () -> Void
 
     var body: some View {
-        let after = PracticeProgress(workspace: workspace, material: session.sheets.isEmpty ? nil : session.tasks)
+        let after = session.isModule ? PracticeProgress(workspace: workspace, linked: catalog)
+                                     : PracticeProgress(workspace: workspace, material: session.sheets.isEmpty ? nil : session.tasks)
         let results = PracticeRecord.results(session.finished)
         let topics = session.topics.filter { $0.visibleSkills.contains { results[$0.id] != nil } }
         let ups = topics.filter { (after.levels[$0.id]?.rawValue ?? 0) > (session.before.levels[$0.id]?.rawValue ?? 0) }
@@ -54,6 +57,9 @@ struct PracticeSummary: View {
                     }
                 }
             }
+            if session.isModule {
+                ModulePracticeAction(queue: queue, start: restart, recap: true)
+            }
             HStack(spacing: 8) {
                 Spacer()
                 if case .topic(let id) = session.scope,
@@ -68,6 +74,11 @@ struct PracticeSummary: View {
     }
 
     private func title(_ after: PracticeProgress, _ ups: Int) -> String {
+        if session.isModule {
+            let missed = PracticeRecord.results(session.finished).values.filter { $0 == .missed }.count
+            if missed > 0 { return "\(Format.count(missed, "skill")) to revisit" }
+            if ups == 0 { return "Module practice complete" }
+        }
         guard case .topic(let id) = session.scope else {
             return ups == 0 ? "No topic moved up yet" : "\(Format.count(ups, "topic")) moved up"
         }
@@ -87,6 +98,11 @@ struct PracticeSummary: View {
                 let missed = Format.count(results.values.filter { $0 == .missed }.count, "skill")
                 return "You missed \(missed). Do it well in another session to make the topic solid again."
             }
+        }
+        if session.isModule {
+            let misses = results.values.filter { $0 == .missed }.count
+            if misses > 0 { return "Missed skills are due now. You’ll get a different question on the same skill when available." }
+            return "Completed skills come back after 3 days, or 14 days once solid. New questions stay available."
         }
         let well = results.values.filter { $0 == .gotIt }.count
         return "\(well) of \(Format.count(results.count, "skill")) went well. A topic is solid once every skill went well in two sessions."

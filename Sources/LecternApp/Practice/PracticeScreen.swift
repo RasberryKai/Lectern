@@ -19,7 +19,9 @@ struct PracticeScreen: View {
             } else {
                 ScrollView {
                     PracticeSummary(session: session, look: app.module(controller.moduleID)?.look,
-                                    workspace: controller.workspace, restart: session.sheets.isEmpty ? restart : nil, close: close)
+                                    workspace: controller.workspace, catalog: controller.catalog,
+                                    queue: controller.modulePractice,
+                                    restart: session.isModule || session.sheets.isEmpty ? restart : nil, close: close)
                         .frame(maxWidth: 760).padding(.horizontal, 32).padding(.vertical, 40)
                         .frame(maxWidth: .infinity)
                 }

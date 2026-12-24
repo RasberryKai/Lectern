@@ -80,6 +80,7 @@ import SwiftUI
         !ended && tasks[position].id == item.task.id && partIndex == item.index
     }
 
+    var isModule: Bool { scope == .module }
     var isTheme: Bool { if case .theme = scope { true } else { false } }
 
     init?(scope: PracticeScope, name: String, topics: [TopicMap.Topic], tasks: [PracticeTask],
@@ -170,7 +171,8 @@ import SwiftUI
         if completed.count == task.parts.count {
             let ordered = task.parts.indices.compactMap { completed[$0] }
             guard ordered.count == task.parts.count else { return }
-            let attempt = PracticeAttempt(sessionID: id, scope: scope, task: task, responses: ordered)
+            let attempt = PracticeAttempt(sessionID: id, scope: scope, task: task, responses: ordered,
+                                          ownerTopic: source(for: task.id)?.topicID)
             saving = true
             defer { saving = false }
             do { try await save(attempt) }
@@ -231,10 +233,13 @@ import SwiftUI
     }
 
     static func openLinked(_ scope: PracticeScope, store: LibraryStore, controller: TopicController,
-                           supplied: [PracticePilot] = []) async throws -> PracticeSession? {
+                           supplied: [PracticePilot] = [], now: Date = Date()) async throws -> PracticeSession? {
+        try await store.assertModuleEditable(moduleID: controller.moduleID)
         let workspace = try await store.workspace(controller.moduleID)
         let catalog = PracticeCatalog(workspace)
-        let sheets = catalog.sheets(for: scope).map { $0.applying(supplied, in: workspace) }
+        let plan = scope == .module ? ModulePractice(catalog: catalog, record: workspace.practice, settings: workspace.practiceSettings).plan(now: now) : nil
+        let sheets = catalog.sheets(for: scope).filter { plan?.includes($0) ?? true }
+            .map { $0.applying(supplied, in: workspace) }
         guard !sheets.isEmpty else { return nil }
         var checked = Set<UUID>()
         for sheet in sheets where checked.insert(sheet.fileID).inserted {
@@ -242,14 +247,15 @@ import SwiftUI
             _ = try await store.practicePDF(moduleID: controller.moduleID, file: file)
         }
         guard controller.workspace.revision == workspace.revision else { throw LectureError.staleSnapshot }
-        return try makeSession(sheets, scope: scope, workspace: workspace, catalog: catalog)
+        return try makeSession(sheets, scope: scope, workspace: workspace, catalog: catalog, plan: plan)
     }
 
     private static func makeSession(_ sheets: [PracticePilot], scope: PracticeScope, workspace: ModuleWorkspace,
-                                    catalog: PracticeCatalog) throws -> PracticeSession {
+                                    catalog: PracticeCatalog, plan: ModulePractice.Plan? = nil) throws -> PracticeSession {
         let topics = catalog.members(scope)
         let name: String?
         switch scope {
+        case .module: name = "Module practice"
         case .topic: name = topics.first?.title
         case .theme(let id): name = workspace.map?.themes.first { $0.id == id }?.name
         }
@@ -258,12 +264,20 @@ import SwiftUI
         for sheet in sheets {
             guard topics.contains(where: { $0.id == sheet.topicID }) else { throw LectureError.staleSnapshot }
             for (index, task) in try sheet.material(in: workspace).enumerated() where sources[task.id] == nil {
+                if let plan, !plan.matches(task.id, sheet: sheet, index: index) { continue }
                 tasks.append(task)
                 sources[task.id] = (sheet, index)
             }
         }
+        if let plan {
+            let byID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
+            tasks = plan.ids.compactMap { byID[$0] }
+            guard tasks.count == plan.count else { throw LectureError.staleSnapshot }
+        }
+        let before = plan == nil ? PracticeProgress(workspace: workspace, material: tasks)
+                                 : PracticeProgress(workspace: workspace, linked: catalog)
         guard let name, let session = PracticeSession(scope: scope, name: name, topics: topics,
-                                            tasks: tasks, before: PracticeProgress(workspace: workspace, material: tasks),
+                                            tasks: tasks, before: before,
                                             check: Feedback.deterministic) else { throw LectureError.staleSnapshot }
         session.sheets = sheets
         session.sources = sources
@@ -285,6 +299,7 @@ extension PracticeSession {
         let name: String
         let topics: [TopicMap.Topic]
         switch scope {
+        case .module: return nil
         case .topic(let id):
             guard let topic = map.topics.first(where: { $0.id == id }) else { return nil }
             topics = [topic]

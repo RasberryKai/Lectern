@@ -6,6 +6,7 @@ struct TopicIndex: View {
     let groups: [TopicMap.Group]
     let progress: PracticeProgress
     let practice: ((PracticeScope) -> Void)?
+    let practiceController: TopicController?
     let names: [UUID: String]
     let current: UUID?
     let extra: Int
@@ -25,6 +26,10 @@ struct TopicIndex: View {
         }
         let showLevels = !progress.levels.isEmpty && words.isEmpty
         VStack(spacing: 0) {
+            if let practiceController {
+                ModulePracticeAction(queue: practiceController.modulePractice, start: practice, controller: practiceController)
+                    .padding(.bottom, 14)
+            }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.quiet)
                 TextField("Find a topic, skill or lecture", text: $query)
