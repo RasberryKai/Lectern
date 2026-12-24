@@ -68,7 +68,11 @@ public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
         if !review.uncertain.isEmpty { return "Check original PDF" }
         return "Practice ready"
     }
-    public var formattedCount: Int { layouts?.count ?? 0 }
+    public var formattedCount: Int {
+        layouts?.filter { index, layout in
+            questions.indices.contains(index) && layout.project(questions[index]) != nil
+        }.count ?? 0
+    }
 
     public var supplementalNotes: [Note] { kind == .other ? notes ?? [] : [] }
     var validIndex: Bool {

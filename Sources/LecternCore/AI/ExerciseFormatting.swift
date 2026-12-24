@@ -103,8 +103,9 @@ extension JobRunner {
             for i in batch.indices {
                 try Task.checkCancellation()
                 guard let layout = file.layouts?[i], let boxes = layout.figures else { continue }
+                let parts = layout.project(file.questions[i]) == nil ? 0 : layout.partStarts.count
                 for box in boxes where excerpt.pageCount - range.count < 12 {
-                    guard box.valid, box.part <= layout.partStarts.count, box.page > 0, box.page <= file.pageCount,
+                    guard box.valid, box.part <= parts, box.page > 0, box.page <= file.pageCount,
                           abs(box.page - file.questions[i].page) <= 1, range.contains(box.page - 1),
                           boxes.filter({ $0.part == box.part }).count == 1,
                           let image = box.image(in: source, limit: 640),

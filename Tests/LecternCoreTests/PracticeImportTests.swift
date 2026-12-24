@@ -372,6 +372,22 @@ extension PracticeImportTests {
         #expect(!FigureBox(page: 2, part: 0, x: 0.1, y: 0.1, width: 0.2, height: 0.15).matches(shared.box))
         #expect(!FigureBox(page: 1, part: 0, x: 0.5, y: 0.6, width: 0.2, height: 0.15).matches(shared.box))
 
+        // The first pass found a shared graph but missed A/B. The checker can
+        // repair labels and review the shared crop, never an ungrounded part crop.
+        let anchors = #"["(a) Count","(b) Check"]"#
+        let incomplete = data.replacingOccurrences(of: anchors, with: "[]")
+        let repair = reply.replacingOccurrences(of: "confirm", with: "correct")
+            .replacingOccurrences(of: #""partStarts":[]"#, with: #""partStarts":\#(anchors)"#)
+        let repairer = FakeAIProvider(responses: [.init(content: incomplete), .init(content: repair)])
+        let repairID = try await store.createModule(name: "Recovered labels").id
+        let repaired = try await JobRunner(store: store, providers: [repairer])
+            .importPractice([urls[0]], moduleID: repairID, backend: .claudeCLI, model: "test")
+        let fixed = try #require(repaired.files.first)
+        #expect(fixed.layouts?[0]?.project(fixed.questions[0])?.prompts.count == 2)
+        #expect(fixed.review?.figures?[0]?.map(\.box) == [shared.box])
+        let repairRequests = await repairer.requests
+        #expect(repairRequests.count == 2 && repairRequests.last?.prompt.contains("Attachment page 3: candidate") == true)
+
         // A different original page and an omitted owner never authorize a crop.
         let rejected = reply.replacingOccurrences(of: #""page":1"#, with: #""page":2"#)
         let rejector = FakeAIProvider(responses: [.init(content: data), .init(content: rejected)])

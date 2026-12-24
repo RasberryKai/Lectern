@@ -198,7 +198,10 @@ extension JobRunner {
             guard kind == .exercises else { return nil }
             var result = [Int: ExerciseLayout]()
             for (index, item) in questionsWithLayout.enumerated() {
-                if let layout = item.layout, layout.project(item.question) != nil { result[index] = layout }
+                guard let layout = item.layout else { continue }
+                // A missed part label doesn't invalidate a question-level figure.
+                // Keep the draft for review. Practice still requires a valid projection.
+                if layout.figures != nil || layout.project(item.question) != nil { result[index] = layout }
             }
             return result
         }
