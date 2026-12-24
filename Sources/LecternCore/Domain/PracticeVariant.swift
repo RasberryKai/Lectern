@@ -13,6 +13,8 @@ package struct PracticeVariant: Codable, Equatable, Identifiable, Sendable {
     package let references: [Reference]
     let question, solution, coverage: String
 
+    package var matchedKey: Bool? = nil
+
     package var task: PracticeTask {
         .init(id: id, source: "AI-generated exercise", title: title, facts: "Based on your linked exercises",
               parts: [.init(skillID: skillID, name: "Practice", prompt: question, hint: "", solution: solution, field: .written)])

@@ -208,7 +208,7 @@ struct PracticeScreen: View {
                 case .gotIt: "Right"
                 case .partly: "Partly right"
                 case .missed: "Not right"
-                case nil: session.variant != nil ? "AI-generated worked answer" : session.sheets.isEmpty ? "Compare with the solution" : "Check your work"
+                case nil: session.variant != nil ? (session.variant?.matchedKey == true ? "AI solution · answer keys matched" : "AI-reviewed solution · compare manually") : session.sheets.isEmpty ? "Compare with the solution" : "Check your work"
                 }
                 if item.question != nil {
                     comparison(item)

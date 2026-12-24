@@ -4,7 +4,16 @@ import Testing
 @testable import LecternCore
 
 @MainActor struct PracticeVariantTests {
-    let approved = #"{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}"#
+    let approved = #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#
+
+    @Test func agreement() {
+        let half = VariantAnswer(kind: .number, value: "1/2")
+        #expect(half.agrees(with: .init(kind: .number, value: "0.5")))
+        #expect(!half.agrees(with: .init(kind: .number, value: "0.5001")))
+        #expect(!half.agrees(with: .init(kind: .written, value: "")))
+        #expect(!VariantAnswer(kind: .date, value: "2027-02-29").valid)
+        #expect(!VariantAnswer(kind: .written, value: "x + x").valid)
+    }
 
     @Test func textChecks() {
         #expect(VariantDraft.validText(#"Find the slope at \(x=4\)."#))
@@ -50,7 +59,7 @@ import Testing
                                       responses: [.init(answers: [.text("Private sentinel")], verdict: .missed, helped: false)])
         let ready = try await store.savePracticeAttempt(attempt, moduleID: module.id, revision: start.revision, pilot: sheet)
         let choice = try #require(scope(ready))
-        let draft = #"{"skill":"\#(skill.id)","worthwhile":true,"coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","sources":[1]}"#
+        let draft = #"{"skill":"\#(skill.id)","worthwhile":true,"coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1]}"#
         for invalid in [draft.replacingOccurrences(of: "[1]", with: "[1,1]"),
                         draft.replacingOccurrences(of: "[1]", with: #"[1],"grade":true"#),
                         draft.replacingOccurrences(of: "[1]", with: "[2]"),
@@ -64,6 +73,18 @@ import Testing
             } catch {}
             #expect(await fake.requests.count == 1)
         }
+        let wrong = draft.replacingOccurrences(of: #""value":"12""#, with: #""value":"13""#)
+        let blind = FakeAIProvider(responses: [.init(content: wrong), .init(content: approved)])
+        do {
+            _ = try await JobRunner(store: store, providers: [blind]).practiceVariant(choice, backend: .claudeCLI, model: "opus") {}
+            Issue.record("Accepted a plausible wrong key")
+        } catch VariantFailure.unsuitable {}
+        let requestsBlind = await blind.requests
+        try #require(requestsBlind.count == 2)
+        #expect(!requestsBlind[1].prompt.contains(#""13""#))
+        #expect(!requestsBlind[1].prompt.contains("combined quantities"))
+        #expect(requestsBlind[1].prompt.contains("A tray has"))
+        #expect(try await store.workspace(module.id) == ready)
         let canceled = FakeAIProvider(responses: [.init(content: draft)])
         let work = Task {
             try await JobRunner(store: store, providers: [canceled]).practiceVariant(choice, backend: .claudeCLI, model: "opus") {

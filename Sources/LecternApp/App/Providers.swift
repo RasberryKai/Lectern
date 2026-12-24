@@ -118,10 +118,10 @@ actor AskFixtureProvider: AIProvider {
                 if schema.contains(#""worthwhile""#) || schema.contains(#""correctWorkedSolution""#) {
                     try await Task.sleep(for: .seconds(2))
                     if schema.contains(#""correctWorkedSolution""#) {
-                        return AIResponse(content: #"{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}"#)
+                        return AIResponse(content: #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
                     }
                     let id = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
-                    return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","sources":[1]}"#)
+                    return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1]}"#)
                 }
                 if schema.contains(#""explanation","question","answer""#) {
                     let chunks = [
