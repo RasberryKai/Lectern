@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ask AI reads the topic map</title>
+<link rel="stylesheet" href="../css/lectern-map.css">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+</head>
+<body>
+<div class="w dark" style="width:440px;height:680px;display:flex;flex-direction:column;background:var(--surface)">
+<div class="ph"><span style="font-weight:600;font-size:12px">Ask AI</span></div>
+<div class="msgs">
+<div class="um"><div class="ubub">Which topics should I start with if I only have this weekend?</div></div>
+<div data-on="working" style="display:contents">
+<div class="act"><div class="now">
+<div data-on="map" style="display:contents"><svg class="tm" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect class="nd" x="1" y="1" width="4" height="4" rx="1"></rect><path class="ln" d="M7.5 3H16"></path><path class="ln vl" d="M3 7V16" style="opacity:.5"></path><path class="ln rw r1" d="M6.5 8H15"></path><path class="ln rw r2" d="M6.5 12H12.5"></path><path class="ln rw r3" d="M6.5 16H14"></path></svg></div>
+<div data-on="pages" style="display:contents"><span class="g" aria-hidden="true"><span class="gsl"><i></i><i></i><i></i><b></b></span></span></div>
+<span class="st">Reading your topic map</span></div>
+<div data-on="map" style="display:contents"><div class="det">80 topics in 12 themes</div></div>
+<div class="trail"><span class="sqs" aria-hidden="true"><div data-on="pages" style="display:contents"><i></i></div><i class="cur"></i></span><div data-on="pages" style="display:contents"><span>✓ Read your topic map</span></div></div>
+</div></div>
+<div data-on="answer" style="display:contents"><div class="ans" style="display:flex;flex-direction:column;gap:12px"><p>Start with <b>Motivation and pay</b>. It has eight topics and several exam questions link to it.</p><p>Then do <b>Leadership and status</b>, which builds on it.</p></div></div>
+</div>
+<div class="comp" style="min-height:46px;align-items:center;padding:8px 8px 8px 13px"><span class="f" style="flex:1;font-size:13.5px">Ask a follow-up</span><button type="button" class="send" aria-label="Stop" style="width:28px;height:28px;background:var(--ink);color:var(--surface)"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="1.5" fill="currentColor"></rect></svg></button></div>
+</div>
+<script>
+// Preview only: 7 s reading the map, 3 s reading pages, 3 s answer.
+const show = (t) => {
+  const on = { map: t < 7, pages: t >= 7 && t < 10, working: t < 10, answer: t >= 10 };
+  document.querySelectorAll('[data-on]').forEach((e) => { e.hidden = !on[e.dataset.on]; });
+  document.querySelector('.st').textContent = on.map ? 'Reading your topic map' : 'Reading 6 pages';
+};
+let t = 0; show(0);
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setInterval(() => show(t = (t + 1) % 13), 1000);
+</script>
+</body>
+</html>
