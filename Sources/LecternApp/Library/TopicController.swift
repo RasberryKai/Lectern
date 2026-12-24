@@ -467,6 +467,7 @@ import SwiftUI
         pendingHide = nil
         let files = askFiles
         askFiles = []
+        askFileError = nil
         working = true
         asking = question
         askStep = .searching

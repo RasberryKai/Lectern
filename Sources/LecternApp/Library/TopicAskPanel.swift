@@ -31,7 +31,11 @@ struct TopicAskPanel: View {
             transcript
             if let proposal = controller.mapProposal {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(proposal.lines.indices, id: \.self) { Text(proposal.lines[$0]).font(Theme.body) }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(proposal.lines.indices, id: \.self) { Text(proposal.lines[$0]).font(Theme.body) }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxHeight: 150).scrollBounceBehavior(.basedOnSize)
                     HStack {
                         Button("Apply") { controller.applyProposal(app) }.buttonStyle(PrimaryButtonStyle())
                         Button("Cancel") { controller.mapProposal = nil }.buttonStyle(SecondaryButtonStyle())
@@ -71,6 +75,8 @@ struct TopicAskPanel: View {
                     else { answer(index) }
                 }
                 if let question { bubble(question) }
+                if let proposal = controller.mapProposal { bubble(proposal.question) }
+                if let pending = controller.pendingHide { bubble(pending.question) }
                 if controller.asking != nil { ChatWorkingIndicator(hint) }
                 if let failure = controller.askFailure { banner(failure) }
             }.padding(18)
@@ -164,6 +170,16 @@ struct TopicAskPanel: View {
         Task { await controller.importAskFiles(inputs) }
     }
 
+    private func pasteText(_ text: String) {
+        guard !busy else { controller.askDraft += text; return }
+        do {
+            let file = try MapAttachment(data: Data(text.utf8), filename: "Pasted text", mediaType: "text/plain")
+            try ChatAttachment.validateSelection((controller.askFiles + [file]).map(\.metadata))
+            controller.askFiles.append(file)
+            controller.askFileError = nil
+        } catch { controller.askFileError = error.localizedDescription }
+    }
+
     private var composer: some View {
         ChatComposerSurface(focused: focus == .ask) {
             if let error = controller.askFileError { Text(error).font(Theme.small).foregroundStyle(Theme.bad) }
@@ -173,14 +189,15 @@ struct TopicAskPanel: View {
                     Text(file.metadata.filename).font(Theme.small).lineLimit(1)
                     Button("Remove") { controller.askFiles.removeAll { $0.id == file.id } }
                         .buttonStyle(QuietButtonStyle(size: .sm)).disabled(busy)
-                }
+                }.padding(.horizontal, 12).padding(.top, 6)
             }
             ChatComposerRow {
                 ChatComposerAction(icon: "paperclip", label: "Attach file for this message", disabled: busy) { choosingFiles = true }
 
                 ChatComposerInput(text: $controller.askDraft,
                                   placeholder: controller.asking == nil ? "Ask or change the topic map" : "Ask a follow-up",
-                                  editable: true, focus: $focus, onSend: send, onMenuKey: menuKey, onImages: attach)
+                                  editable: true, focus: $focus, onSend: send, onMenuKey: menuKey,
+                                  onImages: { attach($0) }, onPastedTextAttachment: { pasteText($0) })
             } action: {
                 if controller.asking != nil {
                     ChatComposerAction(icon: "stop.fill", label: controller.stoppingAsk ? "Stopping…" : "Stop answer",

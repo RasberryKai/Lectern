@@ -226,10 +226,10 @@ actor AskFixtureProvider: AIProvider {
                 if request.prompt.contains("Student: qa-fail") {
                     throw AIError.configuration("Sign in to your AI provider to continue.")
                 }
-                if request.prompt.contains("Student: qa-theme") {
+                if request.prompt.contains("Student: Rename Theme 2 to Applications and move Topic 1 there") {
                     return AIResponse(content: #"{"message":"Done. I made two changes.","edits":[{"action":"renameTheme","topic":"Theme 2","part":"","value":"Applications","sources":[]},{"action":"moveTopic","topic":"Topic 1","part":"","value":"Applications","sources":[]}]}"#)
                 }
-                if request.prompt.contains("qa-hide") {
+                if request.prompt.contains("Student: Hide Compare depreciation methods") {
                     return AIResponse(content: #"{"message":"I hid Compare depreciation methods.","edits":[{"action":"hide","topic":"Write an asset down","part":"Compare depreciation methods","value":"","sources":[]}]}"#)
                 }
                 return AIResponse(content: #"{"message":"This is a synthetic map.","edits":[]}"#)

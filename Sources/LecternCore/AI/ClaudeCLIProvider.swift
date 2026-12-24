@@ -301,10 +301,10 @@ public struct ClaudeCLIProvider: AIProvider {
                 for name in MapLookup.names { arguments += ["--allowedTools", "mcp__lectern__" + name] }
             } else {
                 arguments += ["--strict-mcp-config", "--mcp-config", try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory),
-                          "--allowedTools", "mcp__lectern__search_sources",
-                          "--allowedTools", "mcp__lectern__read_source",
-                          "--allowedTools", "mcp__lectern__read_lecture",
-                          "--max-turns", "32"]
+                              "--allowedTools", "mcp__lectern__search_sources",
+                              "--allowedTools", "mcp__lectern__read_source",
+                              "--allowedTools", "mcp__lectern__read_lecture",
+                              "--max-turns", "32"]
             }
         }
         if let snapshot = request.chatSnapshot {

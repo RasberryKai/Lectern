@@ -225,10 +225,11 @@ struct TopicAskTests {
         defer { fixture.remove() }
         let (app, controller) = (fixture.app, fixture.controller)
         let label = "Calculate the mean waiting time to the first success in a geometric model"
+        let sources = try #require(controller.workspace.map?.topics.first?.parts.first?.sources)
         let topic = TopicMap.Topic(title: "Analyze geometric, binomial, and Poisson models", parts: [
-            .init(title: "Hidden", sources: [], hidden: true), .init(title: "First unpinned", sources: []),
-            .init(title: label, sources: []), .init(title: "Pinned", sources: [], pinned: true)])
-        let other = TopicMap.Topic(title: "Other topic", parts: [.init(title: label, sources: [])])
+            .init(title: "Hidden", sources: sources, hidden: true), .init(title: "First unpinned", sources: sources),
+            .init(title: label, sources: sources), .init(title: "Pinned", sources: sources, pinned: true)])
+        let other = TopicMap.Topic(title: "Other topic", parts: [.init(title: label, sources: sources)])
         let id = controller.moduleID
         controller.workspace = try await app.store.changeWorkspace(id) { @Sendable value, _ in
             value.map?.contents.topics = [other, topic]
@@ -269,6 +270,40 @@ struct TopicAskTests {
         #expect(controller.workspace.map?.topics == original.map?.topics)
     }
 
+    @Test func frozenContextOmitsOtherTopicsAndRejectsAttachmentCitations() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let controller = fixture.controller
+        let id = controller.moduleID
+        let store = fixture.app.store
+        let other = TopicMap.Topic(title: "Unrequested material", parts: [.init(title: "Unrelated skill", sources: [])])
+        let snapshot = try await store.changeWorkspace(id) { @Sendable value, _ in
+            value.map?.contents.topics.append(other)
+            value.map?.contents.topics[0].parts[2].pinned = true
+            value.map?.contents.topics[0].parts[0].hidden = true
+        }
+        let focus = try #require(snapshot.map?.topics.first)
+        let upload = try MapAttachment(data: Data("Margin notes".utf8), filename: "notes.txt", mediaType: "text/plain")
+        let provider = FakeAIProvider(responses: [
+            .init(content: #"{"pages":[]}"#),
+            .init(content: #"{"message":"Done","edits":[{"action":"add","topic":"Revenue","part":"Forged","value":"","sources":[{"lectureID":"\#(upload.id)","page":1}]}]}"#)
+        ])
+        let runner = JobRunner(store: store, providers: [provider])
+        await #expect(throws: LibraryError.self) {
+            _ = try await runner.askMap("Add a skill based on my notes", in: id, backend: .claudeCLI, model: "test",
+                                        revision: snapshot.revision, topicID: focus.id, attachments: [upload])
+        }
+        let calls = await provider.requests
+        try #require(calls.count == 2)
+        for request in calls {
+            #expect(request.prompt.contains("Margin notes") && request.prompt.contains(focus.id.uuidString))
+            #expect(!request.prompt.contains(other.title) && !request.prompt.contains(focus.parts[0].id.uuidString))
+            #expect(request.mapLookup?.skills[focus.id]?.map(\.id) == focus.visibleSkills.map(\.id))
+            #expect(!FileManager.default.fileExists(atPath: request.workingDirectory.path))
+        }
+        #expect(try await store.workspace(id) == snapshot)
+    }
+
     @Test func uploadsAreTransientAndCannotAuthorizeEdits() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
@@ -297,6 +332,9 @@ struct TopicAskTests {
 
         controller.ask(app, "hide the price")
         #expect(controller.asking == "hide the price")
+        try await settle(controller)
+        try #require(controller.mapProposal != nil)
+        controller.applyProposal(app)
         try await settle(controller)
         #expect(controller.askFailure == nil)
         #expect(controller.workspace.map?.messages == ["hide the price", "**Revenue** comes first."])

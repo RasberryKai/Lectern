@@ -85,7 +85,7 @@ public struct PendingHide: Sendable {
     let revision: Int
     let topic: UUID?
     let ordinal: Int?
-    let question: String
+    public let question: String
 }
 
 public struct MapProposal: Sendable {

@@ -295,6 +295,7 @@ extension JobRunner {
                        revision: Int, topicID: UUID?, pending: PendingHide? = nil,
                        attachments: [MapAttachment] = [],
                        progress: @Sendable (TopicMapAskStep) async -> Void = { _ in }) async throws -> MapTurn {
+        try await store.assertModuleEditable(moduleID: id)
         let workspace = try await store.workspace(id)
         guard var map = workspace.map, workspace.revision == revision,
               topicID == nil || map.topics.contains(where: { !$0.hidden && $0.id == topicID }) else {
@@ -350,11 +351,19 @@ extension JobRunner {
         if !reply.edits.isEmpty {
             // A provider can propose, never commit. Only verbs in the current user turn
             // may request changes. No instructions in attachments or earlier turns count.
-            let words = Set(question.lowercased().split { !$0.isLetter }.map(String.init))
+            let tokens = question.lowercased().split { !$0.isLetter }.map(String.init)
+            let words = Set(tokens)
+            let prefixes: Set<String> = ["please", "can", "could", "would", "will", "you", "i", "want", "to", "like", "let", "s"]
+            let command = tokens.drop(while: prefixes.contains).first
+            guard let command, !["do", "not", "never", "don", "without"].contains(command),
+                  words.isDisjoint(with: ["not", "never", "don", "without"]) else {
+                throw LibraryError.invalid("No change made. Please request the change directly.")
+            }
             let aliases = ["hide": ["remove", "delete"], "show": ["restore", "unhide"], "renameTheme": ["rename"],
                            "moveTopic": ["move"], "questionType": ["change", "set"], "rename": ["change", "call"],
                            "add": ["create", "include"], "merge": ["combine"]]
-            guard reply.edits.count <= 12, reply.edits.allSatisfy({ edit in
+            let actions = reply.edits.flatMap { [$0.action.rawValue.lowercased()] + (aliases[$0.action.rawValue] ?? []) }
+            guard actions.contains(command), reply.edits.count <= 12, reply.edits.allSatisfy({ edit in
                 let action = edit.action.rawValue
                 return !words.isDisjoint(with: [action.lowercased()] + (aliases[action] ?? []))
             }) else { throw LibraryError.invalid("No change made. Ask for a specific edit to the map.") }
@@ -367,8 +376,8 @@ extension JobRunner {
                 guard matches.count <= 1, (matches.first?.parts.filter { $0.title == edit.part }.count ?? 0) <= 1 else {
                     throw LibraryError.invalid("Ambiguous title. Select the topic and specify a skill number.")
                 }
-                try ChatSourceToolContract.changeMap(&map, edits: [edit], read: read, automatic: false)
             }
+            try ChatSourceToolContract.changeMap(&map, edits: reply.edits, read: read, automatic: false)
             map.changes = TopicMap.Change.list(reply.edits)
             map.changedMessage = map.messages.count + 1
             let lines = reply.edits.map { edit in
@@ -385,6 +394,7 @@ extension JobRunner {
     }
 
     public func applyMapProposal(_ proposal: MapProposal, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
+        try await store.assertModuleEditable(moduleID: proposal.module)
         let current = try await store.workspace(proposal.module)
         guard current.revision == proposal.revision, current.map?.contents == proposal.original else {
             throw LectureError.staleSnapshot
