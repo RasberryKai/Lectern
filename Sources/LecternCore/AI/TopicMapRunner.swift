@@ -302,14 +302,17 @@ extension JobRunner {
             throw LectureError.staleSnapshot
         }
         let before = map.contents
+        // The next turn retires Redo. Present the restored state in history, too.
+        map.discardRedo()
         let intent = MapLookup.hideRequest(question, module: id, revision: revision, topic: topicID)
         if let hide = intent ?? pending {
-            guard hide.module == id, hide.revision == revision, hide.topic == topicID else { throw LectureError.staleSnapshot }
+            guard hide.module == id, hide.revision == revision, hide.topic == topicID else {
+                throw LibraryError.invalid("The topic or map changed. Select the intended topic and ask again.")
+            }
             if let (topic, skill) = MapLookup.resolve(hide, in: map, clarification: intent == nil ? question : nil) {
                 // Resolve by identity even when two topics or skills share a title.
                 guard let i = map.topics.firstIndex(where: { $0.id == topic.id }),
                       let j = topic.parts.firstIndex(where: { $0.id == skill.id }) else { throw LectureError.staleSnapshot }
-                map.discardRedo()
                 map.previous = before
                 if map.previousSelection != nil { map.notice = nil }
                 map.previousSelection = nil
@@ -347,7 +350,6 @@ extension JobRunner {
         let reply = try await moduleRequest(Reply.self, backend: backend, model: model,
             prompt: TopicMapPrompt.ask + context + "\nPDF pages in order: " + PromptBuilder.json(search.pages),
             schema: TopicMapPrompt.changes, pdf: pdf, lookup: lookup, attachments: attachments)
-        map.discardRedo()
         if !reply.edits.isEmpty {
             // A provider can propose, never commit. Only verbs in the current user turn
             // may request changes. No instructions in attachments or earlier turns count.
@@ -396,7 +398,15 @@ extension JobRunner {
     public func applyMapProposal(_ proposal: MapProposal, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
         try await store.assertModuleEditable(moduleID: proposal.module)
         let current = try await store.workspace(proposal.module)
-        guard current.revision == proposal.revision, current.map?.contents == proposal.original else {
+        // Explanation streaming is revision-neutral. Compare all other fields, including
+        // IDs, order and visibility, then let publish refresh details from the latest map.
+        func targets(_ contents: TopicMap.Contents) -> TopicMap.Contents {
+            var snapshot = contents
+            for i in snapshot.topics.indices { snapshot.topics[i].detail = nil }
+            return snapshot
+        }
+        guard current.revision == proposal.revision, let latest = current.map,
+              targets(latest.contents) == targets(proposal.original) else {
             throw LectureError.staleSnapshot
         }
         var map = try await sortedMap(proposal.candidate, backend: backend, model: model)

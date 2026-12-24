@@ -79,6 +79,9 @@ public struct TopicMap: Codable, Equatable, Sendable {
 
     mutating func discardRedo() {
         guard redo != nil else { return }
+        if let index = changedMessage, messages.indices.contains(index), !index.isMultiple(of: 2) {
+            messages[index] = changes.count == 1 ? "The change is undone." : "The changes are undone."
+        }
         redo = nil
         changes = []
         changedMessage = nil
@@ -145,13 +148,13 @@ public struct TopicMap: Codable, Equatable, Sendable {
 
     /// Puts the current chat aside and opens another one, or an empty one. The map itself keeps its last change.
     mutating func openChat(_ chat: Chat?) {
+        discardRedo()
         var chats = earlierChats
         chats.removeAll { $0.id == chat?.id }
         if !messages.isEmpty { chats.insert(Chat(messages: messages, updatedAt: chatUpdatedAt ?? Date()), at: 0) }
         savedChats = chats
         messages = chat?.messages ?? []
         chatUpdatedAt = chat?.updatedAt
-        discardRedo()
         if !changes.isEmpty {
             changes = []
             changedMessage = nil

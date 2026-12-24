@@ -260,7 +260,7 @@ struct TopicAskTests {
         try #require(controller.pendingHide != nil)
         controller.ask(app, label, topicID: selection)
         try await settle(controller)
-        #expect(controller.mapProposal == nil && controller.askFailure != nil)
+        #expect(controller.mapProposal == nil && controller.askFailure?.message.contains("topic or map changed") == true)
         controller.ask(app, "Hide the skill", topicID: topic.id)
         try await settle(controller)
         controller.ask(app, label, topicID: topic.id)
@@ -400,6 +400,7 @@ struct TopicAskTests {
         controller.ask(app, "what first?")
         try await settle(controller)
         #expect(controller.workspace.map?.canRedo == false)
+        #expect(controller.workspace.map?.messages[1] == "The change is undone.")
         #expect(controller.workspace.map?.changes.isEmpty == true)
         #expect(controller.workspace.map?.topics.first?.parts.first?.hidden == false)
     }
