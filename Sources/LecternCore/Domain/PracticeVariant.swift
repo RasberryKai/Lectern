@@ -5,6 +5,7 @@ package struct PracticeVariant: Codable, Equatable, Identifiable, Sendable {
     package struct Reference: Codable, Equatable, Sendable {
         package let fileID, taskID: UUID
         package let number, page: Int
+        package var lectureDigest: String? = nil
     }
     package let id: UUID
     package let topicID, skillID: UUID
@@ -16,7 +17,7 @@ package struct PracticeVariant: Codable, Equatable, Identifiable, Sendable {
     package var matchedKey: Bool? = nil
 
     package var task: PracticeTask {
-        .init(id: id, source: "AI-generated exercise", title: title, facts: "Based on your linked exercises",
+        .init(id: id, source: "AI-generated exercise", title: title, facts: references.first?.lectureDigest == nil ? "Based on your linked exercises" : "Based on cited lecture slides",
               parts: [.init(skillID: skillID, name: "Practice", prompt: question, hint: "", solution: solution, field: .written)])
     }
 }
@@ -47,6 +48,18 @@ package struct VariantScope: Sendable {
                 let task = sheet.taskID(entry)
                 guard completed.contains(task) || presented.contains(task) else { return nil }
                 refs.append(.init(fileID: sheet.fileID, taskID: task, number: entry.question, page: entry.page))
+            }
+        }
+        if refs.isEmpty {
+            for page in workspace.citations(skill, module: module) {
+                guard let digest = workspace.map?.readings[page.lectureID]?.digest else { continue }
+                let hash = PromptBuilder.hash("lecture/\(page.lectureID)/\(digest)/\(page.page)")
+                let key = [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map {
+                    String(hash.dropFirst($0.lowerBound).prefix($0.count))
+                }.joined(separator: "-")
+                guard let identity = UUID(uuidString: key) else { return nil }
+                refs.append(.init(fileID: page.lectureID, taskID: identity, number: page.page,
+                                  page: page.page, lectureDigest: digest))
             }
         }
         guard !refs.isEmpty else { return nil }
@@ -93,6 +106,7 @@ extension LibraryStore {
               candidate.inventory == scope.references.map(\.taskID), candidate.preferences == current.preferences,
               !scope.presented.contains(candidate.id) else { throw LectureError.staleSnapshot }
         try Task.checkCancellation()
+        _ = try citedText(current)
         if let pending = current.pending {
             guard candidate == pending else { throw LectureError.staleSnapshot }
             return latest

@@ -35,7 +35,6 @@ struct TopicMapScreen: View {
     @State private var pilotError: String?
     @State private var opening = false
     @State private var preparation: Task<Void, Never>?
-    @State private var followUps = true
     @State private var activeVariant: UUID?
     @State private var activeSheets: [PracticePilot] = []
 
@@ -216,7 +215,13 @@ struct TopicMapScreen: View {
     @ViewBuilder private func controls(_ id: UUID, _ progress: PracticeProgress) -> some View {
         let linked = Set(controller.catalog.sheets(for: .topic(id)).map(\.fileID))
         let eligible = files.filter { $0.kind == .exercises && linked.contains($0.id) }
-        if !eligible.isEmpty && !app.isArchived(controller.moduleID) {
+        let hasSlides = app.module(controller.moduleID).map { module in
+            let active = Set(app.lectureRows(in: module.id).filter { !$0.isArchived }.map(\.id))
+            return controller.catalog.members(.topic(id)).first?.visibleSkills.contains { skill in
+                controller.workspace.citations(skill, module: module).contains { active.contains($0.lectureID) }
+            } == true
+        } ?? false
+        if (!eligible.isEmpty || hasSlides) && !app.isArchived(controller.moduleID) {
             HStack(spacing: 12) {
                 if let level = progress.levels[id] {
                     PracticeRing(level: level)
@@ -224,20 +229,21 @@ struct TopicMapScreen: View {
                 }
                 Button("Practice topic") { practiceLinked(.topic(id)) }
                     .buttonStyle(PrimaryButtonStyle()).disabled(opening || busy)
-                Toggle("AI follow-ups", isOn: $followUps)
-                    .toggleStyle(.checkbox).disabled(opening)
-                    .help("With one question left, AI can create and check one more using linked prompts, prior variants and module instructions.")
-                Menu {
-                    Button("Open local answer key…") { choosePilot(id) }
-                    Menu("Save pilot template") {
-                        ForEach(eligible) { file in
-                            Button(file.name) { saveTemplate(id, file: file) }
+                if eligible.isEmpty {
+                    Text("AI · cited slides").font(Theme.selectionDetail)
+                } else {
+                    Menu {
+                        Button("Open local answer key…") { choosePilot(id) }
+                        Menu("Save pilot template") {
+                            ForEach(eligible) { file in
+                                Button(file.name) { saveTemplate(id, file: file) }
+                            }
                         }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .accessibilityLabel("Local answer key").help("Local answer key").disabled(opening || busy)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .accessibilityLabel("Local answer key").help("Local answer key").disabled(opening || busy)
+                }
             }.font(Theme.selectionLabel).foregroundStyle(Theme.quiet)
         } else if let level = progress.levels[id], QAFixture.isQA {
             HStack(spacing: 16) {
@@ -247,7 +253,7 @@ struct TopicMapScreen: View {
                     .buttonStyle(PrimaryButtonStyle()).disabled(start == nil)
             }.font(Theme.selectionLabel).foregroundStyle(Theme.quiet).fixedSize()
         } else if !app.isArchived(controller.moduleID) {
-            Text("No linked exercises. Add an Exercises PDF in Practice material and update the topic map.")
+            Text("Link lecture slides or an Exercises PDF and update the topic map to practice.")
                 .font(Theme.selectionDetail).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -261,17 +267,14 @@ struct TopicMapScreen: View {
             if scope != .module { await controller.preparePractice(scope, app: app) }
             guard !Task.isCancelled else { return }
             do {
-                guard let next = try await PracticeSession.openLinked(scope, store: app.store, controller: controller, supplied: activeSheets) else {
+                guard let next = try await PracticeSession.openLinked(scope, store: app.store, controller: controller, supplied: activeSheets,
+                                                                     topicModule: app.module(controller.moduleID), extra: extra) else {
                     guard !Task.isCancelled else { return }
                     session = nil
-                    pilotError = "No linked exercises are available. Add an Exercises PDF and update the topic map."
+                    pilotError = "No usable lecture slides or linked exercises. Update the topic map and retry."
                     return
                 }
                 guard !Task.isCancelled else { return }
-                if case .topic(let id) = scope {
-                    next.round = TopicRound(topic: id, tasks: next.tasks, workspace: controller.workspace,
-                                            enabled: followUps, extra: extra)
-                }
                 session = next
             } catch {
                 guard !Task.isCancelled else { return }
@@ -454,7 +457,7 @@ struct TopicMapScreen: View {
                         Rectangle().fill(Theme.border).frame(height: 1)
                         Text(skill.title).font(Theme.topicBody).lineSpacing(5).strikethrough(skill.hidden)
                             .foregroundStyle(skill.hidden ? Theme.faint : Theme.ink).padding(.vertical, 11)
-                        if let module = app.module(controller.moduleID),
+                        if controller.catalog.hasWorksheet(skill.id), let module = app.module(controller.moduleID),
                            let scope = VariantScope(module: module, workspace: controller.workspace, catalog: controller.catalog,
                                                     topicID: topic.id, skillID: skill.id) {
                             PracticeVariantAction(controller: controller, scope: scope, busy: opening || busy,

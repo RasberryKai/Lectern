@@ -8,12 +8,13 @@ private actor PausedSolver: AIProvider {
     var calls = 0
     var released = false
     let skill: UUID
-    init(skill: UUID) { self.skill = skill }
+    let source: Int
+    init(skill: UUID, source: Int = 1) { self.skill = skill; self.source = source }
     func resume() { released = true }
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         calls += 1
         if calls == 1 {
-            return .init(content: #"{"skill":"\#(skill)","worthwhile":true,"coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1]}"#)
+            return .init(content: #"{"skill":"\#(skill)","worthwhile":true,"coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[\#(source)]}"#)
         }
         if calls > 2 { throw AIError.configuration("No more fixtures") }
         while !released { try await Task.sleep(for: .milliseconds(5)) }
@@ -30,7 +31,7 @@ private actor PausedSolver: AIProvider {
         throw AIError.limit("Timed out waiting for the topic queue")
     }
 
-    @Test(arguments: ["early", "late", "skip", "mastered", "cancel", "stale", "disabled"])
+    @Test(arguments: ["early", "late", "skip", "mastered", "cancel", "stale"])
     func singleBuffer(_ path: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -59,7 +60,7 @@ private actor PausedSolver: AIProvider {
         let provider = PausedSolver(skill: skill.id)
         let runner = JobRunner(store: store, providers: [provider])
         let round = TopicRound(topic: topic.id, tasks: session.tasks, workspace: controller.workspace,
-                               enabled: path != "disabled", extra: false)
+                               extra: false)
         session.round = round
         func drive() {
             round.drive(session, controller: controller, module: module, runner: runner, store: store,
@@ -78,12 +79,6 @@ private actor PausedSolver: AIProvider {
         #expect(await provider.calls == 0)
         await finish(.gotIt)
         drive()
-        if path == "disabled" {
-            session.skip()
-            drive()
-            #expect(await provider.calls == 0 && round.stage == .offline)
-            return
-        }
         try await until { await provider.calls == 2 }
         #expect(session.current?.pages?.question == 2)
         #expect(controller.workspace.variants == nil)
@@ -123,6 +118,59 @@ private actor PausedSolver: AIProvider {
         #expect(session.current == nil && generated != nil)
         #expect(try await store.workspace(module.id) == saved)
         #expect(await provider.calls == 3)
+        round.stop()
+    }
+
+    @Test(arguments: ["current", "replaced", "excluded"])
+    func nonconsecutiveSlides(_ state: String) async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let store = LibraryStore(rootURL: temp.appendingPathComponent("Library"))
+        try await store.initializeEmptyLibrary()
+        let id = try await store.createModule(name: "Tiles").id
+        let file = temp.appendingPathComponent("Groups.pdf")
+        let pages = (1...23).map { index in
+            index == 17 ? "Quantities have units." : index == 23 ? "Add counts of disjoint groups for a total." : "Unrelated."
+        }
+        try CitedPracticeTests().pdf(pages).write(to: file)
+        let lecture = try await store.importPDF(from: file, moduleID: id)
+        let module = try await store.loadModule(moduleID: id)
+        let url = store.sourceURL(moduleID: id, lectureID: lecture.id)
+        let digest = try LibraryLayout.assetHash(url)
+        let skill = TopicMap.Part(title: "Add", sources: [17, 23].map { .init(lectureID: lecture.id, page: $0) })
+        let topic = TopicMap.Topic(title: "Groups", parts: [skill])
+        let controller = TopicController(moduleID: id)
+        controller.workspace = try await store.changeWorkspace(id) { @Sendable workspace, _ in
+            var map = TopicMap()
+            map.readings[lecture.id] = .init(digest: digest, skills: [])
+            map.contents.topics = [topic]
+            workspace.map = map
+        }
+        let opened = try await PracticeSession.openLinked(.topic(topic.id), store: store, controller: controller, topicModule: module)
+        let session = try #require(opened)
+        let round = try #require(session.round)
+        let provider = PausedSolver(skill: skill.id, source: 2)
+        let runner = JobRunner(store: store, providers: [provider])
+        round.drive(session, controller: controller, module: module, runner: runner, store: store,
+                    backend: .claudeCLI, model: "opus")
+        try await until { await provider.calls == 2 }
+        if state == "replaced" {
+            try CitedPracticeTests().pdf(Array(repeating: "Different course content.", count: 23)).write(to: url, options: .atomic)
+        } else if state == "excluded" {
+            _ = try await store.changeWorkspace(id) { @Sendable workspace, _ in workspace.excludedLectures = [lecture.id] }
+        }
+        await provider.resume()
+        if state == "current" {
+            try await until { session.current != nil }
+            let ref = try #require(session.variant?.references.first)
+            #expect(ref.page == 23 && ref.fileID == lecture.id && ref.lectureDigest == digest)
+            #expect(session.variant?.inventory.count == 2)
+        } else {
+            try await until { round.stage == .failed }
+            #expect(session.current == nil)
+            #expect(try await store.workspace(id).variants == nil)
+            #expect(await provider.calls == 2)
+        }
         round.stop()
     }
 }

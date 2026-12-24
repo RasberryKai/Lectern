@@ -65,7 +65,7 @@ struct PracticeSummary: View {
             HStack(spacing: 8) {
                 Spacer()
                 if let round = session.round {
-                    if round.stage == .failed || round.stage == .exhausted {
+                    if round.stage == .noSource || round.stage == .failed || round.stage == .exhausted {
                         Button("Try again") { retry?() }.buttonStyle(SecondaryButtonStyle())
                     }
                     Button("Practice more") { restart?(session.scope) }.buttonStyle(SecondaryButtonStyle())
@@ -97,7 +97,7 @@ struct PracticeSummary: View {
     }
 
     private func detail(_ after: PracticeProgress, _ results: [UUID: PracticeVerdict]) -> String {
-        if session.round != nil { return "Only completed questions count. Practice more starts a new round with the worksheet." }
+        if session.round != nil { return "Only completed questions count. Practice more starts a new round." }
         if session.variant != nil { return "Your verdict counts toward this skill’s practice history." }
         if case .topic(let id) = session.scope {
             if after.levels[id] == .solid {

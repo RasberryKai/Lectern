@@ -228,6 +228,13 @@ extension LibraryStore {
                                            presented: Set(variant.inventory))
                 guard attempt.scope == .topic(variant.topicID), attempt.verdict != .partly,
                       current?.pending == variant || record.attempts.contains(attempt) else { throw LectureError.staleSnapshot }
+                for ref in variant.references {
+                    if let digest = ref.lectureDigest {
+                        guard try !readLecture(moduleID, ref.fileID).isArchived,
+                              try LibraryLayout.assetHash(sourceURL(moduleID: moduleID, lectureID: ref.fileID)) == digest
+                        else { throw LectureError.staleSnapshot }
+                    }
+                }
                 try record.append(attempt, material: [variant.task])
             } else {
                 guard attempt.scope != .module else { throw LectureError.staleSnapshot }

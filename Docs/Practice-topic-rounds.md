@@ -1,10 +1,10 @@
 # Topic practice pilot
 
-Practice topic starts with the linked Exercise queue in its existing order. The checkbox beside it enables AI follow-ups while practicing (on initially, remembered only while this map is open). Turn it off for worksheet-only rounds. Opening a topic map never starts generation. Theme, Module and local key-only launches do not use this buffer.
+Practice topic starts with the linked Exercise queue in its existing order. A skill with no worksheet uses up to six linked, digest-checked lecture pages (2,200 text characters each). With no worksheet the first exercise is created on launch. Follow-ups are automatic. Unreadable slides fail closed. Exam and Exercise examples linked to that skill supply form, instruction verbs and marks only. Other files are excluded. Opening a topic map never starts generation. Theme, Module and local key-only launches do not use this buffer.
 
 ## Round and history
 
-The round covers the distinct owning skills of the available linked questions. Unlinked skills are outside this claim. Start each skill at its existing 0–2 good-session count. Each distinct, completed, unassisted Got it adds one demonstration. Missed, partial or assisted work resets this round's count for that skill. Skip adds nothing. Stop once every linked skill has two demonstrations, including if already covered at launch. Practice more reopens the worksheet even when covered and allows one extra checked question if coverage remains complete.
+The round covers the distinct owning skills of linked questions and visible skills with eligible lecture citations. Unlinked skills are outside this claim. Start each skill at its existing 0–2 good-session count. Each distinct, completed, unassisted Got it adds one demonstration. Missed, partial or assisted work resets this round's count for that skill. Skip adds nothing. Stop once every linked skill has two demonstrations, including if already covered at launch. Practice more reopens the worksheet even when covered and allows one extra checked question if coverage remains complete.
 
 The stop rule is local to the round. The spaced scheduler still aggregates all responses per skill per session, with a miss prevailing. Two good questions in one round do not produce two spaced sessions. Only submitted verdicts affect it.
 
