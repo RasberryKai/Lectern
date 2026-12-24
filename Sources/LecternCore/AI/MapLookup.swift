@@ -69,7 +69,7 @@ public struct MapLookup: Codable, Equatable, Sendable {
 public struct MapAttachment: Sendable, Identifiable {
     public let metadata: ChatAttachment
     public var id: UUID { metadata.id }
-    let data: Data
+    public let data: Data
     public init(data: Data, filename: String, mediaType: String) throws {
         self.data = data
         let words = mediaType == "text/plain" ? String(data: data, encoding: .utf8)?.split(whereSeparator: \.isWhitespace).count : nil
@@ -88,7 +88,8 @@ public struct PendingHide: Sendable {
     public let question: String
 }
 
-public struct MapProposal: Sendable {
+public struct MapProposal: Sendable, Identifiable {
+    public let id = UUID()
     let module: UUID
     let revision: Int
     let original: TopicMap.Contents

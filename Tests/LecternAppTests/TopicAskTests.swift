@@ -173,7 +173,7 @@ struct TopicAskTests {
         #expect(panel.hint?.detail == "20 topics in 2 themes")
         try await settle(controller)
         try #require(controller.mapProposal != nil)
-        controller.applyProposal(app)
+        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
         try await settle(controller)
         #expect(panel.hint == nil)
         let moved = try #require(controller.workspace.map)
@@ -249,7 +249,7 @@ struct TopicAskTests {
         let proposal = try #require(controller.mapProposal)
         #expect(proposal.lines == ["Hide “\(label)” in “\(topic.title)”"])
         #expect(try await app.store.workspace(id) == original)
-        controller.applyProposal(app)
+        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
         try await settle(controller)
         let changed = try #require(controller.workspace.map)
         #expect(changed.topics[0] == other)
@@ -272,7 +272,7 @@ struct TopicAskTests {
         controller.ask(app, label, topicID: topic.id)
         try await settle(controller)
         #expect(controller.mapProposal?.lines == proposal.lines)
-        controller.mapProposal = nil
+        controller.cancelProposal(try #require(controller.mapProposal?.id))
         #expect(controller.workspace.map?.topics == original.map?.topics)
     }
 
@@ -310,6 +310,36 @@ struct TopicAskTests {
         #expect(try await store.workspace(id) == snapshot)
     }
 
+    @Test func sendingWhileProposalPendingRetiresOnlyThatProposal() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let original = try #require(controller.workspace.map?.topics.first)
+        let command = "Please remove the third skill from this topic"
+        controller.ask(app, command, topicID: original.id)
+        try await settle(controller)
+        let first = try #require(controller.mapProposal)
+        controller.askDraft = "What should I review?"
+        let text = controller.askDraft
+        controller.askDraft = ""
+        controller.ask(app, text, topicID: original.id)
+        #expect(controller.asking == text && controller.mapProposal == nil)
+        try await settle(controller)
+        #expect(controller.workspace.map?.messages.first == text)
+        #expect(controller.cancelledTurns[0] == [command])
+        #expect(controller.workspace.map?.topics.first == original)
+        controller.ask(app, "Hide the second skill", topicID: original.id)
+        try await settle(controller)
+        let second = try #require(controller.mapProposal)
+        controller.applyProposal(app, id: first.id)
+        controller.cancelProposal(first.id)
+        #expect(controller.mapProposal?.id == second.id && !controller.working)
+        controller.askDraft = "Keep typing"
+        controller.cancelProposal(second.id)
+        #expect(controller.askDraft == "Keep typing" && controller.mapProposal == nil)
+        #expect(try await app.store.workspace(controller.moduleID).map?.topics.first == original)
+    }
+
     @Test func uploadsAreTransientAndCannotAuthorizeEdits() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
@@ -340,7 +370,7 @@ struct TopicAskTests {
         #expect(controller.asking == "hide the price")
         try await settle(controller)
         try #require(controller.mapProposal != nil)
-        controller.applyProposal(app)
+        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
         try await settle(controller)
         #expect(controller.askFailure == nil)
         #expect(controller.workspace.map?.messages == ["hide the price", "**Revenue** comes first."])
@@ -398,7 +428,7 @@ struct TopicAskTests {
         controller.ask(app, "hide the price")
         try await settle(controller)
         try #require(controller.mapProposal != nil)
-        controller.applyProposal(app)
+        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
         try await settle(controller)
         controller.acknowledge(app, undo: true)
         try await settle(controller)

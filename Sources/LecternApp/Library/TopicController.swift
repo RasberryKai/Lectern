@@ -61,7 +61,28 @@ import SwiftUI
     /// Ask AI outlives the sidebar, so closing it keeps the draft, the running question and a failure.
     var askDraft = ""
     var askFiles: [MapAttachment] = []
-    var mapProposal: MapProposal?
+    private(set) var mapProposal: MapProposal?
+    private(set) var cancelledTurns: [Int: [String]] = [:]
+    private(set) var sentFiles: [Int: [MapAttachment]] = [:]
+
+    func cancelProposal(_ id: UUID) {
+        guard let proposal = mapProposal, proposal.id == id else { return }
+        let index = workspace.map?.messages.count ?? 0
+        cancelledTurns[index, default: []].append(proposal.question)
+        sentFiles[index] = nil
+        mapProposal = nil
+    }
+
+    private func rememberAttachments(_ files: [MapAttachment]) {
+        let index = workspace.map?.messages.count ?? 0
+        sentFiles[index] = files.isEmpty ? nil : files
+        // Only the current conversation can preview uploads. Bound retained previews.
+        var bytes = 0
+        for key in sentFiles.keys.sorted(by: >) {
+            bytes += sentFiles[key, default: []].reduce(0) { $0 + $1.metadata.byteCount }
+            if bytes > 32 * 1024 * 1024 { sentFiles[key] = nil }
+        }
+    }
     var pendingHide: PendingHide?
     private var askOrigin: (topic: UUID?, revision: Int)?
     var importingAskFiles = false
@@ -91,6 +112,8 @@ import SwiftUI
 
     private func clearAskContext() {
         fileSession = UUID()
+        cancelledTurns = [:]
+        sentFiles = [:]
         askFiles = []
         askFileError = nil
         mapProposal = nil
@@ -98,8 +121,8 @@ import SwiftUI
         askOrigin = nil
     }
 
-    func applyProposal(_ app: AppModel) {
-        guard let proposal = mapProposal, !working, !generating else { return }
+    func applyProposal(_ app: AppModel, id: UUID) {
+        guard let proposal = mapProposal, proposal.id == id, !working, !generating else { return }
         mapProposal = nil
         update(app) {
             try await app.runner.applyMapProposal(proposal, backend: app.settings.backend, model: app.settings.selectedModel)
@@ -459,13 +482,16 @@ import SwiftUI
     }
 
     func ask(_ app: AppModel, _ question: String, topicID: UUID? = nil, retry: Bool = false) {
-        guard !working && !generating && !importingAskFiles && mapProposal == nil else { return }
+        guard !working && !generating && !importingAskFiles else { return }
+        // Sending a new message supersedes the preview. A late click must never resolve a newer card.
+        if let proposal = mapProposal { cancelProposal(proposal.id) }
         let revision = retry ? askOrigin?.revision ?? workspace.revision : workspace.revision
         let target = retry ? askOrigin?.topic : topicID
         askOrigin = (target, revision)
         let pending = pendingHide
         pendingHide = nil
         let files = askFiles
+        rememberAttachments(files)
         askFiles = []
         askFileError = nil
         working = true
@@ -607,5 +633,17 @@ struct TopicMapLine: View {
             }
         }.padding(.horizontal, 28).padding(.vertical, 8).frame(minHeight: 100)
             .disabled(app.isArchived(controller.moduleID))
+    }
+}
+
+extension TopicController: ChatAttachmentSource {
+    func dragURL(for attachment: ChatAttachment) -> URL? { nil }
+
+    func loadAttachmentPreview(_ attachment: ChatAttachment) async throws -> Data {
+        if let file = askFiles.first(where: { $0.metadata == attachment }) { return file.data }
+        for files in sentFiles.values {
+            if let file = files.first(where: { $0.metadata == attachment }) { return file.data }
+        }
+        throw LibraryError.invalid("This temporary attachment is no longer available.")
     }
 }
