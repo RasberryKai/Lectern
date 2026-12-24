@@ -107,9 +107,9 @@ public enum MapTurn: Sendable {
 extension MapLookup {
     /// Match only a complete imperative. A quote, a negation or an embedded command is not consent.
     static func hideRequest(_ text: String, module: UUID, revision: Int, topic: UUID?) -> PendingHide? {
-        let words = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"]
+        let words = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"]
         let input = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let match = input.wholeMatch(of: /(?:please )?(?:remove|hide|delete) (?:the )?(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|[1-8]) )?skill(?: ([1-8]))?(?: (?:from|in|of) this topic)?[.!?]?/),
+        guard let match = input.wholeMatch(of: /(?:please )?(?:remove|hide|delete) (?:the )?(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|[1-9][0-9]*) )?skill(?: ([1-9][0-9]*))?(?: (?:from|in|of) this topic)?[.!?]?/),
               match.1 == nil || match.2 == nil else { return nil }
         let position = (match.1 ?? match.2).flatMap { token in Int(token) ?? words.firstIndex(of: String(token)).map { $0 + 1 } }
         return PendingHide(module: module, revision: revision, topic: topic, ordinal: position, question: text)
