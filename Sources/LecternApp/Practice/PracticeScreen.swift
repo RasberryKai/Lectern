@@ -11,17 +11,33 @@ struct PracticeScreen: View {
     let restart: ((PracticeScope) -> Void)?
     let close: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func drive() {
+        guard let round = session.round else { return }
+        guard let module = app.module(controller.moduleID) else { round.stop(.failed); return }
+        round.drive(session, controller: controller, module: module, runner: app.runner, store: app.store,
+                    backend: app.settings.backend, model: app.settings.selectedModel)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
             if let item = session.current {
                 working(item)
+            } else if let round = session.round, round.stage.waiting {
+                VStack(spacing: 14) {
+                    if !reduceMotion { ProgressView().controlSize(.small) }
+                    Text(round.stage.label).font(Theme.body)
+                    Button("Cancel") { round.stop() }.buttonStyle(SecondaryButtonStyle())
+                        .disabled(round.stage == .saving)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     PracticeSummary(session: session, look: app.module(controller.moduleID)?.look,
                                     workspace: controller.workspace, catalog: controller.catalog,
                                     queue: controller.modulePractice,
-                                    restart: session.isModule || (session.sheets.isEmpty && session.variant == nil) ? restart : nil, close: close)
+                                    restart: session.round != nil || session.isModule || (session.sheets.isEmpty && session.variant == nil) ? restart : nil, close: close, retry: { session.round?.retry(); drive() })
                         .frame(maxWidth: 760).padding(.horizontal, 32).padding(.vertical, 40)
                         .frame(maxWidth: .infinity)
                 }
@@ -31,7 +47,8 @@ struct PracticeScreen: View {
                 guard preview == nil else { return false }
                 return PracticePresentation.handleEscape(event, editing: editing)
             })
-            .onDisappear { session.comparison.cancel() }
+            .onChange(of: session.position, initial: true) { drive() }
+            .onDisappear { session.comparison.cancel(); session.round?.stop() }
             .sheet(item: $preview) { item in
                 TopicPageWindow(item: item, memory: $memory).frame(minWidth: 820, minHeight: 540)
             }
@@ -70,6 +87,7 @@ struct PracticeScreen: View {
     private func end() {
         guard !session.saving else { return }
         session.comparison.cancel()
+        session.round?.stop()
         if session.ended || session.finished.isEmpty { close() }
         else { session.end() }
     }

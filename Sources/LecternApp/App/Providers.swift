@@ -116,7 +116,7 @@ actor AskFixtureProvider: AIProvider {
                let target = try? String(contentsOf: root.appendingPathComponent("Library/lectern-format-target"), encoding: .utf8),
                UUID(uuidString: target) != nil {
                 if schema.contains(#""worthwhile""#) || schema.contains(#""correctWorkedSolution""#) {
-                    try await Task.sleep(for: .seconds(2))
+                    try await Task.sleep(for: .seconds(schema.contains(#""correctWorkedSolution""#) ? 7 : 2))
                     if schema.contains(#""correctWorkedSolution""#) {
                         return AIResponse(content: #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"novelMethodOrApplication":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
                     }
