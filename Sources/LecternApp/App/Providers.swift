@@ -132,7 +132,8 @@ actor AskFixtureProvider: AIProvider {
                     let data = try JSONSerialization.data(withJSONObject: [
                         "rating": complete ? "correct" : "partial",
                         "mistake": complete ? "" : "20 - 12 = 6",
-                        "feedback": complete ? "15 sales cover the fixed costs." : "The unit margin is 8. Your division follows from your earlier result.",
+                        "feedback": complete ? #"At \(\frac{120}{8}=15\) sales, the fixed costs are covered."#
+                            : #"The unit margin is \(20 - 12 = 8\)."# + "\nYour division follows from your earlier result.",
                         "observations": observations
                     ])
                     return AIResponse(content: String(decoding: data, as: UTF8.self))

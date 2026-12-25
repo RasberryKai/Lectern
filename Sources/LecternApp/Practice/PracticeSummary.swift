@@ -123,7 +123,7 @@ struct PracticeRunList: View {
             ForEach(run.rows) { row in
                 if row.id != run.rows.first?.id { Rectangle().fill(Theme.border).frame(height: 1) }
                 HStack(spacing: 16) {
-                    Text(verbatim: row.name).font(Theme.heading(14, weight: .medium))
+                    PracticeText(row.name).font(Theme.heading(14, weight: .medium))
                         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                     let parts = row.marks.filter { !$0.part.isEmpty }
                     if !parts.isEmpty {

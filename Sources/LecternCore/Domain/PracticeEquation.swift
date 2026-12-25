@@ -3,6 +3,10 @@ import Foundation
 /// Display only. Consume complete arithmetic clauses only. Never substitute inside words or TeX.
 package enum PracticeEquation {
     package static func display(_ text: String) -> String {
+        presentation(text, feedback: false)
+    }
+
+    package static func presentation(_ text: String, feedback: Bool) -> String {
         guard text.contains(where: { "=<>≤≥≠^/+−-(±√′'_".contains($0) || powers[$0] != nil || subs[$0] != nil || greek[$0] != nil })
                 || functions.contains(where: { text.contains($0 + " ") }) else { return text }
         let protected = protectedSpans(text)
@@ -10,10 +14,10 @@ package enum PracticeEquation {
         var cursor = text.startIndex
         for span in protected {
             guard let range = Range(NSRange(span.rangeUTF16), in: text) else { continue }
-            result += plain(text[cursor..<range.lowerBound]) + text[range]
+            result += plain(text[cursor..<range.lowerBound], feedback: feedback) + text[range]
             cursor = range.upperBound
         }
-        return result + plain(text[cursor...])
+        return result + plain(text[cursor...], feedback: feedback)
     }
 
     private static func protectedSpans(_ text: String) -> [MathSourceSpan] {
@@ -28,7 +32,7 @@ package enum PracticeEquation {
 
     // A prose boundary can end a formula only outside grouping. In particular,
     // never salvage a plausible substring of a broken equation or a URL.
-    private static func plain(_ source: Substring) -> String {
+    private static func plain(_ source: Substring, feedback: Bool) -> String {
         var result = ""
         var start = source.startIndex
         var depth = 0
@@ -36,7 +40,7 @@ package enum PracticeEquation {
             let chunk = source[start..<end]
             guard chunk.utf16.count <= 512, let first = chunk.firstIndex(where: { !$0.isWhitespace }),
                   let last = chunk.lastIndex(where: { !$0.isWhitespace }),
-                  let tex = typeset(String(chunk[first...last])) else { result += chunk; return }
+                  let tex = typeset(String(chunk[first...last]), feedback: feedback) else { result += chunk; return }
             result += chunk[..<first] + tex + chunk[chunk.index(after: last)...]
         }
         for token in source.matches(of: #/
@@ -49,6 +53,9 @@ package enum PracticeEquation {
             if word == ")" { depth = max(0, depth - 1); continue }
             if word.first?.isNewline == true { depth = 0 }
             guard depth == 0, !functions.contains(String(word)) else { continue }
+            // Keep a possible coefficient/product such as 3ab together for the grammar below.
+            if feedback, word.count == 2, word.allSatisfy({ $0.isASCII && $0.isLowercase }),
+               source[..<token.range.lowerBound].last?.isNumber == true { continue }
             flush(token.range.lowerBound)
             result += word
             start = token.range.upperBound
@@ -83,11 +90,19 @@ package enum PracticeEquation {
         return c.isASCII && c.isLetter ? String(c) : nil
     }
 
-    static func typeset(_ line: String) -> String? {
+    static func typeset(_ line: String, feedback: Bool = false) -> String? {
         let arithmetic = line.contains("=") && line.contains(where: { "+*×−".contains($0) })
         guard arithmetic || line.contains("±") || line.contains("√") || line.contains(where: { symbol($0) != nil }),
               line.firstMatch(of: /\b\d{1,4}[-\/]\d{1,2}[-\/]\d{1,4}\b/) == nil else { return nil }
-        var reader = Reader(input: Array(line))
+        // Only infer adjacent factors when both letters also occur independently in this equation.
+        // Leave units, prose, source material and learner evidence untouched.
+        var factors = Set<Character>()
+        if feedback && line.contains("=") {
+            for word in line.split(whereSeparator: { !$0.isLetter }) where word.count == 1 {
+                if let letter = word.first { factors.insert(letter) }
+            }
+        }
+        var reader = Reader(input: Array(line), factors: factors)
         guard var value = reader.sum(depth: 0) else { return nil }
         var relations = 0
         while let op = reader.peek {
@@ -116,6 +131,7 @@ package enum PracticeEquation {
     /// Small arithmetic grammar. No arbitrary commands, prose tokens or guessed slash precedence.
     private struct Reader {
         let input: [Character]
+        let factors: Set<Character>
         var i = 0
         var exponentDepth = 0
         var peek: Character? { i < input.count ? input[i] : nil }
@@ -201,8 +217,8 @@ package enum PracticeEquation {
                 i += 1
                 // Reject words. A Greek coefficient may be adjacent to a Latin variable.
                 if c.isASCII, let next = peek, next.isASCII && next.isLetter {
-                    // Preserve adjacent variables verbatim only inside an explicit power.
-                    guard exponentDepth > 0, c.isLowercase, next.isLowercase,
+                    guard exponentDepth > 0 || (factors.contains(c) && factors.contains(next)),
+                          c.isLowercase, next.isLowercase,
                           input[i...].prefix(while: { $0.isASCII && $0.isLetter }).count == 1 else { return nil }
                 }
                 while peek == "′" || peek == "'" {

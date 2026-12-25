@@ -79,7 +79,7 @@ struct PracticeReview: View {
                 Text(result == .correct && session.isRetry(item) ? "Correct on the second try" : result.title)
                     .font(Theme.heading(18, weight: .semibold)).tracking(-0.18)
             }
-            PracticeText(explanation).font(Theme.heading(16, weight: .regular)).lineSpacing(6)
+            PracticeText(explanation, feedback: true).font(Theme.heading(16, weight: .regular)).lineSpacing(6)
         }.accessibilityElement(children: .combine)
         if let solution, session.review?.failure != true {
             if session.hasRevealed(item) {
@@ -104,14 +104,14 @@ struct PracticeSkillChoices: View {
         let run = PracticeRun(session: session, proposing: true)
         if session.review == nil && session.result == .partial {
             if let skill = session.topics.flatMap(\.visibleSkills).first(where: { $0.id == item.part.skillID }) {
-                Text(verbatim: skill.title).font(Theme.heading(14, weight: .medium))
+                PracticeText(skill.title).font(Theme.heading(14, weight: .medium))
             }
         } else if session.result == .unassessed {
             VStack(spacing: 8) {
                 ForEach(session.linked(item), id: \.self) { id in
                     if let skill = session.topics.flatMap(\.visibleSkills).first(where: { $0.id == id }) {
                         HStack(spacing: 6) {
-                            Text(verbatim: skill.title).font(Theme.heading(14, weight: .medium))
+                            PracticeText(skill.title).font(Theme.heading(14, weight: .medium))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             ForEach([PracticeVerdict.gotIt, .missed], id: \.self) { grade in
                                 PracticeGradeButton(verdict: grade, selected: picks.contains { $0 == (id, grade) }, compact: true) {
@@ -130,7 +130,7 @@ struct PracticeSkillChoices: View {
                 ForEach(picks, id: \.0) { id, chosen in
                     if let row = run.rows.first(where: { $0.id == id }) {
                         HStack(spacing: 10) {
-                            Text(verbatim: row.name).font(Theme.heading(14, weight: .medium))
+                            PracticeText(row.name).font(Theme.heading(14, weight: .medium))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             PracticeLevelChange(row: row, proposed: true)
                             if picks.count > 1 {

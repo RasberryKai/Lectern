@@ -6,6 +6,8 @@ import Testing
 
 @MainActor
 struct PracticeEquationTests {
+    private let scaling = "f(tx,ty,tz) = 3tx + 4ty − 3tz = t(3x + 4y − 3z) = t^1·f(x,y,z)"
+
     @Test func equations() {
         let render = PracticeEquation.display
         #expect(render("k(v) = v(v − 2)(v + 5)") == #"\(k(v) = v(v - 2)(v + 5)\)"#)
@@ -15,6 +17,28 @@ struct PracticeEquationTests {
         #expect(render("Given k(u, v) = e^(uv) ln(u² + v²).") == #"Given \(k(u, v) = e^{uv}\ln (u^{2} + v^{2})\)."#)
         let prefix = "Worksheet 9\nReference 2025-12-01, $10\n"
         #expect(render(prefix + "y = x⁻²") == prefix + #"\(y = x^{-2}\)"#)
+    }
+
+    @Test func gradingFeedbackMath() {
+        let raw = scaling
+        let typeset = #"\(f(tx, ty, tz) = 3tx + 4ty - 3tz = t(3x + 4y - 3z) = t^{1}\cdot f(x, y, z)\)"#
+        let feedback = "Scaling gives \(raw).\nThe degree is one."
+        let label = PracticeText(feedback, feedback: true)
+        #expect(label.preview == "Scaling gives \(typeset).\nThe degree is one.")
+        #expect(label.text == feedback)
+        #expect(PracticeEquation.display(raw) != typeset)
+        #expect(PracticeText("Substitute g(uv) = 2uv = u·g(v).", feedback: true).preview ==
+                #"Substitute \(g(uv) = 2uv = u\cdot g(v)\)."#)
+        let delimited = "Compare " + #"\(x^{2}\)"# + " & " + #"\(\frac{1}{2}\)"# + ".\nKeep <cost> literal."
+        #expect(PracticeText(delimited, feedback: true).preview == delimited)
+        #expect(PracticeText("Price $5. Use " + #"\(x^2\)."#, feedback: true).preview == #"Price \$5. Use \(x^2\)."#)
+        for plain in ["Pay $5 or $10.", "Work in pairs.", "Mass = 25kg.", "Take 5mg daily.",
+                      "A/B", "Review part (a).", "Use 03/04/2026.", "x = t^", "f(tx,ty) = 2tx +",
+                      #"Missing \(x^2."#, "Try again.\nKeep your answer."] {
+            let text = PracticeText(plain, feedback: true)
+            #expect(text.preview == nil)
+            #expect(text.text == plain)
+        }
     }
 
     @Test func sharedPresentation() async throws {
@@ -41,7 +65,9 @@ struct PracticeEquationTests {
         }
 
         _ = NSApplication.shared
-        let host = NSHostingView(rootView: PracticeText(corpus.map(\.0).joined(separator: "\n")).frame(width: 360))
+        let feedback = "Scaling gives \(scaling).\n" + #"Use \(t^{1}\) and keep $5 & <label> literal."#
+        let text = (corpus.map(\.0) + [feedback]).joined(separator: "\n")
+        let host = NSHostingView(rootView: PracticeText(text, feedback: true).frame(width: 360))
         host.frame.size = host.fittingSize
         host.layoutSubtreeIfNeeded()
         func preview(_ view: NSView) -> WKWebView? {
@@ -68,7 +94,10 @@ struct PracticeEquationTests {
             ['mjx-container:has(> svg)','[data-mml-node="msup"]','[data-mml-node="mfrac"]',
              '[data-mml-node="msqrt"]','[data-mml-node="msubsup"]','[data-mml-node="merror"]'].map(s => document.querySelectorAll(s).length)
             """)
-        #expect(result as? [Int] == [19, 11, 1, 2, 1, 0])
+        #expect(result as? [Int] == [21, 13, 1, 2, 1, 0])
+        let prose = try await web.evaluateJavaScript("document.getElementById('content').textContent") as? String
+        #expect(prose?.contains(".\nUse ") == true && prose?.contains("$5 & <label> literal.") == true)
+        #expect(prose?.contains("t^1·") == false)
     }
 
     @Test func ambiguityAndCurrency() {

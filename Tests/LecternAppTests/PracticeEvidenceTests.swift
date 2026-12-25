@@ -527,6 +527,24 @@ private actor DelayedGrade: AIProvider {
         let item = try #require(session.current)
         let input = try #require(PracticeSubmission(task: item.task, index: 0, answers: session.answers, earlier: [:], generated: false))
         let good = try diagnosis(session)
+        let prompt = try input.prompt(module: lab.module, template: "Custom {{context}} {{work}}")
+        #expect(prompt.contains(#"inline LaTeX delimited by \( and \)"#))
+        #expect(prompt.contains(#"The factor is \\(t^{2} \\cdot x\\)."#))
+        #expect(prompt.contains("Never add delimiters or change notation in mistake or quote"))
+        var payload = try #require(JSONSerialization.jsonObject(with: Data(good.utf8)) as? [String: Any])
+        let formula = #"The margin is \(20 - 12 = 8\)."#
+        let reason = #"Compute \(\frac{120}{8}\) after correcting the margin."#
+        payload["feedback"] = formula
+        payload["mistake"] = "20 - 12 = 6"
+        var observations = try #require(payload["observations"] as? [[String: Any]])
+        observations[0]["reason"] = reason
+        payload["observations"] = observations
+        let parsed = try JSONDecoder().decode(PracticeDiagnosis.self, from: JSONSerialization.data(withJSONObject: payload))
+        let checked = try parsed.validated(for: input)
+        #expect(checked.feedback == formula && checked.rows.first?.reason == reason)
+        #expect(checked.mistake == "20 - 12 = 6" && checked.rows.first?.quote == "20 - 12 = 6")
+        #expect(PracticeText(checked.feedback, feedback: true).preview == formula)
+        #expect(PracticeText(reason, feedback: true).preview == reason)
         let missingQuote = good.replacingOccurrences(of: #""feedback":"#, with: #""mistake":"missing text","feedback":"#)
         let unmatched = try JSONDecoder().decode(PracticeDiagnosis.self, from: Data(missingQuote.utf8))
         #expect(try unmatched.validated(for: input).mistake.isEmpty)

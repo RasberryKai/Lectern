@@ -81,7 +81,12 @@ package struct PracticeSubmission: Sendable, Equatable {
         (correct use of an earlier wrong result), or unassessed. Cite a distinct verbatim quote from
         the CURRENT submission that proves each decision. Never reward or penalize unrelated skills,
         inferred work or a propagated error. When uncertain, use certain=false, decision=unassessed and
-        an empty quote. Give a brief plain-text reason per row. No grades for previous steps.
+        an empty quote. Give a brief reason per row. No grades for previous steps.
+        In feedback and each observation's reason, use ordinary prose with every mathematical expression
+        in inline LaTeX delimited by \\( and \\). Include whole equations and exponents inside the delimiters.
+        Escape backslashes for JSON, for example "The factor is \\\\(t^{2} \\\\cdot x\\\\)."
+        Keep currency literal. Never add delimiters or change notation in mistake or quote. Those fields
+        must reproduce the learner's text verbatim or be empty.
         """
         guard prompt.utf8.count <= 48_000 else { throw AIError.limit("This exercise is too long to assess.") }
         return prompt

@@ -13,13 +13,14 @@ struct PracticeText: View {
     @State private var height: CGFloat = 0
 
     init(_ text: String, ink: Color = Theme.ink, emphasized: Bool = false,
-         alignment: TextAlignment = .leading, inlineEmphasis: Bool = false, enabled: Bool = true) {
+         alignment: TextAlignment = .leading, inlineEmphasis: Bool = false, enabled: Bool = true,
+         feedback: Bool = false) {
         self.text = text
         self.ink = ink
         self.emphasized = emphasized
         self.alignment = alignment
         self.inlineEmphasis = inlineEmphasis
-        preview = enabled ? MathPreviewAnalysis(text: PracticeEquation.display(text)).mathText : nil
+        preview = enabled ? MathPreviewAnalysis(text: PracticeEquation.presentation(text, feedback: feedback)).mathText : nil
     }
 
     var body: some View {
