@@ -43,6 +43,10 @@ extension PracticeSession {
         return [(item.part.skillID, grade)]
     }
 
+    func offersPartial(_ skill: UUID) -> Bool {
+        review?.rows.contains { $0.skillID == skill && $0.proposal == .partly } == true
+    }
+
     func choose(_ grade: PracticeVerdict, skill: UUID) {
         if let index = review?.rows.firstIndex(where: { $0.skillID == skill }) {
             review?.rows[index].verdict = grade
@@ -133,9 +137,10 @@ struct PracticeSkillChoices: View {
                             PracticeText(row.name).font(Theme.heading(14, weight: .medium))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             PracticeLevelChange(row: row, proposed: true)
-                            if picks.count > 1 {
+                            if picks.count > 1 || session.offersPartial(id) {
+                                let options: [PracticeVerdict] = session.offersPartial(id) ? [.gotIt, .partly, .missed] : [.gotIt, .missed]
                                 HStack(spacing: 6) {
-                                    ForEach([PracticeVerdict.gotIt, .missed], id: \.self) { grade in
+                                    ForEach(options, id: \.self) { grade in
                                         PracticeGradeButton(verdict: grade, selected: grade == chosen, compact: true) {
                                             session.choose(grade, skill: id)
                                         }.accessibilityHint(row.name)

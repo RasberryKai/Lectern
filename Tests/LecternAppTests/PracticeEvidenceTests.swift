@@ -217,7 +217,7 @@ private actor DelayedGrade: AIProvider {
         session.answers = [.text(work)]
         await session.submit()
         let reply = try diagnosis(session)
-        let fake = FakeAIProvider(responses: [.init(content: reply.replacingOccurrences(of: "20 - 12", with: "invented")),
+        let fake = FakeAIProvider(responses: [.init(content: reply.replacingOccurrences(of: margin.id.uuidString, with: UUID().uuidString)),
                                                .init(content: reply)])
         let job = JobRunner(store: lab.store, providers: [fake])
         let suite = "Lectern.PracticeEvidence.\(UUID())"
@@ -717,12 +717,14 @@ private actor DelayedGrade: AIProvider {
         let missingQuote = good.replacingOccurrences(of: #""feedback":"#, with: #""mistake":"missing text","feedback":"#)
         let unmatched = try JSONDecoder().decode(PracticeDiagnosis.self, from: Data(missingQuote.utf8))
         #expect(try unmatched.validated(for: input).mistake.isEmpty)
+        let invented = good.replacingOccurrences(of: "20 - 12", with: "invented")
+        let retained = try JSONDecoder().decode(PracticeDiagnosis.self, from: Data(invented.utf8)).validated(for: input)
+        #expect(retained.rows.first?.verdict == nil && retained.rows[1].verdict == .gotIt && retained.rating == .partial)
         let id = try #require(session.review?.rows.first?.id)
         for bad in [good.replacingOccurrences(of: "partial", with: "unrecognized"),
                     good.replacingOccurrences(of: "Check the unit margin.", with: "  "),
                     good.replacingOccurrences(of: id, with: "foreign"),
                     good.replacingOccurrences(of: margin.id.uuidString, with: UUID().uuidString),
-                    good.replacingOccurrences(of: "20 - 12", with: "invented"),
                     good.replacingOccurrences(of: "\"certain\":", with: "\"extra\":0,\"certain\":"),
                     good.replacingOccurrences(of: "carried", with: "unknown"), #"{"observations":[]}"#] {
             #expect(throws: (any Error).self) {

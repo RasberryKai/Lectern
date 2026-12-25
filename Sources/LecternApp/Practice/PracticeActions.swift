@@ -132,7 +132,9 @@ struct PracticeActions: View {
                     }
                 } else {
                     if session.review == nil && result == .partial { pair(item.part.skillID, nil) }
-                    else if picks.count == 1, let pick = picks.first { pair(pick.0, pick.1) }
+                    else if picks.count == 1, let pick = picks.first, !session.offersPartial(pick.0) {
+                        pair(pick.0, pick.1)
+                    }
                     else {
                         Button(action: primary) {
                             HStack { Text("Continue"); ShortcutKey(text: "↩", primary: true) }

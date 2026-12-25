@@ -83,7 +83,7 @@ extension PracticeAttempt.Response {
         guard observations.count == rubrics.count else { return false }
         return zip(observations, rubrics).allSatisfy { row, rubric in
             guard row.id == rubric.id, row.skillID == rubric.skillID,
-                  row.verdict != .partly, row.proposal != .partly,
+                  row.proposal != .partly,
                   (!helped && submittedText != nil) || row.verdict == nil else { return false }
             if row.proposal == nil { return row.quote.isEmpty && !row.carried }
             return !row.reason.isEmpty && !row.quote.isEmpty && submittedText?.contains(row.quote) == true &&

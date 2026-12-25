@@ -116,6 +116,15 @@ actor AskFixtureProvider: AIProvider {
                let target = try? String(contentsOf: root.appendingPathComponent("Library/lectern-format-target"), encoding: .utf8),
                UUID(uuidString: target) != nil {
                 #if LECTERN_QA
+                if schema.contains(#""observations""#), request.prompt.contains("apply it to the seller"),
+                   let line = request.prompt.components(separatedBy: "Candidate rubrics: ").last?.components(separatedBy: "\n").first,
+                   let row = try? JSONDecoder().decode([PracticeRubric].self, from: Data(line.utf8)).first {
+                    return AIResponse(content: #"""
+                    {"rating":"partial","feedback":"You stated the rule. Apply it to the seller.","mistake":"","observations":[
+                      {"id":"\#(row.id)","skillID":"\#(row.skillID)","decision":"omission","quote":"","missing":"apply it to the seller",
+                       "certain":true,"reason":"The rule was stated without applying it to the seller."}]}
+                    """#)
+                }
                 if schema.contains(#""observations""#), request.prompt.contains("Break-even volume"),
                    let line = request.prompt.components(separatedBy: "Candidate rubrics: ").last?.components(separatedBy: "\n").first,
                    let rows = try? JSONDecoder().decode([PracticeRubric].self, from: Data(line.utf8)) {

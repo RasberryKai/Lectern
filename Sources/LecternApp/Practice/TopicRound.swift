@@ -81,7 +81,7 @@ import SwiftUI
                     eligible.append(skill)
                 }
                 if verdict == .gotIt { covered.insert(skill) }
-                if verdict == .missed { covered.remove(skill) }
+                if verdict != .gotIt { covered.remove(skill) }
             }
         }
         return eligible.filter { !covered.contains($0) }
