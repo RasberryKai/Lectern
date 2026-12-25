@@ -28,7 +28,7 @@ private actor PausedGenerator: AIProvider {
         throw AIError.limit("Timed out waiting for the topic queue")
     }
 
-    @Test(arguments: ["early", "late", "skip", "mastered", "cancel", "stale"])
+    @Test(arguments: ["early", "late", "skip", "mastered", "cancel", "stale", "covered"])
     func singleBuffer(_ path: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -75,7 +75,16 @@ private actor PausedGenerator: AIProvider {
         }
         drive()
         #expect(await provider.calls == 0)
-        await finish(.gotIt)
+        if path == "covered" {
+            await finish(.gotIt)
+            #expect(session.current?.pages?.question == 2 && round.stage != .complete)
+            await finish(.gotIt)
+            #expect(session.ended && round.stage == .complete)
+            #expect(controller.workspace.practice?.goodSessions == [skill.id: 1])
+            #expect(await provider.calls == 0)
+            return
+        }
+        await finish(.missed)
         drive()
         try await until { await provider.calls == 1 }
         #expect(session.current?.pages?.question == 2)
@@ -148,7 +157,7 @@ private actor PausedGenerator: AIProvider {
         defer { round.stop() }
         session.answers = [.text(mixed ? "5 tiles, 10 euros" : "private wrong answer")]
         await session.submit()
-        session.verdict = mixed ? .gotIt : .missed
+        session.verdict = .missed
         await session.advance { attempt in
             controller.workspace = try await store.savePracticeAttempt(attempt, moduleID: module.id,
                 revision: controller.workspace.revision, pilot: session.source(for: attempt.taskID))
@@ -161,14 +170,14 @@ private actor PausedGenerator: AIProvider {
         let provider = FakeAIProvider(responses: [.init(content: draft)])
         let runner = JobRunner(store: store, providers: [provider])
         round.drive(session, controller: controller, module: module, runner: runner, store: store, backend: .claudeCLI, model: "opus")
-        try await until { session.variant != nil || round.stage == .exhausted || round.stage == .failed }
+        try await until { session.variant != nil || round.stage.interrupted }
         let requests = await provider.requests
         try #require(requests.count == 1)
         #expect(session.variant?.question == original && session.variant?.solution == solution)
         #expect(session.variant?.rubrics?.count == (mixed ? 2 : 1))
         #expect(requests[0].prompt.contains("same or similar skills"))
         #expect(requests[0].prompt.contains("same method with fresh inputs"))
-        #expect(requests[0].prompt.contains("missed target skill") == !mixed)
+        #expect(requests[0].prompt.contains("missed target skill"))
         #expect(!requests[0].prompt.contains("private wrong answer"))
         #expect(try await store.workspace(module.id).practice?.attempts == session.finished)
     }
@@ -218,11 +227,236 @@ private actor PausedGenerator: AIProvider {
             #expect(ref.page == 23 && ref.fileID == lecture.id && ref.lectureDigest == digest)
             #expect(session.variant?.inventory.count == 2)
         } else {
-            try await until { round.stage == .failed }
+            try await until { round.stage == (state == "replaced" ? .noSource : .failed) }
             #expect(session.current == nil)
             #expect(try await store.workspace(id).variants == nil)
             #expect(await provider.calls == 1)
         }
         round.stop()
+    }
+
+    @MainActor private struct RoundLab {
+        let store: LibraryStore
+        let module: Module
+        let controller: TopicController
+        let topic: TopicMap.Topic
+        var a: UUID { topic.parts[0].id }
+        var b: UUID { topic.parts[1].id }
+
+        func open() async throws -> PracticeSession {
+            let session = try await PracticeSession.openLinked(.topic(topic.id), store: store, controller: controller, topicModule: module)
+            return try #require(session)
+        }
+
+        func drive(_ session: PracticeSession, _ runner: JobRunner) {
+            session.round?.drive(session, controller: controller, module: module, runner: runner,
+                                 store: store, backend: .claudeCLI, model: "opus", template: "TOPIC {{context}}")
+        }
+
+        func confirm(_ session: PracticeSession, _ grades: [UUID: PracticeVerdict]) async throws {
+            session.answers = [.text("Two plus three is five.")]
+            await session.submit()
+            for (id, grade) in grades {
+                try #require(session.review?.rows.contains { $0.skillID == id } == true)
+                session.choose(grade, skill: id)
+            }
+            await session.advance { try await session.save($0, controller: controller, store: store) }
+            try #require(session.error == nil)
+        }
+    }
+
+    private func roundLab(_ root: URL, mixed: Bool = false) async throws -> RoundLab {
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Practice")
+        let add = TopicMap.Part(title: "Add", sources: [])
+        let cost = TopicMap.Part(title: "Find cost", sources: [])
+        let topic = TopicMap.Topic(title: "Tiles", parts: [add, cost])
+        let prompt = "Add two red and three blue tiles. Find the cost at two euros each."
+        let data = try CitedPracticeTests().pdf([prompt])
+        let file = PracticeFile(name: "Sheet", kind: .exercises, questions: [.init(page: 1, text: prompt, type: "Exercise")],
+                                pageCount: 1, digest: PromptBuilder.hash(data))
+        _ = try await store.addPractice([(file, data)], moduleID: module.id)
+        let controller = TopicController(moduleID: module.id)
+        controller.workspace = try await store.changeWorkspace(module.id) { @Sendable workspace, _ in
+            var map = TopicMap()
+            map.contents.topics = [topic]
+            map.contents.evidence = (mixed ? [add, cost] : [add]).map { .init(fileID: file.id, question: 1, partID: $0.id) }
+            workspace.map = map
+        }
+        return RoundLab(store: store, module: module, controller: controller, topic: topic)
+    }
+
+    @Test func worksheetSavedThenFourthFollowUp() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await roundLab(root)
+        let fake = FakeAIProvider(responses: Array(repeating: .init(content: PracticeVariantTests.tiles(lab.a)), count: 5))
+        let job = JobRunner(store: lab.store, providers: [fake])
+        let old = try await lab.open()
+        try await lab.confirm(old, [lab.a: .missed])
+        lab.drive(old, job)
+        try await until { old.variant != nil }
+        let saved = try #require(old.variant)
+        old.round?.stop()
+        lab.controller.workspace = try await LibraryStore(rootURL: root).workspace(lab.module.id)
+        let session = try await lab.open()
+        let round = try #require(session.round)
+        defer { round.stop() }
+        lab.drive(session, job)
+        try await until { round.stage == .ready }
+        #expect(session.current?.fileID != nil && session.tasks.count == 1)
+        #expect(await fake.requests.count == 1)
+        try await lab.confirm(session, [lab.a: .missed])
+        lab.drive(session, job)
+        try await until { session.variant == saved }
+        #expect(await fake.requests.count == 1)
+        for count in 2...5 {
+            try await lab.confirm(session, [lab.a: .missed])
+            lab.drive(session, job)
+            lab.drive(session, job)
+            try await until { session.current != nil || round.stage.interrupted }
+            try #require(session.current != nil)
+            #expect(lab.controller.workspace.variants?.count == count)
+            #expect(await fake.requests.count == count)
+        }
+        try await lab.confirm(session, [lab.a: .gotIt])
+        lab.drive(session, job)
+        #expect(session.ended && round.stage == .complete)
+        let latest = try await LibraryStore(rootURL: root).workspace(lab.module.id)
+        #expect(latest.practice?.attempts.count == 7 && latest.variants?.count == 5)
+        #expect(latest.practice?.goodSessions[lab.a] == 0)
+        #expect(VariantScope(module: lab.module, workspace: latest, catalog: PracticeCatalog(latest),
+                            topicID: lab.topic.id, skillID: lab.a) == nil)
+        #expect(await fake.requests.last?.prompt.hasPrefix("TOPIC ") == true)
+    }
+
+    @Test func revisitingSavedQueueAfterSkippingNewest() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await roundLab(root)
+        let fake = FakeAIProvider(responses: Array(repeating: .init(content: PracticeVariantTests.tiles(lab.a)), count: 2))
+        let job = JobRunner(store: lab.store, providers: [fake])
+        let first = try await lab.open()
+        await first.skipEmptyQuestion()
+        lab.drive(first, job)
+        try await until { first.variant != nil }
+        let old = try #require(first.variant)
+        await first.skipEmptyQuestion()
+        lab.drive(first, job)
+        try await until { first.current != nil }
+        let newer = try #require(first.variant)
+        #expect(old.id != newer.id)
+        first.round?.stop()
+        let next = try await lab.open()
+        let round = try #require(next.round)
+        defer { round.stop() }
+        await next.skipEmptyQuestion()
+        lab.drive(next, job)
+        try await until { next.variant == newer && round.stage == .ready }
+        await next.skipEmptyQuestion()
+        lab.drive(next, job)
+        try await until { next.variant == old }
+        try await lab.confirm(next, [lab.a: .gotIt])
+        lab.drive(next, job)
+        #expect(round.stage == .complete)
+        #expect(await fake.requests.count == 2)
+        let saved = try await lab.store.workspace(lab.module.id)
+        #expect(saved.practice?.attempts.map(\.taskID) == [old.id])
+        #expect(saved.practice?.goodSessions == [lab.a: 1])
+    }
+
+    @Test func mixedEvidenceClosesOnlyDemonstratedSkills() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await roundLab(root, mixed: true)
+        let session = try await lab.open()
+        let round = try #require(session.round)
+        defer { round.stop() }
+        let mixed = #"{"skill":"\#(lab.b)","coverage":"tiles","question":"Count the tiles in groups of two and three. Find the cost at two euros per tile.","key":{"kind":"number","value":"10"},"sources":[1],"solution":"Five tiles at two euros each cost ten euros.","rubrics":[{"skill":"\#(lab.a)","step":"Count the tiles","criterion":"Add the two quantities.","source":1},{"skill":"\#(lab.b)","step":"Find the cost","criterion":"Multiply by the unit price.","source":1}]}"#
+        let fake = FakeAIProvider(responses: [mixed, PracticeVariantTests.tiles(lab.a), mixed].map { .init(content: $0) })
+        let job = JobRunner(store: lab.store, providers: [fake])
+        lab.drive(session, job)
+        try await until { round.stage == .ready }
+        #expect(round.target == lab.b)
+        await session.skipEmptyQuestion()
+        lab.drive(session, job)
+        try await until { session.variant != nil && round.stage == .ready }
+        #expect(round.target == lab.a)
+        #expect(await fake.requests.count == 2)
+        #expect(lab.controller.workspace.variants?.count == 1)
+        try await lab.confirm(session, [lab.a: .gotIt, lab.b: .missed])
+        #expect(round.needed(session) == [lab.b])
+        lab.drive(session, job)
+        try await until { session.current != nil }
+        #expect(session.variant?.skillID == lab.b)
+        #expect(lab.controller.workspace.variants?.map(\.skillID) == [lab.b, lab.b])
+        #expect(await fake.requests.count == 3)
+        try await lab.confirm(session, [lab.b: .gotIt])
+        lab.drive(session, job)
+        #expect(round.stage == .complete && session.ended)
+        #expect(lab.controller.workspace.practice?.goodSessions == [lab.a: 1, lab.b: 0])
+        let recap = PracticeRun(session: session)
+        #expect(recap.rows.first { $0.id == lab.a }?.marks.count == 1)
+        #expect(recap.rows.first { $0.id == lab.b }?.marks.count == 2)
+    }
+
+    @Test func solidAndUntestedDoNotShareCoverage() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await roundLab(root, mixed: true)
+        for _ in 0..<2 {
+            let session = try await lab.open()
+            try await lab.confirm(session, [lab.a: .gotIt])
+        }
+        let session = try await lab.open()
+        let round = try #require(session.round)
+        #expect(round.needed(session) == [lab.b])
+        #expect(session.before.mastery(for: lab.a).level == .solid)
+        try await lab.confirm(session, [lab.a: .missed, lab.b: .gotIt])
+        #expect(round.needed(session) == [lab.a])
+        #expect(lab.controller.workspace.practice?.goodSessions == [lab.a: 1, lab.b: 1])
+    }
+
+    @Test(arguments: ["invalid", "timeout", "provider", "replacement"])
+    func failureIsRetryable(_ path: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await roundLab(root)
+        let session = try await lab.open()
+        let round = try #require(session.round)
+        defer { round.stop() }
+        let valid = PracticeVariantTests.tiles(lab.a)
+        let invalid = valid.replacingOccurrences(of: #""sources":[1]"#, with: #""sources":[9]"#)
+        let responses = path == "provider" ? [] : [invalid, path == "replacement" ? valid : invalid]
+        let provider = FakeAIProvider(responses: responses.map { .init(content: $0) })
+        let paused = PausedGenerator(skill: lab.a)
+        if path == "timeout" { round.generationTimeout = .milliseconds(350) }
+        let job = JobRunner(store: lab.store, providers: path == "timeout" ? [paused] : [provider])
+        try await lab.confirm(session, [lab.a: .missed])
+        lab.drive(session, job)
+        lab.drive(session, job)
+        try await until { session.current != nil || round.stage.interrupted }
+        if path == "replacement" {
+            #expect(session.variant != nil)
+            #expect(await provider.requests.count == 2)
+            return
+        }
+        let expected: TopicRound.Stage = path == "timeout" ? .timedOut : path == "invalid" ? .rejected : .failed
+        #expect(round.stage == expected && session.current == nil)
+        lab.drive(session, job)
+        #expect(round.stage == expected)
+        if path == "timeout" { await paused.resume() }
+        else { #expect(await provider.requests.count == (path == "invalid" ? 2 : 1)) }
+        let stored = try await lab.store.workspace(lab.module.id)
+        #expect(stored.practice?.attempts == session.finished && stored.variants == nil)
+        let retry = FakeAIProvider(responses: [.init(content: valid)])
+        round.generationTimeout = .seconds(60)
+        round.retry()
+        lab.drive(session, JobRunner(store: lab.store, providers: [retry]))
+        try await until { session.variant != nil }
+        #expect(await retry.requests.count == 1)
+        #expect(lab.controller.workspace.variants?.count == 1)
+        #expect(lab.controller.workspace.practice?.attempts == session.finished)
     }
 }

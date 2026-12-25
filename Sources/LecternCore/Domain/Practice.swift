@@ -240,7 +240,8 @@ public struct PracticeProgress: Sendable {
 
 extension LibraryStore {
     public func savePracticeAttempt(_ attempt: PracticeAttempt, moduleID: UUID, revision: Int,
-                                    pilot: PracticePilot? = nil, modulePreferences: String? = nil) throws -> ModuleWorkspace {
+                                    pilot: PracticePilot? = nil, modulePreferences: String? = nil,
+                                    skippedVariants: Set<UUID> = []) throws -> ModuleWorkspace {
         try changeWorkspace(moduleID, expected: revision) { workspace, sqlite in
             try Task.checkCancellation()
             if let modulePreferences,
@@ -261,7 +262,7 @@ extension LibraryStore {
             } else if let variant = workspace.variants?.first(where: { $0.id == attempt.taskID }) {
                 let current = VariantScope(module: try moduleUnlocked(moduleID), workspace: workspace,
                                            catalog: PracticeCatalog(workspace), topicID: variant.topicID, skillID: variant.skillID,
-                                           presented: Set(variant.inventory))
+                                           presented: Set(variant.inventory).union(skippedVariants))
                 let ownsVariant = attempt.scope == .topic(variant.topicID) ||
                     (attempt.scope == .module && attempt.owner == variant.topicID)
                 guard ownsVariant, attempt.verdict != .partly || attempt.responses.first?.observations != nil,

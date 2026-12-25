@@ -154,6 +154,10 @@ struct PracticeSummary: View {
         let run = PracticeRun(session: session)
         VStack(alignment: .leading, spacing: 22) {
             Text(run.title).font(Theme.heading(26)).tracking(-0.52)
+            if session.round?.stage == .complete, !session.isModule {
+                Text("Round complete. A skill becomes Solid after two good sessions.")
+                    .font(Theme.body).foregroundStyle(Theme.quiet)
+            }
             ForEach(session.topics) { topic in
                 let ids = topic.visibleSkills.map(\.id)
                 if !ids.isEmpty && (session.topics.count == 1 || run.rows.contains(where: { ids.contains($0.id) })) {

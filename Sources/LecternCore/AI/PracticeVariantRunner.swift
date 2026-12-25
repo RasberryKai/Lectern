@@ -6,7 +6,8 @@ package enum VariantFailure: Error { case unsuitable, unavailable, noSource }
 private let variantLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.lectern.mac", category: "PracticeVariant")
 
 // Only fixed reasons may reach the log.
-private func rejected(_ reason: String) -> VariantFailure {
+private func rejected(_ reason: StaticString) -> VariantFailure {
+    let reason = String(describing: reason)
     variantLog.notice("Rejected practice exercise: \(reason, privacy: .public)")
     return .unsuitable
 }
@@ -83,38 +84,46 @@ struct VariantDraft: Decodable, Sendable {
         }}
         """
 
-    static func validText(_ text: String) -> Bool {
-        guard text.count >= 8, text.count <= 3000, !text.contains(/https?:|www\.|[<>]\w+>|�|□/),
-              PracticeEquation.display(text) == text, !PracticeEquation.needsSource(text) else { return false }
+    static func validText(_ text: String) -> Bool { textIssue(text) == nil }
+
+    private static func textIssue(_ text: String) -> StaticString? {
+        guard (8...3000).contains(text.count) else { return "question length" }
+        guard !text.contains(/https?:|www\.|[<>]\w+>|�|□/) else { return "question URL or damaged text" }
+        guard PracticeEquation.display(text) == text else { return "question undelimited math" }
+        guard !PracticeEquation.needsSource(text) else { return "question incomplete notation" }
         let plain = NSMutableString(string: text)
         for span in FlashcardMathAnalyzer.analyze(text).reversed() {
-            guard span.kind == .inlineDelimited else { return false }
+            guard span.kind == .inlineDelimited else { return "question math delimiters" }
             let range = NSRange(span.rangeUTF16)
             let math = String(plain.substring(with: range).dropFirst(2).dropLast(2))
             guard !math.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, math.count <= 512,
-                  !math.contains(/\\(?:href|url|class|style|require|def|newcommand|html|begin|end|include|label|ref)|[%#$]|\\[()\[\]]/) else { return false }
-            let commands = Set("frac dfrac sqrt sum prod int iint lim sin cos tan arcsin arccos arctan ln log exp min max left right cdot times div pm mp le ge leq geq neq approx equiv infty partial nabla to rightarrow implies in notin subset cup cap emptyset forall exists alpha beta gamma delta epsilon varepsilon zeta eta theta lambda mu nu xi pi rho sigma tau phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Phi Psi Omega text mathrm mathbb mathbf operatorname bar overline hat vec binom quad qquad".split(separator: " "))
-            guard math.matches(of: /\\([A-Za-z]+)/).allSatisfy({ commands.contains($0.1) }) else { return false }
+                  !math.replacingOccurrences(of: #"\%"#, with: "").contains(/\\(?:href|url|class|style|require|def|newcommand|html|begin|end|include|label|ref)|[%#$]|\\[()\[\]]/) else { return "question math content" }
+            let commands = Set("frac dfrac sqrt sum prod int iint lim sin cos tan arcsin arccos arctan ln log exp min max left right cdot times div pm mp le ge leq geq neq approx equiv infty partial nabla to rightarrow implies in notin subset cup cap emptyset forall exists alpha beta gamma delta epsilon varepsilon zeta eta theta lambda mu nu xi pi rho sigma tau phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Phi Psi Omega text mathrm mathbb mathbf operatorname bar overline hat vec binom quad qquad displaystyle textstyle big Big bigl bigr Bigl Bigr".split(separator: " "))
+            guard math.matches(of: /\\([A-Za-z]+)/).allSatisfy({ commands.contains($0.1) }) else { return "question math command" }
             var depth = 0
             for char in math {
                 if char == "{" { depth += 1 }
                 if char == "}" { depth -= 1 }
-                if depth < 0 || depth > 20 { return false }
+                if depth < 0 || depth > 20 { return "question math nesting" }
             }
-            guard depth == 0 else { return false }
+            guard depth == 0 else { return "question math grouping" }
             plain.replaceCharacters(in: range, with: " ")
         }
-        return !(plain as String).contains(/[\\$^_{}=]/)
+        return (plain as String).contains(/[\\$^_{}=]/) ? "question raw notation" : nil
     }
 
     func validate(_ scope: VariantScope, originals: [String]) throws {
-        guard skill == scope.skillID, (1...3).contains(sources.count),
-              Set(sources).count == sources.count, sources.allSatisfy({ (1...originals.count).contains($0) }),
-              coverage.count <= 96, coverage.contains(where: \.isLetter), Self.validText(question),
-              question.contains(where: \.isLetter), key.valid,
-              !question.lowercased().contains(/\b(?:answer|solution)\s*(?:is\b|:)/),
+        guard skill == scope.skillID else { throw rejected("target skill ID") }
+        guard (1...3).contains(sources.count) else { throw rejected("source count") }
+        guard Set(sources).count == sources.count else { throw rejected("duplicate source") }
+        guard sources.allSatisfy({ (1...originals.count).contains($0) }) else { throw rejected("source index") }
+        guard coverage.count <= 96, coverage.contains(where: \.isLetter) else { throw rejected("coverage label") }
+        guard question.contains(where: \.isLetter) else { throw rejected("question missing words") }
+        if let reason = Self.textIssue(question) { throw rejected(reason) }
+        guard key.valid else { throw rejected("answer key format") }
+        guard !question.lowercased().contains(/\b(?:answer|solution)\s*(?:is\b|:)/),
               !question.contains(/(?i)\b(?:correct answer|explanation|worked solution|answer key|option [a-z]|choose one)\b/)
-        else { throw rejected("invalid draft") }
+        else { throw rejected("answer or option cue") }
 
         guard Self.validText(solution), !solution.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !question.contains(solution) else { throw rejected("invalid solution") }
@@ -137,7 +146,7 @@ extension JobRunner {
         let module = try await store.loadModule(moduleID: id)
         guard workspace.revision == requested.revision,
               let scope = VariantScope(module: module, workspace: workspace, catalog: PracticeCatalog(workspace),
-                                       topicID: requested.topicID, skillID: requested.skillID, presented: requested.presented),
+                                       topicID: requested.topicID, skillID: requested.skillID, presented: requested.presented, topicFocus: requested.topicFocus),
               scope.preferences == requested.preferences, scope.candidates == requested.candidates, scope.pending == requested.pending,
               scope.references == requested.references else { throw LectureError.staleSnapshot }
 
@@ -153,19 +162,24 @@ extension JobRunner {
         }
         try Task.checkCancellation()
         if let pending = scope.pending { return pending }
+        guard originals.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { throw VariantFailure.noSource }
         let days = module.examDate?.daysRemaining(from: now)
         let near = days.map { (0...14).contains($0) } ?? false
-        let history = scope.prior.map { ["family": $0.coverage, "question": $0.question] }
+        let prior = scope.topicFocus == nil ? scope.prior[...] : scope.prior.suffix(3)
+        let history = prior.map { ["family": $0.coverage, "question": $0.question] }
         let historyBySkill = workspace.practice?.skillHistory ?? [:]
         let missed = historyBySkill[scope.skillID]?.verdict == .missed
         let candidates = scope.candidates.keys.sorted { $0.uuidString < $1.uuidString }.map { id in
             let previous = historyBySkill[id]
-            let status = previous.map { $0.due <= now ? "due" : $0.retained ? "retained" : "learning" } ?? "untested"
+            let status = scope.topicFocus?.contains(id) == false ? "outside current focus" :
+                previous.map { $0.due <= now ? "due" : $0.retained ? "retained" : "learning" } ?? "untested"
             return ["id": id.uuidString, "name": scope.candidates[id] ?? "", "status": status]
         }
         let instructions = """
         Skill ID: \(scope.skillID)
-        For mixed exercises, use only companion skills demonstrated by the cited sources. Prefer due and untested skills.
+        For mixed exercises, use only companion skills demonstrated by the cited sources. Prefer due and untested
+        skills in the current focus. A question may have several related steps or labeled parts in the same prompt.
+        Keep separate skill criteria. Allow follow-through from a prior mistake without charging that error twice.
         Available skills (data): \(try PromptBuilder.json(candidates))
         Skill name (data): \(try PromptBuilder.json(scope.title))
         Days to exam: \(days.map(String.init) ?? "unknown"). \(near ? "Exam imminent. Focus on exam priorities." : "")
@@ -178,7 +192,7 @@ extension JobRunner {
         Previously delivered variants, including skipped ones: \(try PromptBuilder.json(history))
         """
         guard instructions.utf8.count <= 32_000 else { throw VariantFailure.unavailable }
-        let draft = try await moduleRequest(VariantDraft.self, backend: backend, model: model, prompt: """
+        let prompt = """
         \(try PracticePrompt.generation.render(template, context: instructions))
         The following fixed requirements take priority. Create ONE self-contained written exercise, its worked solution,
         private key and rubrics together. Aim for a different exercise practising the same or similar skills as the
@@ -194,7 +208,15 @@ extension JobRunner {
         observable correct operation, a diagnostic error and acceptable follow-through in criterion. Give one
         cited 1-based source index as source. Never attribute a single error to multiple rows.
         Use plain prose with all math in inline \\(...\\).
-        """, schema: VariantDraft.schema)
+        """
+        let draft: VariantDraft
+        do {
+            draft = try await moduleRequest(VariantDraft.self, backend: backend, model: model, prompt: prompt, schema: VariantDraft.schema)
+        } catch VariantFailure.unsuitable {
+            throw rejected("draft fields")
+        } catch is DecodingError {
+            throw rejected("draft schema")
+        }
         try Task.checkCancellation()
         try draft.validate(scope, originals: originals)
         guard draft.sources.allSatisfy({ !originals[$0 - 1].isEmpty }) else { throw rejected("empty citation") }

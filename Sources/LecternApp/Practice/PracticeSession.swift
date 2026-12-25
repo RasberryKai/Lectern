@@ -489,8 +489,11 @@ import SwiftUI
         let expected = revision ?? controller.workspace.revision
         guard expected == controller.workspace.revision, attempt.sessionID == id, attempt.taskID == current?.task.id
         else { throw LectureError.staleSnapshot }
+        // The latest compatible saved exercise may have been skipped in this round.
+        let skipped = Set(tasks.prefix(position).map(\.id)).subtracting(finished.map(\.taskID))
         let saved = try await store.savePracticeAttempt(attempt, moduleID: controller.moduleID, revision: expected,
-                                                         pilot: source(for: attempt.taskID), modulePreferences: modulePreferences)
+                                                         pilot: source(for: attempt.taskID), modulePreferences: modulePreferences,
+                                                         skippedVariants: skipped)
         revision = saved.revision
         if saved.revision >= controller.workspace.revision { controller.workspace = saved }
     }

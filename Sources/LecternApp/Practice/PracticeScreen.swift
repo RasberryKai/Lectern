@@ -32,7 +32,7 @@ struct PracticeScreen: View {
 
     private var waiting: Bool {
         guard let round = session.round, session.current == nil else { return false }
-        return round.stage.waiting || [.failed, .exhausted, .noSource].contains(round.stage)
+        return round.stage.waiting || round.stage.interrupted
     }
 
     var body: some View {
@@ -119,7 +119,7 @@ struct PracticeScreen: View {
 
     private func waitingCard(_ round: TopicRound, run: PracticeRun) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(round.stage.waiting ? "Writing your next exercise" : "No new exercise")
+            Text(round.stage.waiting ? round.stage.label : "Practice paused")
                 .font(Theme.heading(20, weight: .semibold)).tracking(-0.2)
             if round.stage.waiting {
                 if let name = round.skillName {
@@ -130,10 +130,10 @@ struct PracticeScreen: View {
                 CheckingBar(fullWidth: true)
                 PracticeTool(title: "Finish here") { finish() }
             } else {
-                Text(round.stage == .failed ? "The AI didn’t respond. Everything you did so far is saved." : round.stage.label)
+                Text(round.stage.label + " Confirmed answers are saved.")
                     .font(Theme.heading(16, weight: .regular))
                 HStack(spacing: 8) {
-                    Button("Try again") { round.retry(); drive() }.buttonStyle(PrimaryButtonStyle(size: .lg))
+                    Button("Retry") { round.retry(); drive() }.buttonStyle(PrimaryButtonStyle(size: .lg))
                     Button("Finish here") { finish() }.buttonStyle(SecondaryButtonStyle(size: .lg))
                 }.padding(.top, 6)
             }

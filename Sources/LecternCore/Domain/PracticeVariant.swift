@@ -34,6 +34,8 @@ package struct VariantScope: Sendable {
     package let pending: PracticeVariant?
     let revision: Int
     let presented: Set<UUID>
+    // Only the continuous topic queue has a live focus. Standalone actions keep their inventory limit.
+    let topicFocus: Set<UUID>?
     package var target: UUID { skillID }
     package var skillName: String { title }
 
@@ -41,7 +43,10 @@ package struct VariantScope: Sendable {
         PromptBuilder.hash(module.instructions + "\n" + String(describing: module.examDate))
     }
 
-    package init?(module: Module, workspace: ModuleWorkspace, catalog: PracticeCatalog, topicID: UUID, skillID: UUID, presented: Set<UUID> = []) {
+    package init?(module: Module, workspace: ModuleWorkspace, catalog: PracticeCatalog, topicID: UUID, skillID: UUID,
+                  presented: Set<UUID> = [], topicFocus: Set<UUID>? = nil) {
+        self.topicFocus = topicFocus
+        guard topicFocus?.contains(skillID) != false else { return nil }
         self.presented = presented
         guard module.archivedAt == nil,
               let topic = catalog.topics.first(where: { $0.id == topicID }),
@@ -77,8 +82,8 @@ package struct VariantScope: Sendable {
             $0.title == skill.title && $0.inventory == refs.map(\.taskID) &&
             $0.rubrics?.allSatisfy { names[$0.skillID] == $0.title } != false
         }
-        // Bound generation even if a provider keeps suggesting nominally different families.
-        guard existing != nil || history.filter({ $0.inventory == refs.map(\.taskID) }).count < 3 else { return nil }
+        let inventory = refs.map(\.taskID)
+        guard topicFocus != nil || existing != nil || history.filter({ $0.inventory == inventory }).count < 3 else { return nil }
         moduleID = module.id
         self.topicID = topicID
         self.skillID = skillID
@@ -107,7 +112,7 @@ extension LibraryStore {
         let module = try loadModule(moduleID: scope.moduleID)
         guard latest == allowed, baseline.revision == scope.revision,
               let current = VariantScope(module: module, workspace: latest, catalog: PracticeCatalog(latest),
-                                         topicID: scope.topicID, skillID: scope.skillID, presented: scope.presented),
+                                         topicID: scope.topicID, skillID: scope.skillID, presented: scope.presented, topicFocus: scope.topicFocus),
               scope.preferences == current.preferences, current.references == scope.references,
               current.title == scope.title, current.candidates == scope.candidates, current.pending == scope.pending, current.prior == scope.prior,
               candidate.topicID == scope.topicID, candidate.skillID == scope.skillID,
@@ -127,7 +132,7 @@ extension LibraryStore {
             try Task.checkCancellation()
             let module = try moduleUnlocked(scope.moduleID)
             guard let current = VariantScope(module: module, workspace: workspace, catalog: PracticeCatalog(workspace),
-                                             topicID: scope.topicID, skillID: scope.skillID, presented: scope.presented),
+                                             topicID: scope.topicID, skillID: scope.skillID, presented: scope.presented, topicFocus: scope.topicFocus),
                   current.pending == nil, current.preferences == scope.preferences,
                   current.references == scope.references, current.candidates == scope.candidates,
                   candidate.rubrics?.contains(where: { $0.skillID == scope.skillID }) == true,

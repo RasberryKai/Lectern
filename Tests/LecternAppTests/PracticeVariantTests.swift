@@ -16,7 +16,9 @@ import Testing
 
     @Test func textChecks() {
         #expect(VariantDraft.validText(#"Find the slope at \(x=4\)."#))
-        for text in [#"Compute \(x^3."#, #"Find \(x^{3\)."#, "Answer x^2 = 4", #"Click \(\href{foo}{x}\)."#] {
+        #expect(VariantDraft.validText(#"Find the change for \(5\%\) growth."#))
+        #expect(VariantDraft.validText(#"Evaluate \(\displaystyle \frac{1}{2}\)."#))
+        for text in [#"Avoid \(5% hidden\)."#, #"Compute \(x^3."#, #"Find \(x^{3\)."#, "Answer x^2 = 4", #"Click \(\href{foo}{x}\)."#] {
             #expect(!VariantDraft.validText(text))
         }
     }
