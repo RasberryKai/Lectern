@@ -109,9 +109,13 @@ struct WorkingChatsMenu: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.overlay(alignment: .topTrailing) {
-            if expanded && runs.count > 1 {
-                Color.clear.contentShape(Rectangle()).onTapGesture { expanded = false }
+        let showing = expanded && runs.count > 1
+        // A full-size dismissal layer in the same overlay centers the menu.
+        content.overlay {
+            if showing { Color.clear.contentShape(Rectangle()).onTapGesture { expanded = false } }
+        }
+        .overlay(alignment: .topTrailing) {
+            if showing {
                 ViewThatFits(in: .vertical) {
                     rows.fixedSize(horizontal: false, vertical: true)
                     ScrollView { rows }
