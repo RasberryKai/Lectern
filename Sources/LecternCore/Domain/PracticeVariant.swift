@@ -16,11 +16,14 @@ package struct PracticeVariant: Codable, Equatable, Identifiable, Sendable {
 
     package var matchedKey: Bool? = nil
     var rubrics: [PracticeRubric]? = nil
+    // Absent in pre-input libraries. Never reinterpret old prompts or choices as new fields.
+    var input: PracticeTask.Field? = nil
 
     struct Part: Codable, Equatable, Sendable {
         let question, solution: String
         let key: VariantAnswer
         let rubrics: [PracticeRubric]
+        var input: PracticeTask.Field? = nil
     }
     var context: String? = nil
     var parts: [Part]? = nil
@@ -48,18 +51,29 @@ package struct PracticeVariant: Codable, Equatable, Identifiable, Sendable {
     }
 
     package var task: PracticeTask {
-        let split = parts.map { (context ?? "", $0) } ?? legacyParts
+        let split = parts.map { (context ?? "", $0) } ?? (input == nil ? legacyParts : nil)
         if let (stem, steps) = split, steps.count > 1 {
             return .init(id: id, source: "AI-generated exercise", title: title, facts: stem,
                          parts: steps.map { step in
                 .init(skillID: step.rubrics.first?.skillID ?? skillID, name: "Practice", prompt: step.question,
-                      hint: "", solution: step.solution, field: .written, rubrics: step.rubrics, generatedKey: step.key)
+                      hint: "", solution: step.solution, field: step.input ?? .written, rubrics: step.rubrics, generatedKey: step.key)
             })
         }
         let criteria = rubrics ?? [PracticeRubric(task: id, part: 0, skill: skillID, title: title,
                                                  step: question, criterion: title)]
         return .init(id: id, source: "AI-generated exercise", title: title, facts: references.first?.lectureDigest == nil ? "Based on your linked exercises" : "Based on cited lecture slides",
-              parts: [.init(skillID: skillID, name: "Practice", prompt: question, hint: "", solution: solution, field: .written, rubrics: criteria)])
+              parts: [.init(skillID: skillID, name: "Practice", prompt: question, hint: "", solution: solution, field: input ?? .written,
+                            rubrics: criteria, generatedKey: input == nil ? nil : .init(kind: .written, value: ""))])
+    }
+}
+
+extension PracticeTask.Part {
+    package var locallyKeyed: Bool {
+        guard generatedKey != nil else { return false }
+        switch field {
+        case .matching, .solve: return true
+        default: return false
+        }
     }
 }
 

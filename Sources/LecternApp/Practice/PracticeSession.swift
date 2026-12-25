@@ -4,8 +4,13 @@ import SwiftUI
 @Observable final class PracticeSession: Identifiable {
     struct Feedback {
         let marks: [Bool]
+        var options: [SolveOptionFeedback] = []
         var suggestion: PracticeVerdict? {
             guard !marks.isEmpty else { return nil }
+            if !options.isEmpty {
+                if marks.allSatisfy({ $0 }) { return .gotIt }
+                return options.contains { $0.correct && $0.selected } ? .partly : .missed
+            }
             return marks.allSatisfy { $0 } ? .gotIt : marks.contains(true) ? .partly : .missed
         }
     }
@@ -18,9 +23,8 @@ import SwiftUI
         guard !catalog.completion.finished.contains(variant.id), let topic = catalog.members(scope).first else { return nil }
         let session = PracticeSession(scope: moduleSession ? .module : scope, name: moduleSession ? "Module practice" : topic.title,
                                       topics: [topic], tasks: [variant.task],
-                                      before: PracticeProgress(workspace: workspace, linked: catalog)) { _, _ in
-            Feedback(marks: [])
-        }
+                                      before: PracticeProgress(workspace: workspace, linked: catalog),
+                                      check: Feedback.deterministic)
         session?.revision = workspace.revision
         session?.variant = variant
         session?.resume(catalog.completion)
@@ -48,6 +52,7 @@ import SwiftUI
             PracticeAttempt.Response(answers: answers, verdict: .partly, helped: false).hasWork
         }
     }
+    var focusedNumber: Int?
     var checkTimeout: Duration = .seconds(60)
     private var retried = Set<PracticeComparison.Key>()
     private var skipped = Set<Int>()
@@ -458,7 +463,9 @@ import SwiftUI
             work.timeout = nil
             work.loading = false
             guard work.answers == submitted else { return }
-            if result.suggestion == nil, self.usesAI(item, work: work) || item.part.rubrics != nil {
+            if item.part.locallyKeyed, let assessment = result.localAssessment(item.part, helped: work.helped) {
+                work.review = Review(answers: submitted, helped: work.helped, rows: assessment.rows, assessment: assessment)
+            } else if result.suggestion == nil, self.usesAI(item, work: work) || item.part.rubrics != nil {
                 work.review = Review(answers: submitted, helped: work.helped, rows: (item.part.rubrics ?? []).map { PracticeObservation($0) })
             }
             work.feedback = result
@@ -615,6 +622,7 @@ import SwiftUI
     }
 
     private func resetPart() {
+        focusedNumber = nil
         visit = UUID()
         hint = false
         if let saved = drafts.removeValue(forKey: partIndex) {
@@ -747,8 +755,50 @@ extension PracticeSession {
 }
 
 extension PracticeSession.Feedback {
+    // The answer and the suggested skill grade are separate. A partly right keyed
+    // answer suggests Missed, but only a learner's confirmation saves evidence.
+    func localAssessment(_ part: PracticeTask.Part, helped: Bool) -> PracticeAssessment? {
+        guard let suggestion, let rubric = part.rubrics?.first, part.rubrics?.count == 1 else { return nil }
+        let rating: PracticeAssessment.Rating = suggestion == .gotIt ? .correct : suggestion == .partly ? .partial : .incorrect
+        let proposal: PracticeVerdict = rating == .correct ? .gotIt : .missed
+        let row = PracticeObservation(rubric, proposed: helped ? nil : proposal)
+        var lead = ""
+        if case .solve(let content) = part.field, content.fields.first?.choice?.multiple == true {
+            let hit = options.filter { $0.selected && $0.correct }.count
+            let bad = options.filter { $0.selected && !$0.correct }.count
+            lead = "You found \(hit) of \(options.filter(\.correct).count) right answers"
+            lead += bad == 0 ? ". " : " and picked \(bad) wrong. "
+        } else if options.isEmpty, marks.count > 1, rating != .correct {
+            lead = "\(marks.filter { $0 }.count) of \(marks.count) are right. "
+        }
+        return PracticeAssessment(rating: rating, feedback: lead + part.solution, rows: [row])
+    }
+
+    private static func keyed(_ part: PracticeTask.Part, answers: [SolveAnswer]) -> Self {
+        let manual = Self(marks: [])
+        switch part.field {
+        case .solve(let content):
+            guard content.checkedContent != nil, answers.count == content.fields.count else { return manual }
+            let normalized = answers.map { answer -> SolveAnswer in
+                guard case .text(let value) = answer else { return answer }
+                return .text(value.filter { !$0.isWhitespace && $0 != "€" })
+            }
+            let checked = SolveChecker.check(content, answers: normalized)
+            if content.fields.first?.choice != nil {
+                guard let field = checked.fields.first, !field.options.isEmpty else { return manual }
+                return Self(marks: field.options.map { $0.selected == $0.correct }, options: field.options)
+            }
+            return Self(marks: checked.fields.map { $0.status == .correct })
+        case .matching(let labels, let columns, let key):
+            guard labels.count == answers.count, answers.count == key.count, columns == ["True", "False"] else { return manual }
+            return Self(marks: zip(answers, key).map { $0 == .text(String($1)) })
+        default: return manual
+        }
+    }
+
     /// An empty result asks for self-comparison. Avoid summarizing a partial key as a grade.
     static func deterministic(_ part: PracticeTask.Part, answers: [SolveAnswer]) -> Self {
+        if part.locallyKeyed { return keyed(part, answers: answers) }
         let manual = Self(marks: [])
         switch part.field {
         case .written, .formula:

@@ -44,7 +44,7 @@ struct VariantDraft: Decodable, Sendable {
     let parts: [Part]
     let sources: [Int]
 
-    fileprivate enum CodingKeys: CodingKey { case skill, coverage, context, parts, question, solution, key, sources, rubrics }
+    fileprivate enum CodingKeys: CodingKey { case skill, coverage, context, parts, question, solution, key, sources, rubrics, input }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -61,6 +61,7 @@ struct VariantDraft: Decodable, Sendable {
         } else {
             // Older providers and pending one-question responses use a flat envelope.
             fields.formUnion(["question", "solution", "key", "rubrics"])
+            if values.contains(.input) { fields.insert("input") }
             context = ""
             parts = [try Part(values)]
         }
@@ -70,11 +71,15 @@ struct VariantDraft: Decodable, Sendable {
     struct Part: Decodable, Sendable {
         let question, solution: String
         let key: VariantAnswer
+        let input: PracticeTask.Field?
         let rubrics: [Criterion]
 
         init(from decoder: Decoder) throws {
-            try PracticeObject.check(decoder, ["question", "solution", "key", "rubrics"])
-            try self.init(decoder.container(keyedBy: CodingKeys.self))
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            var fields: Set<String> = ["question", "solution", "key", "rubrics"]
+            if values.contains(.input) { fields.insert("input") }
+            try PracticeObject.check(decoder, fields)
+            try self.init(values)
         }
 
         fileprivate init(_ values: KeyedDecodingContainer<CodingKeys>) throws {
@@ -82,6 +87,76 @@ struct VariantDraft: Decodable, Sendable {
             solution = try values.decode(String.self, forKey: .solution)
             key = try values.decode(VariantAnswer.self, forKey: .key)
             rubrics = try values.decode([Criterion].self, forKey: .rubrics)
+            if let spec = try values.decodeIfPresent(Input.self, forKey: .input) {
+                guard key.kind == .written, key.value.isEmpty, rubrics.count == 1 else { throw rejected("ambiguous local key") }
+                input = try spec.field(question: question, solution: solution)
+            } else {
+                // Legacy drafts omitted input. A new structured question may never silently lose its key.
+                guard !(values.contains(.input) && key.kind == .number),
+                      !question.contains(#/(?im)^\s*\(?a[.)]\s+.+\R\s*\(?b[.)]\s+/#)
+                else { throw rejected("missing structured input") }
+                input = nil
+            }
+        }
+    }
+
+    // The wire format deliberately has no nested prompts, grading scripts or arbitrary Solve fields.
+    private struct Input: Decodable {
+        enum Kind: String, Decodable { case one, several, trueFalse, numbers }
+        struct Row: Decodable {
+            let label, answer, reason: String
+            enum CodingKeys: CodingKey { case label, answer, reason }
+            init(from decoder: Decoder) throws {
+                try PracticeObject.check(decoder, ["label", "answer", "reason"])
+                let data = try decoder.container(keyedBy: CodingKeys.self)
+                label = try data.decode(String.self, forKey: .label).trimmingCharacters(in: .whitespacesAndNewlines)
+                answer = try data.decode(String.self, forKey: .answer)
+                reason = try data.decode(String.self, forKey: .reason).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        let kind: Kind
+        let rows: [Row]
+        let noneReason: String
+        enum CodingKeys: CodingKey { case kind, rows, noneReason }
+
+        init(from decoder: Decoder) throws {
+            try PracticeObject.check(decoder, ["kind", "rows", "noneReason"])
+            let data = try decoder.container(keyedBy: CodingKeys.self)
+            kind = try data.decode(Kind.self, forKey: .kind)
+            rows = try data.decode([Row].self, forKey: .rows)
+            noneReason = try data.decode(String.self, forKey: .noneReason).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        func field(question: String, solution: String) throws -> PracticeTask.Field {
+            func valid(_ text: String) -> Bool {
+                !text.isEmpty && text.count <= 500 && VariantDraft.textIssue(text, minimum: 1) == nil
+            }
+            let labels = rows.map(\.label)
+            guard (1...12).contains(rows.count), labels.allSatisfy(valid),
+                  !question.contains(#/(?im)^\s*\(?a[.)]\s+.+\R\s*\(?b[.)]\s+/#),
+                  Set(labels.map { $0.lowercased() }).count == labels.count,
+                  noneReason.isEmpty || (kind == .several && valid(noneReason)) else { throw rejected("input labels") }
+            let fields: [SolveField]
+            switch kind {
+            case .one, .several:
+                guard rows.allSatisfy({ ["true", "false"].contains($0.answer) && valid($0.reason)
+                    && $0.label.lowercased() != "none of these" }) else { throw rejected("choice data") }
+                let choice = SolveChoice(options: rows.map { SolveOption(label: $0.label, reason: $0.reason) },
+                                         correct: rows.filter { $0.answer == "true" }.map(\.label), multiple: kind == .several,
+                                         noneReason: noneReason.isEmpty ? nil : noneReason, shuffle: false)
+                fields = [SolveField(prompt: question, choice: choice)]
+            case .trueFalse:
+                guard rows.allSatisfy({ ["true", "false"].contains($0.answer) && $0.reason.isEmpty })
+                    else { throw rejected("truth key") }
+                return .matching(rows: labels, columns: ["True", "False"], key: rows.map { $0.answer == "true" ? 0 : 1 })
+            case .numbers:
+                guard rows.allSatisfy({ $0.reason.isEmpty }) else { throw rejected("number data") }
+                fields = rows.map { SolveField(prompt: $0.label, input: SolveInput(kind: .number, answers: [$0.answer],
+                                                                                 formats: [.decimalPoint, .fraction])) }
+            }
+            guard let checked = SolveCaseContent(prompt: question, fields: fields, explanation: solution).checkedContent
+            else { throw rejected("invalid input key") }
+            return .solve(checked)
         }
     }
 
@@ -118,7 +193,11 @@ struct VariantDraft: Decodable, Sendable {
           "skill":{"type":"string"},"coverage":{"type":\(optionalString)},"context":{"type":\(optionalString)},
           "sources":{"type":"array","items":{"type":"integer"}},
           "parts":{"type":"array","items":{"type":"object","additionalProperties":false,
-            "required":["question","solution","key","rubrics"],"properties":{
+            "required":["question","solution","key","rubrics","input"],"properties":{
+            "input":{"type":["object","null"],"additionalProperties":false,"required":["kind","rows","noneReason"],"properties":{
+              "kind":{"type":"string","enum":["one","several","trueFalse","numbers"]},"noneReason":{"type":"string"},
+              "rows":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["label","answer","reason"],
+                "properties":{"label":{"type":"string"},"answer":{"type":"string"},"reason":{"type":"string"}}}}}},
             "question":{"type":"string"},"solution":{"type":"string"},
             "key":{"type":"object","additionalProperties":false,"required":["kind","value"],"properties":{"kind":{"type":"string","enum":["number","date","written"]},"value":{"type":"string"}}},
             "rubrics":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["skill","step","criterion","source"],
@@ -130,8 +209,8 @@ struct VariantDraft: Decodable, Sendable {
 
     static func validText(_ text: String) -> Bool { textIssue(text) == nil }
 
-    private static func textIssue(_ text: String) -> StaticString? {
-        guard (8...3000).contains(text.count) else { return "question length" }
+    private static func textIssue(_ text: String, minimum: Int = 8) -> StaticString? {
+        guard (minimum...3000).contains(text.count) else { return "question length" }
         guard !text.contains(/https?:|www\.|[<>]\w+>|�|□/) else { return "question URL or damaged text" }
         guard PracticeEquation.display(text) == text else { return "question undelimited math" }
         guard !PracticeEquation.needsSource(text) else { return "question incomplete notation" }
@@ -198,16 +277,23 @@ struct VariantDraft: Decodable, Sendable {
                 return PracticeRubric(task: taskID, part: index, skill: row.skill, title: title, step: row.step,
                                       criterion: row.criterion, source: row.source)
             }
-            return PracticeVariant.Part(question: part.question, solution: part.solution, key: part.key, rubrics: rubrics)
+            return PracticeVariant.Part(question: part.question, solution: part.solution, key: part.key, rubrics: rubrics, input: part.input)
         }
     }
 }
 
 extension JobRunner {
-    package func practiceVariant(_ requested: VariantScope, backend: AIBackend, model: String, now: Date = Date(), template: String = PracticePrompt.generation.standard) async throws -> (PracticeVariant, ModuleWorkspace) {
+    package func practiceVariant(_ requested: VariantScope, backend: AIBackend, model: String, now: Date = Date(),
+                                 template: String = PracticePrompt.generation.standard, replaceInvalid: Bool = false) async throws -> (PracticeVariant, ModuleWorkspace) {
         let workspace = try await store.workspace(requested.moduleID)
-        let variant = try await prepareVariant(requested, workspace: workspace, backend: backend, model: model,
-                                               now: now, template: template)
+        let variant: PracticeVariant
+        do {
+            variant = try await prepareVariant(requested, workspace: workspace, backend: backend, model: model, now: now, template: template)
+        } catch VariantFailure.unsuitable where replaceInvalid {
+            // Like TopicRound, replace a rejected draft once. A valid key never triggers a second call.
+            try Task.checkCancellation()
+            variant = try await prepareVariant(requested, workspace: workspace, backend: backend, model: model, now: now, template: template)
+        }
         return (variant, try await store.deliverVariant(variant, scope: requested, baseline: workspace, verdict: nil))
     }
 
@@ -284,17 +370,27 @@ extension JobRunner {
         \(missed ? "Prefer a short drill on the missed target skill alone, even from a mixed exercise." : "")
         Copy the target skill ID. Cite 1–3 distinct source indices. If providing coverage, use a brief method name up to 96 characters.
         Respect the module's exam and per-lecture format rules, including multiple-choice-only restrictions.
-        Default to open response when no format is specified. For a case, include all necessary facts.
-        For multiple choice, put all labelled options (A. B. etc., one per line) in ONE part's question.
-        Ask for a letter, use a written key with empty value, and explain the right option in the private solution.
-        Do not split options into parts, mark the correct choice, include hints, leak answers or require figures or outside context.
-        Solve it fully in solution and check your reasoning against the cited sources before returning it.
-        Classify a unique exact scalar key as number (canonical dot decimal or fraction) or date (YYYY-MM-DD).
-        Use written with an empty value for symbolic, free-form, ambiguous-format or multi-value answers.
-        Return one entry in parts for a single question. For multiple answers, put the shared setup,
-        definitions and domain restrictions in context. Use one parts entry per answer, in order, each
-        with its own question, worked solution, key and rubrics. Never pack an (a)/(b)/(c) list into
-        one question. Do not add part letters. Include the target in at least one part’s rubric.
+        Choose input for each part according to those rules. Use null for free response, proof, date,
+        symbolic work or reasoning (including true/false WITH justification); otherwise use structured input.
+        In multiple-choice-only modules use only one or several for EVERY part.
+        For multiple choice ALWAYS return input.kind one (radio) or several (select all), 2–12 rows.
+        Each row has label (option text only), answer ("true" if right, "false" otherwise) and a short
+        private reason. Exactly one correct for one. For several, include at least one correct option,
+        unless None of these is correct. To offer None of these set noneReason to its explanation and
+        never list it in rows. In all other cases noneReason is the empty string.
+        For simple true or false use trueFalse with 1–12 statements as labels, answer "true" or "false".
+        For one or more exact numeric results use numbers with 1–8 rows, units in each label, answer
+        a canonical dot decimal or exact fraction string. For trueFalse and numbers use reason "".
+        Give unique nonempty labels. Do not put choices, statements or answer letters in question or
+        context. Do not split options or the rows of one input into parts. Avoid hints or answer cues.
+        For structured input set the legacy key to {"kind":"written","value":""}; the only key is
+        in input. Each such part must test just ONE skill with one rubric so a local grade is attributable.
+        For null input use written with empty value, or date with YYYY-MM-DD for a unique date.
+        Solve each part fully in solution. Include a clear explanation and check it against the cited sources.
+        For a case include all necessary facts in context. Put each independent question in a separate
+        parts entry with its own input, worked solution, key and rubrics. A case can mix permitted types.
+        Do not add part letters or pack a list of separate questions into one prompt. Never require
+        figures or outside context. Include the target in at least one part’s rubric.
         Use only available skill IDs. Include one row per skill actually tested in that part (up to 3).
         Every answerable part must directly test at least one listed skill and have its own nonempty rubrics.
         Put unassessed prerequisites and setup in context. Omit a part if no listed skill genuinely applies.
@@ -330,7 +426,7 @@ extension JobRunner {
                                preferences: scope.preferences, inventory: scope.references.map(\.taskID),
                                references: draft.sources.map { scope.references[$0 - 1] },
                                question: question, solution: joined(\.solution), coverage: draft.coverageLabel(for: scope.title),
-                               rubrics: multi ? nil : parts.first?.rubrics,
+                               rubrics: multi ? nil : parts.first?.rubrics, input: multi ? nil : parts.first?.input,
                                context: multi ? draft.context : nil, parts: multi ? parts : nil)
     }
 }

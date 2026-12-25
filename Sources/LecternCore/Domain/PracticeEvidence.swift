@@ -77,6 +77,23 @@ extension PracticeAttempt.Response {
     }
 
     func valid(for part: PracticeTask.Part) -> Bool {
+        if part.locallyKeyed {
+            // Only the confirmed choice is persisted. A skipped part has no observations.
+            guard hasWork else { return observations == nil && unassessed == true }
+            guard let rubric = part.rubrics?.first, part.rubrics?.count == 1,
+                  let row = observations?.first, observations?.count == 1,
+                  row.skillID == rubric.skillID, row.id == rubric.id, row.proposal == nil, row.quote.isEmpty,
+                  row.reason.isEmpty, !row.carried, row.verdict != .partly, !helped || row.verdict == nil else { return false }
+            switch part.field {
+            case .matching(let labels, _, _):
+                return answers.count == labels.count && answers.allSatisfy { [.text(""), .text("0"), .text("1")].contains($0) }
+            case .solve(let content):
+                guard answers.count == content.fields.count else { return false }
+                if content.fields.first?.choice != nil { return !SolveChecker.check(content, answers: answers).hasInvalidInput }
+                return answers.allSatisfy { if case .text = $0 { true } else { false } }
+            default: return false
+            }
+        }
         guard let observations else { return true } // Original worksheet and local-key response format.
         guard case .written = part.field else { return observations.isEmpty && part.rubrics == nil }
         let rubrics = part.rubrics ?? []

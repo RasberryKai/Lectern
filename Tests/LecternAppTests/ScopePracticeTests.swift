@@ -177,7 +177,7 @@ import Testing
             workspace.map = map
         }
         let caseDraft = #"{"skill":"\#(offer.id)","question":"A seller intends to be bound on acceptance. State the rule for an offer and apply it to the seller.","key":{"kind":"written","value":""},"solution":"Yes, the seller intends to be bound.","sources":[1],"rubrics":[{"skill":"\#(offer.id)","step":"an offer","criterion":"Explain the rule and apply it to the seller.","source":1}]}"#
-        let mcq = #"{"skill":"\#(duty.id)","question":"Which is a tariff? Choose one letter.\nA. Import duty\nB. Sales rebate","key":{"kind":"written","value":""},"solution":"A. The tax on imports is a tariff.","sources":[1],"rubrics":[{"skill":"\#(duty.id)","step":"a tariff","criterion":"Identify the duty on imports.","source":1}]}"#
+        let mcq = #"{"skill":"\#(duty.id)","question":"Which is a tariff?","input":{"kind":"one","noneReason":"","rows":[{"label":"Import duty","answer":"true","reason":"A duty on imports."},{"label":"Sales rebate","answer":"false","reason":"A discount is not a duty."}]},"key":{"kind":"written","value":""},"solution":"The tax on imports is a tariff.","sources":[1],"rubrics":[{"skill":"\#(duty.id)","step":"a tariff","criterion":"Identify the duty on imports.","source":1}]}"#
         if fixture != nil {
             try Data(offer.id.uuidString.utf8).write(to: root.appendingPathComponent("lectern-format-target"))
             try Data().write(to: root.appendingPathComponent("lectern-ask-fixture"))
@@ -206,9 +206,16 @@ import Testing
                                  store: store, backend: .claudeCLI, model: "opus")
         }
         func confirm(_ session: PracticeSession, _ answer: String) async throws {
-            session.answers = [.text(answer)]
-            await session.submit()
-            session.verdict = .gotIt
+            if let part = session.current, part.part.locallyKeyed {
+                session.pick(answer, in: part)
+                await session.checkAnswer(part, controller: controller, module: module, runner: runner, backend: .claudeCLI,
+                                          model: "opus", template: PracticePrompt.grading.standard)?.value
+                #expect(session.result == .correct && session.picks(part).first?.1 == .gotIt)
+            } else {
+                session.answers = [.text(answer)]
+                await session.submit()
+                session.verdict = .gotIt
+            }
             await session.advance { try await session.save($0, controller: controller, store: store) }
             try #require(session.error == nil && session.current == nil)
         }
@@ -220,7 +227,8 @@ import Testing
         try await confirm(all, "Yes")
         drive(all)
         try await wait(all) { all.variant?.topicID == fourth.id }
-        #expect(all.current?.part.prompt.contains("A. Import duty") == true)
+        #expect(all.current?.part.prompt == "Which is a tariff?" && all.current?.task.parts.count == 1)
+        #expect(all.current?.part.locallyKeyed == true)
         all.round?.stop()
         let requests = await fake.requests
         try #require(requests.count == 2)
@@ -242,7 +250,8 @@ import Testing
         await #expect(throws: LectureError.staleSnapshot) {
             try await store.savePracticeAttempt(invalid, moduleID: id, revision: controller.workspace.revision)
         }
-        try await confirm(theme, "A")
+        try await confirm(theme, "Import duty")
+        #expect(await fake.requests.count == 2)
         drive(theme)
         #expect(theme.round?.stage == .complete)
         let saved = try await store.workspace(id)

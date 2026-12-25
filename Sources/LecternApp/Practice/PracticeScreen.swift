@@ -265,6 +265,10 @@ struct PracticeScreen: View {
                             PracticeText(prompt, emphasized: !equation)
                                 .font(Theme.heading(equation ? (multipart ? 22 : 30) : (multipart ? 18 : 20),
                                                     weight: equation ? .regular : .semibold)).lineSpacing(4)
+                            if item.part.locallyKeyed, case .solve(let content) = item.part.field,
+                               content.fields.first?.choice?.multiple == true {
+                                Text("Select all that apply.").font(Theme.heading(14, weight: .regular)).foregroundStyle(Theme.quiet)
+                            }
                             if let given = item.part.given { PracticeText(given) }
                             images(parts, file: file)
                         }.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)

@@ -47,6 +47,9 @@ enum PracticePresentation {
               !(event.window?.firstResponder is NSPopUpButton),
               (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
         if event.keyCode == Key.tab, modifiers.isEmpty || modifiers == .shift {
+            // Preserve normal field traversal inside a numeric group before switching parts.
+            if editing, item.part.locallyKeyed, let index = session.focusedNumber,
+               session.answers.indices.contains(index + (modifiers == .shift ? -1 : 1)) { return false }
             let parts = item.task.visibleParts
             guard parts.count > 1, let position = parts.firstIndex(of: item.index) else { return false }
             let next = position + (modifiers == .shift ? -1 : 1)

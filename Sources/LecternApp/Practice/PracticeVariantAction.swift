@@ -28,7 +28,7 @@ struct PracticeVariantAction: View {
                        action: start)
                     .buttonStyle(SecondaryButtonStyle()).disabled(busy || active != nil)
                 if scope.pending == nil {
-                    Text("AI creates an exercise and worked solution in one request using module instructions, linked questions and prior variants.")
+                    Text("AI creates an exercise and worked solution using module instructions, linked questions and prior variants. An invalid draft is replaced once.")
                         .font(Theme.body).foregroundStyle(Theme.quiet)
                 }
             }
@@ -53,7 +53,7 @@ struct PracticeVariantAction: View {
             do {
                 let (variant, saved) = try await app.runner.practiceVariant(scope, backend: app.settings.backend,
                                                                            model: app.settings.selectedModel,
-                                                                           template: PracticePrompt.generation.effective())
+                                                                           template: PracticePrompt.generation.effective(), replaceInvalid: true)
                 guard !Task.isCancelled, token == id, saved.revision >= controller.workspace.revision,
                       let next = PracticeSession.generated(variant, workspace: saved, moduleSession: moduleSession) else { return }
                 controller.workspace = saved

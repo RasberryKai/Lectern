@@ -97,7 +97,7 @@ struct PracticeReview: View {
             .foregroundStyle(Theme.good)
             .accessibilityElement(children: .combine)
         }
-        if let solution, session.review?.failure != true {
+        if !item.part.locallyKeyed, let solution, session.review?.failure != true {
             if session.hasRevealed(item) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Worked answer").font(Theme.heading(16, weight: .semibold))

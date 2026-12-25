@@ -8,6 +8,11 @@ struct PracticeFields: View {
     @Environment(\.self) private var environment
 
     @ViewBuilder var body: some View {
+        if item.part.locallyKeyed { PracticeKeyedFields(session: session, item: item) }
+        else { existingFields }
+    }
+
+    @ViewBuilder private var existingFields: some View {
         switch item.part.field {
         case .written:
             let answer = text(0)
