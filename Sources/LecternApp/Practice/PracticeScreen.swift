@@ -124,7 +124,8 @@ struct PracticeScreen: View {
             if round.stage.waiting {
                 if let name = round.skillName {
                     let miss = run.rows.first(where: { $0.id == round.target })?.marks.last(where: { $0.grade == .missed })
-                    Text("It’s about \(name)" + (miss.map { $0.part.isEmpty ? "." : ", because you missed it in part \($0.part)." } ?? "."))
+                    let reason = miss.map { $0.part.count == 1 ? ", because you missed it in part \($0.part)." : "." }
+                    Text("It’s about \(name)" + (reason ?? "."))
                         .font(Theme.heading(16, weight: .regular))
                 }
                 CheckingBar(fullWidth: true)
