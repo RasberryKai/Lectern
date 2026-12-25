@@ -70,13 +70,15 @@ struct PracticeKeyedFields: View {
                 let option = choice.options.indices.contains(i) ? choice.options[i] : nil
                 let label = option?.label ?? "None of these"
                 let state = optionState(i, option: option)
-                AnswerButton(state: state, locked: locked, action: { session.pick(option?.label, in: item) }) {
+                let reason = state == .wrong || state == .missed ? (option?.reason ?? choice.noneReason) : nil
+                let spoken = reason.map { label + ". " + $0 } ?? label
+                AnswerButton(state: state, label: spoken, locked: locked, action: { session.pick(option?.label, in: item) }) {
                     HStack(spacing: 12) {
                         AnswerIndicator(multiple: choice.multiple, state: state)
                         VStack(alignment: .leading, spacing: 1) {
                             PracticeText(label).lineSpacing(4)
-                            if state == .wrong || state == .missed {
-                                PracticeText(option?.reason ?? choice.noneReason ?? "", ink: Theme.quiet, feedback: true)
+                            if let reason {
+                                PracticeText(reason, ink: Theme.quiet, feedback: true)
                                     .font(Theme.heading(14, weight: .regular)).foregroundStyle(Theme.quiet)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -108,11 +110,11 @@ struct PracticeKeyedFields: View {
                     HStack(spacing: 8) {
                         ForEach(columns.indices, id: \.self) { j in
                             let state: AnswerState = value(i) == String(j) ? mark(i).map { $0 ? .right : .wrong } ?? .selected : .idle
-                            AnswerButton(state: state, locked: locked, action: { session.enter(String(j), at: i, in: item) }) {
+                            AnswerButton(state: state, label: rows[i] + ", " + columns[j], locked: locked,
+                                         action: { session.enter(String(j), at: i, in: item) }) {
                                 Text(columns[j]).font(Theme.heading(15, weight: .medium))
                                     .frame(maxWidth: .infinity).frame(height: 42)
                             }
-                            .accessibilityLabel(rows[i] + ", " + columns[j])
                             .focused($choiceFocus, equals: i * 2 + j)
                         }
                     }.frame(width: 180)

@@ -36,6 +36,7 @@ enum AnswerState {
 
 struct AnswerButton<Content: View>: View {
     let state: AnswerState
+    let label: String
     let locked: Bool
     let action: () -> Void
     @ViewBuilder var content: () -> Content
@@ -43,7 +44,7 @@ struct AnswerButton<Content: View>: View {
 
     var body: some View {
         Group {
-            if locked { content().accessibilityElement(children: .combine) }
+            if locked { content().accessibilityElement(children: .ignore) }
             else {
                 Button(action: action) { content().contentShape(Rectangle()) }
                     .buttonStyle(.plain).focusable().focusEffectDisabled().focused($focused)
@@ -56,6 +57,7 @@ struct AnswerButton<Content: View>: View {
         }
         .foregroundStyle(Theme.ink)
         .overlay { state.outline(focused: focused && !locked) }
+        .accessibilityLabel(Text(verbatim: label))
         .accessibilityValue(state.label)
         .accessibilityAddTraits(state.selected ? .isSelected : [])
     }
