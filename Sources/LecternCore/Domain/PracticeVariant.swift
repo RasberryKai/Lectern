@@ -123,9 +123,12 @@ package struct VariantScope: Sendable {
         let slots = module.lectureSlots.filter { pair in refs.contains { $0.lectureDigest != nil && $0.fileID == pair.key } }
         lectureSlots = slots
         let format = refs.compactMap { slots[$0.fileID].map(String.init) }.joined(separator: ",")
-        let fingerprint = Self.preferenceID(module) + (format.isEmpty ? "" : "/slots/" + format)
+        let preferencesID = Self.preferenceID(module)
+        let fingerprint = preferencesID + (format.isEmpty ? "" : "/slots/" + format)
         let existing = history.last {
-            !completed.contains($0.id) && !presented.contains($0.id) && $0.preferences == fingerprint && $0.topicID == topicID &&
+            // Retain pre-slot exercises so a partially completed question can resume.
+            !completed.contains($0.id) && !presented.contains($0.id) &&
+            ($0.preferences == fingerprint || $0.preferences == preferencesID) && $0.topicID == topicID &&
             $0.title == skill.title && $0.inventory == refs.map(\.taskID) &&
             $0.criteria?.allSatisfy { names[$0.skillID] == $0.title } != false
         }
@@ -135,7 +138,7 @@ package struct VariantScope: Sendable {
         self.topicID = topicID
         self.skillID = skillID
         title = skill.title
-        preferences = fingerprint
+        preferences = existing?.preferences ?? fingerprint
         references = refs
         prior = history
         pending = existing

@@ -143,7 +143,17 @@ import SwiftUI
         let snapshot = controller.workspace
         let seen = Set(session.tasks.map(\.id))
         let focus = Set(weak).subtracting(unreadable)
-        let candidates = PracticeRecord.priority(weak.filter(focus.contains), record: snapshot.practice)
+        var available = weak.filter(focus.contains)
+        if broad {
+            // Skips have no verdict. Rotate tied skills so skipping A and B cannot
+            // keep a third topic out of the session indefinitely.
+            var last = [UUID: Int]()
+            for (index, task) in session.tasks.enumerated() {
+                for part in task.parts { last[part.skillID] = index }
+            }
+            available.sort { last[$0, default: -1] < last[$1, default: -1] }
+        }
+        let candidates = PracticeRecord.priority(available, record: snapshot.practice)
         let current = session.current == nil ? nil : session.variant?.skillID ?? session.current?.part.skillID
         // Prefer saved work. Otherwise prepare a different skill while the active one may be covered.
         let order = candidates.filter { $0 != current } + candidates.filter { $0 == current }
