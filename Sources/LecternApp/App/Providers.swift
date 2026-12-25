@@ -141,10 +141,15 @@ actor AskFixtureProvider: AIProvider {
                                 "reason": !exact ? "No evidence for this skill." : margin ? "The difference should be 8." : "Correctly divided fixed costs by your earlier margin."]
                     }
                     let complete = request.prompt.contains(#"Current submission: "15""#)
+                    let prose = request.prompt.components(separatedBy: "Current submission: ").last?.contains("added the cost") == true
+                    let addition = prose ? "The unit margin is the selling price less the variable cost."
+                        : #"For each sale I retain \(20 - 12 = 8\) euros."#
                     let data = try JSONSerialization.data(withJSONObject: [
                         "rating": complete ? "correct" : "partial",
-                        "mistake": complete ? "" : "20 - 12 = 6",
+                        "mistake": complete ? "" : prose ? "added the cost" : "20 - 12 = 6",
+                        "additions": complete ? [] : [addition],
                         "feedback": complete ? #"At \(\frac{120}{8}=15\) sales, the fixed costs are covered."#
+                            : prose ? "Check how the variable cost affects margin."
                             : #"The unit margin is \(20 - 12 = 8\)."# + "\nYour division follows from your earlier result.",
                         "observations": observations
                     ])

@@ -537,6 +537,70 @@ private actor DelayedGrade: AIProvider {
         #expect(session.finished.count == 1 && session.answerRating(for: task) == expected)
     }
 
+    @Test(arguments: ["red", "green", "both", "legacy", "empty", "invalid", "mixed", "unassessed"])
+    func checkMultilineAnnotations(_ mode: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await lab(root.appendingPathComponent("Library"))
+        let session = try await lab.open()
+        let item = try #require(session.current)
+        let answer = "The price is twenty.\nI added the cost instead."
+        let red = "added the cost"
+        let green = #"The margin is \(20 - 12 = 8\)."#
+        let second = "This is the amount available to cover fixed costs."
+        let rows = try #require(item.part.rubrics).map { row -> [String: Any] in
+            // A suggestion cannot serve as evidence, even if the grader also quotes it.
+            ["id": row.id, "skillID": row.skillID.uuidString, "certain": true, "decision": "correct",
+             "quote": row.skillID == margin.id ? green : "not written", "reason": "Claimed work."]
+        }
+        var payload: [String: Any] = ["rating": mode == "unassessed" ? "unassessed" : "partial",
+                                      "feedback": "Review your method.", "observations": rows]
+        switch mode {
+        case "red": payload["mistake"] = red
+        case "green": payload["additions"] = [green]
+        case "both": payload["mistake"] = red; payload["additions"] = [green]
+        case "empty": payload["mistake"] = ""; payload["additions"] = []
+        case "invalid": payload["mistake"] = 123; payload["additions"] = ["content": "wrong type"]
+        case "mixed":
+            payload["mistake"] = "added the COST"
+            payload["additions"] = [NSNull(), 4, ["bad": true], " ", answer, red, #"broken \(x"#,
+                                    "https://example.org", String(repeating: "a", count: 241),
+                                    "  \(green)  ", green, second, "Over the limit."] as [Any]
+        case "unassessed": payload["mistake"] = red; payload["additions"] = [green]
+        default: break
+        }
+        let reply = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+        let reference = #"{"sufficientContext":true,"workedAnswer":"Subtract variable cost from price."}"#
+        let provider = FakeAIProvider(responses: [.init(content: reference), .init(content: reply)])
+        let runner = JobRunner(store: lab.store, providers: [provider])
+        session.answers = [.text(answer)]
+        await session.checkAnswer(item, controller: lab.controller, module: lab.module, runner: runner,
+                                  backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)?.value
+        await session.grading?.value
+        let assessment = try #require(session.review?.assessment)
+        #expect(assessment.rating == (mode == "unassessed" ? .unassessed : .partial))
+        #expect(assessment.feedback == "Review your method.")
+        #expect(assessment.rows.allSatisfy { $0.proposal == nil && $0.verdict == nil })
+        #expect(assessment.mistake == (["red", "both"].contains(mode) ? red : ""))
+        let expected = mode == "mixed" ? [green, second] : ["green", "both"].contains(mode) ? [green] : []
+        #expect(assessment.additions == expected)
+        #expect(session.answers == [.text(answer)])
+        #expect(await provider.requests.count == 2)
+        session.tryAgain()
+        #expect(session.answers == [.text(answer)] && session.review == nil)
+    }
+
+    @Test func gradingAnnotationSchema() throws {
+        for backend in [AIBackend.codexCLI, .claudeCLI] {
+            let data = Data(PracticeDiagnosis.schema(for: backend).utf8)
+            let schema = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let required = try #require(schema["required"] as? [String])
+            let props = try #require(schema["properties"] as? [String: Any])
+            #expect(props["additions"] != nil && required.contains("additions") == (backend == .codexCLI))
+        }
+    }
+
     @Test(arguments: ["draft", "queue", "skip", "end", "error"])
     func backgroundPartCheck(_ path: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -563,7 +627,8 @@ private actor DelayedGrade: AIProvider {
         try await provider.waitFor(2)
         session.selectPart(0)
         let a = try #require(session.grading)
-        let reply = try diagnosis(session)
+        let reply = try diagnosis(session).replacingOccurrences(
+            of: #""feedback":"#, with: #""mistake":"20 - 12 = 6","additions":["Include the margin per unit."],"feedback":"#)
         let revisit = try #require(session.current)
         #expect(check(revisit) == nil && session.result == nil)
         session.selectPart(1)
@@ -612,22 +677,29 @@ private actor DelayedGrade: AIProvider {
         await a.value
         try await provider.waitFor(3)
         let lastRequest = try #require(await provider.requests.last)
+        #expect(!lastRequest.prompt.contains("Include the margin per unit."))
         #expect(lastRequest.prompt.contains("Divide by eight.") && lastRequest.prompt.contains(#"Current submission: "15""#))
         #expect(session.isCurrent(second) && session.result == nil && session.grading != nil)
         session.selectPart(0)
         #expect(session.result == .partial && session.review?.assessment?.feedback == "Check the unit margin.")
+        #expect(session.review?.assessment?.additions == ["Include the margin per unit."])
+        #expect(session.review?.assessment?.mistake == "20 - 12 = 6")
+        #expect(session.answers == [.text(work)])
         #expect(session.responses.isEmpty && session.completedParts == 0)
         await lab.save(session)
         #expect(session.current?.index == 1 && session.grading != nil && session.completedParts == 1)
         await provider.release(3, with: secondReply)
         await b.value
         #expect(session.result == .correct && session.review?.assessment?.feedback == "Check the volume.")
+        #expect(session.review?.assessment?.additions == [] && session.review?.assessment?.mistake == "")
         #expect(session.answers == [.text("15")] && !session.hasPendingChecks)
         await lab.save(session)
         #expect(await provider.requests.count == 3)
         #expect(await provider.cancelled == 0)
         let record = try #require(try await lab.store.workspace(lab.module.id).practice)
         #expect(record.attempts.count == 1 && record.attempts.first?.responses.count == 2)
+        let persisted = String(decoding: try JSONEncoder().encode(record), as: UTF8.self)
+        #expect(!persisted.contains("Include the margin per unit."))
     }
 
     @Test(arguments: ["revision", "edit", "cancel", "skip", "part", "timeout", "end", "newSession"])

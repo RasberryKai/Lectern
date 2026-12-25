@@ -85,6 +85,18 @@ struct PracticeReview: View {
             }
             PracticeText(explanation, feedback: true).font(Theme.heading(16, weight: .regular)).lineSpacing(6)
         }.accessibilityElement(children: .combine)
+        if let additions = session.review?.assessment?.additions, !additions.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(additions.count == 1 ? "Suggested addition" : "Suggested additions")
+                    .font(Theme.heading(14, weight: .semibold))
+                ForEach(additions, id: \.self) { text in
+                    PracticeText(text, ink: Theme.good, feedback: true)
+                        .font(Theme.heading(16, weight: .regular)).lineSpacing(6)
+                }
+            }
+            .foregroundStyle(Theme.good)
+            .accessibilityElement(children: .combine)
+        }
         if let solution, session.review?.failure != true {
             if session.hasRevealed(item) {
                 VStack(alignment: .leading, spacing: 12) {
