@@ -166,7 +166,7 @@ private actor PausedGenerator: AIProvider {
 
         let extraRow = mixed ? #",{"skill":"\#(topic.parts[1].id)","step":"total cost","criterion":"Multiply the count by the unit price.","source":1}"# : ""
         let solution = mixed ? "Add to get five tiles, then double to get ten euros." : "Two plus three gives five tiles."
-        let draft = #"{"skill":"\#(skill.id)","coverage":"tile counts","question":"\#(original)","key":{"kind":"number","value":"\#(mixed ? 10 : 5)"},"sources":[1],"solution":"\#(solution)","rubrics":[{"skill":"\#(skill.id)","step":"How many tiles","criterion":"Combine both groups to find the total.","source":1}\#(extraRow)]}"#
+        let draft = #"{"skill":"\#(skill.id)","question":"\#(original)","key":{"kind":"number","value":"\#(mixed ? 10 : 5)"},"sources":[1],"solution":"\#(solution)","rubrics":[{"skill":"\#(skill.id)","step":"How many tiles","criterion":"Combine both groups to find the total.","source":1}\#(extraRow)]}"#
         let provider = FakeAIProvider(responses: [.init(content: draft)])
         let runner = JobRunner(store: store, providers: [provider])
         round.drive(session, controller: controller, module: module, runner: runner, store: store, backend: .claudeCLI, model: "opus")
@@ -174,6 +174,7 @@ private actor PausedGenerator: AIProvider {
         let requests = await provider.requests
         try #require(requests.count == 1)
         #expect(session.variant?.question == original && session.variant?.solution == solution)
+        #expect(session.variant?.coverage == skill.title && session.current?.part.prompt == original)
         #expect(session.variant?.rubrics?.count == (mixed ? 2 : 1))
         #expect(requests[0].prompt.contains("same or similar skills"))
         #expect(requests[0].prompt.contains("same method with fresh inputs"))

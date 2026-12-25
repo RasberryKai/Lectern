@@ -8,6 +8,34 @@ import Testing
         #"{"skill":"\#(skill)","coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[\#(source)],"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","rubrics":[{"skill":"\#(skill)","step":"How many tiles","criterion":"Combine both groups to find the total.","source":\#(source)}]}"#
     }
 
+    @Test func advisoryCoverage() throws {
+        for backend in AIBackend.allCases {
+            let schema = try JSONSerialization.jsonObject(with: Data(VariantDraft.schema(for: backend).utf8))
+            let fields = try #require(schema as? [String: Any])
+            let required = try #require(fields["required"] as? [String])
+            #expect(required.contains("coverage") == (backend == .codexCLI))
+            #expect(Set(required).subtracting(["coverage"]) == ["skill", "question", "solution", "key", "sources", "rubrics"])
+            if backend == .codexCLI {
+                let properties = try #require(fields["properties"] as? [String: [String: Any]])
+                #expect(properties["coverage"]?["type"] as? [String] == ["string", "null"])
+            }
+        }
+        let draft = Self.tiles(UUID())
+        func decode(_ field: String) throws -> VariantDraft {
+            let text = draft.replacingOccurrences(of: #""coverage":"combined quantities","#, with: field)
+            return try JSONDecoder().decode(VariantDraft.self, from: Data(text.utf8))
+        }
+        for field in ["", #""coverage":"  ","#, #""coverage":"456 + !","#, #""coverage":null,"#,
+                      #""coverage":{"method":"Count"},"#, #""coverage":123,"#] {
+            let decoded = try decode(field)
+            #expect(decoded.coverageLabel(for: "  Add  ") == "Add")
+            #expect(decoded.coverageLabel(for: String(repeating: "é", count: 120)) == String(repeating: "é", count: 96))
+            #expect(decoded.coverageLabel(for: " ") == "Practice")
+        }
+        #expect(try decode(#""coverage":"  Count  ","#).coverageLabel(for: "Add") == "Count")
+        #expect(throws: (any Error).self) { try decode(#""unexpected":true,"#) }
+    }
+
     @Test func keyFormat() {
         #expect(VariantAnswer(kind: .number, value: "1/2").valid)
         #expect(!VariantAnswer(kind: .date, value: "2027-02-29").valid)
@@ -60,7 +88,9 @@ import Testing
                                       responses: [.init(answers: [.text("Private sentinel")], verdict: .missed, helped: false)])
         let ready = try await store.savePracticeAttempt(attempt, moduleID: module.id, revision: start.revision, pilot: sheet)
         let choice = try #require(scope(ready))
-        let draft = Self.tiles(skill.id)
+        let normal = Self.tiles(skill.id)
+        let draft = near ? normal : normal.replacingOccurrences(of: "combined quantities", with: String(repeating: "x", count: 150))
+        let expectedLabel = near ? "combined quantities" : skill.title
         for invalid in [draft.replacingOccurrences(of: "number", with: "unknown"),
                         draft.replacingOccurrences(of: "12", with: "NaN"),
                         draft.replacingOccurrences(of: "Combine the two groups", with: "https://example.org"),
@@ -84,7 +114,9 @@ import Testing
         let requests = await fake.requests
         try #require(requests.count == 1)
         #expect(variant.matchedKey == nil && variant.solution.contains("7 + 5"))
-        #expect(!VariantDraft.schema.contains("worthwhile") && !VariantDraft.schema.contains("variation"))
+        #expect(variant.coverage == expectedLabel)
+        let schema = VariantDraft.schema(for: .claudeCLI)
+        #expect(!schema.contains("worthwhile") && !schema.contains("variation"))
         for request in requests {
             #expect(request.pdf == nil && request.prompt.contains(preference))
             #expect(request.prompt.contains("Exam imminent") == near)
@@ -101,6 +133,7 @@ import Testing
         hidden.map?.contents.topics[0].parts[0].hidden = true
         #expect(scope(hidden) == nil)
         let session = try #require(PracticeSession.generated(variant, workspace: saved))
+        #expect(session.current?.part.prompt == variant.question)
         await session.skipEmptyQuestion()
         #expect(session.ended && session.finished.isEmpty)
         let reopened = try await store.workspace(module.id)
@@ -125,7 +158,7 @@ import Testing
         let repeated = try await job.prepareVariant(again, workspace: finished, backend: .claudeCLI, model: "opus")
         #expect(repeated.question == variant.question && repeated.coverage == variant.coverage && repeated.id != variant.id)
         #expect(await fake.requests.count == 2)
-        #expect(await fake.requests.last?.prompt.contains("combined quantities") == true)
+        #expect(await fake.requests.last?.prompt.contains(expectedLabel) == true)
         try await store.updateModuleSettings(moduleID: module.id, name: created.name, plannedLectureCount: 1,
                                              examDate: nil, instructions: "Different")
         do {

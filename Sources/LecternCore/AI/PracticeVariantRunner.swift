@@ -39,7 +39,8 @@ struct VariantAnswer: Codable, Sendable {
 
 struct VariantDraft: Decodable, Sendable {
     let skill: UUID
-    let coverage, question, solution: String
+    private let coverage: String?
+    let question, solution: String
     let key: VariantAnswer
     let sources: [Int]
     let rubrics: [Criterion]
@@ -47,10 +48,12 @@ struct VariantDraft: Decodable, Sendable {
     private enum CodingKeys: CodingKey { case skill, coverage, question, solution, key, sources, rubrics }
 
     init(from decoder: Decoder) throws {
-        try PracticeObject.check(decoder, ["skill", "coverage", "question", "solution", "key", "sources", "rubrics"])
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        var fields: Set<String> = ["skill", "question", "solution", "key", "sources", "rubrics"]
+        if values.contains(.coverage) { fields.insert("coverage") }
+        try PracticeObject.check(decoder, fields)
         skill = try values.decode(UUID.self, forKey: .skill)
-        coverage = try values.decode(String.self, forKey: .coverage)
+        coverage = try? values.decode(String.self, forKey: .coverage)
         question = try values.decode(String.self, forKey: .question)
         solution = try values.decode(String.self, forKey: .solution)
         key = try values.decode(VariantAnswer.self, forKey: .key)
@@ -73,9 +76,22 @@ struct VariantDraft: Decodable, Sendable {
         }
     }
 
-    static let schema = """
-        {"type":"object","additionalProperties":false,"required":["skill","coverage","question","solution","key","sources","rubrics"],"properties":{
-          "skill":{"type":"string"},"coverage":{"type":"string"},"question":{"type":"string"},
+    // Coverage is only a hint for future prompts. Keep it separate from grading and validation.
+    func coverageLabel(for title: String) -> String {
+        if let label = coverage?.trimmingCharacters(in: .whitespacesAndNewlines),
+           label.count <= 96, label.contains(where: \.isLetter) { return label }
+        let fallback = title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(96)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return fallback.contains(where: \.isLetter) ? fallback : "Practice"
+    }
+
+    // Codex strict structured outputs require every property, so null represents an omitted label there.
+    static func schema(for backend: AIBackend) -> String {
+        let requiredLabel = backend == .codexCLI ? #""coverage","# : ""
+        let labelType = backend == .codexCLI ? #"["string","null"]"# : #""string""#
+        return """
+        {"type":"object","additionalProperties":false,"required":["skill",\(requiredLabel)"question","solution","key","sources","rubrics"],"properties":{
+          "skill":{"type":"string"},"coverage":{"type":\(labelType)},"question":{"type":"string"},
           "sources":{"type":"array","items":{"type":"integer"}},
           "solution":{"type":"string"},
           "key":{"type":"object","additionalProperties":false,"required":["kind","value"],"properties":{"kind":{"type":"string","enum":["number","date","written"]},"value":{"type":"string"}}},
@@ -83,6 +99,7 @@ struct VariantDraft: Decodable, Sendable {
           "properties":{"skill":{"type":"string"},"step":{"type":"string"},"criterion":{"type":"string"},"source":{"type":"integer"}}}}
         }}
         """
+    }
 
     static func validText(_ text: String) -> Bool { textIssue(text) == nil }
 
@@ -117,7 +134,6 @@ struct VariantDraft: Decodable, Sendable {
         guard (1...3).contains(sources.count) else { throw rejected("source count") }
         guard Set(sources).count == sources.count else { throw rejected("duplicate source") }
         guard sources.allSatisfy({ (1...originals.count).contains($0) }) else { throw rejected("source index") }
-        guard coverage.count <= 96, coverage.contains(where: \.isLetter) else { throw rejected("coverage label") }
         guard question.contains(where: \.isLetter) else { throw rejected("question missing words") }
         if let reason = Self.textIssue(question) { throw rejected(reason) }
         guard key.valid else { throw rejected("answer key format") }
@@ -202,7 +218,7 @@ extension JobRunner {
         private key and rubrics together. Aim for a different exercise practising the same or similar skills as the
         examples and history. Keep the target skill and comparable difficulty. The same method with fresh inputs is fine.
         \(missed ? "Prefer a short drill on the missed target skill alone, even from a mixed exercise." : "")
-        Copy the target skill ID. Cite 1–3 distinct source indices. Name the method briefly in coverage.
+        Copy the target skill ID. Cite 1–3 distinct source indices. If providing coverage, use a brief method name up to 96 characters.
         Use an open response question without hints, answer leakage, choices, figures or external context.
         Solve it fully in solution and check your reasoning against the cited sources before returning it.
         Classify a unique exact scalar key as number (canonical dot decimal or fraction) or date (YYYY-MM-DD).
@@ -215,7 +231,7 @@ extension JobRunner {
         """
         let draft: VariantDraft
         do {
-            draft = try await moduleRequest(VariantDraft.self, backend: backend, model: model, prompt: prompt, schema: VariantDraft.schema)
+            draft = try await moduleRequest(VariantDraft.self, backend: backend, model: model, prompt: prompt, schema: VariantDraft.schema(for: backend))
         } catch VariantFailure.unsuitable {
             throw rejected("draft fields")
         } catch is DecodingError {
@@ -242,7 +258,7 @@ extension JobRunner {
         let variant = PracticeVariant(id: taskID, topicID: scope.topicID, skillID: scope.skillID, title: scope.title,
                                       preferences: scope.preferences, inventory: scope.references.map(\.taskID),
                                       references: draft.sources.map { scope.references[$0 - 1] },
-                                      question: draft.question, solution: draft.solution, coverage: draft.coverage,
+                                      question: draft.question, solution: draft.solution, coverage: draft.coverageLabel(for: scope.title),
                                       rubrics: rubrics)
         return variant
     }
