@@ -47,6 +47,11 @@ struct AnswerButton<Content: View>: View {
             else {
                 Button(action: action) { content().contentShape(Rectangle()) }
                     .buttonStyle(.plain).focusable().focusEffectDisabled().focused($focused)
+                    .onKeyPress(keys: [.space], phases: [.down, .repeat]) { press in
+                        guard press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty else { return .ignored }
+                        if press.phase == .down { action() }
+                        return .handled
+                    }
             }
         }
         .foregroundStyle(Theme.ink)
