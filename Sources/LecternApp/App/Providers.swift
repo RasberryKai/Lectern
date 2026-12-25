@@ -115,18 +115,56 @@ actor AskFixtureProvider: AIProvider {
             if let root = QAFixture.root,
                let target = try? String(contentsOf: root.appendingPathComponent("Library/lectern-format-target"), encoding: .utf8),
                UUID(uuidString: target) != nil {
+                #if LECTERN_QA
+                if schema.contains(#""observations""#), request.prompt.contains("Break-even volume"),
+                   let line = request.prompt.components(separatedBy: "Candidate rubrics: ").last?.components(separatedBy: "\n").first,
+                   let rows = try? JSONDecoder().decode([PracticeRubric].self, from: Data(line.utf8)) {
+                    // Give native QA time to switch to B and type before A returns.
+                    let slowPart = request.prompt.contains("Find the unit margin.") && request.prompt.contains("variable cost 12")
+                    try await Task.sleep(for: slowPart ? .seconds(12) : .milliseconds(500))
+                    let observations = rows.map { rubric -> [String: Any] in
+                        let margin = rubric.title == "Contribution margin"
+                        let volume = rubric.title == "Break-even volume"
+                        let quote = margin ? "20 - 12 = 6" : "120 / 6 = 20"
+                        let exact = (margin || volume) && request.prompt.components(separatedBy: "Current submission: ").last?.contains(quote) == true
+                        return ["id": rubric.id, "skillID": rubric.skillID.uuidString, "certain": exact,
+                                "decision": exact ? (margin ? "error" : "carried") : "unassessed", "quote": exact ? quote : "",
+                                "reason": !exact ? "No evidence for this skill." : margin ? "The difference should be 8." : "Correctly divided fixed costs by your earlier margin."]
+                    }
+                    let complete = request.prompt.contains(#"Current submission: "15""#)
+                    let data = try JSONSerialization.data(withJSONObject: [
+                        "rating": complete ? "correct" : "partial",
+                        "mistake": complete ? "" : "20 - 12 = 6",
+                        "feedback": complete ? #"At \(\frac{120}{8}=15\) sales, the fixed costs are covered."#
+                            : #"The unit margin is \(20 - 12 = 8\)."# + "\nYour division follows from your earlier result.",
+                        "observations": observations
+                    ])
+                    return AIResponse(content: String(decoding: data, as: UTF8.self))
+                }
                 if schema.contains(#""coverage""#) && schema.contains(#""rubrics""#) {
                     try await Task.sleep(for: .seconds(2))
                     let goal = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
+                    if request.prompt.contains("Break-even volume"),
+                       let line = request.prompt.components(separatedBy: "Available skills (data): ").last?.components(separatedBy: "\n").first,
+                       let skills = try? JSONDecoder().decode([[String: String]].self, from: Data(line.utf8)),
+                       let margin = skills.first(where: { $0["name"] == "Contribution margin" })?["id"],
+                       let volume = skills.first(where: { $0["name"] == "Break-even volume" })?["id"] {
+                        if request.prompt.contains("variable cost 12"), schema.contains(#""parts""#) {
+                            return AIResponse(content: #"""
+                            {"skill":"\#(goal)","context":"A shop sells items at \\(20\\) euros each, with variable cost 12 and fixed costs of \\(120\\) euros.","sources":[1],"parts":[
+                                {"question":"Find the unit margin.","solution":"Subtract twelve from twenty to get eight euros.","key":{"kind":"number","value":"8"},"rubrics":[{"skill":"\#(margin)","step":"unit margin","criterion":"Subtract cost from price.","source":1}]},
+                                {"question":"Find the break-even volume.","solution":"Divide rent by eight to get fifteen.","key":{"kind":"number","value":"15"},"rubrics":[{"skill":"\#(volume)","step":"break-even volume","criterion":"Divide fixed costs by the margin.","source":1}]},
+                                {"question":"Express the volume as a decimal.","solution":"The volume is fifteen units.","key":{"kind":"number","value":"15"},"rubrics":[]}]}
+                            """#)
+                        }
+                        return AIResponse(content: #"{"skill":"\#(goal)","coverage":"shop rent","question":"A shop charges 20 per item, pays 12 for each unit and owes 120 in rent. Show the unit margin and sales needed to cover rent.","key":{"kind":"number","value":"15"},"sources":[1],"solution":"The unit margin is 8. Dividing 120 by 8 gives 15 sales.","rubrics":[{"skill":"\#(margin)","step":"unit margin","criterion":"Subtract variable cost from the unit price.","source":1},{"skill":"\#(volume)","step":"sales needed","criterion":"Divide rent by the margin, accepting an earlier margin error.","source":1}]}"#)
+                    }
                     if request.prompt.contains("Poisson counts") {
                         return AIResponse(content: #"{"skill":"\#(goal)","coverage":"arrival rates","question":"A Poisson process averages \\(2\\) arrivals per hour. How many arrivals are expected in \\(3\\) hours?","key":{"kind":"number","value":"6"},"sources":[1],"solution":"Multiply the rate by time: \\(\\mathbb E[X] = 2 \\times 3 = 6\\) arrivals.","rubrics":[{"skill":"\#(goal)","step":"How many arrivals","criterion":"Multiply the hourly rate by the duration.","source":1}]}"#)
                     }
-                    return AIResponse(content: #"""
-                    {"skill":"\#(goal)","context":"A tray holds \\(7\\) red and \\(5\\) blue tiles.","sources":[1],"parts":[
-                      {"question":"How many tiles are on the tray?","solution":"Add the counts to get twelve tiles.","key":{"kind":"number","value":"12"},"rubrics":[{"skill":"\#(goal)","step":"How many tiles","criterion":"Add the two tile counts.","source":1}]},
-                      {"question":"How many tiles are on two identical trays?","solution":"Double twelve to get twenty-four tiles.","key":{"kind":"number","value":"24"},"rubrics":[{"skill":"\#(goal)","step":"two identical trays","criterion":"Combine both tray totals.","source":1}]}]}
-                    """#)
+                    return AIResponse(content: #"{"skill":"\#(goal)","coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1],"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","rubrics":[{"skill":"\#(goal)","step":"How many tiles","criterion":"Combine both groups to find the total.","source":1}]}"#)
                 }
+                #endif
                 if schema.contains(#""explanation","question","answer""#) {
                     let chunks = [
                         #"{"explanation":"First square \\(t^2\\). "#,
@@ -159,6 +197,7 @@ actor AskFixtureProvider: AIProvider {
                     return AIResponse(content: #"{"matches":[{"question":1,"part":"\#(target)"}]}"#)
                 }
             }
+            #if LECTERN_QA
             if schema.contains(#""workedAnswer""#) {
                 try await Task.sleep(for: .seconds(2))
                 if request.prompt.contains("Double 4"), !failedPractice {
@@ -166,15 +205,26 @@ actor AskFixtureProvider: AIProvider {
                     throw AIError.transport("Synthetic failure")
                 }
                 let answer: String
-                if request.prompt.contains("Add 2 and 3") { answer = #"Add the two values. \(2 + 3 = 5\)."# }
+                if request.prompt.contains("variable cost 12") { answer = "The margin is 8 and the break-even volume is 15." }
+                else if request.prompt.contains("Add 2 and 3") { answer = #"Add the two values. \(2 + 3 = 5\)."# }
                 else if request.prompt.contains("Add two and three") { answer = #"In \(\mathbb N\), \(\operatorname{sum}(2,3)=5\)."# }
                 else if request.prompt.contains("Double 4") { answer = #"Double by adding. \(4 + 4 = 8\)."# }
                 else if request.prompt.contains("e^{bt}") { answer = #"Use the chain rule. The derivative of \(e^{bt}\) is \(b e^{bt}\)."# }
                 else if request.prompt.contains("h′ₓ(S)") { answer = "Compare h′ₓ(S) with ±7 at S(2,0)." }
                 else { answer = "" }
+                if schema.contains(#""parts""#),
+                   let line = request.prompt.components(separatedBy: "Parts: ").last?.components(separatedBy: "\n").first,
+                   let parts = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [[String: Any]] {
+                    let rows = parts.compactMap { part -> [String: Any]? in
+                        guard let id = part["part"] as? Int else { return nil }
+                        return ["part": id, "sufficientContext": !answer.isEmpty, "workedAnswer": answer]
+                    }
+                    return AIResponse(content: String(decoding: try JSONSerialization.data(withJSONObject: ["parts": rows]), as: UTF8.self))
+                }
                 let result: [String: Any] = ["sufficientContext": !answer.isEmpty, "workedAnswer": answer]
                 return AIResponse(content: String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
             }
+            #endif
             if motionFixture {
                 if schema.contains(#""skills""#) {
                     try await Task.sleep(for: .seconds(5))

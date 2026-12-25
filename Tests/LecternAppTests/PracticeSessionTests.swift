@@ -4,8 +4,71 @@ import Testing
 @testable import LecternApp
 @testable import LecternCore
 
+extension PracticeSession {
+    func skipEmptyQuestion() async {
+        await leaveQuestion(ending: false) { _ in Issue.record("Unexpected save without confirmed parts") }
+    }
+}
+
 @MainActor
 struct PracticeSessionTests {
+    @Test func delayedLocalResultStaysWithItsExerciseAndPart() async throws {
+        let part = PracticeTask.Part(skillID: UUID(), name: "One", prompt: "Prompt", hint: "",
+                                     solution: "Solution", field: .written)
+        let tasks = ["One", "Two"].map { PracticeTask(source: "Test", title: $0, facts: "", parts: [part, part]) }
+        let started = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        let session = try #require(PracticeSession(scope: .topic(UUID()), name: "Test", topics: [], tasks: tasks,
+                                                   before: PracticeProgress(workspace: .init())) { _, _ in
+            started.continuation.finish()
+            for await _ in resume.stream {}
+            return .init(marks: [true])
+        })
+        session.answers = [.text("a")]
+        let pending = Task { await session.submit() }
+        for await _ in started.stream {}
+        session.selectPart(1)
+        session.answers = [.text("b")]
+        resume.continuation.finish()
+        await pending.value
+        #expect(session.feedback == nil && session.answers == [.text("b")])
+        session.selectPart(0)
+        #expect(session.result == .correct && session.answers == [.text("a")])
+        await session.skipEmptyQuestion()
+        #expect(session.position == 1 && session.feedback == nil && !session.hasAnswer)
+    }
+
+    @Test func interruptedLocalCheckCannotReplaceANewerVisit() async throws {
+        let part = PracticeTask.Part(skillID: UUID(), name: "One", prompt: "Prompt", hint: "Hint",
+                                     solution: "Solution", field: .written)
+        let task = PracticeTask(source: "Test", title: "Test", facts: "", parts: [part, part])
+        let started = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        let session = try #require(PracticeSession(scope: .topic(UUID()), name: "Test", topics: [], tasks: [task],
+                                                   before: PracticeProgress(workspace: .init())) { _, answers in
+            if answers == [.text("old")] {
+                started.continuation.finish()
+                for await _ in resume.stream {}
+                return .init(marks: [false])
+            }
+            return .init(marks: [true])
+        })
+        session.answers = [.text("old")]
+        let pending = Task { await session.submit() }
+        for await _ in started.stream {}
+        #expect(session.checking)
+        session.selectPart(1)
+        #expect(!session.checking && session.feedback == nil)
+        session.selectPart(0)
+        #expect(session.answers == [.text("old")])
+        session.answers = [.text("new")]
+        await session.submit()
+        resume.continuation.finish()
+        await pending.value
+        #expect(session.feedback?.suggestion == .gotIt && session.answers == [.text("new")])
+        #expect(!session.loading && !session.checking)
+    }
+
     @Test func feedbackRevisionAndSaveBoundary() async throws {
         let part = PracticeTask.Part(skillID: UUID(), name: "One", prompt: "Prompt", hint: "Hint",
                                      solution: "Solution", field: .written)
@@ -151,6 +214,8 @@ extension PracticeSessionTests {
         session.verdict = .missed
         await session.advance { _ in Issue.record("Draft only") }
         #expect(session.responses.count == 1 && session.finished.isEmpty)
+        let taskID = try #require(session.current?.task.id)
+        #expect(session.assessment(for: taskID, part: 0)?.rating == .correct)
         session.answers = [.text("1"), .text("1")]
         await session.submit()
         #expect(session.feedback?.marks == [true, false])

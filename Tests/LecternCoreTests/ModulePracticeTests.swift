@@ -65,6 +65,10 @@ struct ModulePracticeTests {
         #expect(updated.plan(now: .distantFuture).reviews == 0)
         #expect(pool.record.skillHistory.values.allSatisfy { $0.reviewDate() == nil })
         #expect(pool.record.goodSessions[pool.topic.parts[0].id] == 2)
+        let skills = pool.topic.parts.map(\.id)
+        let order = PracticeRecord.priority(skills, record: pool.record, now: now)
+        #expect(order == [2,3,4,1,0].map { skills[$0] })
+        #expect(PracticeRecord.priority(skills, record: pool.record, now: .distantPast) == order)
     }
 
     @Test func intervalsAndSessionBoundaries() throws {

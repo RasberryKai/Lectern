@@ -3,18 +3,6 @@ import Testing
 @testable import LecternApp
 @testable import LecternCore
 
-private actor DelayedWorkedAnswer: AIProvider {
-    nonisolated let backend = AIBackend.claudeCLI
-    var requests: [AIRequest] = []
-    var released = false
-    func release() { released = true }
-    func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
-        requests.append(request)
-        while !released { try await Task.sleep(for: .milliseconds(5)) }
-        return .init(content: #"{"sufficientContext":true,"workedAnswer":"Compare the terms."}"#)
-    }
-}
-
 @MainActor
 struct PracticePilotTests {
     @Test func sheetLifecycle() async throws {
@@ -196,7 +184,7 @@ struct PracticePilotTests {
             #expect(heading == PracticeEquation.display(item.task.parts[i].name))
             #expect(MathPreviewAnalysis(text: heading).mathText != nil)
         }
-        math.skip()
+        await math.skipEmptyQuestion()
         #expect(math.current?.part.prompt == single)
         #expect(PracticeEquation.display(single).contains(#"\frac{s^{2} + 9}{s - 4}"#))
         #expect(try await store.workspace(module.id) == workspace)
@@ -205,9 +193,9 @@ struct PracticePilotTests {
         #expect(linked.tasks.map(\.parts[0].prompt) == [questions[0], questions[2], questions[3], second.questions[0].text])
         #expect(try await PracticeSession.openTopic(empty.id, store: store, controller: controller) == nil)
         #expect(linked.current?.fileID == file.id)
-        linked.skip()
-        linked.skip()
-        linked.skip()
+        await linked.skipEmptyQuestion()
+        await linked.skipEmptyQuestion()
+        await linked.skipEmptyQuestion()
         #expect(linked.current?.fileID == second.id && linked.current?.pages?.question == 1)
         #expect(try await store.workspace(module.id) == workspace)
         let session = try await PracticeSession.openSheet(bytes, topicID: topic.id, store: store, controller: controller)
@@ -252,7 +240,7 @@ struct PracticePilotTests {
                 await session.submit()
                 #expect(session.feedback?.suggestion == nil)
                 session.verdict = .gotIt
-                session.skip()
+                await session.skipEmptyQuestion()
                 #expect(session.answers == [.text("")] && session.feedback == nil && session.verdict == nil)
             }
         }
@@ -267,13 +255,13 @@ struct PracticePilotTests {
         let newController = TopicController(moduleID: module.id)
         newController.workspace = saved
         let replay = try await PracticeSession.openSheet(bytes, topicID: topic.id, store: reopened, controller: newController)
-        replay.skip()
+        await replay.skipEmptyQuestion()
         #expect(replay.current?.task.id == session.tasks[1].id)
-        replay.skip()
-        replay.skip()
+        await replay.skipEmptyQuestion()
+        await replay.skipEmptyQuestion()
         #expect(replay.ended && replay.finished.isEmpty)
         #expect(replay.current == nil && pilot.pages(at: replay.position) == nil)
-        replay.skip()
+        await replay.skipEmptyQuestion()
         await replay.submit()
         #expect(replay.position == replay.tasks.count && replay.feedback == nil)
         #expect(try await reopened.workspace(module.id) == saved)
@@ -281,8 +269,8 @@ struct PracticePilotTests {
         await last.submit()
         last.verdict = .gotIt
         await last.advance { _ in }
-        last.skip()
-        last.skip()
+        await last.skipEmptyQuestion()
+        await last.skipEmptyQuestion()
         #expect(last.ended && last.finished.count == 1)
         #expect(last.current == nil && pilot.pages(at: last.position) == nil)
         manual.end()
@@ -346,7 +334,7 @@ struct PracticePilotTests {
         #expect(restored == nil)
         let skip = try PracticeSession.sheet(keyed, topicID: other.id, workspace: updated)
         skip.answers = [.text("unchecked")]
-        skip.skip()
+        await skip.skipEmptyQuestion()
         #expect(skip.ended && skip.finished.isEmpty && skip.responses.isEmpty)
         #expect(try await reopened.workspace(module.id) == updated)
         let removed = try await reopened.setPracticeKind(nil, moduleID: module.id, fileID: file.id, expected: updated.revision)
@@ -365,6 +353,15 @@ extension PracticePilotTests {
         ])
         let runner = JobRunner(store: store, providers: [provider])
         let keyed = try #require(supplied.current)
+        supplied.prepareReference(keyed, controller: controller, runner: runner, backend: .claudeCLI, model: "opus")
+        #expect(supplied.comparison.state(for: keyed) != .loading)
+        var sheet = try #require(supplied.sheets.first)
+        sheet.entries[0].numbers = []
+        let written = try PracticeSession.sheet(sheet, topicID: sheet.topicID, workspace: controller.workspace)
+        let itemWithKey = try #require(written.current)
+        written.prepareReference(itemWithKey, controller: controller, runner: runner, backend: .claudeCLI, model: "opus")
+        #expect(try await written.comparison.prepared(itemWithKey) == sheet.entries[0].solution)
+        #expect(await provider.requests.isEmpty)
         await supplied.submit()
         #expect(supplied.comparison.request(keyed, runner: runner, backend: .claudeCLI, model: "opus") == nil)
         supplied.revise()
@@ -372,54 +369,11 @@ extension PracticePilotTests {
         #expect(try await runner.workedAnswer(for: incomplete, backend: .claudeCLI, model: "opus") == nil)
         let opened = try await PracticeSession.openTopic(topicID, store: store, controller: controller)
         let session = try #require(opened)
-        let delayed = DelayedWorkedAnswer()
-        let background = JobRunner(store: store, providers: [delayed])
-        let a = try #require(session.current)
-        session.answers = [.text("PRIVATE_A")]
-        let local = try #require(session.startLocal(a))
-        #expect(session.startLocal(a) == nil)
-        session.selectPart(1)
-        session.answers = [.text("PRIVATE_B")]
-        await local.value
-        #expect(session.feedback == nil && session.answers == [.text("PRIVATE_B")])
-        session.selectPart(0)
-        #expect(session.feedback != nil && !session.isCurrent(a))
-        let currentA = try #require(session.current)
-        let requestA = try #require(session.comparison.request(currentA, runner: background, backend: .claudeCLI, model: "opus"))
-        #expect(session.comparison.request(currentA, runner: background, backend: .claudeCLI, model: "opus") == nil)
-        for _ in 0..<200 {
-            if await delayed.requests.count == 1 { break }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(await delayed.requests.count == 1)
-        session.selectPart(1)
-        let b = try #require(session.current)
-        session.answers = [.text("PRIVATE_B_EDIT")]
-        let stale = try #require(session.startLocal(b))
-        session.answers = [.text("PRIVATE_B_NEW")]
-        await stale.value
-        #expect(stale.isCancelled && session.feedback == nil)
+        session.answers = [.text("LEARNER_PRIVATE")]
         await session.submit()
-        let requestB = try #require(session.comparison.request(b, runner: background, backend: .claudeCLI, model: "opus"))
-        #expect(session.comparison.state(for: currentA) == .loading)
-        await delayed.release()
-        await requestA.value
-        await requestB.value
-        #expect(session.isCurrent(b) && session.answers == [.text("PRIVATE_B_NEW")])
-        #expect(session.comparison.state(for: b) == .answer("Compare the terms."))
-        session.selectPart(0)
-        #expect(session.comparison.state(for: currentA) == .answer("Compare the terms."))
-        #expect(await delayed.requests.count == 2)
-        #expect(await delayed.requests.allSatisfy { !$0.prompt.contains("PRIVATE_") })
-        session.end()
-
-        let fresh = try await PracticeSession.openTopic(topicID, store: store, controller: controller)
-        let sessionForRetry = try #require(fresh)
-        sessionForRetry.answers = [.text("LEARNER_PRIVATE")]
-        await sessionForRetry.submit()
         #expect(await provider.requests.isEmpty)
-        let item = try #require(sessionForRetry.current)
-        let comparison = sessionForRetry.comparison
+        let item = try #require(session.current)
+        let comparison = session.comparison
         func ask(_ target: PracticeSession.Item) -> Task<Void, Never>? {
             comparison.request(target, runner: runner, backend: .claudeCLI, model: "opus")
         }
@@ -429,7 +383,7 @@ extension PracticePilotTests {
         #expect(comparison.state(for: item) == .failed)
         await ask(item)?.value
         #expect(comparison.state(for: item) == .answer("Apply the chain rule."))
-        #expect(ask(item) == nil && sessionForRetry.verdict == nil && sessionForRetry.feedback?.marks == [])
+        #expect(ask(item) == nil && session.verdict == nil && session.feedback?.marks == [])
         let requests = await provider.requests
         #expect(requests.count == 2)
         let request = try #require(requests.last)
@@ -437,21 +391,21 @@ extension PracticePilotTests {
         #expect(request.prompt.contains("Compare the rates") && request.prompt.contains("e^{bt}"))
         #expect(!request.prompt.contains("LEARNER_PRIVATE") && !request.prompt.contains("ln t"))
         #expect(!request.prompt.contains("Sheet.pdf") && !request.prompt.contains("Double 4"))
-        sessionForRetry.selectPart(1)
-        let next = try #require(sessionForRetry.current)
-        await sessionForRetry.submit()
+        session.selectPart(1)
+        let next = try #require(session.current)
+        await session.submit()
         await ask(next)?.value
         #expect(comparison.state(for: next) == .missingContext)
-        sessionForRetry.selectPart(0)
+        session.selectPart(0)
         #expect(comparison.state(for: item) == .answer("Apply the chain rule."))
-        sessionForRetry.selectPart(2)
-        await sessionForRetry.submit()
-        let third = try #require(sessionForRetry.current)
+        session.selectPart(2)
+        await session.submit()
+        let third = try #require(session.current)
         let pending = try #require(ask(third))
-        sessionForRetry.skip()
+        await session.skipEmptyQuestion()
         await pending.value
         #expect(pending.isCancelled && comparison.state(for: third) == .ready)
-        #expect(sessionForRetry.finished.isEmpty && sessionForRetry.ended)
+        #expect(session.finished.isEmpty && session.ended)
     }
 
     private static func chartPage() throws -> PDFPage {
@@ -586,7 +540,7 @@ extension PracticePilotTests {
         }
         let skipped = try await open()
         #expect(skipped.tasks.map(\.title) == ["Question 2", "Question 4", "Question 1"])
-        while !skipped.ended { skipped.skip() }
+        while !skipped.ended { await skipped.skipEmptyQuestion() }
         #expect(try await store.workspace(id) == workspace)
         let session = try await open()
         #expect(session.current?.supplied == false && session.current?.task.parts.count == 2)
@@ -602,9 +556,9 @@ extension PracticePilotTests {
             }
         }
         #expect(session.current?.pages?.question == 4)
-        session.skip()
+        await session.skipEmptyQuestion()
         #expect(session.current?.pages?.question == 1 && session.current?.supplied == true)
-        session.skip()
+        await session.skipEmptyQuestion()
         let record = try #require(controller.workspace.practice)
         #expect(record.attempts.count == 1 && record.attempts[0].scope == .theme(theme.id))
         #expect(record.goodSessions == [a.id: 1])
@@ -695,7 +649,7 @@ extension PracticePilotTests {
         skipped.answers = [.text("work")]
         await skipped.submit()
         skipped.verdict = .missed
-        while !skipped.ended { skipped.skip() }
+        while !skipped.ended { await skipped.skipEmptyQuestion() }
         #expect(try await store.workspace(id) == initial)
         let one = try await open()
         let q = try #require(one.current)
@@ -706,8 +660,8 @@ extension PracticePilotTests {
         try await finish(one, .gotIt)
         #expect(one.current?.supplied == true && one.current?.pages?.solution == 1 && one.current?.part.solution == "Verified")
         try await finish(one, .gotIt)
-        one.skip()
-        one.skip()
+        await one.skipEmptyQuestion()
+        await one.skipEmptyQuestion()
         #expect(one.ended && one.finished.count == 2)
         let saved = try await LibraryStore(rootURL: root).workspace(id)
         #expect(saved.practice?.attempts == one.finished)

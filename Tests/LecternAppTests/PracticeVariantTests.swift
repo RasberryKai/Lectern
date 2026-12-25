@@ -155,7 +155,7 @@ import Testing
         #expect(scope(hidden) == nil)
         let session = try #require(PracticeSession.generated(variant, workspace: saved))
         #expect(session.current?.part.prompt == variant.question)
-        session.skip()
+        await session.skipEmptyQuestion()
         #expect(session.ended && session.finished.isEmpty)
         let reopened = try await store.workspace(module.id)
         let resume = try #require(scope(reopened))
@@ -191,123 +191,5 @@ import Testing
         } catch LectureError.staleSnapshot {}
         #expect(await fake.requests.count == 2)
         #expect(try await store.workspace(module.id) == finished)
-    }
-
-    @Test func multipartRoundResumesAcrossLibraryReopen() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = LibraryStore(rootURL: root)
-        try await store.initializeEmptyLibrary()
-        let module = try await store.createModule(name: "Workshop")
-        let margin = TopicMap.Part(title: "Unit margin", sources: [])
-        let volume = TopicMap.Part(title: "Break-even volume", sources: [])
-        var hidden = TopicMap.Part(title: "Hidden", sources: [])
-        hidden.hidden = true
-        let unrelated = hidden
-        let outsider = TopicMap.Part(title: "Other topic only", sources: [])
-        let topic = TopicMap.Topic(title: "Costs", parts: [margin, volume, unrelated])
-        let other = TopicMap.Topic(title: "Other topic", parts: [outsider])
-        let text = "An item sells for 16 and costs 8: (a) Find the unit margin. (b) Find break-even volume at fixed costs of 80."
-        let data = try CitedPracticeTests().pdf([text])
-        let file = PracticeFile(name: "Shop", kind: .exercises, questions: [.init(page: 1, text: text, type: "Calculation")],
-                                pageCount: 1, digest: PromptBuilder.hash(data))
-        _ = try await store.addPractice([(file, data)], moduleID: module.id)
-        let controller = TopicController(moduleID: module.id)
-        controller.workspace = try await store.changeWorkspace(module.id) { @Sendable value, _ in
-            var map = TopicMap()
-            map.contents.topics = [topic, other]
-            map.contents.evidence = [margin, outsider].map { .init(fileID: file.id, question: 1, partID: $0.id) }
-            value.map = map
-        }
-        func open(_ store: LibraryStore) async throws -> PracticeSession {
-            controller.workspace = try await store.workspace(module.id)
-            let run = try await PracticeSession.openLinked(.topic(topic.id), store: store, controller: controller, topicModule: module)
-            return try #require(run)
-        }
-        func save(_ attempt: PracticeAttempt, _ run: PracticeSession) async throws {
-            controller.workspace = try await store.savePracticeAttempt(attempt, moduleID: module.id,
-                revision: controller.workspace.revision, pilot: run.source(for: attempt.taskID))
-        }
-        func answer(_ run: PracticeSession, _ verdict: PracticeVerdict) async {
-            run.answers = [.text("response")]
-            await run.submit()
-            run.verdict = verdict
-            await run.advance { try await save($0, run) }
-        }
-        let first = try await open(store)
-        let original = try #require(first.current?.task)
-        #expect(first.round?.skills == [margin.id] && original.parts.count == 2)
-        await answer(first, .missed)
-        await first.leaveQuestion(ending: true) { try await save($0, first) }
-        let second = try await open(LibraryStore(rootURL: root))
-        #expect(second.current?.index == 1 && second.current?.task.id == original.id)
-        second.selectPart(0)
-        #expect(second.previouslyConfirmed && second.verdict == .missed)
-        await second.advance { _ in Issue.record("Counted a saved answer twice") }
-        await answer(second, .missed)
-        let session = try await open(LibraryStore(rootURL: root))
-        #expect(session.tasks.isEmpty && session.round?.skills == [margin.id])
-        let baseline = controller.workspace
-        func scope(_ workspace: ModuleWorkspace, target: UUID) -> VariantScope? {
-            VariantScope(module: module, workspace: workspace, catalog: PracticeCatalog(workspace),
-                         topicID: topic.id, skillID: target, topicFocus: [target])
-        }
-        #expect(scope(baseline, target: outsider.id) == nil && scope(baseline, target: unrelated.id) == nil)
-        let choice = try #require(scope(baseline, target: margin.id))
-        let context = #"A shop sells an item at \(20\) euros. Variable cost is \(12\) and fixed costs are \(120\)."#
-        let content = #"""
-        {"skill":"\#(margin.id)","context":"A shop sells an item at \\(20\\) euros. Variable cost is \\(12\\) and fixed costs are \\(120\\).","sources":[1],"parts":[
-          {"question":"Find the unit margin.","solution":"Subtract twelve from twenty to obtain eight.","key":{"kind":"number","value":"8"},"rubrics":[{"skill":"\#(margin.id)","step":"unit margin","criterion":"Subtract the variable cost from the price.","source":1}]},
-          {"question":"Find the break-even volume.","solution":"Divide the fixed costs by eight to obtain fifteen.","key":{"kind":"number","value":"15"},"rubrics":[{"skill":"\#(volume.id)","step":"break-even volume","criterion":"Divide rent by the margin.","source":1}]},
-          {"question":"Write the volume as a decimal.","solution":"The decimal value is fifteen.","key":{"kind":"number","value":"15"},"rubrics":[]}]}
-        """#
-        for invalid in [content.replacingOccurrences(of: volume.id.uuidString, with: outsider.id.uuidString),
-                        content.replacingOccurrences(of: volume.id.uuidString, with: unrelated.id.uuidString),
-                        content.replacingOccurrences(of: #""step":"unit margin""#, with: #""step":"break-even volume""#),
-                        content.replacingOccurrences(of: #""value":"8""#, with: #""value":"NaN""#),
-                        content.replacingOccurrences(of: #""source":1"#, with: #""source":2"#)] {
-            let fake = FakeAIProvider(responses: [.init(content: invalid)])
-            await #expect(throws: VariantFailure.self) {
-                try await JobRunner(store: store, providers: [fake]).practiceVariant(choice, backend: .claudeCLI, model: "opus")
-            }
-        }
-        #expect(try await store.workspace(module.id) == baseline)
-        let fake = FakeAIProvider(responses: [.init(content: content)])
-        let runner = JobRunner(store: store, providers: [fake])
-        let round = try #require(session.round)
-        round.drive(session, controller: controller, module: module, runner: runner, store: store, backend: .claudeCLI, model: "opus")
-        for _ in 0..<400 where session.variant == nil { try await Task.sleep(for: .milliseconds(5)) }
-        let variant = try #require(session.variant)
-        round.stop()
-        #expect(variant.task.facts == context && variant.task.parts.map { $0.generatedKey?.value } == ["8","15","15"])
-        #expect(await fake.requests.count == 1)
-        #expect(await fake.requests.first?.prompt.contains(outsider.id.uuidString) == false)
-        session.answers = [.text("A")]
-        let a = try #require(session.current)
-        let check = try #require(session.startLocal(a))
-        session.selectPart(2)
-        session.answers = [.text("C")]
-        await check.value
-        #expect(session.feedback == nil && session.answers == [.text("C")])
-        session.selectPart(0)
-        #expect(session.feedback != nil && session.answers == [.text("A")])
-        session.verdict = .gotIt
-        await session.advance { _ in Issue.record("Premature save") }
-        await session.leaveQuestion(ending: true) { try await save($0, session) }
-        let reopened = try await LibraryStore(rootURL: root).workspace(module.id)
-        let pending = try #require(scope(reopened, target: margin.id))
-        let (same, _) = try await runner.practiceVariant(pending, backend: .claudeCLI, model: "opus")
-        #expect(same == variant && same.task == variant.task)
-        #expect(await fake.requests.count == 1)
-        let last = try #require(PracticeSession.generated(same, workspace: reopened))
-        #expect(last.current?.index == 1)
-        await answer(last, .gotIt)
-        await answer(last, .missed)
-        let final = try await LibraryStore(rootURL: root).workspace(module.id)
-        #expect(final.practice?.attempts.count == 4)
-        #expect(PracticeRecord.results(last.finished) == [volume.id: .gotIt])
-        #expect(scope(final, target: margin.id)?.pending == nil)
-        #expect(PracticeSession.generated(variant, workspace: final) == nil)
-        #expect(PracticeCatalog(final).completion.finished == [original.id, variant.id])
     }
 }

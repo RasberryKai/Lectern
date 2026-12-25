@@ -44,16 +44,23 @@ package struct ModulePractice: Sendable {
         for (index, attempt) in (record?.attempts ?? []).enumerated() { last[attempt.taskID] = index }
         var seen = Set<UUID>()
         var candidates = [Candidate]()
+        var groups = [UUID: [Candidate]]()
+        var skills = [UUID]()
         for sheet in catalog.sheets(for: .module) {
             for (index, entry) in sheet.entries.enumerated() {
                 let id = sheet.taskID(entry)
                 guard seen.insert(id).inserted else { continue }
-                candidates.append(Candidate(id: id, skill: entry.skillID, file: sheet.fileID,
-                                            topic: sheet.topicID, index: index))
+                for skill in entry.skills {
+                    let candidate = Candidate(id: id, skill: skill, file: sheet.fileID, topic: sheet.topicID, index: index)
+                    if skill == entry.skillID { candidates.append(candidate) }
+                    guard scheduling == .spaced else { continue }
+                    if groups[skill] == nil { skills.append(skill) }
+                    groups[skill, default: []].append(candidate)
+                }
             }
         }
         guard scheduling == .spaced else {
-            let done = PracticeCompletion(record).finished
+            let done = catalog.completion(for: record).finished
             unseen = candidates.filter { !done.contains($0.id) }
             repeatOrder = []
             reviews = []
@@ -64,10 +71,7 @@ package struct ModulePractice: Sendable {
         let history = record?.skillHistory ?? [:]
         let sources = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0.file) })
         var scheduled = [Review]()
-        let groups = Dictionary(grouping: candidates, by: \.skill)
-        var visited = Set<UUID>()
-        for candidate in candidates where visited.insert(candidate.skill).inserted {
-            let skill = candidate.skill
+        for skill in skills {
             guard let result = history[skill], let due = result.reviewDate(scheduling: scheduling),
                   let choices = groups[skill] else { continue }
             // Prefer a new example, then a different sheet, then a different
@@ -80,7 +84,31 @@ package struct ModulePractice: Sendable {
                 scheduled.append(Review(candidate: pick, due: due, retention: result.retained))
             }
         }
-        reviews = scheduled.sorted { $0.due < $1.due }
+        // One worksheet can review several skills. Queue it once, at the earliest due date.
+        var queued = Set<UUID>()
+        reviews = scheduled.sorted { $0.due < $1.due }.filter { queued.insert($0.candidate.id).inserted }
+    }
+
+    /// The module queue stays local. Only a separate, explicit recap action
+    /// starts generation, using the same scope, inventory and quota as a topic.
+    package static func challenge(module: Module, workspace: ModuleWorkspace, catalog: PracticeCatalog,
+                                  now: Date = Date()) -> VariantScope? {
+        var owners: [UUID: UUID] = [:]
+        var skills = [UUID]()
+        for topic in catalog.topics {
+            for skill in topic.visibleSkills where catalog.hasWorksheet(skill.id) || !workspace.citations(skill, module: module).isEmpty {
+                skills.append(skill.id)
+                owners[skill.id] = topic.id
+            }
+        }
+        let order = PracticeRecord.priority(skills, record: workspace.practice, now: now)
+        for id in order {
+            if let topic = owners[id],
+               let scope = VariantScope(module: module, workspace: workspace, catalog: catalog, topicID: topic, skillID: id) {
+                return scope
+            }
+        }
+        return nil
     }
 
     package func plan(now: Date) -> Plan {

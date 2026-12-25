@@ -7,6 +7,8 @@ public struct PracticePilot: Codable, Sendable {
         let page: Int
         let questionDigest: String
         let skillID: UUID
+        var linkedSkills: [UUID]?
+        var skills: [UUID] { linkedSkills ?? [skillID] }
         var solutionPage: Int?
         var solution: String
         var verified: Bool
@@ -28,13 +30,13 @@ public struct PracticePilot: Codable, Sendable {
     let digest: String
     var entries: [Entry]
 
-    package var linkedSkills: [UUID] { entries.map(\.skillID) }
+    package var linkedSkills: [UUID] { entries.flatMap(\.skills) }
 
     public static func template(topicID: UUID, file: PracticeFile, workspace: ModuleWorkspace) -> Self? {
         guard file.kind == .exercises, file.validIndex, !file.digest.isEmpty,
               workspace.files.contains(file), let map = workspace.map,
               let topic = map.topics.first(where: { $0.id == topicID && !$0.hidden }) else { return nil }
-        // One attempt per question. Attribute it to the first linked visible skill in map order.
+        // Preserve worksheet ownership and old key IDs. Keep all visible links for assessment.
         let skills = topic.parts.filter { !$0.hidden }.map(\.id)
         let links = Dictionary(grouping: map.evidence.filter { $0.fileID == file.id }, by: \.question)
         var entries = [Entry]()
@@ -44,7 +46,7 @@ public struct PracticePilot: Codable, Sendable {
 
             entries.append(Entry(question: index + 1, page: question.page,
                                  questionDigest: PromptBuilder.hash(question.text), skillID: skill,
-                                 solution: "", verified: false, numbers: []))
+                                 linkedSkills: skills.filter(ids.contains), solution: "", verified: false, numbers: []))
         }
         guard !entries.isEmpty else { return nil }
         return Self(topicID: topicID, fileID: file.id, digest: file.digest, entries: entries)
@@ -69,6 +71,7 @@ public struct PracticePilot: Codable, Sendable {
         let invalid = LibraryError.invalid("This pilot does not match the linked exercise questions. Save a fresh template and verify the key.")
         guard let file = workspace.files.first(where: { $0.id == fileID && $0.digest == digest }),
               let current = Self.template(topicID: topicID, file: file, workspace: workspace),
+              let topic = workspace.map?.topics.first(where: { $0.id == topicID }),
               entries.count == current.entries.count else { throw invalid }
         return try zip(entries, current.entries).map { entry, original in
             guard entry.question == original.question, entry.page == original.page,
@@ -111,17 +114,29 @@ public struct PracticePilot: Codable, Sendable {
                 return PracticeTask(id: id, source: file.name, title: "Question \(entry.question)",
                                     facts: "Page \(entry.page)\n\n" + stem, parts: parts, requiresOriginal: needsPage)
                         .projecting(workspace.partEdits)
+                        .withCriteria(topic: topic, links: original.skills)
             }
             let single = layout?.prompts.count == 1 ? layout?.prompts.first : nil
             let part = PracticeTask.Part(skillID: entry.skillID, name: "Answer", prompt: single ?? ExerciseStatement.equation(question.text),
                                          hint: "", solution: solution, field: field)
             return PracticeTask(id: id, source: file.name, title: "Question \(entry.question)",
                                 facts: "Page \(entry.page)", parts: [part], requiresOriginal: needsPage)
+                .withCriteria(topic: topic, links: original.skills)
         }
     }
 
     public func hasVerifiedSolution(at index: Int) -> Bool {
         entries.indices.contains(index) && entries[index].verified
+    }
+
+    package func reference(at index: Int) -> String? {
+        guard hasVerifiedSolution(at: index) else { return nil }
+        let solution = entries[index].solution.trimmingCharacters(in: .whitespacesAndNewlines)
+        return solution.isEmpty ? nil : solution
+    }
+
+    package func linkedSkills(at index: Int) -> [UUID] {
+        entries.indices.contains(index) ? entries[index].skills : []
     }
 
     public func pages(at index: Int) -> (question: Int, solution: Int?)? {

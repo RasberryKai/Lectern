@@ -3,7 +3,7 @@ import LecternCore
 import SwiftUI
 
 private enum SettingsSection: String, CaseIterable {
-    case ai = "AI", rules = "Card rules", study = "Study", usage = "AI usage", library = "Library", mcp = "MCP", shortcuts = "Shortcuts"
+    case ai = "AI", rules = "Prompts", study = "Study", usage = "AI usage", library = "Library", mcp = "MCP", shortcuts = "Shortcuts"
 
     var icon: String {
         switch self {
@@ -35,6 +35,8 @@ struct SettingsView: View {
     @AppStorage("lectern.appearance") private var appearance = AppAppearance.system
     @State private var selected = SettingsSection.ai
     @State private var visited: Set<SettingsSection> = [.ai]
+    @State private var promptTab: PracticePrompt?
+    @State private var promptDrafts: [PracticePrompt: String] = [:]
     @State private var closing = false
     @State private var closeError: String?
 
@@ -127,12 +129,31 @@ struct SettingsView: View {
         switch section {
         case .ai:
             if QAFixture.isQA { Text("Live AI is disabled in Lectern QA.") } else { AISettingsTab() }
-        case .rules: RulesTab()
+        case .rules:
+            VStack(spacing: 20) {
+                SegmentedControl(options: [(nil, "Card rules")] + PracticePrompt.allCases.map { (Optional($0), $0.rawValue) },
+                                 selection: $promptTab)
+                    .padding(.top, 24)
+                ZStack {
+                    RulesTab().opacity(promptTab == nil ? 1 : 0)
+                        .disabled(promptTab != nil).accessibilityHidden(promptTab != nil).allowsHitTesting(promptTab == nil)
+                    // Preserve unsaved text, but mount just one native editor and
+                    // one set of Save/Reset actions in the accessibility tree.
+                    if let kind = promptTab, selected == .rules {
+                        PracticePromptSettings(kind: kind, draft: Binding(
+                            get: { promptDrafts[kind] ?? kind.effective() },
+                            set: { promptDrafts[kind] = $0 }
+                        )).id(kind)
+                    }
+                }
+            }
         case .study: StudySettingsTab()
         case .usage: UsageTab()
         case .library: LibraryTab()
         case .mcp:
-            if QAFixture.isQA { Text("MCP connections are disabled in Lectern QA.") } else { MCPConnectionsTab() }
+            if QAFixture.isQA {
+                Text("MCP connections are disabled in Lectern QA.")
+            } else { MCPConnectionsTab() }
         case .shortcuts: KeyboardShortcutsTab()
         }
     }

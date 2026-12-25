@@ -15,13 +15,19 @@ struct StudySessionHeader: View {
 
     var practice = false
     var endSession: (() -> Void)?
+    var practiceProgress = 0.0
+    var practiceDone = false
+    var skillCount = 0
+    var showSkills: (() -> Void)?
+    var showingSkills = false
 
     var body: some View {
         GeometryReader { geometry in
             let spacing: CGFloat = 16
             let columnWidth = max(0, (geometry.size.width - 2 * spacing) / 3)
 
-            HStack(spacing: spacing) {
+            if practice { practiceHeader(width: geometry.size.width) }
+            else { HStack(spacing: spacing) {
                 sessionTitle.frame(width: columnWidth, alignment: .leading)
                 Group {
                     if totalCount > 0 { progressGroup }
@@ -49,7 +55,7 @@ struct StudySessionHeader: View {
                 }
                 .frame(width: columnWidth, alignment: .trailing)
             }
-            .frame(maxHeight: .infinity)
+            .frame(maxHeight: .infinity) }
         }
         .padding(.horizontal, 16)
         .frame(height: 56)
@@ -60,6 +66,38 @@ struct StudySessionHeader: View {
             $0.animation = nil
             $0.disablesAnimations = true
         }
+    }
+
+    private func practiceHeader(width: CGFloat) -> some View {
+        // Reserve the fixed controls first. The title and actions share the rest,
+        // with space for both buttons before the track shrinks in narrow windows.
+        let track = min(200, max(50, width - 600))
+        let available = width - 38 - 4 * 16 - track - 98
+        let trailing = max(available / 2, skillCount > 0 ? 268 : 110)
+        return HStack(spacing: 16) {
+            WorkspaceBackButton(label: "Back to \(backLabel)", action: goBack).disabled(isEditing)
+                .frame(width: 38)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Practice").font(Theme.heading(17)).tracking(-0.3).fixedSize()
+                PracticeText(scopeLabel, ink: Theme.quiet).foregroundStyle(Theme.quiet).lineLimit(1)
+            }.frame(width: max(0, available - trailing), alignment: .leading)
+            PracticeProgressTrack(fraction: practiceProgress).frame(width: track)
+            Text(practiceDone ? "Done" : "Exercise \(completedCount) of \(totalCount)")
+                .monospacedDigit().fixedSize().frame(width: 98, alignment: .leading)
+            HStack(spacing: 10) {
+                if skillCount > 0, let showSkills {
+                    Button(action: showSkills) {
+                        HStack(spacing: 6) {
+                            Text("Skills this run")
+                            Text("\(skillCount)").foregroundStyle(Theme.quiet).monospacedDigit()
+                        }
+                    }.buttonStyle(SecondaryButtonStyle()).accessibilityValue(showingSkills ? "Expanded" : "Collapsed")
+                }
+                if let endSession {
+                    Button("End session", action: endSession).buttonStyle(SecondaryButtonStyle()).disabled(isEditing)
+                }
+            }.fixedSize().frame(width: trailing, alignment: .trailing)
+        }.font(Theme.body).frame(maxHeight: .infinity)
     }
 
     private var sessionTitle: some View {

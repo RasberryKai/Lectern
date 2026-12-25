@@ -184,8 +184,9 @@ struct VariantDraft: Decodable, Sendable {
         else { throw rejected("missing target rubric") }
         return try parts.enumerated().map { index, part in
             let rows = part.rubrics
-            // Dev collects one manual verdict per part. Never fan it out to sibling skills.
-            guard rows.count <= 1 else { throw rejected("multiple ratings in one part") }
+            guard rows.count <= 3, Set(rows.map(\.skill)).count == rows.count,
+                  Set(rows.map { $0.step.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }).count == rows.count
+            else { throw rejected("invalid rubric count or steps") }
             let rubrics = try rows.map { row in
                 guard let title = scope.candidates[row.skill], sources.contains(row.source),
                       row.step.filter({ $0.isLetter || $0.isNumber }).count >= 3, part.question.contains(row.step),
@@ -199,29 +200,16 @@ struct VariantDraft: Decodable, Sendable {
     }
 }
 
-/// Providers do not all enforce additionalProperties.
-struct PracticeObject: CodingKey {
-    let stringValue: String
-    var intValue: Int? { nil }
-    init?(intValue: Int) { nil }
-    init(stringValue: String) { self.stringValue = stringValue }
-
-    static func check(_ decoder: Decoder, _ names: Set<String>) throws {
-        let fields = try decoder.container(keyedBy: Self.self)
-        guard Set(fields.allKeys.map(\.stringValue)) == names else { throw VariantFailure.unsuitable }
-    }
-}
-
 extension JobRunner {
-    package func practiceVariant(_ requested: VariantScope, backend: AIBackend, model: String, now: Date = Date()) async throws -> (PracticeVariant, ModuleWorkspace) {
+    package func practiceVariant(_ requested: VariantScope, backend: AIBackend, model: String, now: Date = Date(), template: String = PracticePrompt.generation.standard) async throws -> (PracticeVariant, ModuleWorkspace) {
         let workspace = try await store.workspace(requested.moduleID)
         let variant = try await prepareVariant(requested, workspace: workspace, backend: backend, model: model,
-                                               now: now)
+                                               now: now, template: template)
         return (variant, try await store.deliverVariant(variant, scope: requested, baseline: workspace, verdict: nil))
     }
 
     package func prepareVariant(_ requested: VariantScope, workspace: ModuleWorkspace, backend: AIBackend,
-                                model: String, now: Date = Date()) async throws -> PracticeVariant {
+                                model: String, now: Date = Date(), template: String = PracticePrompt.generation.standard) async throws -> PracticeVariant {
         let id = requested.moduleID
         guard generatingSkills.insert(requested.skillID).inserted else { throw VariantFailure.unavailable }
         defer { generatingSkills.remove(requested.skillID) }
@@ -280,7 +268,7 @@ extension JobRunner {
         """
         guard instructions.utf8.count <= 32_000 else { throw VariantFailure.unavailable }
         let prompt = """
-        \(instructions)
+        \(try PracticePrompt.generation.render(template, context: instructions))
         The following fixed requirements take priority. Create ONE self-contained written exercise, its worked solution,
         private key and rubrics together. Aim for a different exercise practising the same or similar skills as the
         examples and history. Keep the target skill and comparable difficulty. The same method with fresh inputs is fine.
@@ -294,7 +282,7 @@ extension JobRunner {
         definitions and domain restrictions in context. Use one parts entry per answer, in order, each
         with its own question, worked solution, key and rubrics. Never pack an (a)/(b)/(c) list into
         one question. Do not add part letters. Include the target in at least one part’s rubric.
-        Use only available skill IDs. Use one rubric for the main assessed skill in each part. Put different assessed skills in separate parts.
+        Use only available skill IDs. Include one row per skill actually tested in that part (up to 3).
         Use [] for a prerequisite-only part with no applicable skill.
         For each, copy its UUID as skill and a distinct verbatim phrase from that part’s question as step. Describe an
         observable correct operation, a diagnostic error and acceptable follow-through in criterion. Give one

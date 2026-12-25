@@ -1,23 +1,5 @@
 import Foundation
 
-/// The host assigns IDs, including the immutable source part number. A model can
-/// describe an observation but cannot invent an association or a new skill.
-package struct PracticeRubric: Codable, Equatable, Sendable, Identifiable {
-    package let id: String
-    package let skillID: UUID
-    package let title, step, criterion: String
-    let source: Int?
-
-    init(task: UUID, part: Int, skill: UUID, title: String, step: String, criterion: String, source: Int? = nil) {
-        id = "\(task.uuidString)/\(part)/\(skill.uuidString)"
-        skillID = skill
-        self.title = title
-        self.step = step
-        self.criterion = criterion
-        self.source = source
-    }
-}
-
 /// Kept apart from imported material. Its UUID and solution never change after delivery.
 package struct PracticeVariant: Codable, Equatable, Identifiable, Sendable {
     package struct Reference: Codable, Equatable, Sendable {
@@ -110,7 +92,7 @@ package struct VariantScope: Sendable {
         let completed = catalog.completion.finished
         var refs = [PracticeVariant.Reference]()
         for sheet in catalog.sheets(for: .topic(topicID)) {
-            for entry in sheet.entries where entry.skillID == skillID {
+            for entry in sheet.entries where entry.skills.contains(skillID) {
                 let task = sheet.taskID(entry)
                 guard completed.contains(task) || presented.contains(task) else { return nil }
                 refs.append(.init(fileID: sheet.fileID, taskID: task, number: entry.question, page: entry.page))

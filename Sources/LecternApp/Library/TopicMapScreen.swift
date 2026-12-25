@@ -56,7 +56,10 @@ struct TopicMapScreen: View {
 
     var body: some View {
         if let session {
-            PracticeScreen(session: session, controller: controller, restart: session.round != nil ? { practiceLinked($0, extra: true) } : session.isModule ? practiceAction : start) {
+            PracticeScreen(session: session, controller: controller, present: { next in
+                if self.session?.id == session.id { self.session = next }
+            }, restart: session.round != nil || session.variant != nil || session.isModule || !session.sheets.isEmpty
+                ? { practiceLinked($0, extra: true) } : start) {
                 preparation?.cancel()
                 self.session = nil
             }.id(session.id)
@@ -157,7 +160,7 @@ struct TopicMapScreen: View {
                                         controls(topic.id, progress)
                                     }
                                 }.padding(.bottom, 20)
-                                topicPage(topic).id(topic.id)
+                                topicPage(topic, progress: progress).id(topic.id)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 40).padding(.top, 34).padding(.bottom, 44)
                     }.id(unmatched ? nil : topic?.id).frame(maxWidth: .infinity, maxHeight: .infinity).panel(padding: 0)
@@ -226,6 +229,10 @@ struct TopicMapScreen: View {
                 if let level = progress.levels[id] {
                     PracticeRing(level: level)
                     Text(level.label)
+                    if let rating = progress.ratings[id] {
+                        Text(rating, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                            .help("Average fill of visible skill circles. A skill becomes Solid after two good sessions. Assisted work doesn’t change the level.")
+                    }
                 }
                 Button("Practice topic") { practiceLinked(.topic(id)) }
                     .buttonStyle(PrimaryButtonStyle()).disabled(opening || busy)
@@ -427,7 +434,7 @@ struct TopicMapScreen: View {
         }
     }
 
-    private func topicPage(_ topic: TopicMap.Topic) -> some View {
+    private func topicPage(_ topic: TopicMap.Topic, progress: PracticeProgress) -> some View {
         let narrow = asking || screenWidth < 1170
         let skills = topic.visibleSkills
         let list = TopicSource.list(topic: topic, lectures: app.lectureRows(in: controller.moduleID),
@@ -455,13 +462,18 @@ struct TopicMapScreen: View {
                     Text("What you should be able to do").font(Theme.topicSection).padding(.bottom, 10)
                     ForEach(skills + (hidden ? topic.parts.filter(\.hidden) : [])) { skill in
                         Rectangle().fill(Theme.border).frame(height: 1)
-                        Text(skill.title).font(Theme.topicBody).lineSpacing(5).strikethrough(skill.hidden)
-                            .foregroundStyle(skill.hidden ? Theme.faint : Theme.ink).padding(.vertical, 11)
+                        HStack(spacing: 10) {
+                            if !skill.hidden { SkillMasteryRing(progress: progress, skillID: skill.id) }
+                            Text(skill.title).font(Theme.topicBody).lineSpacing(5).strikethrough(skill.hidden)
+                                .foregroundStyle(skill.hidden ? Theme.faint : Theme.ink)
+                        }.accessibilityElement(children: .combine).padding(.vertical, 11)
                         if controller.catalog.hasWorksheet(skill.id), let module = app.module(controller.moduleID),
                            let scope = VariantScope(module: module, workspace: controller.workspace, catalog: controller.catalog,
                                                     topicID: topic.id, skillID: skill.id) {
                             PracticeVariantAction(controller: controller, scope: scope, busy: opening || busy,
-                                                  active: $activeVariant, session: $session)
+                                                  active: $activeVariant) { next in
+                                if session == nil { session = next }
+                            }
                                 .id(skill.id)
                         }
                     }

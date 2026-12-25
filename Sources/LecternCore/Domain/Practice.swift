@@ -44,18 +44,17 @@ public struct PracticeAttempt: Codable, Equatable, Sendable {
         public let answers: [SolveAnswer]
         public let verdict: PracticeVerdict
         public let helped: Bool
-        // Supporting steps can be completed without assessing a topic skill.
+        // Earlier dev releases marked skipped slots and prerequisite-only ratings this way.
         package var unassessed: Bool? = nil
+        // A successful retry is visible in the run, but earns no extra mastery.
+        package var retried: Bool? = nil
+        package private(set) var observations: [PracticeObservation]?
 
-        package var hasWork: Bool {
-            answers.contains { answer in
-                switch answer {
-                case .text(let raw): !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                case .choice(let values, let none): none || !values.isEmpty
-                case .grid(let rows): rows.joined().contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                case .order(let items): !items.isEmpty
-                }
-            }
+        package init(answers: [SolveAnswer], helped: Bool, observations: [PracticeObservation]) {
+            let scored = observations.compactMap(\.verdict)
+            let summary = scored.first.flatMap { first in scored.allSatisfy { $0 == first } ? first : nil }
+            self.init(answers: answers, verdict: summary ?? .partly, helped: helped)
+            self.observations = observations
         }
 
         public init(answers: [SolveAnswer], verdict: PracticeVerdict, helped: Bool) {
@@ -157,8 +156,8 @@ public struct PracticeRecord: Codable, Equatable, Sendable {
             var last = [UUID: UUID]()
             var finished = [UUID: Date]()
             for task in group {
-                for (skill, response) in zip(task.skills, task.responses) where response.unassessed != true {
-                    if response.verdict == results[skill] { last[skill] = task.taskID }
+                for (skill, verdict) in task.independent {
+                    if verdict == results[skill] { last[skill] = task.taskID }
                     finished[skill] = task.finished
                 }
             }
@@ -175,9 +174,9 @@ public struct PracticeRecord: Codable, Equatable, Sendable {
     public static func results(_ attempts: [PracticeAttempt]) -> [UUID: PracticeVerdict] {
         var results = [UUID: PracticeVerdict]()
         for attempt in attempts {
-            for (id, response) in zip(attempt.skills, attempt.responses) where response.unassessed != true {
-                if results[id] == .missed || response.verdict == .missed { results[id] = .missed }
-                else if results[id] == .partly || response.verdict == .partly { results[id] = .partly }
+            for (id, verdict) in attempt.independent {
+                if results[id] == .missed || verdict == .missed { results[id] = .missed }
+                else if results[id] == .partly || verdict == .partly { results[id] = .partly }
                 else { results[id] = .gotIt }
             }
         }
@@ -195,6 +194,7 @@ public struct PracticeRecord: Codable, Equatable, Sendable {
               attempt.partVersion == task.overlay?.version,
               attempt.sourceParts == (task.overlay == nil ? nil : task.visibleParts),
               attempt.responses.count == task.visibleParts.count,
+              zip(attempt.responses, task.visibleParts).allSatisfy({ $0.valid(for: task.parts[$1]) }),
               previous.allSatisfy({ $0.scope == attempt.scope }) else { throw LectureError.staleSnapshot }
         attempts.append(attempt)
     }
@@ -208,22 +208,33 @@ public struct PracticeProgress: Sendable {
     }
 
     public private(set) var levels = [UUID: PracticeLevel]()
+    public private(set) var ratings = [UUID: Double]()
     private var taskIDs = [UUID: Set<UUID>]()
+    private var history = [UUID: PracticeRecord.SkillHistory]()
+
+    package func mastery(for id: UUID) -> (level: PracticeLevel, label: String) {
+        guard let evidence = history[id] else { return (.notYet, "Untested") }
+        let level = PracticeLevel(rawValue: evidence.wins) ?? .notYet
+        return (level, level == .notYet && evidence.verdict == .missed ? "Missed" : level.label)
+    }
 
     public init(workspace: ModuleWorkspace, material: [PracticeTask]? = nil, linked: PracticeCatalog? = nil) {
         guard let map = workspace.map else { return }
         let record = workspace.practice ?? PracticeRecord()
-        let counts = record.goodSessions
+        history = record.skillHistory
         var bySkill = linked?.bySkill ?? [:]
         for task in material ?? (linked == nil ? record.tasks : []) {
             for part in task.parts { bySkill[part.skillID, default: []].insert(task.id) }
         }
         for topic in map.topics where !topic.hidden {
-            let skills = topic.visibleSkills.map(\.id).filter { bySkill[$0] != nil }
+            let skills = topic.visibleSkills.map(\.id)
             guard !skills.isEmpty else { continue }
             taskIDs[topic.id] = Set(skills.flatMap { bySkill[$0] ?? [] })
-            let wins = skills.map { counts[$0, default: 0] }
-            levels[topic.id] = wins.allSatisfy { $0 >= 2 } ? .solid : wins.contains(1) || wins.contains(2) ? .shaky : .notYet
+            // PracticeRing uses the same empty, half and full levels.
+            let filled = skills.reduce(0.0) { $0 + Double(mastery(for: $1).level.rawValue) / 2 }
+            let average = filled / Double(skills.count)
+            ratings[topic.id] = average
+            levels[topic.id] = average == 1 ? .solid : average > 0 ? .shaky : .notYet
         }
     }
 
@@ -241,8 +252,12 @@ public struct PracticeProgress: Sendable {
 
 extension LibraryStore {
     public func savePracticeAttempt(_ attempt: PracticeAttempt, moduleID: UUID, revision: Int,
-                                    pilot: PracticePilot? = nil, skippedVariants: Set<UUID> = []) throws -> ModuleWorkspace {
-        try changeWorkspace(moduleID, expected: revision) { workspace, _ in
+                                    pilot: PracticePilot? = nil, modulePreferences: String? = nil,
+                                    skippedVariants: Set<UUID> = []) throws -> ModuleWorkspace {
+        try changeWorkspace(moduleID, expected: revision) { workspace, sqlite in
+            try Task.checkCancellation()
+            if let modulePreferences,
+               try VariantScope.preferenceID(moduleUnlocked(moduleID)) != modulePreferences { throw LectureError.staleSnapshot }
             var record = workspace.practice ?? PracticeRecord()
             if let pilot {
                 switch attempt.scope {
@@ -260,22 +275,48 @@ extension LibraryStore {
                 let current = VariantScope(module: try moduleUnlocked(moduleID), workspace: workspace,
                                            catalog: PracticeCatalog(workspace), topicID: variant.topicID, skillID: variant.skillID,
                                            presented: Set(variant.inventory).union(skippedVariants))
-                guard attempt.scope == .topic(variant.topicID), attempt.responses.contains(where: \.hasWork),
-                      attempt.responses.allSatisfy({ !$0.hasWork || $0.verdict != .partly }),
+                let ownsVariant = attempt.scope == .topic(variant.topicID) ||
+                    (attempt.scope == .module && attempt.owner == variant.topicID)
+                let material = variant.task
+                let validGrades = material.parts.count == 1
+                    ? attempt.verdict != .partly || attempt.responses.first?.observations != nil
+                    : attempt.responses.contains(where: \.hasWork) && attempt.responses.allSatisfy { !$0.hasWork || $0.observations != nil }
+                guard ownsVariant, validGrades,
                       current?.pending == variant || record.attempts.contains(attempt) else { throw LectureError.staleSnapshot }
                 for ref in variant.references {
                     if let digest = ref.lectureDigest {
                         guard try !readLecture(moduleID, ref.fileID).isArchived,
                               try LibraryLayout.assetHash(sourceURL(moduleID: moduleID, lectureID: ref.fileID)) == digest
                         else { throw LectureError.staleSnapshot }
+                    } else {
+                        guard let file = workspace.files.first(where: { $0.id == ref.fileID && $0.kind == .exercises }),
+                              let pdf = try sqlite.rows("SELECT pdf FROM practice_pdfs WHERE module_id=? AND id=?",
+                                                        [.text(moduleID.uuidString), .text(file.id.uuidString)],
+                                                        map: { try $0.data(0) }).first,
+                              PromptBuilder.hash(pdf) == file.digest else { throw LectureError.staleSnapshot }
                     }
                 }
-                try record.append(attempt, material: [variant.task])
+                try record.append(attempt, material: [material])
             } else {
                 guard attempt.scope != .module else { throw LectureError.staleSnapshot }
                 try record.append(attempt)
             }
             workspace.practice = record
         }
+    }
+}
+
+extension PracticeRecord {
+    package static func priority(_ ids: [UUID], record: PracticeRecord?, now: Date = Date()) -> [UUID] {
+        let history = record?.skillHistory ?? [:]
+        func rank(_ id: UUID) -> (Int, Int, Date) {
+            guard let item = history[id] else { return (1, 0, .distantPast) }
+            if let due = item.reviewDate() {
+                return (due <= now ? 0 : 2, item.wins, due)
+            }
+            // Prefer immediate practice on misses, then unseen skills. Preserve source order on ties.
+            return (item.verdict == .missed ? 0 : 2, item.wins, .distantPast)
+        }
+        return ids.sorted { rank($0) < rank($1) }
     }
 }
