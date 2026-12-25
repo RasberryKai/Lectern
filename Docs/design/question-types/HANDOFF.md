@@ -27,7 +27,7 @@ Follow the Lectern design system: https://claude.ai/artifact/Qy1QgQHqu5tUtF2ZxWP
 - **Check** is off while nothing is entered. "Checked by Lectern" is instant and makes no AI call, so hide the "Check sends…" line there.
 - **Marks**: right = green outline, wrong = red outline. The right value stands next to a wrong field, or under a table cell. Choices: a wrong pick says Wrong, a right one you left out is dashed and says Missed, both with their reason. Order: "Belongs at 4".
 - **Result**: all right = Correct, some = Partly correct, none = Incorrect. Then how many are right and the explanation that came with the question. Several answers: at least one right pick = Partly correct.
-- **Grading** stays Got it / Missed. Only Correct suggests Got it.
+- **Grading** stays Got it / Missed. Correct suggests Got it, Partly correct and Incorrect suggest Missed. Dev suggests nothing for a partly right key today (`picks`).
 - **Forgiving**: €, spaces and thousands separators are ignored in numbers. One typo is fine in a blank. Empty debit and credit cells are neutral.
 - Values keep their place after Check. Long content scrolls inside the card.
 
@@ -51,6 +51,7 @@ None on these boards; states change at once. Dragging in Put in order keeps the 
 2. Uploaded exercises stay text boxes until step 4. Their key comes from the sheet's solution. Without one, the AI checks as today.
 3. Accepted synonyms for blanks and account names are part of the key.
 4. Drawing graphs is left out.
+5. A partly right answer suggests Missed; the student can change it.
 
 ## Test
 Each type right, partly right, wrong and empty; Try again; light and dark; narrow window; keyboard only. A case mixing types. Live provider: a module whose exam rules say multiple choice only. Save, reopen, and open a library saved by the current dev build.
