@@ -56,8 +56,8 @@ private actor PausedGenerator: AIProvider {
         let session = try #require(opened)
         let provider = PausedGenerator(skill: skill.id)
         let runner = JobRunner(store: store, providers: [provider])
-        let round = TopicRound(topic: topic.id, tasks: session.tasks, workspace: controller.workspace,
-                               extra: false)
+        let round = TopicRound(scope: .topic(topic.id), targets: [], tasks: session.tasks,
+                               workspace: controller.workspace, extra: false)
         session.round = round
         func drive() {
             round.drive(session, controller: controller, module: module, runner: runner, store: store,

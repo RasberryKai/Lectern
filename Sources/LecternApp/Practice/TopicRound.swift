@@ -1,7 +1,7 @@
 import LecternCore
 import SwiftUI
 
-/// A one-place buffer owned by a single open topic. Nothing in the buffer is persisted.
+/// A one-place buffer owned by one open practice session. Nothing in the buffer is persisted.
 @MainActor @Observable final class TopicRound {
     enum Stage: Equatable {
         case idle, drafting, loading, ready, saving, complete, stopped, failed, rejected, timedOut, noSource
@@ -13,8 +13,8 @@ import SwiftUI
             case .loading: "Opening a saved exercise…"
             case .saving: "Saving the next exercise…"
             case .complete: "Round complete"
-            case .stopped: "Topic practice stopped"
-            case .failed: "Couldn’t load the next exercise. Try again or reopen the topic if the material changed."
+            case .stopped: "Practice stopped"
+            case .failed: "Couldn’t load the next exercise. Try again or reopen practice if the material changed."
             case .rejected: "The generated exercises didn’t pass the checks. Try again for a new exercise."
             case .timedOut: "Preparing the next exercise took too long. Try again when you’re ready."
             case .noSource: "No usable worksheet or slide source for the remaining skills. Check the linked material."
@@ -24,10 +24,10 @@ import SwiftUI
     }
 
     private(set) var stage = Stage.idle
-    let topicID: UUID
+    private let owners: [UUID: UUID]
     let skills: [UUID]
     private let initiallyCovered: Set<UUID>
-    private let singleFollowUp: Bool
+    private let broad: Bool
     private var token = UUID()
     private var work: Task<Void, Never>?
     private var held: PracticeVariant?
@@ -40,16 +40,33 @@ import SwiftUI
     private var timeout: Task<Void, Never>?
     var generationTimeout: Duration = .seconds(60)
 
-    init(topic: UUID, tasks: [PracticeTask], workspace: ModuleWorkspace, cited: [UUID] = [], extra: Bool, followUp: UUID? = nil) {
-        topicID = topic
-        var seen = Set<UUID>()
+    init(scope: PracticeScope, targets: [PracticeCatalog.Target], tasks: [PracticeTask],
+         workspace: ModuleWorkspace, extra: Bool) {
         let catalog = PracticeCatalog(workspace)
-        let links = catalog.sheets(for: .topic(topic)).flatMap(\.linkedSkills)
-        singleFollowUp = followUp != nil
-        skills = followUp.map { [$0] } ?? (tasks.compactMap { $0.parts.first?.skillID } + links + cited).filter { seen.insert($0).inserted }
+        var ownership = [UUID: UUID]()
+        for topic in catalog.members(scope) {
+            for skill in topic.visibleSkills { ownership[skill.id] = topic.id }
+        }
+        owners = ownership
+        if case .topic = scope {
+            broad = false
+            var seen = Set<UUID>()
+            let links = catalog.sheets(for: scope).flatMap(\.linkedSkills)
+            skills = (tasks.compactMap { $0.parts.first?.skillID } + links + targets.map(\.skill))
+                .filter { ownership[$0] != nil && seen.insert($0).inserted }
+        } else {
+            broad = true
+            // Interleave topics on ties while retaining pinned and within-topic order.
+            var positions = [UUID: Int]()
+            skills = targets.map { target in
+                let index = positions[target.topic, default: 0]
+                positions[target.topic] = index + 1
+                return (index, target.skill)
+            }.sorted { $0.0 < $1.0 }.map { $0.1 }
+        }
         let solid = Set((workspace.practice?.goodSessions ?? [:]).compactMap { $0.value >= 2 ? $0.key : nil })
-        // An explicit extra round on an already solid topic should still offer practice.
-        initiallyCovered = followUp != nil || (extra && skills.allSatisfy(solid.contains)) ? [] : solid
+        // An explicit question-free launch should still work on a fully solid scope.
+        initiallyCovered = (extra || (broad && tasks.isEmpty)) && skills.allSatisfy(solid.contains) ? [] : solid
     }
 
     // One fresh independent success covers a skill for this round. A later miss reopens it.
@@ -60,7 +77,7 @@ import SwiftUI
         for result in session.finished {
             for (skill, verdict) in PracticeRecord.results([result]) {
                 // Reviewed worksheet observations can supply a link absent from a legacy map.
-                if !singleFollowUp, !eligible.contains(skill), session.source(for: result.taskID) != nil {
+                if owners[skill] != nil, !eligible.contains(skill), session.source(for: result.taskID) != nil {
                     eligible.append(skill)
                 }
                 if verdict == .gotIt { covered.insert(skill) }
@@ -90,7 +107,6 @@ import SwiftUI
     func drive(_ session: PracticeSession, controller: TopicController, module: Module, runner: JobRunner,
                store: LibraryStore, backend: AIBackend, model: String, template: String = PracticePrompt.generation.standard) {
         guard stage != .stopped, stage != .complete, stage != .saving else { return }
-        if singleFollowUp && session.variant != nil { stop(.complete); return }
         let left = session.tasks.count - session.position
         guard left <= 1 else { return }
         guard !skills.isEmpty else { stop(.noSource); return }
@@ -132,9 +148,10 @@ import SwiftUI
         // Prefer saved work. Otherwise prepare a different skill while the active one may be covered.
         let order = candidates.filter { $0 != current } + candidates.filter { $0 == current }
         let catalog = controller.catalog
-        let scopes = order.compactMap { skill in
-            VariantScope(module: module, workspace: snapshot, catalog: catalog,
-                         topicID: topicID, skillID: skill, presented: seen, topicFocus: singleFollowUp ? nil : focus)
+        let scopes = order.compactMap { skill -> VariantScope? in
+            guard let owner = owners[skill] else { return nil }
+            return VariantScope(module: module, workspace: snapshot, catalog: catalog, topicID: owner,
+                                skillID: skill, presented: seen, topicFocus: focus, preferSlides: broad)
         }
         guard let scope = scopes.first(where: { $0.pending != nil }) ?? scopes.first else {
             if left == 0 { stop(.noSource) }
@@ -161,7 +178,7 @@ import SwiftUI
                 let candidate: PracticeVariant
                 do {
                     candidate = try await runner.prepareVariant(scope, workspace: snapshot, backend: backend, model: model, template: template)
-                } catch VariantFailure.unsuitable where !singleFollowUp {
+                } catch VariantFailure.unsuitable {
                     // One replacement for an unusable draft, never a second pass over a valid one.
                     try Task.checkCancellation()
                     guard token == id, needed(session).contains(scope.target) else { return }

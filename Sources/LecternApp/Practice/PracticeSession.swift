@@ -650,28 +650,13 @@ import SwiftUI
         try await store.assertModuleEditable(moduleID: controller.moduleID)
         let workspace = try await store.workspace(controller.moduleID)
         let catalog = PracticeCatalog(workspace)
-        // Only an explicit Practice more action can request a module follow-up.
-        if extra, scope == .module, let module = topicModule, module.id == controller.moduleID,
-           !catalog.hasUnseenWorksheet(in: scope, record: workspace.practice),
-           let challenge = ModulePractice.challenge(module: module, workspace: workspace, catalog: catalog),
-           let topic = catalog.topics.first(where: { $0.visibleSkills.contains { $0.id == challenge.target } }) {
-            guard workspace.revision == controller.workspace.revision else { throw LectureError.staleSnapshot }
-            let session = PracticeSession(scope: scope, name: "Module practice", topics: [topic], tasks: [],
-                                          before: PracticeProgress(workspace: workspace, linked: catalog),
-                                          waitingForFirst: true, check: Feedback.deterministic)
-            session?.revision = workspace.revision
-            session?.round = TopicRound(topic: topic.id, tasks: [], workspace: workspace, extra: true, followUp: challenge.target)
-            return session
-        }
         let plan = scope == .module ? ModulePractice(catalog: catalog, record: workspace.practice, settings: workspace.practiceSettings).plan(now: now) : nil
         let sheets = catalog.sheets(for: scope).filter { plan?.includes($0) ?? true }
             .map { $0.applying(supplied, in: workspace) }
-        var cited = [UUID]()
-        if case .topic = scope, let module = topicModule, module.id == controller.moduleID,
-           let topic = catalog.members(scope).first {
-            cited = topic.visibleSkills.filter { !workspace.citations($0, module: module).isEmpty }.map(\.id)
-        }
-        guard !sheets.isEmpty || !cited.isEmpty else { return nil }
+        let targets = topicModule.flatMap { module in
+            module.id == controller.moduleID ? catalog.targets(in: scope, workspace: workspace, module: module) : nil
+        } ?? []
+        guard !sheets.isEmpty || !targets.isEmpty else { return nil }
         var checked = Set<UUID>()
         for sheet in sheets where checked.insert(sheet.fileID).inserted {
             guard let file = workspace.files.first(where: { $0.id == sheet.fileID }) else { throw LectureError.staleSnapshot }
@@ -682,8 +667,13 @@ import SwiftUI
                                       waitingForFirst: sheets.isEmpty)
         session.tasks.removeAll { catalog.completion.finished.contains($0.id) }
         session.resume(catalog.completion)
-        if case .topic(let id) = scope, topicModule != nil {
-            session.round = TopicRound(topic: id, tasks: session.tasks, workspace: workspace, cited: cited, extra: extra)
+        // A bounded module plan may still have another worksheet batch. Never
+        // generate ahead of those remaining original questions.
+        let moreSheets = plan != nil && catalog.hasUnseenWorksheet(in: scope, record: workspace.practice,
+                                                                  presented: Set(session.tasks.map(\.id)))
+        if !targets.isEmpty && !moreSheets {
+            session.round = TopicRound(scope: scope, targets: targets, tasks: session.tasks,
+                                       workspace: workspace, extra: extra)
         }
         return session.tasks.isEmpty && session.round == nil ? nil : session
     }

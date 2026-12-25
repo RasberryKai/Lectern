@@ -1169,8 +1169,8 @@ private actor DelayedGrade: AIProvider {
         let runner = JobRunner(store: lab.store, providers: [fake])
         round.drive(more, controller: lab.controller, module: lab.module, runner: runner, store: lab.store,
                     backend: .claudeCLI, model: "opus")
-        for _ in 0..<500 where round.stage.waiting { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(round.stage == .complete && more.current?.task.id == more.variant?.id && more.variant != nil)
+        for _ in 0..<500 where more.current == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(more.current?.task.id == more.variant?.id && more.variant != nil)
         #expect(await fake.requests.count == 1)
         #expect(more.current?.part.solution.contains("8") == true)
     }

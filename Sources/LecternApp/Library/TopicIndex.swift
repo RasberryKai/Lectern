@@ -5,6 +5,7 @@ struct TopicIndex: View {
     let topics: [TopicMap.Topic]
     let groups: [TopicMap.Group]
     let progress: PracticeProgress
+    let targets: [PracticeCatalog.Target]
     let practice: ((PracticeScope) -> Void)?
     let practiceController: TopicController?
     let names: [UUID: String]
@@ -27,7 +28,7 @@ struct TopicIndex: View {
         let showLevels = !progress.levels.isEmpty && words.isEmpty
         VStack(spacing: 0) {
             if let practiceController {
-                ModulePracticeAction(queue: practiceController.modulePractice, start: practice, controller: practiceController)
+                ModulePracticeAction(queue: practiceController.modulePractice, targets: targets, start: practice, controller: practiceController)
                     .padding(.bottom, 14)
             }
             HStack(spacing: 8) {
@@ -64,15 +65,16 @@ struct TopicIndex: View {
                                 if expanded {
                                     VStack(spacing: 2) {
                                         if words.isEmpty {
+                                            let eligible = targets.filter { group.topicIDs.contains($0.topic) }
                                             Button { practice?(.theme(group.id)) } label: {
                                                 HStack(spacing: 8) {
                                                     Image(systemName: "pencil")
                                                     Text("Practice theme").font(Theme.selectionLabel.bold())
                                                     Spacer()
-                                                    Text(remaining.isEmpty ? (summary.taskIDs.isEmpty ? "No exercises" : "Complete") : Format.count(remaining.count, "question"))
+                                                    Text(remaining.isEmpty ? Self.sourceLabel(eligible) : Format.count(remaining.count, "question"))
                                                         .font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
                                                 }.padding(.horizontal, 10)
-                                            }.buttonStyle(QuietButtonStyle(color: Theme.accentText)).disabled(practice == nil || remaining.isEmpty)
+                                            }.buttonStyle(QuietButtonStyle(color: Theme.accentText)).disabled(practice == nil || (remaining.isEmpty && eligible.isEmpty))
                                         }
                                         ForEach(members) { hit in row(hit, group: group.id) }
                                     }.padding(.leading, 8)
@@ -95,6 +97,11 @@ struct TopicIndex: View {
             .onChange(of: groups.first { group in current.map(group.topicIDs.contains) == true }?.id, initial: true) { _, id in
                 if open == nil { open = id }
             }
+    }
+
+    static func sourceLabel(_ targets: [PracticeCatalog.Target]) -> String {
+        if targets.isEmpty { return "No linked sources" }
+        return targets.contains(where: \.hasSlides) ? "AI · cited slides" : "AI · exercises"
     }
 
     private struct Hit: Identifiable {

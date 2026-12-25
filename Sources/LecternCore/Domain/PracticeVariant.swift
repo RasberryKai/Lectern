@@ -72,7 +72,9 @@ package struct VariantScope: Sendable {
     package let pending: PracticeVariant?
     let revision: Int
     let presented: Set<UUID>
-    // Only the continuous topic queue has a live focus. Standalone actions keep their inventory limit.
+    let preferSlides: Bool
+    let lectureSlots: [UUID: Int]
+    // Only the continuous queue has a live focus. Standalone actions keep their inventory limit.
     let topicFocus: Set<UUID>?
     package var target: UUID { skillID }
     package var skillName: String { title }
@@ -82,7 +84,8 @@ package struct VariantScope: Sendable {
     }
 
     package init?(module: Module, workspace: ModuleWorkspace, catalog: PracticeCatalog, topicID: UUID, skillID: UUID,
-                  presented: Set<UUID> = [], topicFocus: Set<UUID>? = nil) {
+                  presented: Set<UUID> = [], topicFocus: Set<UUID>? = nil, preferSlides: Bool = false) {
+        self.preferSlides = preferSlides
         self.topicFocus = topicFocus
         guard topicFocus?.contains(skillID) != false else { return nil }
         self.presented = presented
@@ -91,7 +94,9 @@ package struct VariantScope: Sendable {
               let skill = topic.visibleSkills.first(where: { $0.id == skillID }) else { return nil }
         let completed = catalog.completion.finished
         var refs = [PracticeVariant.Reference]()
-        for sheet in catalog.sheets(for: .topic(topicID)) {
+        let pages = workspace.citations(skill, module: module)
+        let useSlides = preferSlides && !pages.isEmpty
+        for sheet in catalog.sheets(for: .topic(topicID)) where !useSlides {
             for entry in sheet.entries where entry.skills.contains(skillID) {
                 let task = sheet.taskID(entry)
                 guard completed.contains(task) || presented.contains(task) else { return nil }
@@ -99,7 +104,7 @@ package struct VariantScope: Sendable {
             }
         }
         if refs.isEmpty {
-            for page in workspace.citations(skill, module: module) {
+            for page in pages {
                 guard let digest = workspace.map?.readings[page.lectureID]?.digest else { continue }
                 let hash = PromptBuilder.hash("lecture/\(page.lectureID)/\(digest)/\(page.page)")
                 let key = [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map {
@@ -114,7 +119,11 @@ package struct VariantScope: Sendable {
         let names = Dictionary(uniqueKeysWithValues: topic.visibleSkills.map { ($0.id, $0.title) })
         candidates = names
         let history = (workspace.variants ?? []).filter { $0.topicID == topicID && $0.skillID == skillID }
-        let fingerprint = Self.preferenceID(module)
+        // A lecture moving to another slot can change its allowed exam format.
+        let slots = module.lectureSlots.filter { pair in refs.contains { $0.lectureDigest != nil && $0.fileID == pair.key } }
+        lectureSlots = slots
+        let format = refs.compactMap { slots[$0.fileID].map(String.init) }.joined(separator: ",")
+        let fingerprint = Self.preferenceID(module) + (format.isEmpty ? "" : "/slots/" + format)
         let existing = history.last {
             !completed.contains($0.id) && !presented.contains($0.id) && $0.preferences == fingerprint && $0.topicID == topicID &&
             $0.title == skill.title && $0.inventory == refs.map(\.taskID) &&
@@ -157,7 +166,7 @@ extension LibraryStore {
         let module = try loadModule(moduleID: scope.moduleID)
         guard latest == allowed, baseline.revision == scope.revision,
               let current = VariantScope(module: module, workspace: latest, catalog: PracticeCatalog(latest),
-                                         topicID: scope.topicID, skillID: scope.skillID, presented: scope.presented, topicFocus: scope.topicFocus),
+                                         topicID: scope.topicID, skillID: scope.skillID, presented: scope.presented, topicFocus: scope.topicFocus, preferSlides: scope.preferSlides),
               scope.preferences == current.preferences, current.references == scope.references,
               current.title == scope.title, current.candidates == scope.candidates, current.pending == scope.pending, current.prior == scope.prior,
               candidate.topicID == scope.topicID, candidate.skillID == scope.skillID,
@@ -177,7 +186,7 @@ extension LibraryStore {
             try Task.checkCancellation()
             let module = try moduleUnlocked(scope.moduleID)
             guard let current = VariantScope(module: module, workspace: workspace, catalog: PracticeCatalog(workspace),
-                                             topicID: scope.topicID, skillID: scope.skillID, presented: scope.presented, topicFocus: scope.topicFocus),
+                                             topicID: scope.topicID, skillID: scope.skillID, presented: scope.presented, topicFocus: scope.topicFocus, preferSlides: scope.preferSlides),
                   current.pending == nil, current.preferences == scope.preferences,
                   current.references == scope.references, current.candidates == scope.candidates,
                   candidate.criteria?.contains(where: { $0.skillID == scope.skillID }) == true,

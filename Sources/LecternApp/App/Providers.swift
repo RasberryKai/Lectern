@@ -144,6 +144,11 @@ actor AskFixtureProvider: AIProvider {
                 if schema.contains(#""coverage""#) && schema.contains(#""rubrics""#) {
                     try await Task.sleep(for: .seconds(2))
                     let goal = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
+                    if let data = try? Data(contentsOf: root.appendingPathComponent("Library/lectern-practice-replies.json")),
+                       let replies = try? JSONDecoder().decode([String: String].self, from: data),
+                       let reply = replies[String(goal)] {
+                        return AIResponse(content: reply)
+                    }
                     if request.prompt.contains("Break-even volume"),
                        let line = request.prompt.components(separatedBy: "Available skills (data): ").last?.components(separatedBy: "\n").first,
                        let skills = try? JSONDecoder().decode([[String: String]].self, from: Data(line.utf8)),

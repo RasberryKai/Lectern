@@ -89,21 +89,13 @@ package struct ModulePractice: Sendable {
         reviews = scheduled.sorted { $0.due < $1.due }.filter { queued.insert($0.candidate.id).inserted }
     }
 
-    /// The module queue stays local. Only a separate, explicit recap action
-    /// starts generation, using the same scope, inventory and quota as a topic.
+    /// Standalone challenge selection retains the per-skill inventory limit.
     package static func challenge(module: Module, workspace: ModuleWorkspace, catalog: PracticeCatalog,
                                   now: Date = Date()) -> VariantScope? {
-        var owners: [UUID: UUID] = [:]
-        var skills = [UUID]()
-        for topic in catalog.topics {
-            for skill in topic.visibleSkills where catalog.hasWorksheet(skill.id) || !workspace.citations(skill, module: module).isEmpty {
-                skills.append(skill.id)
-                owners[skill.id] = topic.id
-            }
-        }
-        let order = PracticeRecord.priority(skills, record: workspace.practice, now: now)
+        let targets = catalog.targets(in: .module, workspace: workspace, module: module)
+        let order = PracticeRecord.priority(targets.map(\.skill), record: workspace.practice, now: now)
         for id in order {
-            if let topic = owners[id],
+            if let topic = targets.first(where: { $0.skill == id })?.topic,
                let scope = VariantScope(module: module, workspace: workspace, catalog: catalog, topicID: topic, skillID: id) {
                 return scope
             }

@@ -38,6 +38,11 @@ struct TopicMapScreen: View {
     @State private var activeVariant: UUID?
     @State private var activeSheets: [PracticePilot] = []
 
+    private var practiceTargets: [PracticeCatalog.Target] {
+        guard let module = app.module(controller.moduleID) else { return [] }
+        return controller.catalog.targets(in: .module, workspace: controller.workspace, module: module)
+    }
+
     private var practiceAction: ((PracticeScope) -> Void)? {
         guard !opening, !busy, !app.isArchived(controller.moduleID) else { return nil }
         return { scope in practiceLinked(scope) }
@@ -116,7 +121,7 @@ struct TopicMapScreen: View {
                 if let error = controller.error { ErrorBanner(message: error) }
                 HStack(alignment: .top, spacing: 20) {
                     TopicIndex(topics: topics, groups: map.themes, progress: progress,
-                               practice: practiceAction, practiceController: app.isArchived(controller.moduleID) ? nil : controller,
+                               targets: practiceTargets, practice: practiceAction, practiceController: app.isArchived(controller.moduleID) ? nil : controller,
                                names: Dictionary(uniqueKeysWithValues: app.lectureRows(in: controller.moduleID).map { ($0.id, $0.name) }),
                                current: unmatched && !extra.isEmpty ? nil : topic?.id, extra: extra.count, open: $openTheme) { id in
                         rememberedPages = [:]
@@ -218,12 +223,7 @@ struct TopicMapScreen: View {
     @ViewBuilder private func controls(_ id: UUID, _ progress: PracticeProgress) -> some View {
         let linked = Set(controller.catalog.sheets(for: .topic(id)).map(\.fileID))
         let eligible = files.filter { $0.kind == .exercises && linked.contains($0.id) }
-        let hasSlides = app.module(controller.moduleID).map { module in
-            let active = Set(app.lectureRows(in: module.id).filter { !$0.isArchived }.map(\.id))
-            return controller.catalog.members(.topic(id)).first?.visibleSkills.contains { skill in
-                controller.workspace.citations(skill, module: module).contains { active.contains($0.lectureID) }
-            } == true
-        } ?? false
+        let hasSlides = practiceTargets.contains { $0.topic == id && $0.hasSlides }
         if (!eligible.isEmpty || hasSlides) && !app.isArchived(controller.moduleID) {
             HStack(spacing: 12) {
                 if let level = progress.levels[id] {
@@ -270,7 +270,7 @@ struct TopicMapScreen: View {
         opening = true
         preparation = Task {
             defer { opening = false; preparation = nil }
-            // Module selection is local only. Use existing projections or the indexed-text fallback.
+            // Module worksheets already have projections or an indexed-text fallback.
             if scope != .module { await controller.preparePractice(scope, app: app) }
             guard !Task.isCancelled else { return }
             do {
@@ -286,7 +286,7 @@ struct TopicMapScreen: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 session = nil
-                pilotError = "Could not open the linked exercises. Check the PDFs in Practice material and reopen the topic map."
+                pilotError = "Could not open practice. Check the linked sources and reopen the topic map."
             }
         }
     }

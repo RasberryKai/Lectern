@@ -272,11 +272,17 @@ extension LibraryStore {
                 }
                 try record.append(attempt, material: pilot.material(in: workspace))
             } else if let variant = workspace.variants?.first(where: { $0.id == attempt.taskID }) {
+                let catalog = PracticeCatalog(workspace)
                 let current = VariantScope(module: try moduleUnlocked(moduleID), workspace: workspace,
-                                           catalog: PracticeCatalog(workspace), topicID: variant.topicID, skillID: variant.skillID,
-                                           presented: Set(variant.inventory).union(skippedVariants))
-                let ownsVariant = attempt.scope == .topic(variant.topicID) ||
-                    (attempt.scope == .module && attempt.owner == variant.topicID)
+                                           catalog: catalog, topicID: variant.topicID, skillID: variant.skillID,
+                                           presented: Set(variant.inventory).union(skippedVariants),
+                                           preferSlides: variant.references.first?.lectureDigest != nil)
+                let ownsVariant: Bool
+                switch attempt.scope {
+                case .topic(let id): ownsVariant = id == variant.topicID
+                case .module: ownsVariant = attempt.owner == variant.topicID
+                case .theme: ownsVariant = catalog.members(attempt.scope).contains { $0.id == variant.topicID }
+                }
                 let material = variant.task
                 let validGrades = material.parts.count == 1
                     ? attempt.verdict != .partly || attempt.responses.first?.observations != nil

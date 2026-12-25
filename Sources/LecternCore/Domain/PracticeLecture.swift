@@ -5,7 +5,7 @@ extension ModuleWorkspace {
     package func citations(_ skill: TopicMap.Part, module: Module) -> [TopicMap.Page] {
         var seen = Set<TopicMap.Page>()
         return Array(skill.sources.filter { page in
-            page.page > 0 && module.lectureIDs.contains(page.lectureID) &&
+            page.page > 0 && module.lectureSlots[page.lectureID] != nil &&
             !excluded.contains(page.lectureID) && map?.readings[page.lectureID]?.digest.isEmpty == false &&
             seen.insert(page).inserted
         }.prefix(6))
@@ -31,7 +31,9 @@ extension ModuleWorkspace {
 }
 
 extension LibraryStore {
-    func citedText(_ scope: VariantScope) throws -> [String] {
+    func citedText(_ scope: VariantScope) throws -> (sources: [String], lectures: [String]) {
+        var labels = [String]()
+        var titles = [UUID: String]()
         var result = [String]()
         var docs = [UUID: PDFDocument]()
         for ref in scope.references {
@@ -44,15 +46,18 @@ extension LibraryStore {
                 guard lecture.moduleID == scope.moduleID, !lecture.isArchived,
                       try LibraryLayout.assetHash(url) == digest,
                       let doc = PDFDocument(url: url) else { throw VariantFailure.noSource }
+                titles[id] = String(lecture.name.prefix(128))
                 docs[id] = doc
             }
             guard let doc = docs[id], (1...doc.pageCount).contains(ref.page) else { throw VariantFailure.noSource }
             let text = doc.page(at: ref.page - 1)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let title = titles[id], let slot = scope.lectureSlots[id] else { throw VariantFailure.noSource }
+            labels.append("Lecture slot \(slot), \(title), slide \(ref.page)")
             result.append(String(text.prefix(2200)))
         }
         if !result.isEmpty && !result.contains(where: { $0.filter(\.isLetter).count >= 12 }) {
             throw VariantFailure.noSource
         }
-        return result
+        return (result, labels)
     }
 }

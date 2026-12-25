@@ -81,10 +81,27 @@ public struct PracticeCatalog: Sendable {
         PracticeCompletion(record, visible: visible)
     }
 
-    package func hasUnseenWorksheet(in scope: PracticeScope, record: PracticeRecord?) -> Bool {
-        let completed = completion(for: record).finished
+    package func hasUnseenWorksheet(in scope: PracticeScope, record: PracticeRecord?, presented: Set<UUID> = []) -> Bool {
+        let completed = completion(for: record).finished.union(presented)
         return sheets(for: scope).contains { sheet in
             sheet.entries.contains { !completed.contains(sheet.taskID($0)) }
+        }
+    }
+
+    package struct Target: Sendable {
+        package let topic, skill: UUID
+        package let hasSlides: Bool
+    }
+
+    /// Shared by the map actions and the live queue. Map membership alone is not evidence.
+    package func targets(in scope: PracticeScope, workspace: ModuleWorkspace, module: Module) -> [Target] {
+        guard !module.isArchived else { return [] }
+        return members(scope).flatMap { topic in
+            topic.visibleSkills.compactMap { skill -> Target? in
+                let slides = !workspace.citations(skill, module: module).isEmpty
+                guard slides || hasWorksheet(skill.id) else { return nil }
+                return Target(topic: topic.id, skill: skill.id, hasSlides: slides)
+            }
         }
     }
 

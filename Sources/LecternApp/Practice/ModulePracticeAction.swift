@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ModulePracticeAction: View {
     let queue: ModulePractice
+    let targets: [PracticeCatalog.Target]
     let start: ((PracticeScope) -> Void)?
     var controller: TopicController?
     var recap = false
@@ -30,7 +31,7 @@ struct ModulePracticeAction: View {
                         }
                     }
                 }.buttonStyle(SecondaryButtonStyle())
-                    .disabled(start == nil || plan.count == 0)
+                    .disabled(start == nil || (plan.count == 0 && targets.isEmpty))
                 if PracticeScheduling.current == .spaced, let controller {
                     let settings = controller.workspace.practiceSettings
                     Button { showingSettings = true } label: {
@@ -45,17 +46,21 @@ struct ModulePracticeAction: View {
                         }
                 }
             }
-            Text(plan.count == 0 && controller?.catalog.sheets(for: .module).isEmpty == false
-                 ? "All linked exercises are complete. Practice a topic for follow-ups." : Self.caption(plan))
+            Text(Self.caption(plan, targets: targets))
                 .font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    static func caption(_ plan: ModulePractice.Plan) -> String {
-        if plan.count == 0 { return "Add an Exercises PDF in Practice material and update the topic map." }
+    static func caption(_ plan: ModulePractice.Plan, targets: [PracticeCatalog.Target]) -> String {
+        if plan.count == 0 {
+            if targets.isEmpty { return "Link lecture slides or exercises to visible skills and update the topic map." }
+            return targets.contains(where: \.hasSlides)
+                ? "AI practice based on your lecture slides."
+                : "AI practice from your completed exercises."
+        }
         if PracticeScheduling.current == .disabled {
-            return "Remaining questions from linked exercises."
+            return "Linked exercises first, then AI practice for remaining skills."
         }
         if plan.repeating { return "Nothing due. Repeat earlier questions anytime." }
         if plan.reviews == 0 { return "New questions from linked exercises." }

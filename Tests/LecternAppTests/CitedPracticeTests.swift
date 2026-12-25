@@ -81,6 +81,14 @@ import Testing
         #expect(try await open(empty.id) == nil)
         let combination = try await open(mixed.id)
         #expect(combination?.current?.fileID == sheet.id && combination?.round?.skills.count == 2)
+        let group = try #require(controller.workspace.map?.themes.first)
+        for scope in [PracticeScope.module, .theme(group.id)] {
+            let queued = try #require(try await PracticeSession.openLinked(scope, store: store, controller: controller,
+                                                                          topicModule: module))
+            #expect(queued.current?.fileID == sheet.id && queued.variant == nil)
+            #expect(queued.round?.skills.contains(skill.id) == true)
+            #expect(queued.round?.skills.contains(empty.parts[0].id) == false)
+        }
         var isolated = controller.workspace
         isolated.files[isolated.files.firstIndex(where: { $0.id == exam.id })!].kind = .other
         #expect(isolated.styleExamples(for: skill.id).isEmpty)
