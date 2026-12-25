@@ -76,16 +76,19 @@ struct PracticeKeyedFields: View {
                     HStack(spacing: 12) {
                         AnswerIndicator(multiple: choice.multiple, state: state)
                         VStack(alignment: .leading, spacing: 1) {
-                            PracticeText(label).lineSpacing(4)
+                            PracticeText(label).lineSpacing(4).frame(minHeight: 16 * 1.4)
                             if let reason {
                                 PracticeText(reason, ink: Theme.quiet, feedback: true)
                                     .font(Theme.heading(14, weight: .regular)).foregroundStyle(Theme.quiet)
+                                    .lineSpacing(3).frame(minHeight: 14 * 1.4)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         if state == .wrong || state == .missed {
                             Text(state.label).font(Theme.heading(13, weight: .semibold)).foregroundStyle(state.ink)
                         }
-                    }.multilineTextAlignment(.leading).padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 46)
+                    }
+                    // SwiftUI draws the 1pt border inside the CSS content insets (14 × 9).
+                    .multilineTextAlignment(.leading).padding(.horizontal, 15).padding(.vertical, 10).frame(minHeight: 46)
                 }
                 .focused($choiceFocus, equals: i)
             }
