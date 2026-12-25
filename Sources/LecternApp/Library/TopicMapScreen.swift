@@ -158,7 +158,7 @@ struct TopicMapScreen: View {
                                     HStack(alignment: .top, spacing: 16) {
                                         Text(topic.title).font(Theme.heading(26))
                                             .frame(minWidth: 200, idealWidth: 240, maxWidth: .infinity, alignment: .leading)
-                                        controls(topic.id, progress)
+                                        controls(topic.id, progress).fixedSize()
                                     }
                                     VStack(alignment: .leading, spacing: 12) {
                                         Text(topic.title).font(Theme.heading(26))
@@ -225,7 +225,7 @@ struct TopicMapScreen: View {
         let eligible = files.filter { $0.kind == .exercises && linked.contains($0.id) }
         let hasSlides = practiceTargets.contains { $0.topic == id && $0.hasSlides }
         if (!eligible.isEmpty || hasSlides) && !app.isArchived(controller.moduleID) {
-            HStack(spacing: 12) {
+            let mastery = HStack(spacing: 12) {
                 if let level = progress.levels[id] {
                     PracticeRing(level: level)
                     Text(level.label)
@@ -234,6 +234,8 @@ struct TopicMapScreen: View {
                             .help("Average fill of visible skill circles. A skill becomes Solid after two good sessions. Assisted work doesn’t change the level.")
                     }
                 }
+            }
+            let actions = HStack(spacing: 12) {
                 Button("Practice topic") { practiceLinked(.topic(id)) }
                     .buttonStyle(PrimaryButtonStyle()).disabled(opening || busy)
                 if eligible.isEmpty {
@@ -251,6 +253,10 @@ struct TopicMapScreen: View {
                     }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                         .accessibilityLabel("Local answer key").help("Local answer key").disabled(opening || busy)
                 }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { mastery; actions }.fixedSize()
+                VStack(alignment: .leading, spacing: 12) { mastery; actions }
             }.font(Theme.selectionLabel).foregroundStyle(Theme.quiet)
         } else if let level = progress.levels[id], QAFixture.isQA {
             HStack(spacing: 16) {
