@@ -135,11 +135,18 @@ package struct VariantScope: Sendable {
 }
 
 extension LibraryStore {
-    /// The speculative request never writes. Rebase solely across the active learner's final verdict.
+    /// Rebase only over the learner’s final verdict and newly completed topic explanations.
     package func deliverVariant(_ candidate: PracticeVariant, scope: VariantScope, baseline: ModuleWorkspace,
                                 verdict: PracticeAttempt?) throws -> ModuleWorkspace {
         let latest = try workspace(scope.moduleID)
         var allowed = baseline
+        // saveExplanation fills an empty detail without advancing the revision.
+        // Copy just that addition when the topic inputs still match. Keep the
+        // full workspace equality check below for edits, links and other writes.
+        for topic in baseline.map?.topics ?? [] where topic.detail == nil &&
+            latest.map?.topics.first(where: { $0.id == topic.id })?.detail != nil {
+            allowed.takeExplanation(for: topic.id, from: latest)
+        }
         if let verdict {
             guard let saved = latest.practice?.attempts, saved.last == verdict,
                   Array(saved.dropLast()) == (baseline.practice?.attempts ?? []),
