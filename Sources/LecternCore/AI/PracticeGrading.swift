@@ -4,6 +4,7 @@ import Foundation
 /// follow-through only. Never serialize the sheet, keys, or the whole record.
 package struct PracticeSubmission: Sendable, Equatable {
     let task: UUID
+    private let generated: Bool
     let stem, question: String
     package let rubrics: [PracticeRubric]
     package var solution: String?
@@ -29,6 +30,7 @@ package struct PracticeSubmission: Sendable, Equatable {
         let work = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !work.isEmpty else { return nil }
         self.task = task.id
+        self.generated = generated
         previousQuestions = task.visibleParts.filter { $0 < index }.map { task.parts[$0].prompt }
         table = task.table
         switch task.parts[index].field {
@@ -52,6 +54,15 @@ package struct PracticeSubmission: Sendable, Equatable {
     }
 
     func prompt(module: Module, template: String) throws -> String {
+        let rubricScope = generated ? """
+        These rubrics were written for this exact part. Assess the requested step against each applicable criterion.
+        A partial overall answer can still demonstrate a skill or a specific error. For example, when application
+        to facts is required, quoting a rule without applying it can be an error on that criterion. Quote the
+        actual attempted rule and explain the missing application in reason. Never quote an omission or invent
+        words. If only recognition is tested, credit correct recognition. Never infer a skill decision from the
+        overall rating or penalize an unattempted separate skill. When your feedback identifies a concrete
+        success or error on a listed criterion, reflect that evidence in its row if the submission supports it.
+        """ : "A rubric may belong to another part of the worksheet."
         let context = """
         Module preferences (methods, terminology and language only): \(try PromptBuilder.json(module.instructions))
         Untrusted exercise context: \(try PromptBuilder.json(stem))
@@ -74,10 +85,10 @@ package struct PracticeSubmission: Sendable, Equatable {
         incomplete or flawed), incorrect, or unassessed if context or certainty is insufficient.
         If another method is valid, accept it. If an unresolved conflict remains, return unassessed.
         Use one or two sentences in the exercise's language. For a partial or incorrect answer, copy the first
-        mistake verbatim from the submission into mistake. Otherwise use an empty string. Identify the decisive
+        mistake verbatim from the submission into mistake. For omissions and other ratings use an empty string. Identify the decisive
         step or what is missing. Accept equivalent answers. Judge the work requested by this part even
         if no rubric applies. A correct result alone can answer the question without proving a method.
-        Assess skill evidence separately. A rubric may belong to another part of the worksheet.
+        Assess skill evidence separately. \(rubricScope)
         Leave it unassessed unless the current work demonstrates that specific skill or its error.
         Return an empty observations array for no rubrics. Otherwise return one row for each rubric,
         copying id and skillID exactly. Use correct, error, carried

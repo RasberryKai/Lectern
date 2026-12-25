@@ -184,6 +184,9 @@ struct VariantDraft: Decodable, Sendable {
         else { throw rejected("missing target rubric") }
         return try parts.enumerated().map { index, part in
             let rows = part.rubrics
+            // Shared prerequisites belong in the stem. A submitted part needs its
+            // own evidence link, even when another part already covers the target.
+            guard !rows.isEmpty else { throw rejected("missing part rubric") }
             guard rows.count <= 3, Set(rows.map(\.skill)).count == rows.count,
                   Set(rows.map { $0.step.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }).count == rows.count
             else { throw rejected("invalid rubric count or steps") }
@@ -293,7 +296,10 @@ extension JobRunner {
         with its own question, worked solution, key and rubrics. Never pack an (a)/(b)/(c) list into
         one question. Do not add part letters. Include the target in at least one part’s rubric.
         Use only available skill IDs. Include one row per skill actually tested in that part (up to 3).
-        Use [] for a prerequisite-only part with no applicable skill.
+        Every answerable part must directly test at least one listed skill and have its own nonempty rubrics.
+        Put unassessed prerequisites and setup in context. Omit a part if no listed skill genuinely applies.
+        A skill may be assessed in multiple parts when each independently tests it. For a case or comparison,
+        specify the required application to the facts and the distinction between a complete and incomplete answer.
         For each, copy its UUID as skill and a distinct verbatim phrase from that part’s question as step. Describe an
         observable correct operation, a diagnostic error and acceptable follow-through in criterion. Give one
         cited 1-based source index as source. Never attribute a single error to multiple rows.

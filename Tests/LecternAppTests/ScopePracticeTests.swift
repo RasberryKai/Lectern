@@ -13,6 +13,82 @@ import Testing
         throw AIError.limit("No practice exercise at line \(line), stage \(String(describing: session.round?.stage))")
     }
 
+    @Test func generatedCaseEvidence() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let store = LibraryStore(rootURL: temp.appendingPathComponent("Library"))
+        try await store.initializeEmptyLibrary()
+        let id = try await store.createModule(name: "Business workshop").id
+        let pdf = temp.appendingPathComponent("Formation.pdf")
+        try CitedPracticeTests().pdf(["A KG needs a general and a limited partner. A GmbH may have one founder and requires a notarised charter."]).write(to: pdf)
+        let lecture = try await store.importPDF(from: pdf, moduleID: id)
+        let module = try await store.loadModule(moduleID: id)
+        let digest = try LibraryLayout.assetHash(store.sourceURL(moduleID: id, lectureID: lecture.id))
+        let skill = TopicMap.Part(title: "Compare founder and formation requirements for a KG and a GmbH",
+                                  sources: [.init(lectureID: lecture.id, page: 1)])
+        let topic = TopicMap.Topic(title: "Founders", parts: [skill, .init(title: "Unrelated tax skill", sources: [])])
+        let controller = TopicController(moduleID: id)
+        let workspace = try await store.changeWorkspace(id) { @Sendable value, _ in
+            var map = TopicMap()
+            map.contents.topics = [topic]
+            map.readings[lecture.id] = .init(digest: digest, skills: [])
+            value.map = map
+        }
+        let scope = try #require(VariantScope(module: module, workspace: workspace, catalog: PracticeCatalog(workspace),
+                                              topicID: topic.id, skillID: skill.id))
+        let row = #"{"skill":"\#(skill.id)","step":"compare formation","criterion":"Apply the two roles and sole formation rule to the named founders.","source":1}"#
+        let response = #"""
+        {"skill":"\#(skill.id)","sources":[1],"context":"Mara and Deniz plan a KG. Mara also considers a GmbH alone.","parts":[
+          {"question":"Use the facts to compare formation of the two entities.","solution":"Mara and Deniz can take the two KG roles. Mara alone can found a GmbH.","key":{"kind":"written","value":""},"rubrics":[\#(row)]},
+          {"question":"What formal step must Mara take for a GmbH?","solution":"She must have the charter notarised.","key":{"kind":"written","value":""},"rubrics":[{"skill":"\#(skill.id)","step":"formal step","criterion":"Identify notarisation of the charter.","source":1}]}]}
+        """#
+        // Previously the second part's link alone passed the whole exercise.
+        let missing = response.replacingOccurrences(of: row, with: "")
+        let fake = FakeAIProvider(responses: [.init(content: missing), .init(content: response)])
+        let runner = JobRunner(store: store, providers: [fake])
+        await #expect(throws: VariantFailure.unsuitable) {
+            try await runner.practiceVariant(scope, backend: .claudeCLI, model: "opus")
+        }
+        #expect(try await store.workspace(id).variants == nil)
+        let (variant, _) = try await runner.practiceVariant(scope, backend: .claudeCLI, model: "opus")
+        let reopened = LibraryStore(rootURL: store.rootURL)
+        controller.workspace = try await reopened.workspace(id)
+        let saved = try #require(controller.workspace.variants?.first)
+        let session = try #require(PracticeSession.generated(saved, workspace: controller.workspace))
+        let item = try #require(session.current)
+        let rubric = try #require(item.part.rubrics?.first)
+        #expect(saved.id == variant.id && rubric.skillID == skill.id && session.linked(item) == [skill.id])
+        let second = try #require(saved.task.parts[1].rubrics?.first)
+        #expect(second.skillID == rubric.skillID && second.id != rubric.id && second.criterion != rubric.criterion)
+        let work = "A KG needs a general partner and a limited partner."
+        let feedback = #"{"rating":"partial","feedback":"You recognised both roles but did not apply them to Mara and Deniz or address sole formation.","mistake":"","observations":[{"id":"\#(rubric.id)","skillID":"\#(skill.id)","decision":"error","certain":true,"quote":"\#(work)","reason":"The attempted comparison states only the two roles."}]}"#
+        let grades = FakeAIProvider(responses: [.init(content: feedback)])
+        session.answers = [.text(work)]
+        await session.checkAnswer(item, controller: controller, module: module, runner: JobRunner(store: reopened, providers: [grades]),
+                                  backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)?.value
+        await session.grading?.value
+        #expect(session.result == .partial && session.picks(item).first?.1 == .missed)
+        #expect(session.review?.rows.first?.quote == work && session.picks(item).count == 1)
+        let prompts = await grades.requests
+        #expect(prompts.count == 1 && prompts.first?.prompt.contains("this exact part") == true)
+        #expect(prompts.first?.prompt.contains("Unrelated tax skill") == false)
+        #expect(controller.workspace.practice?.attempts.isEmpty != false)
+        // The same overall rating cannot by itself supply a skill verdict.
+        let input = try #require(PracticeSubmission(task: item.task, index: 0, answers: session.answers, earlier: [:], generated: true))
+        let wrongPart = feedback.replacingOccurrences(of: rubric.id, with: second.id)
+        #expect(throws: AIError.self) {
+            try JSONDecoder().decode(PracticeDiagnosis.self, from: Data(wrongPart.utf8)).validated(for: input)
+        }
+        let uncertain = feedback.replacingOccurrences(of: #""certain":true"#, with: #""certain":false"#)
+        let result = try JSONDecoder().decode(PracticeDiagnosis.self, from: Data(uncertain.utf8)).validated(for: input)
+        #expect(result.rating == .partial && result.rows.first?.verdict == nil)
+        await session.advance { try await session.save($0, controller: controller, store: reopened) }
+        await session.leaveQuestion(ending: true) { try await session.save($0, controller: controller, store: reopened) }
+        let final = try await reopened.workspace(id)
+        #expect(PracticeRecord.results(final.practice?.attempts ?? []) == [skill.id: .missed])
+    }
+
     @Test func lectureOnlyScopes() async throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)

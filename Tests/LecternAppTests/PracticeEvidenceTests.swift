@@ -806,7 +806,7 @@ private actor DelayedGrade: AIProvider {
         {"skill":"\#(margin.id)","context":"A shop sells an item at \\(20\\) euros. Variable cost is \\(12\\) and fixed costs are \\(120\\).","sources":[1],"parts":[
           {"question":"Find the unit margin.","solution":"Subtract twelve from twenty to obtain eight.","key":{"kind":"number","value":"8"},"rubrics":[{"skill":"\#(margin.id)","step":"unit margin","criterion":"Subtract the variable cost from the price.","source":1}]},
           {"question":"Find the break-even volume.","solution":"Divide the fixed costs by eight to obtain fifteen.","key":{"kind":"number","value":"15"},"rubrics":[{"skill":"\#(volume.id)","step":"break-even volume","criterion":"Divide rent by the margin.","source":1}]},
-          {"question":"Write the volume as a decimal.","solution":"The decimal value is fifteen.","key":{"kind":"number","value":"15"},"rubrics":[]}]}
+          {"question":"Explain why the break-even volume covers rent.","solution":"At fifteen units, total margin equals rent.","key":{"kind":"written","value":""},"rubrics":[{"skill":"\#(volume.id)","step":"break-even volume","criterion":"Explain how the total margin equals fixed costs.","source":1}]}]}
         """#
         for invalid in [content.replacingOccurrences(of: volume.id.uuidString, with: outsider.id.uuidString),
                         content.replacingOccurrences(of: volume.id.uuidString, with: unrelated.id.uuidString),
@@ -829,7 +829,7 @@ private actor DelayedGrade: AIProvider {
         let task = variant.task
         #expect(task.facts == context && task.parts.count == 3)
         #expect(task.parts.indices.map { PracticeRun.part(task, $0) } == ["A","B","C"])
-        #expect(task.parts.map { $0.rubrics?.map(\.skillID) ?? [] } == [[margin.id],[volume.id],[]])
+        #expect(task.parts.map { $0.rubrics?.map(\.skillID) ?? [] } == [[margin.id],[volume.id],[volume.id]])
         let reopened = try await LibraryStore(rootURL: lab.store.rootURL).workspace(lab.module.id)
         let pending = try #require(scope(reopened, target: margin.id))
         let (same, _) = try await runner.practiceVariant(pending, backend: .claudeCLI, model: "opus")
@@ -865,7 +865,7 @@ private actor DelayedGrade: AIProvider {
         #expect(resumed.id == task.id)
         let next = try #require(PracticeSession.generated(resumed, workspace: restored))
         let last = try #require(next.current)
-        #expect(last.index == 2 && next.linked(last).isEmpty && next.completedParts == 2)
+        #expect(last.index == 2 && next.linked(last) == [volume.id] && next.completedParts == 2)
         next.answers = [.text("15.0")]
         await next.submit()
         await lab.save(next)
