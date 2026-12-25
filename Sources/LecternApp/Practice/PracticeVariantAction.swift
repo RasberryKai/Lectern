@@ -61,8 +61,8 @@ struct PracticeVariantAction: View {
             } catch {
                 guard !Task.isCancelled, token == id else { return }
                 failure = error as? VariantFailure == .unsuitable
-                    ? "The generated exercise was incomplete or invalid. You can repeat the worksheet with Practice topic."
-                    : "Couldn’t prepare an exercise. Check the source and AI settings, or repeat the worksheet."
+                    ? "The generated exercise was incomplete or invalid. Try again from Practice topic."
+                    : "Couldn’t prepare an exercise. Check the source and AI settings."
             }
         }
     }

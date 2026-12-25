@@ -59,13 +59,15 @@ package struct ModulePractice: Sendable {
                 }
             }
         }
-        unseen = candidates.filter { last[$0.id] == nil }
-        // Manual repeats rotate through completed worksheets only once the unseen pool is empty.
-        repeatOrder = candidates.sorted { last[$0.id, default: -1] < last[$1.id, default: -1] }
         guard scheduling == .spaced else {
+            let done = PracticeCompletion(record).finished
+            unseen = candidates.filter { !done.contains($0.id) }
+            repeatOrder = []
             reviews = []
             return
         }
+        unseen = candidates.filter { last[$0.id] == nil }
+        repeatOrder = candidates.sorted { last[$0.id, default: -1] < last[$1.id, default: -1] }
         let history = record?.skillHistory ?? [:]
         let sources = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0.file) })
         var scheduled = [Review]()

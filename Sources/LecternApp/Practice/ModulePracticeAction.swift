@@ -45,7 +45,8 @@ struct ModulePracticeAction: View {
                         }
                 }
             }
-            Text(Self.caption(plan))
+            Text(plan.count == 0 && controller?.catalog.sheets(for: .module).isEmpty == false
+                 ? "All linked exercises are complete. Practice a topic for follow-ups." : Self.caption(plan))
                 .font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -54,7 +55,7 @@ struct ModulePracticeAction: View {
     static func caption(_ plan: ModulePractice.Plan) -> String {
         if plan.count == 0 { return "Add an Exercises PDF in Practice material and update the topic map." }
         if PracticeScheduling.current == .disabled {
-            return plan.repeating ? "Repeat earlier questions anytime." : "New questions from linked exercises."
+            return "Remaining questions from linked exercises."
         }
         if plan.repeating { return "Nothing due. Repeat earlier questions anytime." }
         if plan.reviews == 0 { return "New questions from linked exercises." }

@@ -56,6 +56,7 @@ struct TopicIndex: View {
                             let expanded = !words.isEmpty || open == group.id
                             if !members.isEmpty {
                                 let summary = progress.summary(members.map(\.id))
+                                let remaining = summary.taskIDs.subtracting(practiceController?.catalog.completion.finished ?? [])
                                 ThemeHeading(name: group.name, summary: summary, showLevels: showLevels, expanded: expanded) {
                                     open = open == group.id ? nil : group.id
                                     query = ""
@@ -68,10 +69,10 @@ struct TopicIndex: View {
                                                     Image(systemName: "pencil")
                                                     Text("Practice theme").font(Theme.selectionLabel.bold())
                                                     Spacer()
-                                                    Text(summary.taskIDs.isEmpty ? "No exercises" : Format.count(summary.taskIDs.count, "question"))
+                                                    Text(remaining.isEmpty ? (summary.taskIDs.isEmpty ? "No exercises" : "Complete") : Format.count(remaining.count, "question"))
                                                         .font(Theme.selectionDetail).foregroundStyle(Theme.quiet)
                                                 }.padding(.horizontal, 10)
-                                            }.buttonStyle(QuietButtonStyle(color: Theme.accentText)).disabled(practice == nil || summary.taskIDs.isEmpty)
+                                            }.buttonStyle(QuietButtonStyle(color: Theme.accentText)).disabled(practice == nil || remaining.isEmpty)
                                         }
                                         ForEach(members) { hit in row(hit, group: group.id) }
                                     }.padding(.leading, 8)

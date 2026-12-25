@@ -15,7 +15,7 @@ import SwiftUI
     static func generated(_ variant: PracticeVariant, workspace: ModuleWorkspace, moduleSession: Bool = false) -> PracticeSession? {
         let catalog = PracticeCatalog(workspace)
         let scope = PracticeScope.topic(variant.topicID)
-        guard let topic = catalog.members(scope).first else { return nil }
+        guard !catalog.completion.finished.contains(variant.id), let topic = catalog.members(scope).first else { return nil }
         let session = PracticeSession(scope: moduleSession ? .module : scope, name: moduleSession ? "Module practice" : topic.title,
                                       topics: [topic], tasks: [variant.task],
                                       before: PracticeProgress(workspace: workspace, linked: catalog)) { _, _ in
@@ -23,6 +23,7 @@ import SwiftUI
         }
         session?.revision = workspace.revision
         session?.variant = variant
+        session?.resume(catalog.completion)
         return session
     }
 
@@ -54,7 +55,7 @@ import SwiftUI
     func isRetry(_ item: Item) -> Bool { retried.contains(item.key) }
     var hasAnswer: Bool { PracticeAttempt.Response(answers: answers, verdict: .partly, helped: false).hasWork }
     var completedParts: Int {
-        current?.task.visibleParts.filter { responses[$0] != nil || skipped.contains($0) }.count ?? 0
+        current?.task.visibleParts.filter { responses[$0] != nil || priorParts[$0] != nil || skipped.contains($0) }.count ?? 0
     }
 
     private var visit = UUID()
@@ -219,7 +220,7 @@ import SwiftUI
         guard !stopped, position == tasks.count, !tasks.contains(where: { $0.id == next.id }) else { return }
         variant = next
         tasks.append(next.task)
-        resetPart()
+        startExercise()
     }
     private(set) var position = 0
     private(set) var sheets: [PracticePilot] = []
@@ -234,6 +235,26 @@ import SwiftUI
     private(set) var finished: [PracticeAttempt] = []
     private(set) var responses: [Int: PracticeAttempt.Response] = [:]
     private var partIndex = 0
+    private var completion = PracticeCompletion(nil)
+    // Previously confirmed answers supply context only. They are never saved a second time.
+    private var priorParts: [Int: PracticeAttempt.Response] = [:]
+
+    private func resume(_ completion: PracticeCompletion) {
+        self.completion = completion
+        startExercise()
+    }
+
+    private func startExercise() {
+        if tasks.indices.contains(position) {
+            let task = tasks[position]
+            priorParts = completion.previous(task)
+            partIndex = task.visibleParts.first { priorParts[$0] == nil } ?? task.visibleParts.first ?? 0
+        } else {
+            priorParts = [:]
+            partIndex = 0
+        }
+        resetPart()
+    }
     // The selected tab only chooses which draft to display. Each draft owns its
     // local check, provider request, timeout and feedback until the exercise ends.
     @Observable fileprivate final class Draft {
@@ -344,7 +365,8 @@ import SwiftUI
         let task = tasks[position]
         guard task.parts.indices.contains(partIndex) else { return nil }
         let source = sources[task.id]
-        return Item(visit: visit, task: task, part: task.parts[partIndex], responses: responses, index: partIndex,
+        return Item(visit: visit, task: task, part: task.parts[partIndex],
+                    responses: responses.merging(priorParts) { new, _ in new }, index: partIndex,
                     fileID: source?.sheet.fileID, supplied: source.map { $0.sheet.hasVerifiedSolution(at: $0.index) } ?? false, pages: source.flatMap { $0.sheet.pages(at: $0.index) })
     }
 
@@ -521,7 +543,7 @@ import SwiftUI
     }
 
     private func nextPart(in task: PracticeTask) -> Int? {
-        let remaining = task.visibleParts.filter { responses[$0] == nil && !skipped.contains($0) }
+        let remaining = task.visibleParts.filter { responses[$0] == nil && priorParts[$0] == nil && !skipped.contains($0) }
         return remaining.first { $0 > partIndex } ?? remaining.first
     }
 
@@ -580,8 +602,7 @@ import SwiftUI
         skipped = []
         modulePreferences = nil
         position += 1
-        partIndex = tasks.indices.contains(position) ? tasks[position].visibleParts.first ?? 0 : 0
-        resetPart()
+        startExercise()
     }
 
     private func resetPart() {
@@ -591,7 +612,7 @@ import SwiftUI
             draft = saved
         } else {
             draft = Draft()
-            answers = current.map { Self.blank($0.part) } ?? []
+            answers = priorParts[partIndex]?.answers ?? current.map { Self.blank($0.part) } ?? []
         }
     }
 
@@ -650,16 +671,12 @@ import SwiftUI
         guard controller.workspace.revision == workspace.revision else { throw LectureError.staleSnapshot }
         let session = try makeSession(sheets, scope: scope, workspace: workspace, catalog: catalog, plan: plan,
                                       waitingForFirst: sheets.isEmpty)
+        session.tasks.removeAll { catalog.completion.finished.contains($0.id) }
+        session.resume(catalog.completion)
         if case .topic(let id) = scope, topicModule != nil {
-            if extra {
-                let done = Set((workspace.practice?.attempts ?? []).map(\.taskID))
-                session.tasks.removeAll { done.contains($0.id) }
-                session.partIndex = session.tasks.first?.visibleParts.first ?? 0
-                session.resetPart()
-            }
             session.round = TopicRound(topic: id, tasks: session.tasks, workspace: workspace, cited: cited, extra: extra)
         }
-        return session
+        return session.tasks.isEmpty && session.round == nil ? nil : session
     }
 
     private static func makeSession(_ sheets: [PracticePilot], scope: PracticeScope, workspace: ModuleWorkspace,

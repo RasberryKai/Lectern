@@ -163,6 +163,7 @@ import Testing
         #expect(same == variant && reopened == saved)
         #expect(await fake.requests.count == 1)
         let next = try #require(PracticeSession.generated(same, workspace: reopened))
+        next.answers = [.text("12")]
         await next.submit()
         #expect(next.feedback?.suggestion == nil && next.verdict == nil)
         next.verdict = .gotIt
@@ -172,7 +173,9 @@ import Testing
         let finished = try await store.workspace(module.id)
         #expect(finished.practice?.attempts == [attempt] + next.finished)
         #expect(finished.practice?.attempts.last?.skills == [skill.id] && finished.practice?.attempts.last?.taskID == same.id)
+        #expect(PracticeSession.generated(same, workspace: finished) == nil)
         let again = try #require(scope(finished))
+        #expect(again.pending == nil)
         let fresh = draft.replacingOccurrences(of: #"\\(7\\) red and \\(5\\)"#, with: #"\\(8\\) red and \\(4\\)"#)
         let drill = try JSONDecoder().decode(VariantDraft.self, from: Data(fresh.utf8))
         try drill.validate(again, originals: ["Add 2 and 3."])

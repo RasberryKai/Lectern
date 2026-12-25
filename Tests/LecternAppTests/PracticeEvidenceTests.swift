@@ -195,8 +195,9 @@ private actor DelayedGrade: AIProvider {
         #expect(after.mastery(for: margin.id).level == .notYet && after.mastery(for: margin.id).label == "Missed")
         #expect(after.mastery(for: volume.id).level == .shaky && after.mastery(for: volume.id).label == "Shaky")
         #expect(after.mastery(for: lab.topic.parts[2].id).label == "Untested")
+        let pilot = try #require(session.sheets.first)
         for _ in 0..<2 {
-            let next = try await lab.open()
+            let next = try PracticeSession.sheet(pilot, topicID: lab.topic.id, workspace: lab.controller.workspace)
             next.answers = [.text(work)]
             await next.submit()
             try await lab.grade(next, runner: JobRunner(store: lab.store, providers: [FakeAIProvider(responses: [.init(content: reply)])]))
@@ -795,15 +796,24 @@ private actor DelayedGrade: AIProvider {
         await session.submit()
         session.choose(.missed, skill: volume.id)
         await lab.save(session)
-        let last = try #require(session.current)
-        #expect(last.index == 2 && session.linked(last).isEmpty)
-        session.answers = [.text("15.0")]
-        await session.submit()
-        await lab.save(session)
-        let record = try #require(try await lab.store.workspace(lab.module.id).practice)
-        let attempt = try #require(record.attempts.last)
-        #expect(attempt.taskID == task.id && attempt.responses.count == 3)
-        #expect(PracticeRecord.results([attempt]) == [margin.id: .gotIt, volume.id: .missed])
+        await session.leaveQuestion(ending: true) { try await session.save($0, controller: lab.controller, store: lab.store) }
+        let restored = try await LibraryStore(rootURL: lab.store.rootURL).workspace(lab.module.id)
+        let pendingPart = try #require(scope(restored, target: margin.id))
+        let (resumed, _) = try await runner.practiceVariant(pendingPart, backend: .claudeCLI, model: "opus")
+        #expect(resumed.id == task.id)
+        let next = try #require(PracticeSession.generated(resumed, workspace: restored))
+        let last = try #require(next.current)
+        #expect(last.index == 2 && next.linked(last).isEmpty && next.completedParts == 2)
+        next.answers = [.text("15.0")]
+        await next.submit()
+        await lab.save(next)
+        let finished = try await lab.store.workspace(lab.module.id)
+        let record = try #require(finished.practice)
+        let attempts = record.attempts.filter { $0.taskID == task.id }
+        #expect(attempts.count == 2 && attempts.last?.responses.count == 3)
+        #expect(PracticeRecord.results(attempts) == [margin.id: .gotIt, volume.id: .missed])
+        #expect(scope(finished, target: margin.id)?.pending == nil)
+        #expect(PracticeSession.generated(resumed, workspace: finished) == nil)
         #expect(!record.goodSessions.keys.contains(outsider.id) && !record.goodSessions.keys.contains(unrelated.id))
         #expect(await provider.requests.count == 2)
     }
@@ -1019,6 +1029,28 @@ private actor DelayedGrade: AIProvider {
         #expect(attempt.responses[1].answers.isEmpty)
         #expect(reopened.practice?.goodSessions == [margin.id: 1])
         #expect(session.ended && PracticeRun(session: session).rows.first?.after == .shaky)
+        let store = LibraryStore(rootURL: lab.store.rootURL)
+        let controller = TopicController(moduleID: lab.module.id)
+        controller.workspace = try await store.workspace(lab.module.id)
+        let resumed = try #require(try await PracticeSession.openLinked(.topic(lab.topic.id), store: store,
+            controller: controller, topicModule: lab.module))
+        #expect(resumed.current?.task.id == first.task.id && resumed.current?.index == 1)
+        #expect(resumed.completedParts == 1 && !resumed.hasAnswer && resumed.responses.isEmpty)
+        #expect(resumed.current?.responses[0]?.answers == [.text("20 - 12 = 8")])
+        resumed.answers = [.text("120 / 8 = 15")]
+        await resumed.submit()
+        resumed.choose(.gotIt, skill: volume.id)
+        await resumed.advance { try await resumed.save($0, controller: controller, store: store) }
+        #expect(resumed.ended && resumed.finished.count == 1)
+        let freshStore = LibraryStore(rootURL: lab.store.rootURL)
+        controller.workspace = try await freshStore.workspace(lab.module.id)
+        let saved = try #require(controller.workspace.practice)
+        #expect(saved.attempts.count == 2 && saved.attempts.last?.responses.first?.answers.isEmpty == true)
+        #expect(saved.goodSessions == [margin.id: 1, volume.id: 1])
+        #expect(try await PracticeSession.openLinked(.module, store: freshStore, controller: controller) == nil)
+        let next = try #require(try await PracticeSession.openLinked(.topic(lab.topic.id), store: freshStore,
+            controller: controller, topicModule: lab.module))
+        #expect(next.tasks.isEmpty && next.round != nil)
     }
 
     @Test func retryRetainsAnswerAndReferenceWithoutCreditingMastery() async throws {

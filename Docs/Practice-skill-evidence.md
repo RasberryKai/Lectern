@@ -26,7 +26,7 @@ Each independent session changes a skill by at most one level, from Not yet to S
 
 A worksheet’s original owner and stable ID are preserved. Each written part has a separate rubric ID per candidate skill in its topic. A single legacy link does not prevent the learner from identifying a second demonstrated skill. A shared worksheet enters the queue once.
 
-Task scheduling is dormant while `PracticeScheduling.current` is disabled. Practice module rotates up to ten unseen questions across skills. Once all have been attempted, starting again allows manual repeats. Saved attempts and settings remain available. Review intervals, shuffle and custom session limits do not affect this queue. Topic follow-ups still respond to misses immediately. Flashcard scheduling is independent.
+Task scheduling is dormant while `PracticeScheduling.current` is disabled. Practice module rotates up to ten remaining questions across skills. Completed questions stay out of automatic queues across scopes and restarts. A skip without work leaves the question eligible. Partially completed questions resume at the first unfinished part. Earlier answers remain available as context without adding another grade. Practice topic can continue with saved or new follow-ups after the worksheets. Saved attempts and settings remain available. Review intervals, shuffle and custom session limits do not affect this queue. Topic follow-ups still respond to misses immediately. Flashcard scheduling is independent.
 
 ## Prompts and compatibility
 

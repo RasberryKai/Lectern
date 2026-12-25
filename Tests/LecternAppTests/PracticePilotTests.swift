@@ -295,7 +295,7 @@ struct PracticePilotTests {
         #expect(linked.ended && updated.practice?.attempts.count == 3)
         newController.workspace = updated
         let again = try await PracticeSession.openTopic(topic.id, store: reopened, controller: newController)
-        #expect(again?.tasks == linked.tasks && again?.answers == [.text("")])
+        #expect(again?.tasks.map(\.id) == [linked.tasks[1].id, linked.tasks[3].id] && again?.answers == [.text("")])
         let opened = try await PracticeSession.openTopic(other.id, store: reopened, controller: newController)
         let parts = try #require(opened)
         let original = try #require(parts.current)
@@ -331,7 +331,8 @@ struct PracticePilotTests {
         #expect(PracticeRecord.results([result])[other.parts[0].id] == .missed)
         newController.workspace = updated
         let restored = try await PracticeSession.openTopic(other.id, store: reopened, controller: newController)
-        let skip = try #require(restored)
+        #expect(restored == nil)
+        let skip = try PracticeSession.sheet(keyed, topicID: other.id, workspace: updated)
         skip.answers = [.text("unchecked")]
         await skip.skipEmptyQuestion()
         #expect(skip.ended && skip.finished.isEmpty && skip.responses.isEmpty)
@@ -562,7 +563,7 @@ extension PracticePilotTests {
         #expect(record.attempts.count == 1 && record.attempts[0].scope == .theme(theme.id))
         #expect(record.goodSessions == [a.id: 1])
         let reopened = try await open()
-        #expect(reopened.tasks.map(\.id) == session.tasks.map(\.id) && reopened.answers == [.text("")])
+        #expect(reopened.tasks.map(\.id) == Array(session.tasks.dropFirst().map(\.id)) && reopened.answers == [.text("")])
         #expect(reopened.before.levels[first.id] == .shaky)
     }
 }
@@ -678,24 +679,19 @@ extension PracticePilotTests {
         try await finish(two, .gotIt)
         #expect(controller.workspace.practice?.goodSessions[a.id] == 1)
         let repeatPlan = controller.modulePractice.plan(now: Date())
-        #expect(repeatPlan.repeating && repeatPlan.count == 4)
-        #expect(ModulePracticeAction.caption(repeatPlan) == "Repeat earlier questions anytime.")
-        let three = try await open()
-        #expect(three.tasks.map(\.id) == repeatPlan.ids)
-        try await finish(three, .gotIt)
-        try await finish(three, .gotIt)
-        #expect(controller.workspace.practice?.goodSessions[a.id] == 2)
+        #expect(!repeatPlan.repeating && repeatPlan.count == 0)
+        #expect(try await PracticeSession.openLinked(.module, store: store, controller: controller) == nil)
+        #expect(controller.workspace.practice?.goodSessions[a.id] == 1)
         let options = try #require(PracticeSettings(length: 1, shuffle: true))
         let prior = controller.workspace
         let configured = try await store.setPracticeSettings(options, moduleID: id, revision: prior.revision)
         #expect(configured.practice == prior.practice && configured.map == prior.map && configured.files == prior.files)
-        let manual = try await open()
-        #expect(manual.tasks.map(\.id) == controller.modulePractice.plan(now: .distantFuture).ids)
-        #expect(manual.tasks.count == 4 && controller.modulePractice.plan(now: .distantFuture).reviews == 0)
-        await manual.skipEmptyQuestion()
+        controller.workspace = configured
+        #expect(try await PracticeSession.openLinked(.module, store: store, controller: controller) == nil)
+        #expect(controller.modulePractice.plan(now: .distantFuture).reviews == 0)
         #expect(try await store.workspace(id) == configured)
         let sequential = try await PracticeSession.openTopic(first.id, store: store, controller: controller)
-        #expect(sequential?.tasks.map(\.title) == ["Question 1","Question 2","Question 1"])
+        #expect(sequential == nil)
         let snapshot = try await store.workspace(id)
         _ = try await store.setModuleArchived(moduleID: id, archived: true)
         await #expect(throws: LibraryError.self) { _ = try await open() }

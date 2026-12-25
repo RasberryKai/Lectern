@@ -304,13 +304,10 @@ private actor PausedGenerator: AIProvider {
         let session = try await lab.open()
         let round = try #require(session.round)
         defer { round.stop() }
-        lab.drive(session, job)
-        try await until { round.stage == .ready }
-        #expect(session.current?.fileID != nil && session.tasks.count == 1)
-        #expect(await fake.requests.count == 1)
-        try await lab.confirm(session, [lab.a: .missed])
+        #expect(session.current == nil && session.tasks.isEmpty)
         lab.drive(session, job)
         try await until { session.variant == saved }
+        #expect(session.tasks.count == 1 && session.current?.task.id == saved.id)
         #expect(await fake.requests.count == 1)
         for count in 2...5 {
             try await lab.confirm(session, [lab.a: .missed])
@@ -325,7 +322,7 @@ private actor PausedGenerator: AIProvider {
         lab.drive(session, job)
         #expect(session.ended && round.stage == .complete)
         let latest = try await LibraryStore(rootURL: root).workspace(lab.module.id)
-        #expect(latest.practice?.attempts.count == 7 && latest.variants?.count == 5)
+        #expect(latest.practice?.attempts.count == 6 && latest.variants?.count == 5)
         #expect(latest.practice?.goodSessions[lab.a] == 0)
         #expect(VariantScope(module: lab.module, workspace: latest, catalog: PracticeCatalog(latest),
                             topicID: lab.topic.id, skillID: lab.a) == nil)
@@ -406,17 +403,25 @@ private actor PausedGenerator: AIProvider {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let lab = try await roundLab(root, mixed: true)
-        for _ in 0..<2 {
-            let session = try await lab.open()
-            try await lab.confirm(session, [lab.a: .gotIt])
-        }
+        let initial = try await lab.open()
+        let sheet = try #require(initial.sheets.first)
+        try await lab.confirm(initial, [lab.a: .gotIt])
+        // Deliberately open the supplied sheet to establish a second independent session.
+        let manual = try PracticeSession.sheet(sheet, topicID: lab.topic.id, workspace: lab.controller.workspace)
+        try await lab.confirm(manual, [lab.a: .gotIt])
         let session = try await lab.open()
         let round = try #require(session.round)
         #expect(round.needed(session) == [lab.b])
         #expect(session.before.mastery(for: lab.a).level == .solid)
-        try await lab.confirm(session, [lab.a: .missed, lab.b: .gotIt])
-        #expect(round.needed(session) == [lab.a])
-        #expect(lab.controller.workspace.practice?.goodSessions == [lab.a: 1, lab.b: 1])
+        #expect(session.tasks.isEmpty)
+        let candidate = PracticeVariantTests.tiles(lab.b)
+        let runner = JobRunner(store: lab.store, providers: [FakeAIProvider(responses: [.init(content: candidate)])])
+        lab.drive(session, runner)
+        try await until { session.current != nil }
+        #expect(session.variant?.skillID == lab.b)
+        try await lab.confirm(session, [lab.b: .gotIt])
+        #expect(round.needed(session).isEmpty)
+        #expect(lab.controller.workspace.practice?.goodSessions == [lab.a: 2, lab.b: 1])
     }
 
     @Test(arguments: ["invalid", "timeout", "provider", "replacement"])

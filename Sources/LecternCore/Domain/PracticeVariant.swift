@@ -89,7 +89,7 @@ package struct VariantScope: Sendable {
         guard module.archivedAt == nil,
               let topic = catalog.topics.first(where: { $0.id == topicID }),
               let skill = topic.visibleSkills.first(where: { $0.id == skillID }) else { return nil }
-        let completed = Set((workspace.practice?.attempts ?? []).map(\.taskID))
+        let completed = catalog.completion.finished
         var refs = [PracticeVariant.Reference]()
         for sheet in catalog.sheets(for: .topic(topicID)) {
             for entry in sheet.entries where entry.skills.contains(skillID) {
