@@ -95,10 +95,10 @@ struct CardRunBlock: View {
             }.padding(11)
             Divider()
             HStack(spacing: 4) {
-                Text("Runs on if you leave · Stop with")
+                Text("Stop with")
                 Image(systemName: "stop.fill").font(.system(size: 7)).accessibilityLabel("the stop button")
                 Text("below or")
-                ShortcutKey(text: "esc")
+                ShortcutKey(text: "⌘.")
             }.font(Theme.caption).foregroundStyle(Theme.quiet).lineLimit(1)
                 .padding(.horizontal, 11).padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -189,7 +189,6 @@ struct MakeCardsControl: View {
     let makeCards: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var choosingRun = false
-    @State private var receipt: UUID?
 
     private var transition: AnyTransition {
         reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 5))
@@ -225,12 +224,6 @@ struct MakeCardsControl: View {
                     }.padding(6).frame(width: 300).background(Theme.surface)
                 }
                 .transition(transition)
-            } else if let receipt, !model.isAskVisible {
-                let added = model.activeCards.filter { $0.creationRunID == receipt }
-                if let first = added.first {
-                    Button("Added \(Format.count(added.count, "card"))") { model.showReviewCard(first.id) }
-                        .buttonStyle(SecondaryButtonStyle()).transition(transition)
-                }
             } else {
                 Button(action: makeCards) { Label("Make cards", systemImage: "sparkles") }
                     .buttonStyle(PrimaryButtonStyle()).disabled(model.readOnly).help("⌘G")
@@ -238,15 +231,6 @@ struct MakeCardsControl: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: hidden.isEmpty)
-        .animation(.easeOut(duration: 0.15), value: receipt)
-        .onChange(of: hidden.map(\.id)) { old, current in
-            if current.count < 2 { choosingRun = false }
-            guard current.isEmpty, !model.isAskVisible else { receipt = nil; return }
-            receipt = old.first { id in model.activeCards.contains { $0.creationRunID == id } }
-        }
-        .task(id: receipt) {
-            guard receipt != nil else { return }
-            do { try await Task.sleep(for: .seconds(3)); receipt = nil } catch {}
-        }
+        .onChange(of: hidden.count) { if hidden.count < 2 { choosingRun = false } }
     }
 }

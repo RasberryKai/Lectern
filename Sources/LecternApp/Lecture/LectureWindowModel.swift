@@ -113,6 +113,7 @@ final class LectureWindowModel {
     var proposeResult: String? = nil
     let isStudyChat: Bool
     var studySolveContext: String? = nil
+    var studyChatStarted: ((UUID) -> Void)?
     var studyCardsChanged: ((Lecture) -> Void)?
     var currentStudyFocus: (() -> StudyChatFocus?)?
     var studyAutomaticCardID: UUID?
@@ -794,6 +795,7 @@ final class LectureWindowModel {
             } else {
                 try await session.dispatch(.undoChatEdits(jobID: jobID))
             }
+            app.backgroundChats.undo(jobID, in: ref)
         }
         syncEditor()
         app.scheduleReload()
@@ -842,6 +844,7 @@ final class LectureWindowModel {
         if askFlashcardJobID == jobID { askFlashcard = nil }
         await run {
             try await app.runner.retry(moduleID: ref.moduleID, lectureID: ref.lectureID, jobID: jobID)
+            studyChatStarted?(jobID)
             try await session.refresh()
         }
         app.scheduleReload()

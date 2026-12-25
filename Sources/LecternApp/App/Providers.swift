@@ -317,6 +317,23 @@ actor AskFixtureProvider: AIProvider {
             try await Task.sleep(for: .milliseconds(milliseconds))
         }
         let scenario = request.prompt.components(separatedBy: "\nSTUDENT QUESTION:\n").last?.lowercased() ?? ""
+        #if LECTERN_QA
+        if scenario.hasPrefix("qa-fix") || scenario.hasPrefix("qa-wait") {
+            onEvent(.activity(.reading(.slide(1))))
+            try await pause(scenario.hasPrefix("qa-wait") ? 45_000 : 12_000)
+            onEvent(.stage("Writing"))
+            try await pause(1200)
+            let edits = scenario.hasPrefix("qa-fix") ? [31, 34].compactMap { number -> ChatCardEdit? in
+                guard snapshot.cards.indices.contains(number - 1) else { return nil }
+                let card = snapshot.cards[number - 1]
+                guard let revision = card.currentRevisionID else { return nil }
+                return ChatCardEdit(cardID: card.id, baseRevisionID: revision, front: card.front,
+                                    back: "Revised explanation for card \(number).")
+            } : []
+            let reply = ChatReply(message: edits.isEmpty ? "Finished reading." : "Revised both explanations.", edits: edits)
+            return AIResponse(content: String(decoding: try JSONEncoder().encode(reply), as: UTF8.self))
+        }
+        #endif
         if scenario.contains("qa-create"), snapshot.allowsCardCreation == true {
             onEvent(.stage("Reading"))
             try await pause(1500)

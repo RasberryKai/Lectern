@@ -66,12 +66,17 @@ struct LectureWorkspace: View {
     @Environment(AppModel.self) private var app
     @Bindable var model: LectureWindowModel
     @FocusState private var focus: EditorField?
+    @State private var choosingChat = false
     @State private var workspaceWidth: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let runs = app.backgroundChats.hidden(in: model.ref, preparing: model.mode == .prepare)
         VStack(spacing: 0) {
-            LectureTopBar(model: model, focus: $focus)
+            LectureTopBar(model: model, focus: $focus, working: runs.count) {
+                if runs.count == 1, let run = runs.first { openChat(run) }
+                else { choosingChat.toggle() }
+            }
             if model.readOnly && !model.isClosing { ReadOnlyBanner() }
             if let message = model.errorMessage ?? (model.session.lastError != model.dismissedSessionError ? model.session.lastError : nil) {
                 ErrorBanner(message: message, copyTrace: copyTraceAction(for: message)) {
@@ -108,6 +113,7 @@ struct LectureWorkspace: View {
             }
         }
         .background(Theme.canvasGrid)
+        .modifier(WorkingChatsMenu(runs: runs, expanded: $choosingChat, open: openChat))
         .navigationTitle(model.lecture.name)
         .navigationSubtitle(model.moduleName)
         .sheet(item: Binding(get: { model.enlargedPage.map(EnlargedPage.init) }, set: { model.enlargedPage = $0?.page })) { item in
@@ -151,8 +157,19 @@ struct LectureWorkspace: View {
     }
 
 
+    private func openChat(_ run: BackgroundChats.Run) {
+        Task {
+            await model.openBackgroundChat(run)
+            if !model.showsRightPane(at: workspaceWidth), workspaceWidth >= 666 {
+                if model.mode == .prepare { model.thumbnailsVisible = false }
+                else { model.panes.reviewLeftVisible = false }
+            }
+        }
+    }
+
     private func handleKey(_ event: NSEvent, editing: Bool) -> Bool {
         guard !app.showSettings else { return false }
+        if choosingChat, event.keyCode == Key.escape { choosingChat = false; return true }
         let modifiers = Key.modifiers(event)
         let letter = Key.letter(event)
         if event.keyCode == Key.escape, modifiers.isEmpty, SolveOrderingDragCancellation.cancel(in: event.window) {
@@ -388,6 +405,8 @@ struct LectureTopBar: View {
     @Environment(AppModel.self) private var app
     @Bindable var model: LectureWindowModel
     var focus: FocusState<EditorField?>.Binding
+    let working: Int
+    let showWorking: () -> Void
 
     var body: some View {
         HStack(spacing: 16) {
@@ -405,12 +424,13 @@ struct LectureTopBar: View {
                              selection: Binding(get: { model.mode }, set: { model.setMode($0) }),
                              disabledOptions: model.lecture.pageCount == 0 ? [.prepare, .coverage] : [])
                 .help("⌘1 Prepare · ⌘2 Coverage · ⌘3 Review")
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 switch model.mode {
                 case .prepare: prepareTrailing
                 case .coverage: coverageTrailing
                 case .review: if !model.activeCards.isEmpty { reviewTrailing }
                 }
+                if working > 0 { WorkingChatsButton(count: working, action: showWorking) }
                 if model.mode != .coverage { paneToggles }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -425,7 +445,7 @@ struct LectureTopBar: View {
     private var paneToggles: some View {
         let leftVisible = model.mode == .prepare ? model.thumbnailsVisible : model.panes.reviewLeftVisible
         let leftName = model.mode == .prepare ? "slides" : "card list"
-        return HStack(spacing: 6) {
+        return HStack(spacing: 8) {
             Button {
                 if model.mode == .prepare { model.thumbnailsVisible.toggle() } else { model.panes.reviewLeftVisible.toggle() }
             } label: {

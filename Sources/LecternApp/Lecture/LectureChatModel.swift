@@ -254,10 +254,11 @@ extension LectureWindowModel {
                 try await session.refresh()
                 return
             }
-            _ = try await session.chat(question: question, contextRefs: refs, attachments: attachments,
+            let started = try await session.chat(question: question, contextRefs: refs, attachments: attachments,
                                        sources: selection, messageID: messageID, expectedChatID: chatID, draftSubmission: draftSubmission, backend: backend, model: model,
                                        allowsCardCreation: allowsCardCreation, isPrepareChat: isPrepare, studyExerciseContext: studyContext,
                                        preservesCardApproval: isStudyChat, studyFocus: studyFocus)
+            studyChatStarted?(started)
         }
         chatPreparationTask = preparation
         do {
@@ -550,7 +551,11 @@ extension LectureWindowModel {
     func retryChatAnswer(_ message: ChatMessage) async {
         guard !readOnly, runningChat == nil, !isShowingAskActivity else { return }
         if askFlashcardJobID == message.editJobID { askFlashcard = nil }
-        await run { _ = try await session.retryChat(messageID: message.id, backend: settings.backend, model: settings.selectedModel); try await session.refresh() }
+        await run {
+            try await session.retryChat(messageID: message.id, backend: settings.backend, model: settings.selectedModel)
+            if let id = message.editJobID { studyChatStarted?(id) }
+            try await session.refresh()
+        }
     }
     func chatEditPending(_ job: Job) -> Bool { job.chatEditDisposition == .proposed }
     func chatEditHasFlipReplacement(_ job: Job) -> Bool {

@@ -56,6 +56,7 @@ final class AppModel {
 
     let store: LibraryStore
     let runner: JobRunner
+    let backgroundChats = BackgroundChats()
     let library: LibraryService
     let keychain: KeychainStore
     let settingsStore = AISettingsStore()
@@ -324,11 +325,13 @@ final class AppModel {
         if apiKeyRefreshRevision == revision { apiKeySaved = exists }
     }
 
-    private func observeJobs() {
+    func observeJobs() {
+        guard eventTask == nil else { return }
         eventTask = Task { [weak self, runner] in
             let events = await runner.events()
             for await event in events {
                 guard let self else { return }
+                self.backgroundChats.receive(event)
                 if ["Succeeded", "Failed", "Cancelled", "Persistence failed", "Queued"].contains(event.stage) {
                     if event.stage == "Persistence failed" {
                         self.unpersistedJobFailures.insert(event.jobID)

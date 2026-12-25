@@ -13,6 +13,8 @@ struct StudySessionHeader: View {
     let goBack: () -> Void
     let togglePane: () -> Void
 
+    var working = 0
+    var showWorking: (() -> Void)?
     var practice = false
     var endSession: (() -> Void)?
     var practiceProgress = 0.0
@@ -51,7 +53,12 @@ struct StudySessionHeader: View {
                             }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
                         }
                     }
-                    if isStudying { paneToggle }
+                    if isStudying {
+                        HStack(spacing: 8) {
+                            if working > 0, let showWorking { WorkingChatsButton(count: working, action: showWorking) }
+                            paneToggle
+                        }
+                    }
                 }
                 .frame(width: columnWidth, alignment: .trailing)
             }

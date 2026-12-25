@@ -51,6 +51,13 @@ struct ReviewView: View {
         } right: {
             LectureSidebar(model: model, focus: focus)
         }
+        .onAppear { model.app.backgroundChats.review = model }
+        .onDisappear {
+            if model.app.backgroundChats.review === model { model.app.backgroundChats.review = nil }
+        }
+        .onChange(of: model.selectedCardID, initial: true) {
+            if let id = model.selectedCardID { model.app.backgroundChats.seen(id, in: model.ref) }
+        }
     }
 
     private var reviewStage: some View {
@@ -171,15 +178,16 @@ private struct CardList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func row(_ card: Card, numbers: [UUID: Int]) -> some View {
-        Button { model.selectCard(card.id) } label: {
-            CardRow(card: card, number: numbers[card.id] ?? 0, largestNumber: numbers.count,
+        let updated = model.app.backgroundChats.updated(card.id, in: model.ref)
+        return Button { model.selectCard(card.id) } label: {
+            CardRow(card: card, updated: updated, number: numbers[card.id] ?? 0, largestNumber: numbers.count,
                     issues: !model.lecture.issues(for: card).isEmpty,
                     revising: model.runningJobs.contains { $0.kind == .revise && $0.targetCardID == card.id },
                     selected: card.id == model.selectedCardID)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(card.id == model.selectedCardID ? .isSelected : [])
-        .accessibilityLabel("Card \(numbers[card.id] ?? 0), \(card.front), \(card.verdict.v2Title)")
+        .accessibilityLabel("Card \(numbers[card.id] ?? 0), \(updated ? "Updated by AI, " : "")\(card.front), \(card.verdict.v2Title)")
         .accessibilityHint(card.solve == nil ? "" : "Solve card")
     }
 
@@ -277,6 +285,7 @@ private struct CardList: View {
 
 private struct CardRow: View {
     let card: Card
+    let updated: Bool
     let number: Int
     let largestNumber: Int
     let issues: Bool
@@ -287,12 +296,15 @@ private struct CardRow: View {
         HStack(spacing: 8) {
             Text("\(largestNumber)")
                 .hidden()
-                .overlay(alignment: .leading) { Text("\(number)") }
+
                 .font(Theme.caption)
                 .monospacedDigit()
                 .foregroundStyle(Theme.quiet)
                 .fixedSize()
-                .frame(minWidth: 20, alignment: .leading)
+                .frame(minWidth: 16, minHeight: 16)
+                .overlay {
+                    if updated { AIUpdateDot() } else { Text("\(number)").font(Theme.caption).monospacedDigit().foregroundStyle(Theme.quiet) }
+                }
                 .accessibilityHidden(true)
             HStack(spacing: 5) {
                 if card.solve != nil {

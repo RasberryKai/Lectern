@@ -11,6 +11,7 @@ struct AskPanel: View {
     let cardID: UUID?
     var focus: FocusState<EditorField?>.Binding
     var offersAskActivity = false
+    var closeStudyPane: (() -> Void)?
     @State private var composerChipHeight: CGFloat = 23
     @State private var explicitlyFollowsScreen = false
     @State private var explicitlyPinnedStudyCards: Set<UUID> = []
@@ -129,7 +130,17 @@ struct AskPanel: View {
             explicitlyFollowsScreen = false
             explicitlyPinnedStudyCards.removeAll()
         }
-        .onDisappear { model.chatAttachmentPreview = nil }
+        .onChange(of: ObjectIdentifier(model), initial: true) { model.app.backgroundChats.panel = model }
+        .onDisappear {
+            if model.app.backgroundChats.panel === model { model.app.backgroundChats.panel = nil }
+            model.chatAttachmentPreview = nil
+        }
+        .background(KeyMonitor { event, _ in
+            guard !model.app.showSettings, !sourcePickerPresented, model.chatAttachmentPreview == nil,
+                  Key.modifiers(event) == .command, Key.letter(event) == ".", canStop else { return false }
+            if !event.isARepeat { stop() }
+            return true
+        })
         .onChange(of: model.currentWaitTower != nil) { _, showing in
             if showing {
                 model.chatAttachmentPreview = nil
@@ -477,7 +488,7 @@ struct AskPanel: View {
 
     private var stopButton: some View {
         ChatComposerAction(icon: "stop.fill", label: model.isStoppingChat ? "Stopping…" : "Stop answer",
-                           disabled: model.isStoppingChat, action: stop)
+                           disabled: model.isStoppingChat, action: stop).help("Stop answer · ⌘.")
     }
 
     private func stop() { Task { await model.stopCurrentChat() } }
@@ -581,8 +592,9 @@ struct AskPanel: View {
                 sourcePickerPresented = false
                 return true
             }
-            if mentionQuery == nil, canStop {
-                stop()
+            if mentionQuery == nil {
+                focus.wrappedValue = nil
+                if let closeStudyPane { closeStudyPane() } else { model.closeRightPane() }
                 return true
             }
         }

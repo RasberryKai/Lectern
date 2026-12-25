@@ -211,7 +211,7 @@ extension JobRunner {
         let frozen = job
         let frozenUserMessage = userMessage
         try Task.checkCancellation()
-        _ = try await store.scopedLectureTransaction(moduleID: moduleID, lectureID: lectureID) { latest in
+        let queued = try await store.scopedLectureTransaction(moduleID: moduleID, lectureID: lectureID) { latest in
             try Task.checkCancellation()
             guard latest.pdfLayoutRevision == frozen.pdfLayoutRevision else { throw LectureError.staleSnapshot }
             if let currentPDFVersion { try ChatSlideAssetCache.verifySource(currentPDF, version: currentPDFVersion) }
@@ -231,7 +231,7 @@ extension JobRunner {
             latest.currentChat.messages.append(message); latest.currentChat.updatedAt = Date(); latest.jobs.append(frozen)
         }
         committed = true
-        emit(moduleID: moduleID, lectureID: lectureID, jobID: job.id, event: .stage("Queued"), isLectureChat: true)
+        emit(moduleID: moduleID, lectureID: lectureID, jobID: job.id, event: .stage("Queued"), isLectureChat: true, conversation: .init(job, in: queued.lecture))
         if let manifest = prepared.1 { await chatSlideAssets.retain(manifest) }
         if Task.isCancelled {
             try await stopLectureChat(moduleID: moduleID, lectureID: lectureID, jobID: job.id)
@@ -449,7 +449,7 @@ extension JobRunner {
         }
         let webReceipt = progress[work.job.id]?.webReceipt?.labeled(from: reply.message)
         trace.phase("lecture_persistence")
-        _ = try await store.scopedLectureTransaction(moduleID: work.moduleID, lectureID: work.lectureID) { lecture in
+        let landed = try await store.scopedLectureTransaction(moduleID: work.moduleID, lectureID: work.lectureID) { lecture in
             try Task.checkCancellation()
             guard let j = lecture.jobs.firstIndex(where: { $0.id == work.job.id }), lecture.jobs[j].state == .running, let destination = lecture.chatPath(work.job.threadID) else { throw LectureError.jobNotRunning(work.job.id) }
             var message = ChatMessage(role: .assistant, text: reply.message); message.editJobID = work.job.id; message.quiz = reply.quiz ?? []; message.read = response.read; message.searchedLecture = response.searchedLecture
@@ -489,6 +489,14 @@ extension JobRunner {
             lecture[keyPath: destination].messages.append(message); lecture[keyPath: destination].updatedAt = Date()
             lecture.jobs[j].state = .succeeded; lecture.jobs[j].usage = response.usage; lecture.jobs[j].finishedAt = Date()
             try Task.checkCancellation()
+        }
+        // The committed undo receipt excludes new cards, suggestions and no-op edits.
+        if let edits = landed.lecture.jobs.first(where: { $0.id == work.job.id })?.chatEditUndo {
+            progress[work.job.id]?.changedCardIDs = edits.compactMap { edit in
+                guard let card = landed.lecture.cards.first(where: { $0.id == edit.cardID }),
+                      card.front != edit.front || card.back != edit.back else { return nil }
+                return card.id
+            }
         }
         trace.record("lecture_chat_persisted", ["jobID": work.job.id.uuidString])
     }
@@ -629,7 +637,7 @@ extension JobRunner {
         }
         progress.removeValue(forKey: jobID)
         pending.append(Work(moduleID: moduleID, lectureID: lectureID, job: retry.result, request: snapshot.request, learningPointIDs: snapshot.learningPointIDs))
-        emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"), isLectureChat: true)
+        emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"), isLectureChat: true, conversation: .init(retry.result, in: retry.lecture))
         schedule()
     }
 }

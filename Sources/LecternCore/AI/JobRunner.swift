@@ -23,6 +23,25 @@ public struct JobProgress: Equatable, Sendable {
     public var activity: [JobActivity] = []
     var isLectureChat = false
 
+    /// Only metadata needed to find a running conversation once its pane goes away.
+    package struct Conversation: Equatable, Sendable {
+        package let id: UUID
+        package let title: String
+        package let startedAt: Date
+        package let createsCards: Bool
+
+        init?(_ job: Job, in lecture: Lecture) {
+            guard job.isLectureChat == true, let thread = job.threadID,
+                  let path = lecture.chatPath(thread) else { return nil }
+            id = thread
+            title = lecture[keyPath: path].title
+            startedAt = job.startedAt
+            createsCards = job.runsCardCreation
+        }
+    }
+    package var conversation: Conversation?
+    package var changedCardIDs: [UUID] = []
+
     public var webReceipt: ChatWebReceipt? {
         var seen = Set<URL>()
         let sources = activity.compactMap { step -> ChatWebSource? in
@@ -408,7 +427,7 @@ public actor JobRunner {
         let frozenJob = job
         let frozenThread = thread
         try Task.checkCancellation()
-        _ = try await store.updateLecture(moduleID: moduleID, lectureID: lectureID) { lecture in
+        let queued = try await store.updateLecture(moduleID: moduleID, lectureID: lectureID) { lecture in
             try Task.checkCancellation()
             guard lecture.pdfLayoutRevision == frozenJob.pdfLayoutRevision else { throw LectureError.staleSnapshot }
             if let expectedPrimaryPages, lecture.generationPages(includeCovered: includeCovered) != expectedPrimaryPages {
@@ -458,7 +477,8 @@ public actor JobRunner {
         }
         pending.append(Work(moduleID: moduleID, lectureID: lectureID, job: job, request: request,
                             learningPointIDs: pointIDs, generationDrafts: generationDrafts))
-        emit(moduleID: moduleID, lectureID: lectureID, jobID: job.id, event: .stage("Queued"), isLectureChat: job.isLectureChat == true)
+        emit(moduleID: moduleID, lectureID: lectureID, jobID: job.id, event: .stage("Queued"),
+             isLectureChat: job.isLectureChat == true, conversation: .init(job, in: queued))
         schedule()
         return job.id
     }
@@ -653,11 +673,13 @@ public actor JobRunner {
         guard files.contains(where: { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }) else { return nil }
         return directory.path
     }
-    func emit(moduleID: UUID, lectureID: UUID, jobID: UUID, event: AIEvent, warning: String? = nil, isLectureChat: Bool = false) {
+    func emit(moduleID: UUID, lectureID: UUID, jobID: UUID, event: AIEvent, warning: String? = nil,
+              isLectureChat: Bool = false, conversation: JobProgress.Conversation? = nil) {
         var value = progress[jobID] ?? JobProgress(moduleID: moduleID, lectureID: lectureID, jobID: jobID, stage: "Queued", streamedText: "")
         value.apply(event)
         if let warning { value.warning = warning }
-        if isLectureChat { value.isLectureChat = true }
+        if let conversation { value.conversation = conversation }
+        if isLectureChat || conversation != nil { value.isLectureChat = true }
         progress[jobID] = value; subscribers.values.forEach { $0.yield(value) }
     }
 
@@ -880,7 +902,7 @@ public actor JobRunner {
         job.state = .running; job.error = nil; job.finishedAt = nil
         let frozen = job
         try Task.checkCancellation()
-        _ = try await store.updateLecture(moduleID: moduleID, lectureID: lectureID) { lecture in
+        let queued = try await store.updateLecture(moduleID: moduleID, lectureID: lectureID) { lecture in
             try Task.checkCancellation()
             guard lecture.pdfLayoutRevision == frozen.pdfLayoutRevision else { throw LectureError.staleSnapshot }
             guard let i = lecture.jobs.firstIndex(where: { $0.id == jobID }), [.failed, .cancelled, .interrupted].contains(lecture.jobs[i].state) else { throw AIError.configuration("This job has already landed.") }
@@ -896,7 +918,8 @@ public actor JobRunner {
             throw CancellationError()
         }
         progress.removeValue(forKey: jobID)
-        emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"), isLectureChat: job.isLectureChat == true)
+        emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"),
+             isLectureChat: job.isLectureChat == true, conversation: .init(job, in: queued))
         pending.append(Work(moduleID: moduleID, lectureID: lectureID, job: job, request: request,
                             learningPointIDs: snapshot.learningPointIDs, generationDrafts: snapshot.pendingGenerationDrafts ?? []))
         schedule()

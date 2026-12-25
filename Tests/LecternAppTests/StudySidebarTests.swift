@@ -462,6 +462,33 @@ struct StudySidebarTests {
         #expect(model.lecture.cards == [first.card])
     }
 
+    @Test func backgroundChatWorksheetFixture() async throws {
+        guard let path = ProcessInfo.processInfo.environment["LECTERN_BACKGROUND_QA_FIXTURE"] else { return }
+        let fixture = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        try #require(fixture.deletingLastPathComponent().lastPathComponent == "fixtures" && fixture.lastPathComponent.count == 64)
+        let root = fixture.appendingPathComponent("Library")
+        try #require(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Integration workshop")
+        let source = fixture.appendingPathComponent("Synthetic.pdf")
+        var box = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let pdf = try #require(CGContext(source as CFURL, mediaBox: &box, nil))
+        pdf.beginPDFPage(nil)
+        pdf.textPosition = CGPoint(x: 24, y: 120)
+        CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: "Integration by parts")), pdf)
+        pdf.endPDFPage()
+        pdf.closePDF()
+        let cards = (1...38).map { index in
+            Card(sourcePages: [1], front: "Integration rule \(index)", back: "Explanation \(index).", verdict: .good)
+        }
+        var lecture = Lecture(moduleID: module.id, name: "Integrals", pageCount: 1, cards: cards)
+        lecture.viewPreferences.mode = .review
+        lecture.viewPreferences.selectedCardID = cards[35].id
+        _ = try await store.createLecture(lecture, sourceURL: source, slot: 1)
+        try Data().write(to: root.appendingPathComponent("lectern-ask-fixture"), options: .withoutOverwriting)
+    }
+
     private func waitFor(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while !condition(), ContinuousClock.now < deadline {
