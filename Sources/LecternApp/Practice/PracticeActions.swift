@@ -55,12 +55,46 @@ struct PracticePartsStrip: View {
     }
 }
 
+extension PracticeSession {
+    enum PrimaryAction: Equatable {
+        case accept(UUID, PracticeVerdict)
+        case proceed, withoutGrade
+    }
+
+    // Resolve the active visit, including checks that finished on another tab.
+    func primaryAction(for item: Item) -> PrimaryAction? {
+        guard isCurrent(item), !saving, !checking, grading == nil else { return nil }
+        if previouslyConfirmed { return .proceed }
+        guard let result else { return nil }
+        let choices = picks(item)
+        if result == .unassessed { return choices.isEmpty ? .withoutGrade : .proceed }
+        // A mixed deterministic result needs an explicit learner choice.
+        if review == nil && result == .partial { return nil }
+        if choices.count == 1, let choice = choices.first { return .accept(choice.0, choice.1) }
+        return .proceed
+    }
+
+    func perform(_ action: PrimaryAction, for item: Item, save: (PracticeAttempt) async throws -> Void) async {
+        guard primaryAction(for: item) == action else { return }
+        switch action {
+        case .withoutGrade:
+            await continueWithoutGrade(save: save)
+            return
+        case .accept(let skill, let grade):
+            choose(grade, skill: skill)
+        case .proceed:
+            if !previouslyConfirmed, review == nil { verdict = .partly }
+        }
+        await advance(save: save)
+    }
+}
+
 struct PracticeActions: View {
     @Bindable var session: PracticeSession
     let item: PracticeSession.Item
     let check: (Bool) -> Void
     let skip: () -> Void
-    let withoutGrade: () -> Void
+    let primary: () -> Void
     let advance: () -> Void
 
     private func grade(_ verdict: PracticeVerdict, skill: UUID) {
@@ -74,10 +108,6 @@ struct PracticeActions: View {
             PracticeGradeButton(verdict: value, selected: value == selected) { grade(value, skill: skill) }
                 .keyboardShortcut(value == .gotIt ? "1" : "2", modifiers: [])
         }
-        if let selected {
-            Button("Accept grade") { grade(selected, skill: skill) }
-                .keyboardShortcut(.defaultAction).frame(width: 0, height: 0).clipped().accessibilityHidden(true)
-        }
     }
 
     var body: some View {
@@ -85,7 +115,7 @@ struct PracticeActions: View {
             if session.previouslyConfirmed {
                 Text("Previously confirmed").foregroundStyle(Theme.quiet)
                 Spacer(minLength: 0)
-                Button("Continue", action: advance).buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
+                Button("Continue", action: primary).buttonStyle(PrimaryButtonStyle(size: .lg))
             } else if let result = session.result {
                 let picks = session.picks(item)
                 if result == .unassessed {
@@ -96,20 +126,17 @@ struct PracticeActions: View {
                         PracticeTool(title: "Check again", key: "R") { check(true) }.keyboardShortcut("r", modifiers: [])
                     }
                     if picks.isEmpty {
-                        PracticeTool(title: "Continue without a grade", key: "↩", action: withoutGrade).keyboardShortcut(.defaultAction)
+                        PracticeTool(title: "Continue without a grade", key: "↩", action: primary)
                     } else {
-                        Button("Continue", action: advance).buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
+                        Button("Continue", action: primary).buttonStyle(PrimaryButtonStyle(size: .lg))
                     }
                 } else {
                     if session.review == nil && result == .partial { pair(item.part.skillID, nil) }
                     else if picks.count == 1, let pick = picks.first { pair(pick.0, pick.1) }
                     else {
-                        Button {
-                            if session.review == nil { session.verdict = .partly }
-                            advance()
-                        } label: {
+                        Button(action: primary) {
                             HStack { Text("Continue"); ShortcutKey(text: "↩", primary: true) }
-                        }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
+                        }.buttonStyle(PrimaryButtonStyle(size: .lg))
                     }
                     Spacer(minLength: 0)
                     if result != .correct {

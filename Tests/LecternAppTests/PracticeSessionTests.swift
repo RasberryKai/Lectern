@@ -102,7 +102,7 @@ struct PracticeSessionTests {
 }
 
 extension PracticeSessionTests {
-    private func fixture(_ fields: [PracticeTask.Field]) throws -> PracticeSession {
+    private func fixture(_ fields: [PracticeTask.Field], hideB: Bool = false) throws -> PracticeSession {
         let skill = TopicMap.Part(title: "Skill", sources: [])
         let topic = TopicMap.Topic(title: "Topic", parts: [skill])
         var map = TopicMap()
@@ -115,6 +115,10 @@ extension PracticeSessionTests {
         }
         var record = PracticeRecord()
         record.tasks = [.init(source: "Test", title: "Test", facts: "", parts: parts)]
+        if hideB {
+            let hide = try PartProposal(command: "hide part b", task: record.tasks[0], revision: 0)
+            record.tasks[0].overlay = hide.next
+        }
         workspace.practice = record
         let scope = PracticeScope.topic(topic.id)
         #expect(PracticeSession.fixture(scope: scope, workspace: workspace) == nil)
@@ -290,6 +294,60 @@ extension PracticeSessionTests {
         let item = try #require(session.current)
         #expect(!PracticePresentation.needsPage(item, comparison: .ready))
         #expect(PracticePresentation.needsPage(item, comparison: .missingContext))
+    }
+
+    @Test func exerciseKeyboardScopeAndBoundaries() async throws {
+        let session = try fixture([.written, .written, .written], hideB: true)
+        var commands = 0
+        func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [], editing: Bool = false, held: Bool = false) throws -> Bool {
+            let text = code == Key.tab ? "\t" : "\r"
+            let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: held, keyCode: code))
+            return PracticePresentation.handleExerciseKey(key, editing: editing, session: session, select: { index, item in
+                #expect(session.isCurrent(item))
+                session.selectPart(index)
+            }, perform: { _, _ in commands += 1 })
+        }
+        session.answers = [.text("First draft")]
+        #expect(try !press(Key.returnKey, editing: true))
+        #expect(try !press(Key.returnKey))
+        #expect(try !press(Key.tab, .shift))
+        #expect(try !press(Key.tab, .control))
+        #expect(try press(Key.tab, held: true))
+        #expect(session.current?.index == 0)
+        #expect(try press(Key.tab, editing: true))
+        #expect(session.current?.index == 2)
+        #expect(try !press(Key.tab))
+        session.answers = [.text("Last draft")]
+        session.feedback = .init(marks: [true])
+        #expect(try !press(Key.returnKey, .command))
+        #expect(try !press(Key.returnKey, .shift))
+        #expect(try !press(Key.returnKey, editing: true))
+        #expect(try press(Key.returnKey, held: true))
+        #expect(commands == 0)
+        #expect(try press(Key.returnKey))
+        #expect(try press(Key.enter))
+        #expect(commands == 2)
+        #expect(try press(Key.tab, .shift))
+        #expect(session.current?.index == 0 && session.answers == [.text("First draft")])
+        #expect(try press(Key.tab))
+        #expect(session.result == .correct && session.answers == [.text("Last draft")])
+        session.feedback = .init(marks: [true, false])
+        #expect(try !press(Key.returnKey))
+        session.saving = true
+        #expect(try !press(Key.tab, .shift))
+        #expect(session.current?.index == 2 && session.position == 0)
+    }
+
+    @Test func singlePartTabUsesStandardFocusTraversal() throws {
+        let session = try fixture([.written])
+        for flags: NSEvent.ModifierFlags in [[], .shift] {
+            let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: 0, context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: Key.tab))
+            let handled = PracticePresentation.handleExerciseKey(key, editing: true, session: session,
+                select: { _, _ in Issue.record("No adjacent part") }, perform: { _, _ in Issue.record("No grade") })
+            #expect(!handled && session.position == 0)
+        }
     }
 
     @Test func escapeClearsEditorWithoutChangingPractice() async throws {

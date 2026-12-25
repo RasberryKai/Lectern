@@ -3,6 +3,7 @@ import SwiftUI
 
 struct PracticeScreen: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.isEnabled) private var enabled
     @Bindable var session: PracticeSession
     @State private var editingParts = false
     @State private var figures = PracticeFigureCache()
@@ -79,8 +80,12 @@ struct PracticeScreen: View {
                 }
             }
             .background(KeyMonitor(allowsShortcutsInReadOnlyText: true) { event, editing in
-                guard preview == nil, !editingParts else { return false }
-                return PracticePresentation.handleEscape(event, editing: editing)
+                guard enabled, preview == nil, !editingParts else { return false }
+                if PracticePresentation.handleEscape(event, editing: editing) { return true }
+                guard !showingSkills, event.window?.isKeyWindow == true,
+                      RunLoop.current.currentMode != .eventTracking else { return false }
+                return PracticePresentation.handleExerciseKey(event, editing: editing, session: session,
+                    select: select, perform: { action, item in advance(item, action: action) })
             })
             .onChange(of: session.current?.key, initial: true) { prepareExercise() }
             .onChange(of: app.settingsLoaded) { prepareExercise() }
@@ -282,8 +287,9 @@ struct PracticeScreen: View {
             }
             rule
             PracticeActions(session: session, item: item, check: { check(item, retry: $0) },
-                            skip: { leave(ending: false) }, withoutGrade: { advance(item, withoutGrade: true) },
-                            advance: { advance(item) })
+                            skip: { leave(ending: false) }, primary: {
+                                if let action = session.primaryAction(for: item) { advance(item, action: action) }
+                            }, advance: { advance(item) })
         }.padding(26)
     }
 
@@ -342,12 +348,12 @@ struct PracticeScreen: View {
         }
     }
 
-    private func advance(_ item: PracticeSession.Item, withoutGrade: Bool = false) {
+    private func advance(_ item: PracticeSession.Item, action: PracticeSession.PrimaryAction? = nil) {
         showingSkills = false
         Task {
             guard session.isCurrent(item) else { return }
-            if withoutGrade {
-                await session.continueWithoutGrade { try await session.save($0, controller: controller, store: app.store) }
+            if let action {
+                await session.perform(action, for: item) { try await session.save($0, controller: controller, store: app.store) }
             } else {
                 await session.advance { try await session.save($0, controller: controller, store: app.store) }
             }

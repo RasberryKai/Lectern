@@ -33,6 +33,33 @@ enum PracticePresentation {
             /(?i)\b(?:fig\.|figure|diagram|graph|chart|table|illustration|exhibit|plot|image)\s*(?:\d+|below|above|provided|shown)\b/)
     }
 
+    // The screen owns the shortcut so SwiftUI can reuse the footer across visits.
+    @MainActor static func handleExerciseKey(
+        _ event: NSEvent, editing: Bool, session: PracticeSession,
+        select: (Int, PracticeSession.Item) -> Void,
+        perform: (PracticeSession.PrimaryAction, PracticeSession.Item) -> Void
+    ) -> Bool {
+        guard event.keyCode == Key.tab || Key.isReturn(event) else { return false }
+        let modifiers = Key.modifiers(event)
+        // Holding Return on the final grade must not activate the recap's default button.
+        if Key.isReturn(event), modifiers.isEmpty, !editing, event.isARepeat { return true }
+        guard let item = session.current, !session.saving,
+              !(event.window?.firstResponder is NSPopUpButton),
+              (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        if event.keyCode == Key.tab, modifiers.isEmpty || modifiers == .shift {
+            let parts = item.task.visibleParts
+            guard parts.count > 1, let position = parts.firstIndex(of: item.index) else { return false }
+            let next = position + (modifiers == .shift ? -1 : 1)
+            guard parts.indices.contains(next) else { return false }
+            if !event.isARepeat { select(parts[next], item) }
+            return true
+        }
+        guard Key.isReturn(event), modifiers.isEmpty, !editing,
+              let action = session.primaryAction(for: item) else { return false }
+        perform(action, item)
+        return true
+    }
+
     // KeyMonitor already scopes events to this window and excludes sheets and modals.
     static func handleEscape(_ event: NSEvent, editing: Bool) -> Bool {
         guard event.keyCode == Key.escape, Key.modifiers(event).isEmpty, let window = event.window else { return false }

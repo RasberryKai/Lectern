@@ -81,7 +81,7 @@ private actor DelayedGrade: AIProvider {
         }
     }
 
-    private func lab(_ root: URL, multipart: Bool = false) async throws -> Lab {
+    private func lab(_ root: URL, multipart: Bool = false, fourParts: Bool = false) async throws -> Lab {
         let store = LibraryStore(rootURL: root)
         try await store.initializeEmptyLibrary()
         let created = try await store.createModule(name: "Cost accounting")
@@ -94,7 +94,8 @@ private actor DelayedGrade: AIProvider {
         let lecture = try await store.importPDF(from: url, moduleID: configured.id)
         let module = try await store.loadModule(moduleID: configured.id)
         let digest = try LibraryLayout.assetHash(store.sourceURL(moduleID: module.id, lectureID: lecture.id))
-        let prompt = multipart ? "Price 20, variable cost 12, fixed costs 120. (a) Find the unit margin. (b) Use your result to find break-even volume." : question
+        let extra = fourParts ? " (c) Verify the margin. (d) Explain your result." : ""
+        let prompt = multipart ? "Price 20, variable cost 12, fixed costs 120. (a) Find the unit margin. (b) Use your result to find break-even volume." + extra : question
         let sheet = try CitedPracticeTests().pdf([prompt])
         let file = PracticeFile(name: "Costs", kind: .exercises, questions: [.init(page: 1, text: prompt, type: "Exercise")],
                                 pageCount: 1, digest: PromptBuilder.hash(sheet))
@@ -114,7 +115,8 @@ private actor DelayedGrade: AIProvider {
             map.material = [file.id: .exercises]
             workspace.map = map
             if multipart {
-                workspace.files[0].layouts = [0: ExerciseLayout(partStarts: ["(a) Find", "(b) Use"], mathSpans: [])]
+                let starts = ["(a) Find", "(b) Use"] + (fourParts ? ["(c) Verify", "(d) Explain"] : [])
+                workspace.files[0].layouts = [0: ExerciseLayout(partStarts: starts, mathSpans: [])]
             }
             workspace.files[0].review = .init(finished: true)
         }
@@ -137,6 +139,63 @@ private actor DelayedGrade: AIProvider {
         return String(decoding: try JSONSerialization.data(withJSONObject: ["rating": uncertain ? "unassessed" : "partial", "feedback": "Check the unit margin.", "observations": results], options: [.withoutEscapingSlashes]), as: UTF8.self)
     }
 
+    @Test func returnFollowsBackgroundChecksAcrossVisits() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await lab(root.appendingPathComponent("Library"), multipart: true, fourParts: true)
+        let session = try await lab.open()
+        let provider = PausedPracticeProvider()
+        let runner = JobRunner(store: lab.store, providers: [provider])
+        let first = try #require(session.current)
+        try #require(first.task.visibleParts == [0,1,2,3])
+        session.prepareReference(first, controller: lab.controller, runner: runner, backend: .claudeCLI, model: "opus")
+        try await provider.waitFor(1)
+        let refs = (1...4).map { ["part": $0, "sufficientContext": true, "workedAnswer": "Subtract twelve."] as [String: Any] }
+        await provider.release(1, with: String(decoding: try JSONSerialization.data(withJSONObject: ["parts": refs]), as: UTF8.self))
+        var checks = [Task<Void, Never>]()
+        var replies = [String]()
+        for i in 0..<3 {
+            let item = try #require(session.current)
+            session.answers = [.text(work)]
+            await session.checkAnswer(item, controller: lab.controller, module: lab.module, runner: runner,
+                                      backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)?.value
+            checks.append(try #require(session.grading))
+            #expect(session.primaryAction(for: item) == nil)
+            replies.append(try diagnosis(session))
+            session.selectPart(i + 1)
+        }
+        session.answers = [.text("Draft on D")]
+        for i in 0..<3 {
+            try await provider.waitFor(i + 2)
+            await provider.release(i + 2, with: replies[i])
+            await checks[i].value
+        }
+        #expect(session.current?.index == 3 && session.responses.isEmpty)
+        session.selectPart(0)
+        let stale = try #require(session.current)
+        let oldAction = try #require(session.primaryAction(for: stale))
+        session.selectPart(3)
+        session.selectPart(0)
+        await session.perform(oldAction, for: stale) { _ in Issue.record("Stale visit") }
+        #expect(session.responses.isEmpty)
+        for i in 0..<3 {
+            let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: Key.returnKey))
+            var request: (PracticeSession.PrimaryAction, PracticeSession.Item)?
+            let handled = PracticePresentation.handleExerciseKey(key, editing: false, session: session,
+                select: { _, _ in Issue.record("Return moved without confirmation") }, perform: { request = ($0, $1) })
+            #expect(handled)
+            let (action, item) = try #require(request)
+            #expect(item.index == i && session.result == .partial)
+            await session.perform(action, for: item) { _ in Issue.record("D unfinished") }
+            #expect(session.current?.index == i + 1 && session.responses.count == i + 1)
+            #expect(session.responses[i]?.observations?.first?.verdict == .missed)
+        }
+        #expect(session.answers == [.text("Draft on D")] && session.finished.isEmpty)
+        #expect(await provider.requests.count == 4)
+    }
+
     @Test func moduleEvidence() async throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
@@ -146,7 +205,8 @@ private actor DelayedGrade: AIProvider {
             try #require(fixture.deletingLastPathComponent().lastPathComponent == "fixtures" && fixture.lastPathComponent.count == 64)
             let root = fixture.appendingPathComponent("Library")
             try #require(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
-            _ = try await lab(root, multipart: ProcessInfo.processInfo.environment["LECTERN_MULTIPART_QA"] == "1")
+            let parts = ProcessInfo.processInfo.environment["LECTERN_MULTIPART_QA"]
+            _ = try await lab(root, multipart: parts == "1" || parts == "4", fourParts: parts == "4")
             try Data(margin.id.uuidString.utf8).write(to: root.appendingPathComponent("lectern-format-target"))
             try Data().write(to: root.appendingPathComponent("lectern-ask-fixture"))
             return
@@ -404,7 +464,9 @@ private actor DelayedGrade: AIProvider {
         #expect(session.review?.assessment?.feedback.contains("power rule") == true)
         #expect(session.review?.rows.first?.verdict == nil && session.verdict == nil)
         #expect(try await store.workspace(module.id).practice == nil)
-        await session.advance { _ in Issue.record("Part A remains unanswered") }
+        let checked = try #require(session.current)
+        #expect(session.primaryAction(for: checked) == .proceed)
+        await session.perform(.proceed, for: checked) { _ in Issue.record("Part A remains unanswered") }
         #expect(session.responses[1]?.observations?.first?.verdict == nil)
         session.selectPart(1)
         #expect(session.review?.assessment?.rating == .correct)

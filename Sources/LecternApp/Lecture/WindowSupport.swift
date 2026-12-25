@@ -139,6 +139,7 @@ final class KeyMonitorView: NSView {
 enum Key {
     static let returnKey: UInt16 = 36
     static let enter: UInt16 = 76
+    static let tab: UInt16 = 48
     static let escape: UInt16 = 53
     static let space: UInt16 = 49
     static let left: UInt16 = 123
