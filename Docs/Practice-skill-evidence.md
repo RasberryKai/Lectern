@@ -14,6 +14,8 @@ For example, with a price of 20, variable cost 12 and fixed costs 120, a learner
 
 The round starts with linked worksheets. A confirmed, independent Got it covers that skill for this round. A later miss puts it back in focus. An unassessed row gives no credit and leaves existing evidence alone. A mixed exercise can count for several skills, each from its own confirmed row. Skills already Solid start covered. Practice more can start another round on an already Solid topic.
 
+Generated exercises can have a shared setup and separate questions. Each part carries its own worked solution, private key and rubric rows. A prerequisite can receive answer feedback without changing any skill. Only visible skills from the selected topic can receive a grade. Older questions keep their original presentation unless their lettered prompts, solutions and rubric steps match unambiguously.
+
 After the worksheets, Lectern prefers compatible saved exercises for the remaining skills. It holds at most one upcoming exercise. While a generated question is open, it can prepare another skill. If only that question’s target remains, it waits for the result before generating another exercise. There is no lifetime limit on topic follow-ups.
 
 An invalid draft gets one replacement attempt. The preparation limit is 60 seconds. If the source is missing, the provider fails, preparation times out or the replacement fails validation, use **Retry** or **Finish here**. Completed answers stay saved. Completing a round does not by itself make a skill Solid.

@@ -170,9 +170,11 @@ struct PracticeScreen: View {
     private func working(_ item: PracticeSession.Item) -> some View {
         let file = controller.workspace.files.first { $0.id == item.fileID }
         let figures = file.map { session.visuals(item, file: $0).images } ?? []
-        let stem = item.fileID == nil ? (session.variant == nil ? item.task.facts : "") : PracticePresentation.context(item.task)
+        let generatedParts = session.variant != nil && item.task.parts.count > 1
+        let stem = item.fileID != nil ? PracticePresentation.context(item.task)
+            : (session.variant == nil || generatedParts ? item.task.facts : "")
         let shared = figures.filter { $0.shared && item.task.parts.count > 1 }
-        let isCase = !item.task.table.isEmpty || !shared.isEmpty || stem.count > 120 || stem.contains("\n")
+        let isCase = (generatedParts && !stem.isEmpty) || !item.task.table.isEmpty || !shared.isEmpty || stem.count > 120 || stem.contains("\n")
         return GeometryReader { proxy in
             let narrow = proxy.size.width < 1040
             let height = max(320, min(690, proxy.size.height - 74 - (narrow && isCase ? (caseOpen ? 214 : 52) : 0)))
@@ -288,7 +290,7 @@ struct PracticeScreen: View {
     private func tools(_ item: PracticeSession.Item, file: PracticeFile?) -> some View {
         VStack(spacing: 4) {
             HStack(spacing: 18) {
-                if item.fileID != nil || session.variant != nil {
+                if item.fileID != nil || (session.variant != nil && item.task.parts.count == 1) {
                     PracticeTool(title: "Edit exercise") { editingParts = true }
                         .disabled(session.saving || session.hasPendingChecks)
                 }

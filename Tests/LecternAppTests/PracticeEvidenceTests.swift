@@ -707,6 +707,107 @@ private actor DelayedGrade: AIProvider {
         #expect(PracticeRecord.results(session.finished) == [margin.id: .missed, volume.id: .gotIt])
     }
 
+    @Test func generatedPartsKeepSeparateKeysAndTopicEvidence() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let lab = try await lab(temp.appendingPathComponent("Library"))
+        let outsider = TopicMap.Part(title: "Other topic only", sources: [])
+        let other = TopicMap.Topic(title: "Unrelated worksheet", parts: [outsider])
+        lab.controller.workspace = try await lab.store.changeWorkspace(lab.module.id) { @Sendable value, _ in
+            value.map?.contents.topics.append(other)
+            value.map?.contents.evidence.append(.init(fileID: value.files[0].id, question: 1, partID: outsider.id))
+            value.map?.contents.topics[0].parts[2].hidden = true
+        }
+        let opened = try await PracticeSession.openLinked(.topic(lab.topic.id), store: lab.store,
+            controller: lab.controller, topicModule: lab.module)
+        let session = try #require(opened)
+        let round = try #require(session.round)
+        defer { round.stop() }
+        #expect(round.skills == [margin.id])
+        let file = try #require(session.current)
+        #expect(file.part.rubrics?.map(\.skillID) == [margin.id, volume.id])
+        session.answers = [.text(work)]
+        await session.submit()
+        session.choose(.missed, skill: margin.id)
+        await lab.save(session)
+        let baseline = lab.controller.workspace
+        func scope(_ workspace: ModuleWorkspace, target: UUID) -> VariantScope? {
+            VariantScope(module: lab.module, workspace: workspace, catalog: PracticeCatalog(workspace),
+                         topicID: lab.topic.id, skillID: target, topicFocus: [target])
+        }
+        #expect(scope(baseline, target: outsider.id) == nil && scope(baseline, target: unrelated.id) == nil)
+        let choice = try #require(scope(baseline, target: margin.id))
+        let context = #"A shop sells an item at \(20\) euros. Variable cost is \(12\) and fixed costs are \(120\)."#
+        let content = #"""
+        {"skill":"\#(margin.id)","context":"A shop sells an item at \\(20\\) euros. Variable cost is \\(12\\) and fixed costs are \\(120\\).","sources":[1],"parts":[
+          {"question":"Find the unit margin.","solution":"Subtract twelve from twenty to obtain eight.","key":{"kind":"number","value":"8"},"rubrics":[{"skill":"\#(margin.id)","step":"unit margin","criterion":"Subtract the variable cost from the price.","source":1}]},
+          {"question":"Find the break-even volume.","solution":"Divide the fixed costs by eight to obtain fifteen.","key":{"kind":"number","value":"15"},"rubrics":[{"skill":"\#(volume.id)","step":"break-even volume","criterion":"Divide rent by the margin.","source":1}]},
+          {"question":"Write the volume as a decimal.","solution":"The decimal value is fifteen.","key":{"kind":"number","value":"15"},"rubrics":[]}]}
+        """#
+        for invalid in [content.replacingOccurrences(of: volume.id.uuidString, with: outsider.id.uuidString),
+                        content.replacingOccurrences(of: volume.id.uuidString, with: unrelated.id.uuidString),
+                        content.replacingOccurrences(of: #""step":"unit margin""#, with: #""step":"break-even volume""#),
+                        content.replacingOccurrences(of: #""value":"8""#, with: #""value":"NaN""#),
+                        content.replacingOccurrences(of: #""source":1"#, with: #""source":2"#)] {
+            let fake = FakeAIProvider(responses: [.init(content: invalid)])
+            await #expect(throws: VariantFailure.self) {
+                try await JobRunner(store: lab.store, providers: [fake]).practiceVariant(choice, backend: .claudeCLI, model: "opus")
+            }
+        }
+        #expect(try await lab.store.workspace(lab.module.id) == baseline)
+        let provider = PausedPracticeProvider()
+        let runner = JobRunner(store: lab.store, providers: [provider])
+        await provider.release(1, with: content)
+        round.drive(session, controller: lab.controller, module: lab.module, runner: runner, store: lab.store,
+                    backend: .claudeCLI, model: "opus")
+        for _ in 0..<500 where session.variant == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let variant = try #require(session.variant)
+        let task = variant.task
+        #expect(task.facts == context && task.parts.count == 3)
+        #expect(task.parts.indices.map { PracticeRun.part(task, $0) } == ["A","B","C"])
+        #expect(task.parts.map { $0.rubrics?.map(\.skillID) ?? [] } == [[margin.id],[volume.id],[]])
+        let reopened = try await LibraryStore(rootURL: lab.store.rootURL).workspace(lab.module.id)
+        let pending = try #require(scope(reopened, target: margin.id))
+        let (same, _) = try await runner.practiceVariant(pending, backend: .claudeCLI, model: "opus")
+        #expect(same.task == task && same.id == variant.id)
+        #expect(await provider.requests.count == 1)
+        #expect(await provider.requests.first?.prompt.contains(outsider.id.uuidString) == false)
+        let first = try #require(session.current)
+        session.answers = [.text("20 - 12 = 8")]
+        await session.checkAnswer(first, controller: lab.controller, module: lab.module, runner: runner,
+                                  backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)?.value
+        let grading = try #require(session.grading)
+        try await provider.waitFor(2)
+        let input = try #require(await provider.requests.last)
+        #expect(input.prompt.contains("Subtract twelve") && !input.prompt.contains("Divide the fixed"))
+        #expect(input.prompt.contains("Generated key (verify independently): 8") && !input.prompt.contains(volume.id.uuidString))
+        let row = try #require(first.part.rubrics?.first)
+        session.selectPart(1)
+        session.answers = [.text("15")]
+        await provider.release(2, with: #"{"rating":"correct","feedback":"Correct subtraction.","observations":[{"id":"\#(row.id)","skillID":"\#(margin.id)","decision":"correct","certain":true,"quote":"20 - 12 = 8","reason":"Correct method."}]}"#)
+        await grading.value
+        #expect(session.answers == [.text("15")] && session.result == nil)
+        session.selectPart(0)
+        #expect(session.result == .correct && session.linked(first) == [margin.id])
+        await lab.save(session)
+        #expect(session.answers == [.text("15")])
+        await session.submit()
+        session.choose(.missed, skill: volume.id)
+        await lab.save(session)
+        let last = try #require(session.current)
+        #expect(last.index == 2 && session.linked(last).isEmpty)
+        session.answers = [.text("15.0")]
+        await session.submit()
+        await lab.save(session)
+        let record = try #require(try await lab.store.workspace(lab.module.id).practice)
+        let attempt = try #require(record.attempts.last)
+        #expect(attempt.taskID == task.id && attempt.responses.count == 3)
+        #expect(PracticeRecord.results([attempt]) == [margin.id: .gotIt, volume.id: .missed])
+        #expect(!record.goodSessions.keys.contains(outsider.id) && !record.goodSessions.keys.contains(unrelated.id))
+        #expect(await provider.requests.count == 2)
+    }
+
     @Test func generatedMixedExercise() async throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)

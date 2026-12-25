@@ -79,7 +79,7 @@ struct PracticeRun {
     }
 
     static func part(_ task: PracticeTask, _ index: Int) -> String {
-        if task.source == "AI-generated exercise" { return "AI" }
+        if task.source == "AI-generated exercise", task.parts.count == 1 { return "AI" }
         guard task.visibleParts.count > 1 else { return "" }
         return String("ABCDEFGHIJKLMNOPQRSTUVWXYZ".dropFirst(index).prefix(1))
     }

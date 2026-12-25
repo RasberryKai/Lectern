@@ -42,6 +42,9 @@ package struct PracticeSubmission: Sendable, Equatable {
         rubrics = task.parts[index].rubrics ?? []
         answer = work
         solution = generated ? task.parts[index].solution : nil
+        if generated, let key = task.parts[index].generatedKey, key.kind != .written {
+            solution = task.parts[index].solution + "\nGenerated key (verify independently): " + key.value
+        }
         self.earlier = task.visibleParts.filter { $0 < index }.compactMap { i in
             guard let previous = earlier[i], !previous.helped, let text = previous.submittedText else { return nil }
             return Step(question: task.parts[i].prompt, work: text)

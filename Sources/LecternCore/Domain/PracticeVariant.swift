@@ -17,7 +17,45 @@ package struct PracticeVariant: Codable, Equatable, Identifiable, Sendable {
     package var matchedKey: Bool? = nil
     var rubrics: [PracticeRubric]? = nil
 
+    struct Part: Codable, Equatable, Sendable {
+        let question, solution: String
+        let key: VariantAnswer
+        let rubrics: [PracticeRubric]
+    }
+    var context: String? = nil
+    var parts: [Part]? = nil
+    var criteria: [PracticeRubric]? { parts?.flatMap(\.rubrics) ?? rubrics }
+
+    // A legacy single solution or shared criterion cannot safely grade several
+    // answers. Only project explicitly paired, lettered solutions and unique steps.
+    private var legacyParts: (String, [Part])? {
+        guard let rubrics, let questions = ExerciseStatement(question, type: "written"),
+              let answers = ExerciseStatement("Solutions:\n" + solution, type: "written"),
+              answers.stem == "Solutions:", questions.prompts.count == answers.prompts.count,
+              questions.prompts.count <= 26 else { return nil }
+        var mapped = Array(repeating: [PracticeRubric](), count: questions.prompts.count)
+        for row in rubrics {
+            let matches = questions.prompts.indices.filter { questions.prompts[$0].contains(row.step) }
+            guard matches.count == 1, let index = matches.first, !questions.stem.contains(row.step) else { return nil }
+            mapped[index].append(PracticeRubric(task: id, part: index, skill: row.skillID, title: row.title,
+                                               step: row.step, criterion: row.criterion, source: row.source))
+        }
+        guard mapped.allSatisfy({ !$0.isEmpty }) else { return nil }
+        return (questions.stem, mapped.indices.map { index in
+            Part(question: questions.prompts[index], solution: answers.prompts[index],
+                 key: .init(kind: .written, value: ""), rubrics: mapped[index])
+        })
+    }
+
     package var task: PracticeTask {
+        let split = parts.map { (context ?? "", $0) } ?? legacyParts
+        if let (stem, steps) = split, steps.count > 1 {
+            return .init(id: id, source: "AI-generated exercise", title: title, facts: stem,
+                         parts: steps.map { step in
+                .init(skillID: step.rubrics.first?.skillID ?? skillID, name: "Practice", prompt: step.question,
+                      hint: "", solution: step.solution, field: .written, rubrics: step.rubrics, generatedKey: step.key)
+            })
+        }
         let criteria = rubrics ?? [PracticeRubric(task: id, part: 0, skill: skillID, title: title,
                                                  step: question, criterion: title)]
         return .init(id: id, source: "AI-generated exercise", title: title, facts: references.first?.lectureDigest == nil ? "Based on your linked exercises" : "Based on cited lecture slides",
@@ -75,12 +113,12 @@ package struct VariantScope: Sendable {
         guard !refs.isEmpty else { return nil }
         let names = Dictionary(uniqueKeysWithValues: topic.visibleSkills.map { ($0.id, $0.title) })
         candidates = names
-        let history = (workspace.variants ?? []).filter { $0.skillID == skillID }
+        let history = (workspace.variants ?? []).filter { $0.topicID == topicID && $0.skillID == skillID }
         let fingerprint = Self.preferenceID(module)
         let existing = history.last {
             !completed.contains($0.id) && !presented.contains($0.id) && $0.preferences == fingerprint && $0.topicID == topicID &&
             $0.title == skill.title && $0.inventory == refs.map(\.taskID) &&
-            $0.rubrics?.allSatisfy { names[$0.skillID] == $0.title } != false
+            $0.criteria?.allSatisfy { names[$0.skillID] == $0.title } != false
         }
         let inventory = refs.map(\.taskID)
         guard topicFocus != nil || existing != nil || history.filter({ $0.inventory == inventory }).count < 3 else { return nil }
@@ -135,8 +173,8 @@ extension LibraryStore {
                                              topicID: scope.topicID, skillID: scope.skillID, presented: scope.presented, topicFocus: scope.topicFocus),
                   current.pending == nil, current.preferences == scope.preferences,
                   current.references == scope.references, current.candidates == scope.candidates,
-                  candidate.rubrics?.contains(where: { $0.skillID == scope.skillID }) == true,
-                  candidate.rubrics?.allSatisfy({ current.candidates[$0.skillID] == $0.title }) == true else { throw LectureError.staleSnapshot }
+                  candidate.criteria?.contains(where: { $0.skillID == scope.skillID }) == true,
+                  candidate.criteria?.allSatisfy({ current.candidates[$0.skillID] == $0.title }) == true else { throw LectureError.staleSnapshot }
             workspace.variants = (workspace.variants ?? []) + [candidate]
         }
     }

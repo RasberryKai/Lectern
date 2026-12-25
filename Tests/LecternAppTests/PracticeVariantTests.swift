@@ -14,7 +14,7 @@ import Testing
             let fields = try #require(schema as? [String: Any])
             let required = try #require(fields["required"] as? [String])
             #expect(required.contains("coverage") == (backend == .codexCLI))
-            #expect(Set(required).subtracting(["coverage"]) == ["skill", "question", "solution", "key", "sources", "rubrics"])
+            #expect(Set(required).subtracting(["coverage", "context"]) == ["skill", "sources", "parts"])
             if backend == .codexCLI {
                 let properties = try #require(fields["properties"] as? [String: [String: Any]])
                 #expect(properties["coverage"]?["type"] as? [String] == ["string", "null"])
@@ -34,6 +34,27 @@ import Testing
         }
         #expect(try decode(#""coverage":"  Count  ","#).coverageLabel(for: "Add") == "Count")
         #expect(throws: (any Error).self) { try decode(#""unexpected":true,"#) }
+    }
+
+    @Test func legacyPromptsRequirePairedSolutionsAndDistinctRubrics() throws {
+        let id = UUID(), skill = UUID(), other = UUID()
+        let prompt = #"Given \(x=2\): (a) Add three to x. (b) Double that result."#
+        func variant(_ solution: String, step: String = "Double that") -> PracticeVariant {
+            PracticeVariant(id: id, topicID: UUID(), skillID: skill, title: "Add", preferences: "",
+                inventory: [], references: [], question: prompt, solution: solution, coverage: "Arithmetic",
+                rubrics: [.init(task: id, part: 0, skill: skill, title: "Add", step: "Add three", criterion: "Add correctly."),
+                          .init(task: id, part: 0, skill: other, title: "Double", step: step, criterion: "Multiply by two.")])
+        }
+        let solution = "(a) The sum is five. (b) The product is ten."
+        let paired = variant(solution)
+        let old = try JSONEncoder().encode(paired)
+        let decoded = try JSONDecoder().decode(PracticeVariant.self, from: old)
+        #expect(decoded == paired && decoded.parts == nil && decoded.task.id == id)
+        #expect(decoded.task.parts.map(\.solution) == ["The sum is five.", "The product is ten."])
+        #expect(decoded.task.parts.last?.rubrics?.first?.id == "\(id)/1/\(other)")
+        for ambiguous in [variant("Five then ten."), variant(solution, step: "Both"), variant("(b) Five. (a) Ten.")] {
+            #expect(ambiguous.task.parts.count == 1 && ambiguous.task.parts.first?.prompt == prompt)
+        }
     }
 
     @Test func keyFormat() {

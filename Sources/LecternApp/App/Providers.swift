@@ -148,6 +148,14 @@ actor AskFixtureProvider: AIProvider {
                        let skills = try? JSONDecoder().decode([[String: String]].self, from: Data(line.utf8)),
                        let margin = skills.first(where: { $0["name"] == "Contribution margin" })?["id"],
                        let volume = skills.first(where: { $0["name"] == "Break-even volume" })?["id"] {
+                        if request.prompt.contains("variable cost 12"), schema.contains(#""parts""#) {
+                            return AIResponse(content: #"""
+                            {"skill":"\#(goal)","context":"A shop sells items at \\(20\\) euros each, with variable cost 12 and fixed costs of \\(120\\) euros.","sources":[1],"parts":[
+                                {"question":"Find the unit margin.","solution":"Subtract twelve from twenty to get eight euros.","key":{"kind":"number","value":"8"},"rubrics":[{"skill":"\#(margin)","step":"unit margin","criterion":"Subtract cost from price.","source":1}]},
+                                {"question":"Find the break-even volume.","solution":"Divide rent by eight to get fifteen.","key":{"kind":"number","value":"15"},"rubrics":[{"skill":"\#(volume)","step":"break-even volume","criterion":"Divide fixed costs by the margin.","source":1}]},
+                                {"question":"Express the volume as a decimal.","solution":"The volume is fifteen units.","key":{"kind":"number","value":"15"},"rubrics":[]}]}
+                            """#)
+                        }
                         return AIResponse(content: #"{"skill":"\#(goal)","coverage":"shop rent","question":"A shop charges 20 per item, pays 12 for each unit and owes 120 in rent. Show the unit margin and sales needed to cover rent.","key":{"kind":"number","value":"15"},"sources":[1],"solution":"The unit margin is 8. Dividing 120 by 8 gives 15 sales.","rubrics":[{"skill":"\#(margin)","step":"unit margin","criterion":"Subtract variable cost from the unit price.","source":1},{"skill":"\#(volume)","step":"sales needed","criterion":"Divide rent by the margin, accepting an earlier margin error.","source":1}]}"#)
                     }
                     if request.prompt.contains("Poisson counts") {

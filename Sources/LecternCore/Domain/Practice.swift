@@ -20,6 +20,7 @@ public struct PracticeTask: Codable, Equatable, Identifiable, Sendable {
         public var field: Field
         public var given: String?
         package var rubrics: [PracticeRubric]? = nil
+        var generatedKey: VariantAnswer? = nil
     }
 
     public var id = UUID()
@@ -273,7 +274,11 @@ extension LibraryStore {
                                            presented: Set(variant.inventory).union(skippedVariants))
                 let ownsVariant = attempt.scope == .topic(variant.topicID) ||
                     (attempt.scope == .module && attempt.owner == variant.topicID)
-                guard ownsVariant, attempt.verdict != .partly || attempt.responses.first?.observations != nil,
+                let material = variant.task
+                let validGrades = material.parts.count == 1
+                    ? attempt.verdict != .partly || attempt.responses.first?.observations != nil
+                    : attempt.responses.contains(where: \.hasWork) && attempt.responses.allSatisfy { !$0.hasWork || $0.observations != nil }
+                guard ownsVariant, validGrades,
                       current?.pending == variant || record.attempts.contains(attempt) else { throw LectureError.staleSnapshot }
                 for ref in variant.references {
                     if let digest = ref.lectureDigest {
@@ -288,7 +293,7 @@ extension LibraryStore {
                               PromptBuilder.hash(pdf) == file.digest else { throw LectureError.staleSnapshot }
                     }
                 }
-                try record.append(attempt, material: [variant.task])
+                try record.append(attempt, material: [material])
             } else {
                 guard attempt.scope != .module else { throw LectureError.staleSnapshot }
                 try record.append(attempt)

@@ -13,7 +13,7 @@ private func rejected(_ reason: StaticString) -> VariantFailure {
 }
 
 /// Validate the format of the generated key. It is not an independent grading reference.
-struct VariantAnswer: Codable, Sendable {
+struct VariantAnswer: Codable, Equatable, Sendable {
     enum Kind: String, Codable { case number, date, written }
     let kind: Kind
     let value: String
@@ -40,25 +40,49 @@ struct VariantAnswer: Codable, Sendable {
 struct VariantDraft: Decodable, Sendable {
     let skill: UUID
     private let coverage: String?
-    let question, solution: String
-    let key: VariantAnswer
+    let context: String
+    let parts: [Part]
     let sources: [Int]
-    let rubrics: [Criterion]
 
-    private enum CodingKeys: CodingKey { case skill, coverage, question, solution, key, sources, rubrics }
+    fileprivate enum CodingKeys: CodingKey { case skill, coverage, context, parts, question, solution, key, sources, rubrics }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        var fields: Set<String> = ["skill", "question", "solution", "key", "sources", "rubrics"]
+        var fields: Set<String> = ["skill", "sources"]
         if values.contains(.coverage) { fields.insert("coverage") }
-        try PracticeObject.check(decoder, fields)
         skill = try values.decode(UUID.self, forKey: .skill)
         coverage = try? values.decode(String.self, forKey: .coverage)
-        question = try values.decode(String.self, forKey: .question)
-        solution = try values.decode(String.self, forKey: .solution)
-        key = try values.decode(VariantAnswer.self, forKey: .key)
         sources = try values.decode([Int].self, forKey: .sources)
-        rubrics = try values.decode([Criterion].self, forKey: .rubrics)
+        if values.contains(.parts) {
+            fields.insert("parts")
+            if values.contains(.context) { fields.insert("context") }
+            context = try values.decodeIfPresent(String.self, forKey: .context)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            parts = try values.decode([Part].self, forKey: .parts)
+        } else {
+            // Older providers and pending one-question responses use a flat envelope.
+            fields.formUnion(["question", "solution", "key", "rubrics"])
+            context = ""
+            parts = [try Part(values)]
+        }
+        try PracticeObject.check(decoder, fields)
+    }
+
+    struct Part: Decodable, Sendable {
+        let question, solution: String
+        let key: VariantAnswer
+        let rubrics: [Criterion]
+
+        init(from decoder: Decoder) throws {
+            try PracticeObject.check(decoder, ["question", "solution", "key", "rubrics"])
+            try self.init(decoder.container(keyedBy: CodingKeys.self))
+        }
+
+        fileprivate init(_ values: KeyedDecodingContainer<CodingKeys>) throws {
+            question = try values.decode(String.self, forKey: .question)
+            solution = try values.decode(String.self, forKey: .solution)
+            key = try values.decode(VariantAnswer.self, forKey: .key)
+            rubrics = try values.decode([Criterion].self, forKey: .rubrics)
+        }
     }
 
     struct Criterion: Decodable, Sendable {
@@ -87,16 +111,19 @@ struct VariantDraft: Decodable, Sendable {
 
     // Codex strict structured outputs require every property, so null represents an omitted label there.
     static func schema(for backend: AIBackend) -> String {
-        let requiredLabel = backend == .codexCLI ? #""coverage","# : ""
-        let labelType = backend == .codexCLI ? #"["string","null"]"# : #""string""#
+        let required = backend == .codexCLI ? #""coverage","context","# : ""
+        let optionalString = backend == .codexCLI ? #"["string","null"]"# : #""string""#
         return """
-        {"type":"object","additionalProperties":false,"required":["skill",\(requiredLabel)"question","solution","key","sources","rubrics"],"properties":{
-          "skill":{"type":"string"},"coverage":{"type":\(labelType)},"question":{"type":"string"},
+        {"type":"object","additionalProperties":false,"required":["skill",\(required)"sources","parts"],"properties":{
+          "skill":{"type":"string"},"coverage":{"type":\(optionalString)},"context":{"type":\(optionalString)},
           "sources":{"type":"array","items":{"type":"integer"}},
-          "solution":{"type":"string"},
-          "key":{"type":"object","additionalProperties":false,"required":["kind","value"],"properties":{"kind":{"type":"string","enum":["number","date","written"]},"value":{"type":"string"}}},
-          "rubrics":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["skill","step","criterion","source"],
-          "properties":{"skill":{"type":"string"},"step":{"type":"string"},"criterion":{"type":"string"},"source":{"type":"integer"}}}}
+          "parts":{"type":"array","items":{"type":"object","additionalProperties":false,
+            "required":["question","solution","key","rubrics"],"properties":{
+            "question":{"type":"string"},"solution":{"type":"string"},
+            "key":{"type":"object","additionalProperties":false,"required":["kind","value"],"properties":{"kind":{"type":"string","enum":["number","date","written"]},"value":{"type":"string"}}},
+            "rubrics":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["skill","step","criterion","source"],
+              "properties":{"skill":{"type":"string"},"step":{"type":"string"},"criterion":{"type":"string"},"source":{"type":"integer"}}}}
+          }}}
         }}
         """
     }
@@ -134,15 +161,42 @@ struct VariantDraft: Decodable, Sendable {
         guard (1...3).contains(sources.count) else { throw rejected("source count") }
         guard Set(sources).count == sources.count else { throw rejected("duplicate source") }
         guard sources.allSatisfy({ (1...originals.count).contains($0) }) else { throw rejected("source index") }
+        guard (1...26).contains(parts.count) else { throw rejected("part count") }
+        if !context.isEmpty { try Self.validatePrompt(context) }
+        for part in parts {
+            try Self.validatePrompt(part.question)
+            guard part.key.valid else { throw rejected("answer key format") }
+            guard Self.validText(part.solution), !part.solution.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !part.question.contains(part.solution), !context.contains(part.solution) else { throw rejected("invalid solution") }
+        }
+    }
+
+    private static func validatePrompt(_ question: String) throws {
         guard question.contains(where: \.isLetter) else { throw rejected("question missing words") }
         if let reason = Self.textIssue(question) { throw rejected(reason) }
-        guard key.valid else { throw rejected("answer key format") }
         guard !question.lowercased().contains(/\b(?:answer|solution)\s*(?:is\b|:)/),
               !question.contains(/(?i)\b(?:correct answer|explanation|worked solution|answer key|option [a-z]|choose one)\b/)
         else { throw rejected("answer or option cue") }
+    }
 
-        guard Self.validText(solution), !solution.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !question.contains(solution) else { throw rejected("invalid solution") }
+    func material(_ scope: VariantScope, taskID: UUID) throws -> [PracticeVariant.Part] {
+        guard parts.contains(where: { $0.rubrics.contains(where: { $0.skill == scope.skillID }) })
+        else { throw rejected("missing target rubric") }
+        return try parts.enumerated().map { index, part in
+            let rows = part.rubrics
+            guard rows.count <= 3, Set(rows.map(\.skill)).count == rows.count,
+                  Set(rows.map { $0.step.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }).count == rows.count
+            else { throw rejected("invalid rubric count or steps") }
+            let rubrics = try rows.map { row in
+                guard let title = scope.candidates[row.skill], sources.contains(row.source),
+                      row.step.filter({ $0.isLetter || $0.isNumber }).count >= 3, part.question.contains(row.step),
+                      (12...800).contains(row.criterion.count), Self.validText(row.criterion)
+                else { throw rejected("invalid rubric") }
+                return PracticeRubric(task: taskID, part: index, skill: row.skill, title: title, step: row.step,
+                                      criterion: row.criterion, source: row.source)
+            }
+            return PracticeVariant.Part(question: part.question, solution: part.solution, key: part.key, rubrics: rubrics)
+        }
     }
 }
 
@@ -198,7 +252,8 @@ extension JobRunner {
         let instructions = """
         Skill ID: \(scope.skillID)
         For mixed exercises, use only companion skills demonstrated by the cited sources. Prefer \(PracticeScheduling.current == .spaced ? "due" : "weak") and untested
-        skills in the current focus. A question may have several related steps or labeled parts in the same prompt.
+        skills in the current focus. Only the selected topic's listed skills can be assessed. Prerequisite
+        math is allowed, but never assign evidence to an unrelated skill.
         Keep separate skill criteria. Allow follow-through from a prior mistake without charging that error twice.
         Available skills (data): \(try PromptBuilder.json(candidates))
         Skill name (data): \(try PromptBuilder.json(scope.title))
@@ -223,8 +278,13 @@ extension JobRunner {
         Solve it fully in solution and check your reasoning against the cited sources before returning it.
         Classify a unique exact scalar key as number (canonical dot decimal or fraction) or date (YYYY-MM-DD).
         Use written with an empty value for symbolic, free-form, ambiguous-format or multi-value answers.
-        Include one rubric row per required skill (1–3 total), including the target. Use only the available skill IDs.
-        For each, copy its UUID as skill and a distinct verbatim phrase from the question as step. Describe an
+        Return one entry in parts for a single question. For multiple answers, put the shared setup,
+        definitions and domain restrictions in context. Use one parts entry per answer, in order, each
+        with its own question, worked solution, key and rubrics. Never pack an (a)/(b)/(c) list into
+        one question. Do not add part letters. Include the target in at least one part’s rubric.
+        Use only available skill IDs. Include one row per skill actually tested in that part (up to 3).
+        Use [] for a prerequisite-only part with no applicable skill.
+        For each, copy its UUID as skill and a distinct verbatim phrase from that part’s question as step. Describe an
         observable correct operation, a diagnostic error and acceptable follow-through in criterion. Give one
         cited 1-based source index as source. Never attribute a single error to multiple rows.
         Use plain prose with all math in inline \\(...\\).
@@ -241,25 +301,20 @@ extension JobRunner {
         try draft.validate(scope, originals: originals)
         guard draft.sources.allSatisfy({ !originals[$0 - 1].isEmpty }) else { throw rejected("empty citation") }
         let taskID = UUID()
-        let rows = draft.rubrics
-        guard (1...3).contains(rows.count),
-              Set(rows.map(\.skill)).count == rows.count,
-              rows.contains(where: { $0.skill == scope.skillID }),
-              Set(rows.map { $0.step.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }).count == rows.count
-        else { throw rejected("invalid rubric count, target or steps") }
-        let rubrics = try rows.map { row in
-            guard let title = scope.candidates[row.skill], draft.sources.contains(row.source),
-                  row.step.filter({ $0.isLetter || $0.isNumber }).count >= 3, draft.question.contains(row.step),
-                  (12...800).contains(row.criterion.count), VariantDraft.validText(row.criterion)
-            else { throw rejected("invalid rubric") }
-            return PracticeRubric(task: taskID, part: 0, skill: row.skill, title: title, step: row.step,
-                                  criterion: row.criterion, source: row.source)
+        let parts = try draft.material(scope, taskID: taskID)
+        let multi = parts.count > 1
+        func joined(_ text: (PracticeVariant.Part) -> String) -> String {
+            parts.enumerated().map { index, part in
+                let letter = "abcdefghijklmnopqrstuvwxyz".dropFirst(index).prefix(1)
+                return multi ? "(\(letter)) " + text(part) : text(part)
+            }.joined(separator: "\n")
         }
-        let variant = PracticeVariant(id: taskID, topicID: scope.topicID, skillID: scope.skillID, title: scope.title,
-                                      preferences: scope.preferences, inventory: scope.references.map(\.taskID),
-                                      references: draft.sources.map { scope.references[$0 - 1] },
-                                      question: draft.question, solution: draft.solution, coverage: draft.coverageLabel(for: scope.title),
-                                      rubrics: rubrics)
-        return variant
+        let question = [draft.context, joined(\.question)].filter { !$0.isEmpty }.joined(separator: "\n")
+        return PracticeVariant(id: taskID, topicID: scope.topicID, skillID: scope.skillID, title: scope.title,
+                               preferences: scope.preferences, inventory: scope.references.map(\.taskID),
+                               references: draft.sources.map { scope.references[$0 - 1] },
+                               question: question, solution: joined(\.solution), coverage: draft.coverageLabel(for: scope.title),
+                               rubrics: multi ? nil : parts.first?.rubrics,
+                               context: multi ? draft.context : nil, parts: multi ? parts : nil)
     }
 }

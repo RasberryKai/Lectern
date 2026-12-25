@@ -128,7 +128,7 @@ import SwiftUI
         let seen = Set(session.tasks.map(\.id))
         let focus = Set(weak).subtracting(unreadable)
         let candidates = PracticeRecord.priority(weak.filter(focus.contains), record: snapshot.practice)
-        let current = session.current?.part.skillID
+        let current = session.current == nil ? nil : session.variant?.skillID ?? session.current?.part.skillID
         // Prefer saved work. Otherwise prepare a different skill while the active one may be covered.
         let order = candidates.filter { $0 != current } + candidates.filter { $0 == current }
         let catalog = controller.catalog
