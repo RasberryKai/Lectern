@@ -109,6 +109,13 @@ public enum PracticeLevel: Int, Sendable {
     }
 }
 
+/// Only worksheet and generated practice. Flashcard scheduling is independent.
+/// History and settings stay intact so the archived intervals can be restored.
+package enum PracticeScheduling: Sendable {
+    case disabled, spaced
+    package static let current: Self = .disabled
+}
+
 public struct PracticeRecord: Codable, Equatable, Sendable {
     public var tasks: [PracticeTask] = []
     public private(set) var attempts: [PracticeAttempt] = []
@@ -124,7 +131,8 @@ public struct PracticeRecord: Codable, Equatable, Sendable {
         let finished: Date
 
         var retained: Bool { verdict == .gotIt && wins >= 2 }
-        var due: Date {
+        func reviewDate(scheduling: PracticeScheduling = .current) -> Date? {
+            guard scheduling == .spaced else { return nil }
             let days = switch verdict {
             case .missed: 0
             case .partly: 1
@@ -295,7 +303,11 @@ extension PracticeRecord {
         let history = record?.skillHistory ?? [:]
         func rank(_ id: UUID) -> (Int, Int, Date) {
             guard let item = history[id] else { return (1, 0, .distantPast) }
-            return (item.due <= now ? 0 : 2, item.wins, item.due)
+            if let due = item.reviewDate() {
+                return (due <= now ? 0 : 2, item.wins, due)
+            }
+            // Prefer immediate practice on misses, then unseen skills. Preserve source order on ties.
+            return (item.verdict == .missed ? 0 : 2, item.wins, .distantPast)
         }
         return ids.sorted { rank($0) < rank($1) }
     }

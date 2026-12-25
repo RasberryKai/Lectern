@@ -172,12 +172,16 @@ extension JobRunner {
         let candidates = scope.candidates.keys.sorted { $0.uuidString < $1.uuidString }.map { id in
             let previous = historyBySkill[id]
             let status = scope.topicFocus?.contains(id) == false ? "outside current focus" :
-                previous.map { $0.due <= now ? "due" : $0.retained ? "retained" : "learning" } ?? "untested"
+                previous.map { item in
+                    if let due = item.reviewDate() { return due <= now ? "due" : item.retained ? "retained" : "learning" }
+                    if item.verdict == .missed { return "missed" }
+                    return item.wins >= 2 ? "solid" : "learning"
+                } ?? "untested"
             return ["id": id.uuidString, "name": scope.candidates[id] ?? "", "status": status]
         }
         let instructions = """
         Skill ID: \(scope.skillID)
-        For mixed exercises, use only companion skills demonstrated by the cited sources. Prefer due and untested
+        For mixed exercises, use only companion skills demonstrated by the cited sources. Prefer \(PracticeScheduling.current == .spaced ? "due" : "weak") and untested
         skills in the current focus. A question may have several related steps or labeled parts in the same prompt.
         Keep separate skill criteria. Allow follow-through from a prior mistake without charging that error twice.
         Available skills (data): \(try PromptBuilder.json(candidates))

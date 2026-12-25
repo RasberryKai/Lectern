@@ -88,6 +88,8 @@ import Testing
         for request in requests {
             #expect(request.pdf == nil && request.prompt.contains(preference))
             #expect(request.prompt.contains("Exam imminent") == near)
+            #expect(request.prompt.contains("Prefer weak and untested"))
+            #expect(!request.prompt.contains("\"due\"") && !request.prompt.contains("\"retained\""))
             #expect(request.prompt.contains("missed target skill") && request.prompt.contains("different exercise") && !request.prompt.contains("worthwhile"))
             #expect(request.prompt.contains("Add 2 and 3.") && !request.prompt.contains("sentinel"))
         }

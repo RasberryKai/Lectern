@@ -185,8 +185,10 @@ private actor DelayedGrade: AIProvider {
         #expect(savedRows.count == 3 && savedRows.allSatisfy { $0.reason.isEmpty && $0.quote.isEmpty && $0.proposal == nil })
         let results = record.skillHistory
         let date = try #require(record.attempts.first?.finished)
-        #expect(results[margin.id]?.due == date && results[volume.id]?.due == date.addingTimeInterval(3 * 86400))
-        #expect(lab.controller.modulePractice.plan(now: date).reviews == 1)
+        #expect(results[margin.id]?.reviewDate(scheduling: .spaced) == date)
+        #expect(results[volume.id]?.reviewDate(scheduling: .spaced) == date.addingTimeInterval(3 * 86400))
+        #expect(results.values.allSatisfy { $0.reviewDate() == nil })
+        #expect(lab.controller.modulePractice.plan(now: date).reviews == 0)
         let after = PracticeProgress(workspace: reopened)
         #expect(after.ratings[lab.topic.id] == 1.0 / 6)
         #expect(PracticeProgress(workspace: initial).mastery(for: margin.id).label == "Untested")
@@ -724,7 +726,7 @@ private actor DelayedGrade: AIProvider {
         #expect(record.goodSessions == [margin.id: 1])
         let ids = [margin.id, volume.id]
         #expect(PracticeRecord.priority(ids, record: record, now: old.finished) == [volume.id, margin.id])
-        #expect(PracticeRecord.priority(ids, record: record, now: old.finished.addingTimeInterval(4 * 86400)) == ids)
+        #expect(PracticeRecord.priority(ids, record: record, now: old.finished.addingTimeInterval(4 * 86400)) == [volume.id, margin.id])
         let assisted = PracticeAttempt(sessionID: UUID(), scope: old.scope, task: task,
                                        responses: [.init(answers: [.text("worked answer")], verdict: .gotIt, helped: true)])
         try record.append(assisted)

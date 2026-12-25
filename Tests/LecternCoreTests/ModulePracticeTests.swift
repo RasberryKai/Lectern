@@ -39,8 +39,36 @@ struct ModulePracticeTests {
         }
 
         func plan(_ now: Date) -> ModulePractice.Plan {
-            ModulePractice(catalog: catalog, record: record).plan(now: now)
+            ModulePractice(catalog: catalog, record: record, scheduling: .spaced).plan(now: now)
         }
+    }
+
+    @Test func dormantReviewsIgnoreOldAndNewIntervals() throws {
+        var pool = try Pool([[0,1,2,3,4]])
+        try pool.finish(0, .gotIt, epoch)
+        try pool.finish(0, .gotIt, epoch + day)
+        try pool.finish(1, .partly, epoch + day)
+        let now = epoch + 100 * day
+        #expect(pool.plan(now).reviews == 2) // Explicitly exercise the archived schedule.
+        let stored = try JSONEncoder().encode(pool.record)
+        pool.record = try JSONDecoder().decode(PracticeRecord.self, from: stored)
+        let options = try #require(PracticeSettings(length: 1, shuffle: true))
+        let queue = ModulePractice(catalog: pool.catalog, record: pool.record, settings: options)
+        let ids = pool.tasks.map(\.id)
+        for time in [epoch, now, .distantFuture] {
+            #expect(queue.plan(now: time).ids == Array(ids.dropFirst(2)))
+            #expect(queue.plan(now: time).reviews == 0)
+        }
+        try pool.finish(2, .missed, now)
+        let updated = ModulePractice(catalog: pool.catalog, record: pool.record, settings: options)
+        #expect(updated.plan(now: now).ids == Array(ids.dropFirst(3)))
+        #expect(updated.plan(now: .distantFuture).reviews == 0)
+        #expect(pool.record.skillHistory.values.allSatisfy { $0.reviewDate() == nil })
+        #expect(pool.record.goodSessions[pool.topic.parts[0].id] == 2)
+        let skills = pool.topic.parts.map(\.id)
+        let order = PracticeRecord.priority(skills, record: pool.record, now: now)
+        #expect(order == [2,3,4,1,0].map { skills[$0] })
+        #expect(PracticeRecord.priority(skills, record: pool.record, now: .distantPast) == order)
     }
 
     @Test func intervalsAndSessionBoundaries() throws {
@@ -129,7 +157,7 @@ struct ModulePracticeTests {
         let now = epoch + 15 * day
         let normal = pool.plan(now)
         let settings = try #require(PracticeSettings(length: 10, shuffle: true))
-        let queue = ModulePractice(catalog: pool.catalog, record: pool.record, settings: settings)
+        let queue = ModulePractice(catalog: pool.catalog, record: pool.record, settings: settings, scheduling: .spaced)
         var first = Seed(), second = Seed()
         let shuffled = queue.plan(now: now, using: &first)
         #expect(shuffled.ids == queue.plan(now: now, using: &second).ids)
@@ -141,7 +169,7 @@ struct ModulePracticeTests {
         #expect(bands(shuffled) == [0,1,0,1,2,0,1,0,1,2])
         for length in [1, 2, 7, 30] {
             let option = try #require(PracticeSettings(length: length, shuffle: true))
-            let plan = ModulePractice(catalog: pool.catalog, record: pool.record, settings: option).plan(now: now, using: &first)
+            let plan = ModulePractice(catalog: pool.catalog, record: pool.record, settings: option, scheduling: .spaced).plan(now: now, using: &first)
             #expect(plan.count == length && Set(plan.ids).count == length && bands(plan).first == 0)
         }
         let before = queue.plan(now: epoch + 2, using: &first)

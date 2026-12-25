@@ -34,8 +34,12 @@ package struct ModulePractice: Sendable {
     private let repeatOrder: [Candidate]
 
     package init(catalog: PracticeCatalog, record: PracticeRecord?, settings: PracticeSettings = PracticeSettings()) {
-        self.settings = settings
-        let history = record?.skillHistory ?? [:]
+        self.init(catalog: catalog, record: record, settings: settings, scheduling: .current)
+    }
+
+    init(catalog: PracticeCatalog, record: PracticeRecord?, settings: PracticeSettings = PracticeSettings(),
+         scheduling: PracticeScheduling) {
+        self.settings = scheduling == .spaced ? settings : PracticeSettings()
         var last = [UUID: Int]()
         for (index, attempt) in (record?.attempts ?? []).enumerated() { last[attempt.taskID] = index }
         var seen = Set<UUID>()
@@ -49,15 +53,25 @@ package struct ModulePractice: Sendable {
                 for skill in entry.skills {
                     let candidate = Candidate(id: id, skill: skill, file: sheet.fileID, topic: sheet.topicID, index: index)
                     if skill == entry.skillID { candidates.append(candidate) }
+                    guard scheduling == .spaced else { continue }
                     if groups[skill] == nil { skills.append(skill) }
                     groups[skill, default: []].append(candidate)
                 }
             }
         }
+        unseen = candidates.filter { last[$0.id] == nil }
+        // Manual repeats rotate through completed worksheets only once the unseen pool is empty.
+        repeatOrder = candidates.sorted { last[$0.id, default: -1] < last[$1.id, default: -1] }
+        guard scheduling == .spaced else {
+            reviews = []
+            return
+        }
+        let history = record?.skillHistory ?? [:]
         let sources = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0.file) })
         var scheduled = [Review]()
         for skill in skills {
-            guard let result = history[skill], let choices = groups[skill] else { continue }
+            guard let result = history[skill], let due = result.reviewDate(scheduling: scheduling),
+                  let choices = groups[skill] else { continue }
             // Prefer a new example, then a different sheet, then a different
             // question, then the least recently attempted. Stable source order breaks ties.
             func rank(_ c: Candidate) -> (Int, Int, Int, Int) {
@@ -65,14 +79,12 @@ package struct ModulePractice: Sendable {
                  c.id == result.lastTask ? 1 : 0, last[c.id] ?? -1)
             }
             if let pick = choices.min(by: { rank($0) < rank($1) }) {
-                scheduled.append(Review(candidate: pick, due: result.due, retention: result.retained))
+                scheduled.append(Review(candidate: pick, due: due, retention: result.retained))
             }
         }
         // One worksheet can review several skills. Queue it once, at the earliest due date.
         var queued = Set<UUID>()
         reviews = scheduled.sorted { $0.due < $1.due }.filter { queued.insert($0.candidate.id).inserted }
-        unseen = candidates.filter { last[$0.id] == nil }
-        repeatOrder = candidates.sorted { last[$0.id, default: -1] < last[$1.id, default: -1] }
     }
 
     /// The module queue stays local. Only a separate, explicit recap action

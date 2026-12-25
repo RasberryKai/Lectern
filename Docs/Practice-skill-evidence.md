@@ -16,13 +16,15 @@ The round starts with linked worksheets. A confirmed, independent Got it covers 
 
 After the worksheets, Lectern prefers compatible saved exercises for the remaining skills. It holds at most one upcoming exercise. While a generated question is open, it can prepare another skill. If only that question’s target remains, it waits for the result before generating another exercise. There is no lifetime limit on topic follow-ups.
 
-An invalid draft gets one replacement attempt. The preparation limit is 60 seconds. If the source is missing, the provider fails, preparation times out or the replacement fails validation, use **Retry** or **Finish here**. Completed answers stay saved. Completing a round does not by itself make a skill Solid or change its review date.
+An invalid draft gets one replacement attempt. The preparation limit is 60 seconds. If the source is missing, the provider fails, preparation times out or the replacement fails validation, use **Retry** or **Finish here**. Completed answers stay saved. Completing a round does not by itself make a skill Solid.
 
 ## Ratings and scheduling
 
-Each independent session changes a skill by at most one level, from Not yet to Shaky to Solid. A miss prevails across the session and moves the level down. A partial result or a successful retry leaves the level unchanged. Two good sessions are required for Solid. Unassessed, assisted, blank and skipped responses add no evidence. The map percentage averages the visible circle fills. The recap counts fully solid skills and shows the change from the beginning of this run. Review dates follow the existing scheduling rules.
+Each independent session changes a skill by at most one level, from Not yet to Shaky to Solid. A miss prevails across the session and moves the level down. A partial result or a successful retry leaves the level unchanged. Two good sessions are required for Solid. Unassessed, assisted, blank and skipped responses add no evidence. The map percentage averages the visible circle fills. The recap counts fully solid skills and shows the change from the beginning of this run.
 
-A worksheet’s original owner and stable ID are preserved. Each written part has a separate rubric ID per candidate skill in its topic. A single legacy link does not prevent the learner from identifying a second demonstrated skill. Only explicit links and reviewed observations associate the worksheet with skills for future scheduling. A shared worksheet enters the queue once, at the earliest applicable due date.
+A worksheet’s original owner and stable ID are preserved. Each written part has a separate rubric ID per candidate skill in its topic. A single legacy link does not prevent the learner from identifying a second demonstrated skill. A shared worksheet enters the queue once.
+
+Task scheduling is dormant while `PracticeScheduling.current` is disabled. Practice module rotates up to ten unseen questions across skills. Once all have been attempted, starting again allows manual repeats. Saved attempts and settings remain available. Review intervals, shuffle and custom session limits do not affect this queue. Topic follow-ups still respond to misses immediately. Flashcard scheduling is independent.
 
 ## Prompts and compatibility
 

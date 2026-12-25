@@ -53,7 +53,7 @@ import SwiftUI
     }
 
     // One fresh independent success covers a skill for this round. A later miss reopens it.
-    // Permanent levels and due dates still use the full session in PracticeRecord.
+    // Permanent levels still use the full session in PracticeRecord.
     func needed(_ session: PracticeSession) -> [UUID] {
         var covered = initiallyCovered
         var eligible = skills
