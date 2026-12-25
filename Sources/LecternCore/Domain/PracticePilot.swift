@@ -28,6 +28,8 @@ public struct PracticePilot: Codable, Sendable {
     let digest: String
     var entries: [Entry]
 
+    package var linkedSkills: [UUID] { entries.map(\.skillID) }
+
     public static func template(topicID: UUID, file: PracticeFile, workspace: ModuleWorkspace) -> Self? {
         guard file.kind == .exercises, file.validIndex, !file.digest.isEmpty,
               workspace.files.contains(file), let map = workspace.map,

@@ -9,7 +9,6 @@ struct PracticeVariantAction: View {
     @Binding var active: UUID?
     @Binding var session: PracticeSession?
     @State private var request: Task<Void, Never>?
-    @State private var verifying = false
     @State private var failure: String?
     @State private var token: UUID?
 
@@ -18,7 +17,7 @@ struct PracticeVariantAction: View {
             if request != nil {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text(scope.pending != nil ? "Opening exercise…" : verifying ? "Checking exercise and solution…" : "Creating one exercise…")
+                    Text(scope.pending != nil ? "Opening exercise…" : "Creating one exercise…")
                     Button("Cancel", action: cancel).buttonStyle(QuietButtonStyle())
                 }
             } else {
@@ -27,7 +26,7 @@ struct PracticeVariantAction: View {
                        action: start)
                     .buttonStyle(SecondaryButtonStyle()).disabled(busy || active != nil)
                 if scope.pending == nil {
-                    Text("AI creates and checks one exercise in two requests using module instructions, linked questions and prior variants.")
+                    Text("AI creates one exercise and its worked solution in one request using module instructions, linked questions and prior variants.")
                         .font(Theme.body).foregroundStyle(Theme.quiet)
                 }
             }
@@ -46,23 +45,20 @@ struct PracticeVariantAction: View {
         let id = UUID()
         active = id
         token = id
-        verifying = false
         failure = nil
         request = Task {
             defer { if token == id { cancel() } }
             do {
                 let (variant, saved) = try await app.runner.practiceVariant(scope, backend: app.settings.backend,
-                                                                           model: app.settings.selectedModel) {
-                    await MainActor.run { if token == id { verifying = true } }
-                }
+                                                                           model: app.settings.selectedModel)
                 guard !Task.isCancelled, token == id, session == nil, saved.revision >= controller.workspace.revision else { return }
                 controller.workspace = saved
                 session = PracticeSession.generated(variant, workspace: saved)
             } catch {
                 guard !Task.isCancelled, token == id else { return }
                 failure = error as? VariantFailure == .unsuitable
-                    ? "No distinct exercise passed the checks. You can repeat the worksheet with Practice topic."
-                    : "Couldn’t prepare an exercise. Check the source and AI settings, or repeat the worksheet."
+                    ? "Couldn’t prepare a usable exercise. Try again."
+                    : "Couldn’t prepare an exercise. Check the source and AI settings, then try again."
             }
         }
     }

@@ -34,8 +34,12 @@ package struct ModulePractice: Sendable {
     private let repeatOrder: [Candidate]
 
     package init(catalog: PracticeCatalog, record: PracticeRecord?, settings: PracticeSettings = PracticeSettings()) {
-        self.settings = settings
-        let history = record?.skillHistory ?? [:]
+        self.init(catalog: catalog, record: record, settings: settings, scheduling: .current)
+    }
+
+    init(catalog: PracticeCatalog, record: PracticeRecord?, settings: PracticeSettings = PracticeSettings(),
+         scheduling: PracticeScheduling) {
+        self.settings = scheduling == .spaced ? settings : PracticeSettings()
         var last = [UUID: Int]()
         for (index, attempt) in (record?.attempts ?? []).enumerated() { last[attempt.taskID] = index }
         var seen = Set<UUID>()
@@ -48,19 +52,24 @@ package struct ModulePractice: Sendable {
                                             topic: sheet.topicID, index: index))
             }
         }
+        guard scheduling == .spaced else {
+            let done = PracticeCompletion(record).finished
+            unseen = candidates.filter { !done.contains($0.id) }
+            repeatOrder = []
+            reviews = []
+            return
+        }
+        unseen = candidates.filter { last[$0.id] == nil }
+        repeatOrder = candidates.sorted { last[$0.id, default: -1] < last[$1.id, default: -1] }
+        let history = record?.skillHistory ?? [:]
         let sources = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0.file) })
+        var scheduled = [Review]()
         let groups = Dictionary(grouping: candidates, by: \.skill)
         var visited = Set<UUID>()
-        var scheduled = [Review]()
         for candidate in candidates where visited.insert(candidate.skill).inserted {
-            guard let result = history[candidate.skill], let choices = groups[candidate.skill] else { continue }
-            let solid = result.verdict == .gotIt && result.wins >= 2
-            let days: Int = switch result.verdict {
-            case .missed: 0
-            case .partly: 1
-            case .gotIt: solid ? 14 : 3
-            }
-            let due = result.finished.addingTimeInterval(Double(days) * 86400)
+            let skill = candidate.skill
+            guard let result = history[skill], let due = result.reviewDate(scheduling: scheduling),
+                  let choices = groups[skill] else { continue }
             // Prefer a new example, then a different sheet, then a different
             // question, then the least recently attempted. Stable source order breaks ties.
             func rank(_ c: Candidate) -> (Int, Int, Int, Int) {
@@ -68,12 +77,10 @@ package struct ModulePractice: Sendable {
                  c.id == result.lastTask ? 1 : 0, last[c.id] ?? -1)
             }
             if let pick = choices.min(by: { rank($0) < rank($1) }) {
-                scheduled.append(Review(candidate: pick, due: due, retention: solid))
+                scheduled.append(Review(candidate: pick, due: due, retention: result.retained))
             }
         }
         reviews = scheduled.sorted { $0.due < $1.due }
-        unseen = candidates.filter { last[$0.id] == nil }
-        repeatOrder = candidates.sorted { last[$0.id, default: -1] < last[$1.id, default: -1] }
     }
 
     package func plan(now: Date) -> Plan {

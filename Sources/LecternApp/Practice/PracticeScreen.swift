@@ -59,7 +59,7 @@ struct PracticeScreen: View {
                 return PracticePresentation.handleEscape(event, editing: editing)
             })
             .onChange(of: session.position, initial: true) { editingParts = false; drive() }
-            .onDisappear { session.comparison.cancel(); session.round?.stop() }
+            .onDisappear { session.cancelChecks(); session.round?.stop() }
             .sheet(item: $preview) { item in
                 TopicPageWindow(item: item, memory: $memory).frame(minWidth: 820, minHeight: 540)
             }
@@ -97,7 +97,14 @@ struct PracticeScreen: View {
 
     private func end() {
         guard !session.saving else { return }
-        session.comparison.cancel()
+        if !session.responses.isEmpty {
+            Task {
+                await session.leaveQuestion(ending: true, save: save)
+                if session.ended { session.round?.stop() }
+            }
+            return
+        }
+        session.cancelChecks()
         session.round?.stop()
         if session.ended || session.finished.isEmpty { close() }
         else { session.end() }
@@ -165,9 +172,9 @@ struct PracticeScreen: View {
             if item.fileID != nil || session.variant != nil {
                 Button(item.task.parts.count > 1 ? "Skip question" : "Skip") {
                     NSApp.keyWindow?.makeFirstResponder(nil)
-                    if session.isCurrent(item) { session.skip() }
-                }.buttonStyle(QuietButtonStyle()).disabled(session.saving || session.checking)
-                    .help("Discard this answer and move on without recording an attempt.")
+                    Task { if session.isCurrent(item) { await session.leaveQuestion(ending: false, save: save) } }
+                }.buttonStyle(QuietButtonStyle()).disabled(session.saving)
+                    .help("Keep confirmed parts and move on without counting unfinished answers.")
             }
             if !task.table.isEmpty {
                 VStack(spacing: 0) {
@@ -185,9 +192,9 @@ struct PracticeScreen: View {
                     }
                 }.panel(padding: 0)
             }
-            if item.fileID != nil || session.variant != nil {
+            if item.fileID != nil {
                 Button("Edit exercise") { editingParts.toggle() }
-                    .buttonStyle(SecondaryButtonStyle()).disabled(session.checking || session.saving)
+                    .buttonStyle(SecondaryButtonStyle()).disabled(session.hasPendingChecks || session.saving)
                     .keyboardShortcut("a", modifiers: [.command, .shift])
             }
             if task.parts.count > 1 {
@@ -209,7 +216,7 @@ struct PracticeScreen: View {
                             .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(current ? Theme.borderStrong : .clear))
                             .contentShape(Rectangle())
                             .onTapGesture { if session.isCurrent(item) { session.selectPart(index) } }
-                            .accessibilityAddTraits(session.sheets.isEmpty ? [] : .isButton)
+                            .accessibilityAddTraits(session.sheets.isEmpty && session.variant == nil ? [] : .isButton)
                             .accessibilityAction { if session.isCurrent(item) { session.selectPart(index) } }
                     }
                 }
@@ -224,7 +231,7 @@ struct PracticeScreen: View {
     private func question(_ item: PracticeSession.Item) -> some View {
         let part = item.part
         return VStack(alignment: .leading, spacing: 16) {
-            let suffix = session.sheets.isEmpty ? " · " + part.name : ""
+            let suffix = session.sheets.isEmpty && session.variant == nil ? " · " + part.name : ""
             PracticeText(item.task.parts.count > 1 ? "Part " + letter(item.index) + suffix : "Your answer",
                          ink: Theme.quiet, emphasized: true)
                 .eyebrow()
@@ -241,14 +248,14 @@ struct PracticeScreen: View {
                     }
                 }
             }
-            PracticeFields(session: session, item: item).padding(.top, 6)
+            PracticeFields(session: session, item: item).id(item.visit).padding(.top, 6)
                 .disabled(session.checking || session.feedback != nil)
             if let feedback = session.feedback {
                 let title = switch feedback.suggestion {
                 case .gotIt: "Right"
                 case .partly: "Partly right"
                 case .missed: "Not right"
-                case nil: session.variant != nil ? (session.variant?.matchedKey == true ? "AI solution · answer keys matched" : "AI-reviewed solution · compare manually") : session.sheets.isEmpty ? "Compare with the solution" : "Check your work"
+                case nil: session.variant != nil ? (session.variant?.matchedKey == true ? "AI solution · answer keys matched" : "AI-generated solution · compare manually") : session.sheets.isEmpty ? "Compare with the solution" : "Check your work"
                 }
                 if item.question != nil {
                     comparison(item)
@@ -280,7 +287,7 @@ struct PracticeScreen: View {
             HStack(spacing: 12) {
                 ProgressView().controlSize(.small)
                 Text("Getting AI worked answer…").foregroundStyle(Theme.quiet)
-                Button("Cancel") { session.comparison.cancel() }.buttonStyle(QuietButtonStyle())
+                Button("Cancel") { session.comparison.cancel(item.key) }.buttonStyle(QuietButtonStyle())
             }
         case .answer(let answer):
             note("AI-generated worked answer", answer, nil)
@@ -301,10 +308,11 @@ struct PracticeScreen: View {
         HStack(spacing: 14) {
             if session.feedback != nil {
                 Button(action: session.revise) { HStack { Text("Revise"); ShortcutKey(text: "R") } }
-                    .buttonStyle(QuietButtonStyle()).keyboardShortcut("r", modifiers: [])
+                    .buttonStyle(QuietButtonStyle()).keyboardShortcut("r", modifiers: []).disabled(session.previouslyConfirmed)
                 Spacer(minLength: 0)
                 PracticeVerdicts(selection: $session.verdict, binary: session.variant != nil || !session.sheets.isEmpty)
-                Button { Task { if session.isCurrent(item) { await advance() } } } label: {
+                    .disabled(session.previouslyConfirmed)
+                Button { Task { if session.isCurrent(item) { await session.advance(save: save) } } } label: {
                     HStack { Text("Continue"); ShortcutKey(text: "↩", primary: true) }
                 }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
                     .disabled(session.verdict == nil)
@@ -321,21 +329,21 @@ struct PracticeScreen: View {
                 Button {
                     // A native editor can keep consuming verdict shortcuts after it is disabled.
                     NSApp.keyWindow?.makeFirstResponder(nil)
-                    Task { if session.isCurrent(item) { await session.submit() } }
+                    session.startLocal(item)
                 } label: {
                     HStack { Text("Check"); ShortcutKey(text: "⌘↩", primary: true) }
                 }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.return, modifiers: .command)
-                    .disabled(session.checking)
+                    .disabled(session.checking || !session.hasAnswer)
             }
         }.disabled(session.saving).lineLimit(1).padding(.horizontal, 34).frame(height: 64)
             .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
 
-    private func advance() async {
-        await session.advance { attempt in
-            let saved = try await app.store.savePracticeAttempt(attempt, moduleID: controller.moduleID,
-                                                               revision: controller.workspace.revision, pilot: session.source(for: attempt.taskID))
-            if saved.revision >= controller.workspace.revision { controller.workspace = saved }
-        }
+    private func save(_ attempt: PracticeAttempt) async throws {
+        let skipped = Set(session.tasks.prefix(session.position).map(\.id))
+        let saved = try await app.store.savePracticeAttempt(attempt, moduleID: controller.moduleID,
+                                                            revision: controller.workspace.revision,
+                                                            pilot: session.source(for: attempt.taskID), skippedVariants: skipped)
+        if saved.revision >= controller.workspace.revision { controller.workspace = saved }
     }
 }

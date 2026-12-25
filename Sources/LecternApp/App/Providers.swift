@@ -115,20 +115,17 @@ actor AskFixtureProvider: AIProvider {
             if let root = QAFixture.root,
                let target = try? String(contentsOf: root.appendingPathComponent("Library/lectern-format-target"), encoding: .utf8),
                UUID(uuidString: target) != nil {
-                if schema.contains(#""worthwhile""#) || schema.contains(#""correctWorkedSolution""#) {
-                    try await Task.sleep(for: .seconds(schema.contains(#""correctWorkedSolution""#) ? 7 : 2))
+                if schema.contains(#""coverage""#) && schema.contains(#""rubrics""#) {
+                    try await Task.sleep(for: .seconds(2))
+                    let goal = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
                     if request.prompt.contains("Poisson counts") {
-                        if schema.contains(#""correctWorkedSolution""#) {
-                            return AIResponse(content: #"{"key":{"kind":"number","value":"6"},"solution":"Multiply the rate by time: \\(\\mathbb E[X] = 2 \\times 3 = 6\\) arrivals.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"matchesVariationGoal":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
-                        }
-                        let id = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
-                        return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"variation":"drill","coverage":"arrival rates","question":"A Poisson process averages \\(2\\) arrivals per hour. How many arrivals are expected in \\(3\\) hours?","key":{"kind":"number","value":"6"},"sources":[1]}"#)
+                        return AIResponse(content: #"{"skill":"\#(goal)","coverage":"arrival rates","question":"A Poisson process averages \\(2\\) arrivals per hour. How many arrivals are expected in \\(3\\) hours?","key":{"kind":"number","value":"6"},"sources":[1],"solution":"Multiply the rate by time: \\(\\mathbb E[X] = 2 \\times 3 = 6\\) arrivals.","rubrics":[{"skill":"\#(goal)","step":"How many arrivals","criterion":"Multiply the hourly rate by the duration.","source":1}]}"#)
                     }
-                    if schema.contains(#""correctWorkedSolution""#) {
-                        return AIResponse(content: #"{"key":{"kind":"number","value":"12"},"solution":"Combine the two groups: \\(7 + 5 = 12\\) tiles.","checks":{"correctWorkedSolution":true,"solvableAlone":true,"exactSkill":true,"groundedCitations":true,"matchesVariationGoal":true,"necessaryCoverage":true,"matchesPreferences":true,"noAnswerLeakage":true,"validInlineMath":true}}"#)
-                    }
-                    let id = request.prompt.components(separatedBy: "Skill ID: ").last?.prefix(36) ?? ""
-                    return AIResponse(content: #"{"skill":"\#(id)","worthwhile":true,"variation":"drill","coverage":"combined quantities","question":"A tray has \\(7\\) red and \\(5\\) blue tiles. How many tiles are there in total?","key":{"kind":"number","value":"12"},"sources":[1]}"#)
+                    return AIResponse(content: #"""
+                    {"skill":"\#(goal)","context":"A tray holds \\(7\\) red and \\(5\\) blue tiles.","sources":[1],"parts":[
+                      {"question":"How many tiles are on the tray?","solution":"Add the counts to get twelve tiles.","key":{"kind":"number","value":"12"},"rubrics":[{"skill":"\#(goal)","step":"How many tiles","criterion":"Add the two tile counts.","source":1}]},
+                      {"question":"How many tiles are on two identical trays?","solution":"Double twelve to get twenty-four tiles.","key":{"kind":"number","value":"24"},"rubrics":[{"skill":"\#(goal)","step":"two identical trays","criterion":"Combine both tray totals.","source":1}]}]}
+                    """#)
                 }
                 if schema.contains(#""explanation","question","answer""#) {
                     let chunks = [

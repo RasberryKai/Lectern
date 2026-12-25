@@ -4,16 +4,15 @@ import SwiftUI
 /// A one-place buffer owned by a single open topic. Nothing in the buffer is persisted.
 @MainActor @Observable final class TopicRound {
     enum Stage: Equatable {
-        case idle, drafting, checking, ready, saving, complete, stopped, failed, exhausted, noSource
-        var waiting: Bool { [.idle, .drafting, .checking, .ready, .saving].contains(self) }
+        case idle, drafting, ready, saving, complete, stopped, failed, exhausted, noSource
+        var waiting: Bool { [.idle, .drafting, .ready, .saving].contains(self) }
         var label: String {
             switch self {
             case .drafting: "Creating the next exercise…"
-            case .checking: "Solving and checking the exercise…"
             case .complete: "All linked skills covered"
             case .stopped: "Topic practice stopped"
             case .failed: "Couldn’t check another exercise. Retry or return to the topic map."
-            case .exhausted: "No further distinct exercise passed the checks. Some skills still need practice."
+            case .exhausted: "Couldn’t prepare a usable exercise. Some skills still need practice."
             case .noSource: "No readable cited slides. Check the lecture PDF and update the topic map."
             default: "Preparing the next exercise…"
             }
@@ -36,7 +35,8 @@ import SwiftUI
     init(topic: UUID, tasks: [PracticeTask], workspace: ModuleWorkspace, cited: [UUID] = [], extra: Bool) {
         topicID = topic
         var seen = Set<UUID>()
-        skills = (tasks.compactMap { $0.parts.first?.skillID } + cited).filter { seen.insert($0).inserted }
+        let linked = PracticeCatalog(workspace).sheets(for: .topic(topic)).flatMap(\.linkedSkills)
+        skills = (linked + tasks.compactMap { $0.parts.first?.skillID } + cited).filter { seen.insert($0).inserted }
         initial = workspace.practice?.goodSessions ?? [:]
         self.extra = extra
     }
@@ -46,10 +46,11 @@ import SwiftUI
     func needed(_ session: PracticeSession) -> [UUID] {
         var wins = initial
         for result in session.finished {
-            guard let skill = result.skills.first else { continue }
-            if result.verdict == .gotIt && !result.responses.contains(where: \.helped) {
-                wins[skill, default: 0] += 1
-            } else { wins[skill] = 0 }
+            for (skill, verdict) in PracticeRecord.results([result]) {
+                if verdict == .gotIt && !zip(result.skills, result.responses).contains(where: { $0 == skill && $1.helped }) {
+                    wins[skill, default: 0] += 1
+                } else { wins[skill] = 0 }
+            }
         }
         let weak = skills.filter { wins[$0, default: 0] < 2 }
         if extra && weak.isEmpty && session.variant == nil { return skills }
@@ -77,6 +78,7 @@ import SwiftUI
         guard !skills.isEmpty else { stop(.noSource); return }
         let weak = needed(session)
         if weak.isEmpty {
+            guard session.ended else { return }
             stop(.complete)
             session.end()
             return
@@ -106,6 +108,8 @@ import SwiftUI
             return
         }
         guard work == nil, held == nil else { return }
+        // Avoid creating a second example for the active skill before its result is known.
+        if left == 1, let variant = session.variant, weak == [variant.skillID] { return }
         let snapshot = controller.workspace
         let seen = Set(session.tasks.map(\.id))
         let candidates = weak.filter { !declined.contains($0) }
@@ -117,7 +121,7 @@ import SwiftUI
             + candidates.filter { $0 == current }
         guard let scope = order.lazy.compactMap({ skill in
             VariantScope(module: module, workspace: snapshot, catalog: controller.catalog,
-                         topicID: self.topicID, skillID: skill, presented: seen)
+                         topicID: self.topicID, skillID: skill, presented: seen, topicFocus: Set(weak))
         }).first else { stage = .exhausted; return }
         request = scope
         baseline = snapshot
@@ -126,9 +130,7 @@ import SwiftUI
         let id = token
         work = Task {
             do {
-                let candidate = try await runner.prepareVariant(scope, workspace: snapshot, backend: backend, model: model) {
-                    await MainActor.run { if self.token == id { self.stage = .checking } }
-                }
+                let candidate = try await runner.prepareVariant(scope, workspace: snapshot, backend: backend, model: model)
                 guard !Task.isCancelled, token == id else { return }
                 work = nil
                 held = candidate

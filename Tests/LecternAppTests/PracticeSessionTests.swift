@@ -25,6 +25,7 @@ struct PracticeSessionTests {
         session.verdict = .gotIt
         await session.advance { _ in Issue.record("Incomplete task") }
         #expect(session.finished.isEmpty && session.responses.count == 1 && !session.helped)
+        session.answers = [.text("answer")]
         await session.submit()
         session.verdict = .missed
         await session.advance { _ in throw LectureError.staleSnapshot }

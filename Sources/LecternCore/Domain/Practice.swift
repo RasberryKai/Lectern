@@ -19,6 +19,8 @@ public struct PracticeTask: Codable, Equatable, Identifiable, Sendable {
         public var name, prompt, hint, solution: String
         public var field: Field
         public var given: String?
+        package var rubrics: [PracticeRubric]? = nil
+        var generatedKey: VariantAnswer? = nil
     }
 
     public var id = UUID()
@@ -42,6 +44,19 @@ public struct PracticeAttempt: Codable, Equatable, Sendable {
         public let answers: [SolveAnswer]
         public let verdict: PracticeVerdict
         public let helped: Bool
+        // Supporting steps can be completed without assessing a topic skill.
+        package var unassessed: Bool? = nil
+
+        package var hasWork: Bool {
+            answers.contains { answer in
+                switch answer {
+                case .text(let raw): !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                case .choice(let values, let none): none || !values.isEmpty
+                case .grid(let rows): rows.joined().contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                case .order(let items): !items.isEmpty
+                }
+            }
+        }
 
         public init(answers: [SolveAnswer], verdict: PracticeVerdict, helped: Bool) {
             self.answers = answers
@@ -81,6 +96,7 @@ public struct PracticeAttempt: Codable, Equatable, Sendable {
     }
 
     public var verdict: PracticeVerdict {
+        let responses = self.responses.filter { $0.unassessed != true || $0.hasWork }
         let first = responses.first?.verdict
         return responses.allSatisfy { $0.verdict == first } ? first ?? .partly : .partly
     }
@@ -98,6 +114,13 @@ public enum PracticeLevel: Int, Sendable {
     }
 }
 
+/// Only worksheet and generated practice. Flashcard scheduling is independent.
+/// History and settings stay intact so the archived intervals can be restored.
+package enum PracticeScheduling: Sendable {
+    case disabled, spaced
+    package static let current: Self = .disabled
+}
+
 public struct PracticeRecord: Codable, Equatable, Sendable {
     public var tasks: [PracticeTask] = []
     public private(set) var attempts: [PracticeAttempt] = []
@@ -111,6 +134,17 @@ public struct PracticeRecord: Codable, Equatable, Sendable {
         let verdict: PracticeVerdict
         let lastTask: UUID
         let finished: Date
+
+        var retained: Bool { verdict == .gotIt && wins >= 2 }
+        func reviewDate(scheduling: PracticeScheduling = .current) -> Date? {
+            guard scheduling == .spaced else { return nil }
+            let days = switch verdict {
+            case .missed: 0
+            case .partly: 1
+            case .gotIt: retained ? 14 : 3
+            }
+            return finished.addingTimeInterval(Double(days) * 86400)
+        }
     }
 
     var skillHistory: [UUID: SkillHistory] {
@@ -123,7 +157,7 @@ public struct PracticeRecord: Codable, Equatable, Sendable {
             var last = [UUID: UUID]()
             var finished = [UUID: Date]()
             for task in group {
-                for (skill, response) in zip(task.skills, task.responses) {
+                for (skill, response) in zip(task.skills, task.responses) where response.unassessed != true {
                     if response.verdict == results[skill] { last[skill] = task.taskID }
                     finished[skill] = task.finished
                 }
@@ -141,7 +175,7 @@ public struct PracticeRecord: Codable, Equatable, Sendable {
     public static func results(_ attempts: [PracticeAttempt]) -> [UUID: PracticeVerdict] {
         var results = [UUID: PracticeVerdict]()
         for attempt in attempts {
-            for (id, response) in zip(attempt.skills, attempt.responses) {
+            for (id, response) in zip(attempt.skills, attempt.responses) where response.unassessed != true {
                 if results[id] == .missed || response.verdict == .missed { results[id] = .missed }
                 else if results[id] == .partly || response.verdict == .partly { results[id] = .partly }
                 else { results[id] = .gotIt }
@@ -207,7 +241,7 @@ public struct PracticeProgress: Sendable {
 
 extension LibraryStore {
     public func savePracticeAttempt(_ attempt: PracticeAttempt, moduleID: UUID, revision: Int,
-                                    pilot: PracticePilot? = nil) throws -> ModuleWorkspace {
+                                    pilot: PracticePilot? = nil, skippedVariants: Set<UUID> = []) throws -> ModuleWorkspace {
         try changeWorkspace(moduleID, expected: revision) { workspace, _ in
             var record = workspace.practice ?? PracticeRecord()
             if let pilot {
@@ -225,8 +259,9 @@ extension LibraryStore {
             } else if let variant = workspace.variants?.first(where: { $0.id == attempt.taskID }) {
                 let current = VariantScope(module: try moduleUnlocked(moduleID), workspace: workspace,
                                            catalog: PracticeCatalog(workspace), topicID: variant.topicID, skillID: variant.skillID,
-                                           presented: Set(variant.inventory))
-                guard attempt.scope == .topic(variant.topicID), attempt.verdict != .partly,
+                                           presented: Set(variant.inventory).union(skippedVariants))
+                guard attempt.scope == .topic(variant.topicID), attempt.responses.contains(where: \.hasWork),
+                      attempt.responses.allSatisfy({ !$0.hasWork || $0.verdict != .partly }),
                       current?.pending == variant || record.attempts.contains(attempt) else { throw LectureError.staleSnapshot }
                 for ref in variant.references {
                     if let digest = ref.lectureDigest {

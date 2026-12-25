@@ -86,10 +86,8 @@ import Testing
         #expect(isolated.styleExamples(for: skill.id).isEmpty)
         isolated.excludedLectures = [lecture.id]
         #expect(isolated.citations(skill, module: module).isEmpty)
-        let draft = #"{"skill":"\#(skill.id)","worthwhile":true,"variation":"drill","coverage":"rate","question":"How many arrivals are expected in three hours at two arrivals per hour?","key":{"kind":"number","value":"6"},"sources":[1]}"#
-        let solution = PracticeVariantTests().approved.replacingOccurrences(of: "12", with: "6")
-            .replacingOccurrences(of: "7 + 5", with: "2 + 2 + 2")
-        let provider = FakeAIProvider(responses: [.init(content: draft), .init(content: solution)])
+        let draft = #"{"skill":"\#(skill.id)","coverage":"rate","question":"How many arrivals are expected in three hours at two arrivals per hour?","key":{"kind":"number","value":"6"},"sources":[1],"solution":"Two per hour for three hours gives six arrivals.","rubrics":[{"skill":"\#(skill.id)","step":"How many arrivals","criterion":"Multiply the hourly rate by the duration.","source":1}]}"#
+        let provider = FakeAIProvider(responses: [.init(content: draft)])
         let runner = JobRunner(store: store, providers: [provider])
         let opened = try await open(topic.id)
         let session = try #require(opened)
@@ -109,12 +107,13 @@ import Testing
         round.stop()
         #expect(variant.references.first?.page == 2 && variant.references.first?.lectureDigest == hash)
         let requests = await provider.requests
-        #expect(requests.count >= 2)
-        for request in requests.prefix(2) {
+        #expect(requests.count == 1)
+        for request in requests {
             #expect(request.prompt.contains("Poisson counts") && request.prompt.contains("5 marks"))
             #expect(!request.prompt.contains("FOREIGN_SENTINEL") && !request.prompt.contains("PRIVATE_KEY"))
             #expect(!request.prompt.contains("Add two and three") && request.pdf == nil)
         }
+        session.answers = [.text("6")]
         await session.submit()
         session.verdict = .gotIt
         await session.advance { attempt in

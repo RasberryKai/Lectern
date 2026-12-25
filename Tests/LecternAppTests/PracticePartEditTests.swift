@@ -43,7 +43,8 @@ import Testing
         controller.workspace = try await store.savePracticeAttempt(old, moduleID: module.id, revision: start.revision, pilot: pilot)
         let prior = controller.workspace
         let opened = try await PracticeSession.openTopic(topic.id, store: store, controller: controller)
-        let session = try #require(opened)
+        #expect(opened == nil)
+        let session = try PracticeSession.sheet(pilot, topicID: topic.id, workspace: controller.workspace)
         func propose(_ command: String) throws -> PartProposal {
             try PartProposal(command: command, task: #require(session.current).task, revision: controller.workspace.revision)
         }
@@ -92,7 +93,8 @@ import Testing
         #expect(history.count == 2 && history.first == old)
         #expect(history.last?.sourceParts == [0,2] && history.last?.responses.last?.answers == [.text("draft C")])
         let reopened = try await PracticeSession.openTopic(topic.id, store: store, controller: controller)
-        let fresh = try #require(reopened)
+        #expect(reopened == nil)
+        let fresh = try PracticeSession.sheet(pilot, topicID: topic.id, workspace: controller.workspace)
         #expect(fresh.current?.task.visibleParts == [0,2])
         let restore = try PartProposal(command: "restore b", task: #require(fresh.current).task, revision: controller.workspace.revision)
         try await fresh.apply(restore, controller: controller, store: store)

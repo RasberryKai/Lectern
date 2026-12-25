@@ -14,28 +14,29 @@ import Observation
     }
 
     private var cache = [Key: State]()
-    private var pending: Task<Void, Never>?
-    private var active: Key?
+    private var pending = [Key: Task<Void, Never>]()
 
     func state(for item: PracticeSession.Item) -> State {
-        if active == item.key { return .loading }
+        if pending[item.key] != nil { return .loading }
         return cache[item.key] ?? (item.task.requiresOriginal == true || item.question?.needsSource == true ? .missingContext : .ready)
     }
 
     func cancel() {
-        pending?.cancel()
-        pending = nil
-        active = nil
+        for work in pending.values { work.cancel() }
+        pending.removeAll()
+    }
+
+    func cancel(_ key: Key) {
+        pending.removeValue(forKey: key)?.cancel()
     }
 
     @discardableResult
     func request(_ item: PracticeSession.Item, runner: JobRunner, backend: AIBackend, model: String) -> Task<Void, Never>? {
-        guard let question = item.question, pending == nil,
+        guard let question = item.question, pending[item.key] == nil,
               [.ready, .failed].contains(state(for: item)) else { return nil }
         let key = item.key
-        active = key
         cache[key] = nil
-        pending = Task { [weak self] in
+        pending[key] = Task { [weak self] in
             let result: State
             do {
                 let answer = try await runner.workedAnswer(for: question, backend: backend, model: model)
@@ -43,11 +44,10 @@ import Observation
             } catch {
                 result = .failed
             }
-            guard !Task.isCancelled, let self, self.active == key else { return }
+            guard !Task.isCancelled, let self, self.pending[key] != nil else { return }
             self.cache[key] = result
-            self.active = nil
-            self.pending = nil
+            self.pending[key] = nil
         }
-        return pending
+        return pending[key]
     }
 }

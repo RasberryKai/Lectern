@@ -53,6 +53,9 @@ struct PracticeSummary: View {
                             PracticeText(task.title)
                             PracticeText("· \(task.source)", ink: Theme.quiet).foregroundStyle(Theme.quiet)
                             Spacer()
+                            if !catalog.completion.finished.contains(task.id) {
+                                Text("In progress").font(Theme.body).foregroundStyle(Theme.quiet)
+                            }
                             Circle().fill(verdict.color).frame(width: 7, height: 7)
                             Text(verdict.rawValue).font(Theme.body).foregroundStyle(Theme.quiet).frame(width: 56)
                         }.padding(.vertical, 10)
@@ -97,8 +100,8 @@ struct PracticeSummary: View {
     }
 
     private func detail(_ after: PracticeProgress, _ results: [UUID: PracticeVerdict]) -> String {
-        if session.round != nil { return "Only completed questions count. Practice more starts a new round." }
-        if session.variant != nil { return "Your verdict counts toward this skill’s practice history." }
+        if session.round != nil { return "Confirmed answers are saved, including parts of unfinished questions. Practice more starts a new round." }
+        if session.variant != nil { return "Confirmed skill ratings count toward practice history." }
         if case .topic(let id) = session.scope {
             if after.levels[id] == .solid {
                 return session.before.levels[id] == .solid ? "Every skill went well again." : "Every skill went well in two sessions."
@@ -110,6 +113,9 @@ struct PracticeSummary: View {
         }
         if session.isModule {
             let misses = results.values.filter { $0 == .missed }.count
+            if PracticeScheduling.current == .disabled {
+                return misses > 0 ? "Practice a topic to work on missed skills." : "Finished exercises stay out of the module queue."
+            }
             if misses > 0 { return "Missed skills are due now. You’ll get a different question on the same skill when available." }
             return "Completed skills come back after 3 days, or 14 days once solid. New questions stay available."
         }
