@@ -146,7 +146,7 @@ private actor DelayedGrade: AIProvider {
             try #require(fixture.deletingLastPathComponent().lastPathComponent == "fixtures" && fixture.lastPathComponent.count == 64)
             let root = fixture.appendingPathComponent("Library")
             try #require(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
-            _ = try await lab(root)
+            _ = try await lab(root, multipart: ProcessInfo.processInfo.environment["LECTERN_MULTIPART_QA"] == "1")
             try Data(margin.id.uuidString.utf8).write(to: root.appendingPathComponent("lectern-format-target"))
             try Data().write(to: root.appendingPathComponent("lectern-ask-fixture"))
             return
@@ -308,10 +308,11 @@ private actor DelayedGrade: AIProvider {
         session.answers = [.text(work)]
         func check(_ item: PracticeSession.Item) async {
             await session.checkAnswer(item, controller: lab.controller, module: lab.module, runner: runner,
-                                      backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
+                                      backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)?.value
         }
         await check(first)
         let original = try #require(session.grading)
+        let firstReply = try diagnosis(session)
         if path == "swap" {
             session.selectPart(1)
             let second = try openPart()
@@ -330,21 +331,27 @@ private actor DelayedGrade: AIProvider {
             return
         }
         await provider.release(1, with: solution)
-        try await provider.waitFor(2)
-        let grade = try #require(await provider.requests.last)
-        #expect(grade.prompt.contains("20 - 12 = 6"))
-        #expect(grade.prompt.contains(path == "swap" ? "Divide by eight." : "Subtract twelve."))
-        #expect(!grade.prompt.contains(path == "swap" ? "Subtract twelve." : "Divide by eight."))
-        #expect(session.comparison.state(for: current) != .loading && session.grading != nil)
-        await provider.release(2, with: try diagnosis(session))
+        let secondReply = try diagnosis(session)
+        var references = Set<String>()
+        for number in 2...(path == "swap" ? 3 : 2) {
+            try await provider.waitFor(number)
+            let grade = try #require(await provider.requests.last)
+            #expect(grade.prompt.contains("20 - 12 = 6"))
+            let firstGrade = grade.prompt.contains("Subtract twelve.")
+            #expect(firstGrade != grade.prompt.contains("Divide by eight."))
+            references.insert(firstGrade ? "A" : "B")
+            await provider.release(number, with: firstGrade ? firstReply : secondReply)
+        }
+        #expect(references == (path == "swap" ? ["A", "B"] : ["A"]))
         await pending.value
         await original.value
         #expect(session.result == .partial && session.finished.isEmpty)
         session.selectPart(path == "swap" ? 0 : 1)
         let revisited = try openPart()
         #expect(try await session.comparison.prepared(revisited) == (path == "swap" ? "Subtract twelve." : "Divide by eight."))
-        #expect(session.feedback == nil && session.review == nil)
-        #expect(await provider.requests.count == 2)
+        if path == "swap" { #expect(session.result == .partial) }
+        else { #expect(session.feedback == nil && session.review == nil) }
+        #expect(await provider.requests.count == (path == "swap" ? 3 : 2))
         #expect(await provider.cancelled == 0)
     }
 
@@ -383,7 +390,7 @@ private actor DelayedGrade: AIProvider {
         session.prepareReference(item, controller: controller, runner: runner, backend: .claudeCLI, model: "opus")
         for _ in 0..<2 {
             await session.checkAnswer(item, controller: controller, module: module, runner: runner, backend: .claudeCLI,
-                                      model: "opus", template: "CUSTOM {{context}} {{work}}")
+                                      model: "opus", template: "CUSTOM {{context}} {{work}}")?.value
         }
         await session.grading?.value
         let requests = await provider.requests
@@ -433,7 +440,7 @@ private actor DelayedGrade: AIProvider {
         session.helped = mode == "helped"
         if mode == "stale" { session.revision = controller.workspace.revision + 1 }
         await session.checkAnswer(item, controller: controller, module: module, runner: runner,
-                                  backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
+                                  backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)?.value
         let pending = session.grading
         if mode == "cancel" { await session.skipEmptyQuestion() }
         await pending?.value
@@ -467,7 +474,100 @@ private actor DelayedGrade: AIProvider {
         #expect(session.finished.count == 1 && session.answerRating(for: task) == expected)
     }
 
-    @Test(arguments: ["revision", "edit", "cancel", "skip", "part", "timeout", "end"])
+    @Test(arguments: ["draft", "queue", "skip", "end", "error"])
+    func backgroundPartCheck(_ path: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await lab(root.appendingPathComponent("Library"), multipart: true)
+        let session = try await lab.open()
+        let provider = PausedPracticeProvider()
+        let runner = JobRunner(store: lab.store, providers: [provider])
+        func check(_ item: PracticeSession.Item) -> Task<Void, Never>? {
+            session.checkAnswer(item, controller: lab.controller, module: lab.module, runner: runner,
+                                backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
+        }
+        let first = try #require(session.current)
+        session.prepareReference(first, controller: lab.controller, runner: runner, backend: .claudeCLI, model: "opus")
+        try await provider.waitFor(1)
+        await provider.release(1, with: #"{"parts":[{"part":1,"sufficientContext":true,"workedAnswer":"Subtract twelve."},{"part":2,"sufficientContext":true,"workedAnswer":"Divide by eight."}]}"#)
+        session.answers = [.text(work)]
+        let local = try #require(check(first))
+        #expect(check(first) == nil)
+        // Leave before even the deterministic phase has yielded its result.
+        session.selectPart(1)
+        await local.value
+        try await provider.waitFor(2)
+        session.selectPart(0)
+        let a = try #require(session.grading)
+        let reply = try diagnosis(session)
+        let revisit = try #require(session.current)
+        #expect(check(revisit) == nil && session.result == nil)
+        session.selectPart(1)
+        let second = try #require(session.current)
+        session.prepareReference(second, controller: lab.controller, runner: runner, backend: .claudeCLI, model: "opus")
+        session.answers = [.text("15")]
+        #expect(!session.checking && session.grading == nil && session.isCheckingPart(0))
+        #expect(check(first) == nil)
+        if path == "draft" || path == "error" {
+            await provider.release(2, with: path == "draft" ? reply : "{}")
+            await a.value
+            #expect(session.isCurrent(second) && session.answers == [.text("15")])
+            #expect(session.review == nil && session.feedback == nil && session.error == nil && !session.hasPendingChecks)
+            session.answers = [.text("15 units")]
+            session.selectPart(0)
+            #expect(session.answers == [.text(work)] && session.review?.failure == (path == "error"))
+            #expect(session.result == (path == "error" ? .unassessed : .partial))
+            session.selectPart(1)
+            #expect(session.answers == [.text("15 units")] && session.result == nil)
+            #expect(await provider.requests.count == 2)
+            #expect(session.responses.isEmpty && session.finished.isEmpty)
+            return
+        }
+
+        await check(second)?.value
+        let b = try #require(session.grading)
+        #expect(check(second) == nil && session.isCheckingPart(0) && session.isCheckingPart(1))
+        #expect(await provider.requests.count == 2)
+        if path == "skip" || path == "end" {
+            await session.leaveQuestion(ending: path == "end") { _ in Issue.record("Pending checks must not save") }
+            await a.value
+            await b.value
+            #expect(session.ended && !session.hasPendingChecks && session.finished.isEmpty)
+            #expect(try await lab.store.workspace(lab.module.id).practice == nil)
+            return
+        }
+        let rows = try #require(session.review?.rows).map { row in
+            ["id": row.id, "skillID": row.skillID.uuidString, "certain": false, "decision": "unassessed",
+             "quote": "", "reason": "No method shown."] as [String: Any]
+        }
+        let data = try JSONSerialization.data(withJSONObject: [
+            "rating": "correct", "feedback": "Check the volume.", "observations": rows
+        ])
+        let secondReply = String(decoding: data, as: UTF8.self)
+        await provider.release(2, with: reply)
+        await a.value
+        try await provider.waitFor(3)
+        let lastRequest = try #require(await provider.requests.last)
+        #expect(lastRequest.prompt.contains("Divide by eight.") && lastRequest.prompt.contains(#"Current submission: "15""#))
+        #expect(session.isCurrent(second) && session.result == nil && session.grading != nil)
+        session.selectPart(0)
+        #expect(session.result == .partial && session.review?.assessment?.feedback == "Check the unit margin.")
+        #expect(session.responses.isEmpty && session.completedParts == 0)
+        await lab.save(session)
+        #expect(session.current?.index == 1 && session.grading != nil && session.completedParts == 1)
+        await provider.release(3, with: secondReply)
+        await b.value
+        #expect(session.result == .correct && session.review?.assessment?.feedback == "Check the volume.")
+        #expect(session.answers == [.text("15")] && !session.hasPendingChecks)
+        await lab.save(session)
+        #expect(await provider.requests.count == 3)
+        #expect(await provider.cancelled == 0)
+        let record = try #require(try await lab.store.workspace(lab.module.id).practice)
+        #expect(record.attempts.count == 1 && record.attempts.first?.responses.count == 2)
+    }
+
+    @Test(arguments: ["revision", "edit", "cancel", "skip", "part", "timeout", "end", "newSession"])
     func lateGradesAreDiscarded(_ action: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -480,7 +580,7 @@ private actor DelayedGrade: AIProvider {
         let runner = JobRunner(store: lab.store, providers: [provider])
         session.answers = [.text(work)]
         await session.checkAnswer(item, controller: lab.controller, module: lab.module, runner: runner,
-                                  backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
+                                  backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)?.value
         let pending = try #require(session.grading)
         for _ in 0..<400 {
             if await provider.waiting { break }
@@ -496,8 +596,9 @@ private actor DelayedGrade: AIProvider {
             }
         case "edit": session.revise()
         case "cancel": session.cancelGrading()
-        case "skip", "end":
-            await session.leaveQuestion(ending: action == "end") { _ in Issue.record("No grade to persist") }
+        case "skip", "end", "newSession":
+            session.selectPart(1)
+            await session.leaveQuestion(ending: action != "skip") { _ in Issue.record("No grade to persist") }
             #expect(session.ended)
         case "timeout":
             try await Task.sleep(for: .milliseconds(800))
@@ -507,8 +608,11 @@ private actor DelayedGrade: AIProvider {
             session.selectPart(0)
             session.answers = [.text("Newer answer")]
         }
+        let replacement = action == "newSession" ? try await lab.open() : nil
+        replacement?.answers = [.text(work)]
         await provider.finish(reply)
         await pending.value
+        #expect(replacement?.review == nil && replacement?.feedback == nil)
         #expect(session.grading == nil && session.review?.assessment == nil)
         #expect(session.responses.isEmpty && session.finished.isEmpty)
         if action == "revision" { #expect(session.error != nil) }
@@ -832,7 +936,7 @@ private actor DelayedGrade: AIProvider {
         let runner = JobRunner(store: lab.store, providers: [provider])
         func check() async {
             await session.checkAnswer(item, controller: lab.controller, module: lab.module, runner: runner,
-                                      backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
+                                      backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)?.value
             await session.grading?.value
         }
         await check()

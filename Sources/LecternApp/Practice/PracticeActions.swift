@@ -26,7 +26,8 @@ struct PracticePartsStrip: View {
         case .partial: .partly
         default: nil
         }
-        let label = "Part " + letter + (value.map { ", " + $0.title } ?? "")
+        let checking = session.isCheckingPart(index)
+        let label = "Part " + letter + (checking ? ", Checking your answer" : value.map { ", " + $0.title } ?? "")
         let confirmed = item.responses[index] != nil
         return Button {
             select(index)

@@ -12,6 +12,32 @@ extension PracticeSession {
 
 @MainActor
 struct PracticeSessionTests {
+    @Test func delayedLocalResultStaysWithItsExerciseAndPart() async throws {
+        let part = PracticeTask.Part(skillID: UUID(), name: "One", prompt: "Prompt", hint: "",
+                                     solution: "Solution", field: .written)
+        let tasks = ["One", "Two"].map { PracticeTask(source: "Test", title: $0, facts: "", parts: [part, part]) }
+        let started = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        let session = try #require(PracticeSession(scope: .topic(UUID()), name: "Test", topics: [], tasks: tasks,
+                                                   before: PracticeProgress(workspace: .init())) { _, _ in
+            started.continuation.finish()
+            for await _ in resume.stream {}
+            return .init(marks: [true])
+        })
+        session.answers = [.text("a")]
+        let pending = Task { await session.submit() }
+        for await _ in started.stream {}
+        session.selectPart(1)
+        session.answers = [.text("b")]
+        resume.continuation.finish()
+        await pending.value
+        #expect(session.feedback == nil && session.answers == [.text("b")])
+        session.selectPart(0)
+        #expect(session.result == .correct && session.answers == [.text("a")])
+        await session.skipEmptyQuestion()
+        #expect(session.position == 1 && session.feedback == nil && !session.hasAnswer)
+    }
+
     @Test func interruptedLocalCheckCannotReplaceANewerVisit() async throws {
         let part = PracticeTask.Part(skillID: UUID(), name: "One", prompt: "Prompt", hint: "Hint",
                                      solution: "Solution", field: .written)

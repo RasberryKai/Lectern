@@ -118,7 +118,9 @@ actor AskFixtureProvider: AIProvider {
                 if schema.contains(#""observations""#), request.prompt.contains("Break-even volume"),
                    let line = request.prompt.components(separatedBy: "Candidate rubrics: ").last?.components(separatedBy: "\n").first,
                    let rows = try? JSONDecoder().decode([PracticeRubric].self, from: Data(line.utf8)) {
-                    try await Task.sleep(for: .milliseconds(500))
+                    // Give native QA time to switch to B and type before A returns.
+                    let slowPart = request.prompt.contains("Find the unit margin.") && request.prompt.contains("variable cost 12")
+                    try await Task.sleep(for: slowPart ? .seconds(12) : .milliseconds(500))
                     let observations = rows.map { rubric -> [String: Any] in
                         let margin = rubric.title == "Contribution margin"
                         let volume = rubric.title == "Break-even volume"

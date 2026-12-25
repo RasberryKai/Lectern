@@ -47,9 +47,6 @@ import SwiftUI
             PracticeAttempt.Response(answers: answers, verdict: .partly, helped: false).hasWork
         }
     }
-    var review: Review?
-    private(set) var grading: Task<Void, Never>?
-    private var timeout: Task<Void, Never>?
     var checkTimeout: Duration = .seconds(60)
     private var retried = Set<PracticeComparison.Key>()
     private var skipped = Set<Int>()
@@ -74,7 +71,13 @@ import SwiftUI
 
     func prepareReference(_ item: Item, controller: TopicController, runner: JobRunner, backend: AIBackend,
                           model: String, retry: Bool = false) {
-        guard isCurrent(item), usesAI(item), revision == controller.workspace.revision,
+        guard isCurrent(item) else { return }
+        prepareReference(item, work: draft, controller: controller, runner: runner, backend: backend, model: model, retry: retry)
+    }
+
+    private func prepareReference(_ item: Item, work: Draft, controller: TopicController, runner: JobRunner,
+                                  backend: AIBackend, model: String, retry: Bool) {
+        guard owns(item, work), usesAI(item, work: work), revision == controller.workspace.revision,
               let source = sources[item.task.id],
               let file = controller.workspace.files.first(where: { $0.id == item.fileID }) else { return }
         let pages = item.task.visibleParts.flatMap { index in
@@ -97,8 +100,10 @@ import SwiftUI
         return ratings.allSatisfy { $0 == first } ? first : .partial
     }
 
-    func usesAI(_ item: Item) -> Bool {
-        guard revision != nil, !helped else { return false }
+    func usesAI(_ item: Item) -> Bool { usesAI(item, work: draft) }
+
+    private func usesAI(_ item: Item, work: Draft) -> Bool {
+        guard revision != nil, !work.helped else { return false }
         switch item.part.field {
         case .written, .formula: return true
         case .solve(let content):
@@ -107,90 +112,107 @@ import SwiftUI
         }
     }
 
+    // Claim this submission synchronously, before SwiftUI can deliver a second
+    // click or change tabs. The returned task covers the deterministic phase.
+    @discardableResult
     func checkAnswer(_ item: Item, controller: TopicController, module: Module?, runner: JobRunner,
-                     backend: AIBackend, model: String, template: String) async {
-        guard !Task.isCancelled, isCurrent(item), !checking, !saving, feedback == nil else { return }
-        guard hasAnswer else { return }
-        await submit()
-        guard !Task.isCancelled, isCurrent(item), usesAI(item),
-              feedback?.suggestion == nil, review?.hasWork == true else { return }
-        guard let module else { review?.failure = true; return }
-        prepareReference(item, controller: controller, runner: runner, backend: backend, model: model)
-        grade(item, controller: controller, module: module, runner: runner,
-              backend: backend, model: model, template: template, requireReference: true)
+                     backend: AIBackend, model: String, template: String) -> Task<Void, Never>? {
+        guard isCurrent(item), hasAnswer else { return nil }
+        return startLocal(item) { session, work in
+            guard session.usesAI(item, work: work), work.feedback?.suggestion == nil,
+                  work.review?.hasWork == true else { return }
+            guard let module else { work.review?.failure = true; return }
+            session.startGrade(item, work: work, controller: controller, module: module, runner: runner,
+                               backend: backend, model: model, template: template, requireReference: true)
+        }
     }
 
-    func cancelGrading(keepReference: Bool = false) {
-        timeout?.cancel()
-        if !keepReference { comparison.cancel() }
-        if grading != nil { review?.cancelled = true }
-        grading?.cancel()
-        grading = nil
+    func cancelGrading() {
+        draft.cancel()
+        for other in drafts.values { other.cancel() }
+        comparison.cancel()
     }
+
+    isolated deinit { cancelGrading() }
 
     func grade(_ item: Item, controller: TopicController, module: Module, runner: JobRunner,
                backend: AIBackend, model: String, template: String, requireReference: Bool = false) {
-        guard isCurrent(item), usesAI(item), !saving, !checking, grading == nil, feedback != nil,
-              feedback?.suggestion == nil, review?.proposed == false, review?.answers == answers,
-              let input = submission(item) else { return }
+        guard isCurrent(item) else { return }
+        startGrade(item, work: draft, controller: controller, module: module, runner: runner,
+                   backend: backend, model: model, template: template, requireReference: requireReference)
+    }
+
+    private func startGrade(_ item: Item, work: Draft, controller: TopicController, module: Module, runner: JobRunner,
+                            backend: AIBackend, model: String, template: String, requireReference: Bool) {
+        guard owns(item, work), usesAI(item, work: work), !saving, !work.pending, work.feedback != nil,
+              work.feedback?.suggestion == nil, work.review?.proposed == false, work.review?.answers == work.answers,
+              let input = PracticeSubmission(task: item.task, index: item.index, answers: work.answers,
+                                             earlier: item.responses, generated: variant?.id == item.task.id) else { return }
         let preferences = VariantScope.preferenceID(module)
         guard let revision, revision == controller.workspace.revision, module.id == controller.moduleID,
               modulePreferences == nil || modulePreferences == preferences else {
-            error = "Practice material changed. Reopen this session to check your work."
+            work.error = "Practice material changed. Reopen this session to check your work."
             return
         }
-        review?.failure = false
-        review?.cancelled = false
-        timeout = Task { [weak self, checkTimeout] in
-            do { try await Task.sleep(for: checkTimeout) } catch { return }
-            guard let self, self.isCurrent(item), self.grading != nil else { return }
-            self.cancelGrading()
-            self.review?.failure = true
+        if requireReference {
+            prepareReference(item, work: work, controller: controller, runner: runner, backend: backend, model: model, retry: false)
         }
-        grading = Task { [weak self] in
-            defer { if !Task.isCancelled { self?.timeout?.cancel(); self?.grading = nil } }
+        work.review?.failure = false
+        work.review?.cancelled = false
+        work.timeout = Task { [weak self, checkTimeout] in
+            do { try await Task.sleep(for: checkTimeout) } catch { return }
+            guard !Task.isCancelled, let self, self.owns(item, work), work.grading != nil else { return }
+            work.cancel()
+            if !self.hasPendingChecks { self.comparison.cancel() }
+            work.review?.failure = true
+        }
+        work.grading = Task { [weak self] in
+            defer {
+                if !Task.isCancelled {
+                    work.timeout?.cancel()
+                    work.timeout = nil
+                    work.grading = nil
+                }
+            }
             do {
                 var submitted = input
                 if requireReference, item.fileID != nil {
                     let reference = try await self?.comparison.prepared(item)
-                    guard !Task.isCancelled, self?.isCurrent(item) == true, self?.submission(item) == input,
+                    guard !Task.isCancelled, self?.owns(item, work) == true,
                           controller.workspace.revision == revision else { throw LectureError.staleSnapshot }
                     guard let solution = reference else {
-                        self?.review?.assessment = PracticeAssessment(rating: .unassessed,
-                            feedback: "The source doesn’t give enough information to check this answer.", rows: self?.review?.rows ?? [])
+                        work.review?.assessment = PracticeAssessment(rating: .unassessed,
+                            feedback: "The source doesn’t give enough information to check this answer.", rows: work.review?.rows ?? [])
                         return
                     }
                     submitted.solution = solution
                 } else if item.fileID == nil, submitted.solution == nil {
                     submitted.solution = item.part.solution
                 }
-                guard !Task.isCancelled, self?.submission(item) == input, self?.isCurrent(item) == true else { return }
+                guard !Task.isCancelled, self?.owns(item, work) == true, work.review?.answers == work.answers,
+                      !work.helped else { return }
+                // JobRunner serializes provider calls. Other drafts stay usable while waiting for the slot.
                 let assessment = try await runner.diagnose(submitted, module: module, revision: revision,
                     backend: backend, model: model, template: template, pages: self?.comparison.pages(for: item))
-                guard !Task.isCancelled, let self, self.isCurrent(item), self.review?.answers == self.answers,
-                      self.submission(item) == input, !self.helped, self.feedback != nil else { return }
+                guard !Task.isCancelled, let self, self.owns(item, work), work.review?.answers == work.answers,
+                      !work.helped, work.feedback != nil else { return }
                 guard controller.workspace.revision == revision, self.revision == revision,
                       self.modulePreferences == nil || self.modulePreferences == preferences else {
                     throw LectureError.staleSnapshot
                 }
                 self.modulePreferences = preferences
-                if assessment.rating != .unassessed { self.review?.rows = assessment.rows }
-                self.review?.assessment = assessment
-                self.verdict = nil
+                if assessment.rating != .unassessed { work.review?.rows = assessment.rows }
+                work.review?.assessment = assessment
+                work.verdict = nil
             } catch {
-                guard !Task.isCancelled, let self, self.isCurrent(item), self.submission(item) == input else { return }
+                guard !Task.isCancelled, let self, self.owns(item, work), work.review?.answers == work.answers else { return }
                 if case LectureError.staleSnapshot = error {
-                    self.error = "Practice material changed. Reopen this session to check your work."
+                    work.error = "Practice material changed. Reopen this session to check your work."
                 } else {
-                    self.review?.failure = true
+                    work.review?.failure = true
                 }
             }
         }
-    }
-
-    private func submission(_ item: Item) -> PracticeSubmission? {
-        PracticeSubmission(task: item.task, index: item.index, answers: answers,
-                           earlier: responses, generated: variant?.id == item.task.id)
     }
 
     func appendVariant(_ next: PracticeVariant) {
@@ -212,25 +234,90 @@ import SwiftUI
     private(set) var finished: [PracticeAttempt] = []
     private(set) var responses: [Int: PracticeAttempt.Response] = [:]
     private var partIndex = 0
-    private struct Draft {
-        let answers: [SolveAnswer]
-        let feedback: Feedback?
-        let verdict: PracticeVerdict?
-        let helped: Bool
-        let review: Review?
+    // The selected tab only chooses which draft to display. Each draft owns its
+    // local check, provider request, timeout and feedback until the exercise ends.
+    @Observable fileprivate final class Draft {
+        var answers: [SolveAnswer] = []
+        var feedback: Feedback?
+        var verdict: PracticeVerdict?
+        var helped = false
+        var review: Review?
+        var error: String?
+        var local: Task<Void, Never>?
+        var grading: Task<Void, Never>?
+        var timeout: Task<Void, Never>?
+        var loading = false
+        var pending: Bool { local != nil || grading != nil }
+
+        func cancel() {
+            if grading != nil { review?.cancelled = true }
+            local?.cancel()
+            local = nil
+            loading = false
+            timeout?.cancel()
+            timeout = nil
+            grading?.cancel()
+            grading = nil
+        }
+
+        func clearCheck() {
+            cancel()
+            review = nil
+            feedback = nil
+            verdict = nil
+            error = nil
+        }
     }
+
+    private var draft = Draft()
     private var drafts: [Int: Draft] = [:]
     private var stopped = false
     var ended: Bool { stopped || !tasks.indices.contains(position) }
-    var answers: [SolveAnswer]
+    var answers: [SolveAnswer] {
+        get { draft.answers }
+        set {
+            if draft.answers != newValue, draft.pending || draft.feedback != nil { draft.clearCheck() }
+            draft.answers = newValue
+        }
+    }
     var hint = false
-    var helped = false
-    var feedback: Feedback?
-    var verdict: PracticeVerdict?
-    var checking = false
-    var loading = false
+    var helped: Bool {
+        get { draft.helped }
+        set {
+            if draft.helped != newValue, draft.pending { draft.clearCheck() }
+            draft.helped = newValue
+        }
+    }
+    var feedback: Feedback? {
+        get { draft.feedback }
+        set { draft.feedback = newValue }
+    }
+    var verdict: PracticeVerdict? {
+        get { draft.verdict }
+        set { draft.verdict = newValue }
+    }
+    var review: Review? {
+        get { draft.review }
+        set { draft.review = newValue }
+    }
+    var error: String? {
+        get { draft.error }
+        set { draft.error = newValue }
+    }
+    var checking: Bool { draft.local != nil }
+    var grading: Task<Void, Never>? { draft.grading }
+    var loading: Bool { draft.loading }
     var saving = false
-    var error: String?
+    var hasPendingChecks: Bool { draft.pending || drafts.values.contains(where: \.pending) }
+
+    private func owns(_ item: Item, _ work: Draft) -> Bool {
+        !ended && tasks[position].id == item.task.id &&
+            (item.index == partIndex ? draft : drafts[item.index]) === work
+    }
+
+    func isCheckingPart(_ index: Int) -> Bool {
+        (index == partIndex ? draft : drafts[index])?.pending == true
+    }
 
     // SwiftUI can evaluate a retained working view after the summary has taken over.
     // Resolve its task, part and page references together, before building child views.
@@ -301,7 +388,7 @@ import SwiftUI
 
     func apply(_ proposal: PartProposal, controller: TopicController, store: LibraryStore) async throws {
         guard let item = current, item.task.id == proposal.taskID,
-              let sheet = source(for: item.task.id), !checking, !saving, grading == nil, revision == controller.workspace.revision else { throw LectureError.staleSnapshot }
+              let sheet = source(for: item.task.id), !hasPendingChecks, !saving, revision == controller.workspace.revision else { throw LectureError.staleSnapshot }
         saving = true
         defer { saving = false }
         let snapshot = try await store.applyParts(proposal, moduleID: controller.moduleID, pilot: sheet)
@@ -320,37 +407,46 @@ import SwiftUI
         }
         tasks[position] = revised
         if !revised.visibleParts.contains(partIndex) {
-            rememberPart()
             showPart(revised.visibleParts.first { $0 > partIndex } ?? first)
         }
     }
 
     func submit() async {
-        guard let item = current, !checking, !saving, feedback == nil else { return }
-        checking = true
-        let delay = Task {
-            try await Task.sleep(for: .milliseconds(300))
-            if isCurrent(item) { loading = true }
-        }
-        defer {
-            delay.cancel()
-            if isCurrent(item) { checking = false; loading = false }
-        }
+        guard let item = current else { return }
+        await startLocal(item) { _, _ in }?.value
+    }
+
+    private func startLocal(_ item: Item, then: @escaping (PracticeSession, Draft) -> Void) -> Task<Void, Never>? {
+        guard isCurrent(item), !draft.pending, !saving, feedback == nil else { return nil }
         let submitted = answers
-        let result = await check(item.part, submitted)
-        guard isCurrent(item), !Task.isCancelled, answers == submitted else { return }
-        if result.suggestion == nil, usesAI(item) || item.part.rubrics != nil {
-            review = Review(answers: answers, helped: helped, rows: (item.part.rubrics ?? []).map { PracticeObservation($0) })
+        let work = draft
+        work.timeout = Task {
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            if !Task.isCancelled { work.loading = true }
         }
-        feedback = result
-        verdict = nil
+        work.local = Task { [weak self, check] in
+            guard !Task.isCancelled else { return }
+            let result = await check(item.part, submitted)
+            // A cancelled task must never clear a replacement check, even for identical text.
+            guard !Task.isCancelled, let self, self.owns(item, work) else { return }
+            work.local = nil
+            work.timeout?.cancel()
+            work.timeout = nil
+            work.loading = false
+            guard work.answers == submitted else { return }
+            if result.suggestion == nil, self.usesAI(item, work: work) || item.part.rubrics != nil {
+                work.review = Review(answers: submitted, helped: work.helped, rows: (item.part.rubrics ?? []).map { PracticeObservation($0) })
+            }
+            work.feedback = result
+            work.verdict = nil
+            then(self, work)
+        }
+        return work.local
     }
 
     private func invalidate(_ index: Int) {
         if let item = current { assessments[.init(taskID: item.task.id, part: index)] = nil }
-        if let draft = drafts[index] {
-            drafts[index] = Draft(answers: draft.answers, feedback: nil, verdict: nil, helped: draft.helped, review: nil)
-        }
+        drafts[index]?.clearCheck()
         responses[index] = nil
     }
 
@@ -363,39 +459,22 @@ import SwiftUI
 
     func revise() {
         guard !saving else { return }
-        cancelGrading()
-        review = nil
+        draft.clearCheck()
         // Editing is provisional. The previous confirmation remains effective until replaced.
         if let item = current { revealed.remove(item.key) }
         skipped.remove(partIndex)
-        feedback = nil
         helped = true
-        verdict = nil
-        error = nil
-    }
-
-    private func rememberPart() {
-        drafts[partIndex] = Draft(answers: answers, feedback: feedback, verdict: verdict, helped: helped, review: review)
     }
 
     func selectPart(_ index: Int) {
         guard let item = current, !saving, item.task.visibleParts.contains(index), index != partIndex else { return }
-        cancelGrading(keepReference: true)
-        // An interrupted check returns to editable work, never to an invented result.
-        if review?.cancelled == true && review?.failure != true { feedback = nil; review = nil }
-        rememberPart()
         showPart(index)
     }
 
     private func showPart(_ index: Int) {
+        drafts[partIndex] = draft
         partIndex = index
         resetPart()
-        guard let draft = drafts.removeValue(forKey: index) else { return }
-        answers = draft.answers
-        feedback = draft.feedback
-        verdict = draft.verdict
-        helped = draft.helped
-        review = draft.review
     }
 
     func advance(save: (PracticeAttempt) async throws -> Void) async {
@@ -433,7 +512,6 @@ import SwiftUI
         responses[partIndex] = response
         let previousCheck = assessments.updateValue(checked, forKey: item.key)
         if let next = nextPart(in: item.task) {
-            rememberPart()
             showPart(next)
         } else if !(await completeQuestion(item, save: save)) {
             responses[partIndex] = prior
@@ -452,20 +530,17 @@ import SwiftUI
         guard let item = current, !saving, result == .unassessed else { return }
         skipped.insert(partIndex)
         if let next = nextPart(in: item.task) {
-            rememberPart()
             showPart(next)
         } else if !(await completeQuestion(item, save: save)) { skipped.remove(partIndex) }
     }
 
     func leaveQuestion(ending: Bool, save: (PracticeAttempt) async throws -> Void) async {
         guard let item = current, !saving else { return }
-        cancelGrading()
-        checking = false
-        loading = false
         if await completeQuestion(item, save: save), ending { end() }
     }
 
     private func completeQuestion(_ item: Item, save: (PracticeAttempt) async throws -> Void) async -> Bool {
+        cancelGrading()
         let task = item.task
         error = nil
         guard task.visibleParts.contains(where: { responses[$0] != nil }) else { moveOn(); return true }
@@ -511,16 +586,13 @@ import SwiftUI
 
     private func resetPart() {
         visit = UUID()
-        checking = false
-        loading = false
-        cancelGrading(keepReference: true)
-        review = nil
-        feedback = nil
-        self.verdict = nil
         hint = false
-        helped = false
-        error = nil
-        answers = current.map { Self.blank($0.part) } ?? []
+        if let saved = drafts.removeValue(forKey: partIndex) {
+            draft = saved
+        } else {
+            draft = Draft()
+            answers = current.map { Self.blank($0.part) } ?? []
+        }
     }
 
     static func openSheet(_ data: Data, topicID: UUID, store: LibraryStore,

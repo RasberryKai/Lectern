@@ -4,7 +4,6 @@ import SwiftUI
 struct PracticeScreen: View {
     @Environment(AppModel.self) private var app
     @Bindable var session: PracticeSession
-    @State private var checkTask: Task<Void, Never>?
     @State private var editingParts = false
     @State private var figures = PracticeFigureCache()
     @State private var preview: PagePreview?
@@ -86,18 +85,18 @@ struct PracticeScreen: View {
             .onChange(of: session.current?.key, initial: true) { prepareExercise() }
             .onChange(of: app.settingsLoaded) { prepareExercise() }
             .onChange(of: app.settings) {
-                cancelCheck()
+                session.cancelGrading()
                 session.comparison.clear()
                 prepareExercise()
             }
             .onChange(of: controller.workspace.revision) {
                 if session.revision != controller.workspace.revision {
-                    cancelCheck()
+                    session.cancelGrading()
                     session.comparison.clear()
                 } else { prepareExercise() }
             }
             .onChange(of: session.position, initial: true) { editingParts = false; showingSkills = false; caseOpen = false; drive() }
-            .onDisappear { cancelCheck(); session.round?.stop() }
+            .onDisappear { session.round?.stop() }
             .sheet(item: $preview) { item in
                 TopicPageWindow(item: item, memory: $memory).frame(minWidth: 820, minHeight: 540)
             }
@@ -141,15 +140,8 @@ struct PracticeScreen: View {
         }.frame(maxWidth: .infinity, alignment: .leading).panel(padding: 34).frame(maxWidth: 560).padding(.top, 146)
     }
 
-    private func cancelCheck(keepReference: Bool = false) {
-        checkTask?.cancel()
-        checkTask = nil
-        session.cancelGrading(keepReference: keepReference)
-    }
-
     private func finish() {
         guard !session.saving else { return }
-        cancelCheck()
         session.round?.stop()
         guard !session.ended else { return }
         leave(ending: true)
@@ -158,14 +150,13 @@ struct PracticeScreen: View {
     private func select(_ index: Int, from item: PracticeSession.Item) {
         guard session.isCurrent(item), index != item.index, !session.saving else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
-        cancelCheck(keepReference: true)
         session.selectPart(index)
     }
 
     private func leave(ending: Bool) {
         guard let item = session.current else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
-        cancelCheck()
+        session.cancelGrading()
         Task {
             guard session.isCurrent(item) else { return }
             await session.leaveQuestion(ending: ending) { try await session.save($0, controller: controller, store: app.store) }
@@ -299,7 +290,7 @@ struct PracticeScreen: View {
             HStack(spacing: 18) {
                 if item.fileID != nil || session.variant != nil {
                     PracticeTool(title: "Edit exercise") { editingParts = true }
-                        .disabled(session.saving || session.checking || session.grading != nil)
+                        .disabled(session.saving || session.hasPendingChecks)
                 }
                 if let file, let pages = item.pages, let source = TopicSource.practice(file, numbers: [pages.question]) {
                     PracticeTool(title: "Source page") { show(source) }
@@ -335,7 +326,7 @@ struct PracticeScreen: View {
     }
 
     private func check(_ item: PracticeSession.Item, retry: Bool) {
-        guard session.isCurrent(item), checkTask == nil, !session.saving else { return }
+        guard session.isCurrent(item), !session.checking, session.grading == nil, !session.saving else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
         showingSkills = false
         if retry, let module = app.module(controller.moduleID) {
@@ -344,11 +335,8 @@ struct PracticeScreen: View {
             session.grade(item, controller: controller, module: module, runner: app.runner, backend: app.settings.backend,
                           model: app.settings.selectedModel, template: PracticePrompt.grading.effective(), requireReference: true)
         } else {
-            checkTask = Task {
-                defer { if !Task.isCancelled { checkTask = nil } }
-                await session.checkAnswer(item, controller: controller, module: app.module(controller.moduleID), runner: app.runner,
-                    backend: app.settings.backend, model: app.settings.selectedModel, template: PracticePrompt.grading.effective())
-            }
+            session.checkAnswer(item, controller: controller, module: app.module(controller.moduleID), runner: app.runner,
+                                backend: app.settings.backend, model: app.settings.selectedModel, template: PracticePrompt.grading.effective())
         }
     }
 
