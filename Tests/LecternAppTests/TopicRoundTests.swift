@@ -28,7 +28,7 @@ private actor PausedGenerator: AIProvider {
         throw AIError.limit("Timed out waiting for the topic queue")
     }
 
-    @Test(arguments: ["early", "late", "skip", "mastered", "cancel", "stale"])
+    @Test(arguments: ["explanation", "early", "late", "skip", "mastered", "cancel", "stale"])
     func singleBuffer(_ path: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -80,6 +80,13 @@ private actor PausedGenerator: AIProvider {
         try await until { await provider.calls == 1 }
         #expect(session.current?.pages?.question == 2)
         #expect(controller.workspace.variants == nil)
+        if path == "explanation" {
+            let map = try #require(controller.workspace.map)
+            let detail = TopicMap.Explanation(explanation: "Combine the groups.", question: "One plus one?", answer: "Two.")
+            let updated = try await store.saveExplanation(detail, topicID: topic.id, readFrom: map, moduleID: module.id)
+            #expect(updated.revision == controller.workspace.revision)
+            controller.workspace.takeExplanation(for: topic.id, from: updated)
+        }
         if path == "early" || path == "mastered" {
             await provider.resume()
             try await until { round.stage == .ready }
@@ -106,6 +113,7 @@ private actor PausedGenerator: AIProvider {
         try await until { session.current?.task.id == session.variant?.id && session.variant != nil }
         let saved = try await store.workspace(module.id)
         #expect(saved.variants?.count == 1)
+        if path == "explanation" { #expect(saved.map?.topics.first?.detail?.answer == "Two.") }
         #expect(saved.practice?.attempts.count == (path == "skip" ? 1 : 2))
         #expect(saved.practice?.attempts == session.finished)
         #expect(session.variant?.matchedKey == nil)
