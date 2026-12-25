@@ -30,12 +30,12 @@ public struct JobProgress: Equatable, Sendable {
         package let startedAt: Date
         package let createsCards: Bool
 
-        init?(_ job: Job, in lecture: Lecture) {
+        init?(_ job: Job, in lecture: Lecture, retrying: Bool = false) {
             guard job.isLectureChat == true, let thread = job.threadID,
                   let path = lecture.chatPath(thread) else { return nil }
             id = thread
             title = lecture[keyPath: path].title
-            startedAt = job.startedAt
+            startedAt = retrying ? Date() : job.startedAt
             createsCards = job.runsCardCreation
         }
     }
@@ -919,7 +919,7 @@ public actor JobRunner {
         }
         progress.removeValue(forKey: jobID)
         emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"),
-             isLectureChat: job.isLectureChat == true, conversation: .init(job, in: queued))
+             isLectureChat: job.isLectureChat == true, conversation: .init(job, in: queued, retrying: true))
         pending.append(Work(moduleID: moduleID, lectureID: lectureID, job: job, request: request,
                             learningPointIDs: snapshot.learningPointIDs, generationDrafts: snapshot.pendingGenerationDrafts ?? []))
         schedule()

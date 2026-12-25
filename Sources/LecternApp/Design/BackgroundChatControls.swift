@@ -121,8 +121,9 @@ struct WorkingChatsMenu: ViewModifier {
                 .overlay(RoundedRectangle(cornerRadius: Radius.l).stroke(Theme.borderStrong))
                 .shadow(color: Theme.shadow.opacity(0.16), radius: 14, y: 10)
                 .padding(.trailing, 16).padding(.top, 51).padding(.bottom, 12)
-                .transition(reduced ? .identity : .opacity.combined(with: .offset(y: -4))
-                    .animation(.timingCurve(0, 0, 0.58, 1, duration: 0.15)))
+                .transition(reduced ? .identity : .asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: -4)).animation(.timingCurve(0, 0, 0.58, 1, duration: 0.15)),
+                    removal: .identity))
             }
         }
         .onChange(of: runs.count) { if runs.count < 2 { expanded = false } }

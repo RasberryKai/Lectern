@@ -12,6 +12,15 @@ private actor DelayedStudyProvider: AIProvider {
     private(set) var requests: [AIRequest] = []
     private var released = false
     private var edits: [ChatCardEdit] = []
+    private var fail = false
+
+    func change(_ cards: [Card], fail: Bool) throws {
+        self.fail = fail
+        edits = try cards.map { card in
+            ChatCardEdit(cardID: card.id, baseRevisionID: try #require(card.currentRevisionID),
+                         front: "New " + card.front, back: card.back)
+        }
+    }
 
     func propose(_ card: Card) throws {
         edits = [ChatCardEdit(cardID: card.id, baseRevisionID: try #require(card.currentRevisionID),
@@ -26,6 +35,7 @@ private actor DelayedStudyProvider: AIProvider {
         while !released, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
+        if fail { throw AIError.transport("Synthetic failure") }
         return AIResponse(content: try ChatContextJSON.encode(ChatReply(message: "One complete reply", edits: edits)))
     }
 
@@ -460,6 +470,137 @@ struct StudySidebarTests {
         #expect(latest.cards.first { $0.id == target.id }?.front == (reason == "stale" ? "Newer" : target.card.front))
         #expect(latest.cards.contains(sibling))
         #expect(model.lecture.cards == [first.card])
+    }
+
+    @Test func backgroundChatNavigationAndStop() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let study = try await fixture.startStudy()
+        let entry = try #require(study.current)
+        study.showAsk()
+        await study.loadAsk(for: entry)
+        let anchor = try #require(study.chatModel)
+        let model = LectureWindowModel(ref: anchor.ref, session: anchor.session, app: fixture.app)
+        let tracker = fixture.app.backgroundChats
+        fixture.app.observeJobs()
+        model.setMode(.review)
+        model.showAsk()
+        tracker.panel = model
+        model.setChatDraft("First question")
+        await model.sendChat()
+        let first = try #require(model.runningChat)
+        try await waitFor { model.progress(first.id)?.streamedText == "One partial reply" }
+        #expect(tracker.hidden(in: model.ref).isEmpty)
+        await model.newChat()
+        try await waitFor { tracker.hidden(in: model.ref).count == 1 }
+        let run = try #require(tracker.hidden(in: model.ref).first)
+        #expect(run.id == first.id && run.chat.title == "Latest finished")
+        #expect(run.elapsed(run.chat.startedAt.addingTimeInterval(65)) == "1:05")
+        #expect(tracker.hidden(in: LectureRef(moduleID: model.ref.moduleID, lectureID: UUID())).isEmpty)
+        #expect(study.hiddenChats.isEmpty)
+        model.setChatDraft("Make cards from the lecture")
+        await model.sendChat()
+        let second = try #require(model.runningChat)
+        tracker.panel = nil
+        model.closeRightPane()
+        try await waitFor { tracker.hidden(in: model.ref).count == 2 }
+        #expect(tracker.hidden(in: model.ref, preparing: true).map(\.id) == [first.id])
+        model.setMode(.coverage)
+        await model.openBackgroundChat(run)
+        #expect(model.mode == .review && model.isAskVisible && model.runningChat?.id == first.id)
+        tracker.panel = model
+        #expect(tracker.hidden(in: model.ref).map(\.id) == [second.id])
+        await model.stopCurrentChat()
+        #expect(model.lecture.jobs.first { $0.id == first.id }?.state == .cancelled)
+        tracker.panel = nil
+        try await waitFor { tracker.hidden(in: model.ref).map(\.id) == [second.id] }
+        await fixture.provider.release()
+        await fixture.app.runner.waitUntilIdle()
+        try await waitFor { tracker.hidden(in: model.ref).isEmpty }
+        #expect(entry.id == study.current?.id)
+        #expect(model.activeCards.allSatisfy { !tracker.updated($0.id, in: model.ref) })
+    }
+
+    @Test(arguments: ["background", "visible", "proposed", "failed"])
+    func backgroundCardChanges(_ path: String) async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let study = try await fixture.startStudy()
+        let entry = try #require(study.current)
+        study.showAsk()
+        await study.loadAsk(for: entry)
+        let anchor = try #require(study.chatModel)
+        let model = LectureWindowModel(ref: anchor.ref, session: anchor.session, app: fixture.app)
+        fixture.app.observeJobs()
+        let tracker = fixture.app.backgroundChats
+        let cards = model.activeCards
+        try #require(cards.count == 4)
+        tracker.review = model
+        model.showReviewCard(cards[0].id)
+        model.showAsk()
+        model.chatContext = ChatContext(followsScreen: false, pins: [.allCards])
+        try await fixture.provider.change(Array(cards.prefix(path == "proposed" ? 4 : 3)), fail: path == "failed")
+        model.setChatDraft("Rewrite these questions")
+        await model.sendChat()
+        let job = try #require(model.runningChat)
+        try await waitFor { tracker.hidden(in: model.ref).count == 1 }
+        if path == "visible" { tracker.panel = model }
+        await fixture.provider.release()
+        await fixture.app.runner.waitUntilIdle()
+        try await waitFor { model.runningChat == nil && tracker.hidden(in: model.ref).isEmpty }
+        let completed = try #require(model.lecture.jobs.first { $0.id == job.id })
+        #expect(completed.state == (path == "failed" ? .failed : .succeeded))
+        if path == "proposed" { #expect(completed.chatEditDisposition == .proposed) }
+        if path == "visible" || path == "background" { #expect(completed.chatEditUndo?.count == 3) }
+        #expect(!tracker.updated(cards[0].id, in: model.ref))
+        #expect(!tracker.updated(cards[3].id, in: model.ref))
+        #expect(tracker.updated(cards[1].id, in: model.ref) == (path == "background"))
+        #expect(tracker.updated(cards[2].id, in: model.ref) == (path == "background"))
+        if path == "background" {
+            tracker.seen(cards[1].id, in: model.ref)
+            #expect(!tracker.updated(cards[1].id, in: model.ref) && tracker.updated(cards[2].id, in: model.ref))
+            #expect(!BackgroundChats().updated(cards[2].id, in: model.ref))
+            await model.undoChatEdits(jobID: job.id)
+            #expect(!tracker.updated(cards[2].id, in: model.ref))
+            #expect(model.activeCards.map(\.front) == cards.map(\.front))
+        }
+    }
+
+    @Test func backgroundStudyRestoresOwnerAfterPrepare() async throws {
+        let fixture = try await Fixture(firstLectureCount: 1)
+        defer { fixture.remove() }
+        fixture.app.observeJobs()
+        let study = try await fixture.startStudy()
+        let first = try #require(study.current)
+        study.showAsk()
+        await study.loadAsk(for: first)
+        let model = try #require(study.chatModel)
+        model.setChatDraft("Explain this")
+        await model.sendChat()
+        let job = try #require(model.runningChat)
+        try await waitFor { study.hiddenChats.count == 1 }
+        let run = try #require(study.hiddenChats.first)
+        await study.skip()
+        let second = try #require(study.current)
+        #expect(first.lectureID != second.lectureID)
+        study.reveal()
+        await study.openPrepare(page: 1)
+        #expect(study.chatModel == nil && study.hiddenChats.map(\.id) == [job.id])
+        await fixture.app.returnToLibrary()
+        await study.openBackgroundChat(run)
+        #expect(study.chatModel?.ref == model.ref && study.pane == .ask)
+        #expect(study.chatModel?.runningChat?.id == job.id && study.current?.id == second.id)
+        await fixture.provider.release()
+        await fixture.app.runner.waitUntilIdle()
+        try await waitFor { study.hiddenChats.isEmpty && study.chatModel?.chatMessages.last?.text == "One complete reply" }
+        #expect(await fixture.provider.requests.count == 1)
+    }
+
+    @Test func backgroundAnimationTimings() {
+        #expect(ChatMotion.phase(0) == 0 && ChatMotion.phase(0.96) == 1 && ChatMotion.phase(1.59) == 1)
+        #expect(ChatMotion.phase(1.6) == 0)
+        #expect(abs(ChatMotion.phase(0.48) - 0.5) < 0.001)
+        #expect(ChatMotion.scale(0) == 0 && ChatMotion.scale(0.18) == 1.5 && ChatMotion.scale(0.30) == 1)
     }
 
     @Test func backgroundChatWorksheetFixture() async throws {

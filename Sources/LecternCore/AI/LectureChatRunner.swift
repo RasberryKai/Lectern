@@ -637,7 +637,7 @@ extension JobRunner {
         }
         progress.removeValue(forKey: jobID)
         pending.append(Work(moduleID: moduleID, lectureID: lectureID, job: retry.result, request: snapshot.request, learningPointIDs: snapshot.learningPointIDs))
-        emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"), isLectureChat: true, conversation: .init(retry.result, in: retry.lecture))
+        emit(moduleID: moduleID, lectureID: lectureID, jobID: jobID, event: .stage("Queued"), isLectureChat: true, conversation: .init(retry.result, in: retry.lecture, retrying: true))
         schedule()
     }
 }

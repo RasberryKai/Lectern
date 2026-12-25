@@ -318,12 +318,13 @@ actor AskFixtureProvider: AIProvider {
         }
         let scenario = request.prompt.components(separatedBy: "\nSTUDENT QUESTION:\n").last?.lowercased() ?? ""
         #if LECTERN_QA
-        if scenario.hasPrefix("qa-fix") || scenario.hasPrefix("qa-wait") {
-            onEvent(.activity(.reading(.slide(1))))
-            try await pause(scenario.hasPrefix("qa-wait") ? 45_000 : 12_000)
+        if scenario.contains("qa-fix") || scenario.contains("qa-wait") {
+            onEvent(.activity(.loading(.slide(1))))
+            try await pause(scenario.contains("qa-wait") ? 45_000 : 12_000)
             onEvent(.stage("Writing"))
             try await pause(1200)
-            let edits = scenario.hasPrefix("qa-fix") ? [31, 34].compactMap { number -> ChatCardEdit? in
+            let targets = scenario.contains("qa-fix-study") ? [1, 2] : [31, 34]
+            let edits = scenario.contains("qa-fix") ? targets.compactMap { number -> ChatCardEdit? in
                 guard snapshot.cards.indices.contains(number - 1) else { return nil }
                 let card = snapshot.cards[number - 1]
                 guard let revision = card.currentRevisionID else { return nil }

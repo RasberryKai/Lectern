@@ -296,15 +296,12 @@ private struct CardRow: View {
         HStack(spacing: 8) {
             Text("\(largestNumber)")
                 .hidden()
-
-                .font(Theme.caption)
-                .monospacedDigit()
-                .foregroundStyle(Theme.quiet)
                 .fixedSize()
                 .frame(minWidth: 16, minHeight: 16)
                 .overlay {
-                    if updated { AIUpdateDot() } else { Text("\(number)").font(Theme.caption).monospacedDigit().foregroundStyle(Theme.quiet) }
+                    if updated { AIUpdateDot() } else { Text("\(number)") }
                 }
+                .font(Theme.caption).monospacedDigit().foregroundStyle(Theme.quiet)
                 .accessibilityHidden(true)
             HStack(spacing: 5) {
                 if card.solve != nil {
