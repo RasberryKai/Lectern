@@ -87,7 +87,7 @@ struct PracticeScreen: View {
     private func header(_ run: PracticeRun, done: Bool) -> some View {
         let total = max(1, session.tasks.count + (waiting ? 1 : 0))
         let progress = session.current.map { item in
-            Double(session.completedParts + (session.result == nil ? 0 : 1)) / Double(max(1, item.task.visibleParts.count))
+            Double(session.completedParts) / Double(max(1, item.task.visibleParts.count))
         } ?? 0
         return StudySessionHeader(scopeLabel: session.name, backLabel: "topic map", totalCount: total,
             completedCount: min(total, session.position + 1), isStudying: false, isEditing: session.saving,
@@ -135,13 +135,20 @@ struct PracticeScreen: View {
         leave(ending: true)
     }
 
+    private func select(_ index: Int, from item: PracticeSession.Item) {
+        guard session.isCurrent(item), index != item.index, !session.saving else { return }
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        cancelCheck()
+        session.selectPart(index)
+    }
+
     private func leave(ending: Bool) {
         guard let item = session.current else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
         cancelCheck()
         Task {
             guard session.isCurrent(item) else { return }
-            await session.leavePart(ending: ending) { try await session.save($0, controller: controller, store: app.store) }
+            await session.leaveQuestion(ending: ending) { try await session.save($0, controller: controller, store: app.store) }
         }
     }
 
@@ -217,27 +224,29 @@ struct PracticeScreen: View {
 
     private func card(_ item: PracticeSession.Item, lead: String, file: PracticeFile?, images parts: [PracticeFigure]) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 14) {
+            let multipart = item.task.visibleParts.count > 1
+            if multipart {
+                PracticePartsStrip(session: session, item: item) { select($0, from: item) }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            } else if item.task.parts.count == 1 {
                 Text(verbatim: item.task.source + (item.fileID != nil ? " · " + item.task.title : ""))
-                    .foregroundStyle(Theme.quiet).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                if item.task.visibleParts.count > 1 {
-                    PracticePartsStrip(session: session, item: item)
-                }
-            }.frame(minHeight: 26)
+                    .foregroundStyle(Theme.quiet).lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+            }
             GeometryReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         VStack(alignment: .leading, spacing: 12) {
                             if !lead.isEmpty {
-                                PracticeText(lead, ink: Theme.quiet).font(Theme.heading(17, weight: .medium)).foregroundStyle(Theme.quiet)
-                            }
-                            if item.task.visibleParts.count > 1 {
-                                Text("Part " + PracticeRun.part(item.task, item.index)).font(Theme.heading(15, weight: .semibold))
+                                PracticeText(lead, ink: multipart ? Theme.ink : Theme.quiet)
+                                    .font(Theme.heading(multipart ? 19 : 17, weight: .medium))
+                                    .foregroundStyle(multipart ? Theme.ink : Theme.quiet)
                             }
                             let prompt = PracticePresentation.prompt(item.part.prompt)
                             let equation = PracticeEquation.display(prompt).trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("\\(")
                             PracticeText(prompt, emphasized: !equation)
-                                .font(Theme.heading(equation ? 30 : 20, weight: equation ? .regular : .semibold)).lineSpacing(4)
+                                .font(Theme.heading(equation ? (multipart ? 22 : 30) : (multipart ? 18 : 20),
+                                                    weight: equation ? .regular : .semibold)).lineSpacing(4)
                             if let given = item.part.given { PracticeText(given) }
                             images(parts, file: file)
                         }.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
@@ -260,7 +269,8 @@ struct PracticeScreen: View {
             }
             rule
             PracticeActions(session: session, item: item, check: { check(item, retry: $0) },
-                            skip: { leave(ending: false) }, advance: { advance(item) })
+                            skip: { leave(ending: false) }, withoutGrade: { advance(item, withoutGrade: true) },
+                            advance: { advance(item) })
         }.padding(26)
             .onChange(of: session.answers) {
                 if session.feedback == nil {
@@ -323,11 +333,15 @@ struct PracticeScreen: View {
         }
     }
 
-    private func advance(_ item: PracticeSession.Item) {
+    private func advance(_ item: PracticeSession.Item, withoutGrade: Bool = false) {
         showingSkills = false
         Task {
             guard session.isCurrent(item) else { return }
-            await session.advance { try await session.save($0, controller: controller, store: app.store) }
+            if withoutGrade {
+                await session.continueWithoutGrade { try await session.save($0, controller: controller, store: app.store) }
+            } else {
+                await session.advance { try await session.save($0, controller: controller, store: app.store) }
+            }
         }
     }
 }

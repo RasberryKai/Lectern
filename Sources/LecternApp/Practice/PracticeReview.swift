@@ -54,7 +54,6 @@ struct PracticeReview: View {
     @Bindable var session: PracticeSession
     let item: PracticeSession.Item
     let result: PracticeAssessment.Rating
-    @State private var worked = false
 
     private var solution: String? {
         if case .answer(let value) = session.comparison.state(for: item) { return value }
@@ -83,13 +82,13 @@ struct PracticeReview: View {
             PracticeText(explanation).font(Theme.heading(16, weight: .regular)).lineSpacing(6)
         }.accessibilityElement(children: .combine)
         if let solution, session.review?.failure != true {
-            if worked {
+            if session.hasRevealed(item) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Worked answer").font(Theme.heading(16, weight: .semibold))
                     PracticeText(solution).font(Theme.heading(MathPreviewAnalysis(text: PracticeEquation.display(solution)).mathText == nil ? 16 : 20, weight: .regular))
                 }
             } else {
-                Button("Show worked answer") { worked = true }
+                Button("Show worked answer") { session.reveal(item) }
                     .buttonStyle(.plain).foregroundStyle(Theme.accentText).font(Theme.heading(15, weight: .medium))
             }
         }
@@ -102,7 +101,7 @@ struct PracticeSkillChoices: View {
 
     var body: some View {
         let picks = session.picks(item)
-        let run = PracticeRun(session: session)
+        let run = PracticeRun(session: session, proposing: true)
         if session.review == nil && session.result == .partial {
             if let skill = session.topics.flatMap(\.visibleSkills).first(where: { $0.id == item.part.skillID }) {
                 Text(verbatim: skill.title).font(Theme.heading(14, weight: .medium))

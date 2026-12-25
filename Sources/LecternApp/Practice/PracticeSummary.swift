@@ -42,7 +42,7 @@ struct PracticeRun {
 
     let rows: [Row]
 
-    init(session: PracticeSession) {
+    init(session: PracticeSession, proposing: Bool = false) {
         let skills = session.topics.flatMap(\.visibleSkills)
         var items = [Row]()
         func add(_ id: UUID, _ grade: PracticeVerdict, _ part: String, _ retry: Bool) {
@@ -68,10 +68,10 @@ struct PracticeRun {
             for (index, response) in zip(task.visibleParts, attempt.responses) { collect(response, task, index) }
         }
         if let item = session.current {
-            for index in item.task.visibleParts where index != item.index {
+            for index in item.task.visibleParts where !proposing || index != item.index {
                 if let response = item.responses[index] { collect(response, item.task, index) }
             }
-            for (id, grade) in session.picks(item) {
+            for (id, grade) in session.picks(item) where proposing {
                 add(id, grade, Self.part(item.task, item.index), session.isRetry(item))
             }
         }

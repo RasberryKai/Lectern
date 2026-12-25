@@ -4,8 +4,45 @@ import Testing
 @testable import LecternApp
 @testable import LecternCore
 
+extension PracticeSession {
+    func skipEmptyQuestion() async {
+        await leaveQuestion(ending: false) { _ in Issue.record("Unexpected save without confirmed parts") }
+    }
+}
+
 @MainActor
 struct PracticeSessionTests {
+    @Test func interruptedLocalCheckCannotReplaceANewerVisit() async throws {
+        let part = PracticeTask.Part(skillID: UUID(), name: "One", prompt: "Prompt", hint: "Hint",
+                                     solution: "Solution", field: .written)
+        let task = PracticeTask(source: "Test", title: "Test", facts: "", parts: [part, part])
+        let started = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        let session = try #require(PracticeSession(scope: .topic(UUID()), name: "Test", topics: [], tasks: [task],
+                                                   before: PracticeProgress(workspace: .init())) { _, answers in
+            if answers == [.text("old")] {
+                started.continuation.finish()
+                for await _ in resume.stream {}
+                return .init(marks: [false])
+            }
+            return .init(marks: [true])
+        })
+        session.answers = [.text("old")]
+        let pending = Task { await session.submit() }
+        for await _ in started.stream {}
+        #expect(session.checking)
+        session.selectPart(1)
+        #expect(!session.checking && session.feedback == nil)
+        session.selectPart(0)
+        #expect(session.answers == [.text("old")])
+        session.answers = [.text("new")]
+        await session.submit()
+        resume.continuation.finish()
+        await pending.value
+        #expect(session.feedback?.suggestion == .gotIt && session.answers == [.text("new")])
+        #expect(!session.loading && !session.checking)
+    }
+
     @Test func feedbackRevisionAndSaveBoundary() async throws {
         let part = PracticeTask.Part(skillID: UUID(), name: "One", prompt: "Prompt", hint: "Hint",
                                      solution: "Solution", field: .written)

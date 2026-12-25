@@ -184,7 +184,7 @@ struct PracticePilotTests {
             #expect(heading == PracticeEquation.display(item.task.parts[i].name))
             #expect(MathPreviewAnalysis(text: heading).mathText != nil)
         }
-        math.skip()
+        await math.skipEmptyQuestion()
         #expect(math.current?.part.prompt == single)
         #expect(PracticeEquation.display(single).contains(#"\frac{s^{2} + 9}{s - 4}"#))
         #expect(try await store.workspace(module.id) == workspace)
@@ -193,9 +193,9 @@ struct PracticePilotTests {
         #expect(linked.tasks.map(\.parts[0].prompt) == [questions[0], questions[2], questions[3], second.questions[0].text])
         #expect(try await PracticeSession.openTopic(empty.id, store: store, controller: controller) == nil)
         #expect(linked.current?.fileID == file.id)
-        linked.skip()
-        linked.skip()
-        linked.skip()
+        await linked.skipEmptyQuestion()
+        await linked.skipEmptyQuestion()
+        await linked.skipEmptyQuestion()
         #expect(linked.current?.fileID == second.id && linked.current?.pages?.question == 1)
         #expect(try await store.workspace(module.id) == workspace)
         let session = try await PracticeSession.openSheet(bytes, topicID: topic.id, store: store, controller: controller)
@@ -240,7 +240,7 @@ struct PracticePilotTests {
                 await session.submit()
                 #expect(session.feedback?.suggestion == nil)
                 session.verdict = .gotIt
-                session.skip()
+                await session.skipEmptyQuestion()
                 #expect(session.answers == [.text("")] && session.feedback == nil && session.verdict == nil)
             }
         }
@@ -255,13 +255,13 @@ struct PracticePilotTests {
         let newController = TopicController(moduleID: module.id)
         newController.workspace = saved
         let replay = try await PracticeSession.openSheet(bytes, topicID: topic.id, store: reopened, controller: newController)
-        replay.skip()
+        await replay.skipEmptyQuestion()
         #expect(replay.current?.task.id == session.tasks[1].id)
-        replay.skip()
-        replay.skip()
+        await replay.skipEmptyQuestion()
+        await replay.skipEmptyQuestion()
         #expect(replay.ended && replay.finished.isEmpty)
         #expect(replay.current == nil && pilot.pages(at: replay.position) == nil)
-        replay.skip()
+        await replay.skipEmptyQuestion()
         await replay.submit()
         #expect(replay.position == replay.tasks.count && replay.feedback == nil)
         #expect(try await reopened.workspace(module.id) == saved)
@@ -269,8 +269,8 @@ struct PracticePilotTests {
         await last.submit()
         last.verdict = .gotIt
         await last.advance { _ in }
-        last.skip()
-        last.skip()
+        await last.skipEmptyQuestion()
+        await last.skipEmptyQuestion()
         #expect(last.ended && last.finished.count == 1)
         #expect(last.current == nil && pilot.pages(at: last.position) == nil)
         manual.end()
@@ -332,10 +332,8 @@ struct PracticePilotTests {
         newController.workspace = updated
         let restored = try await PracticeSession.openTopic(other.id, store: reopened, controller: newController)
         let skip = try #require(restored)
-        await skip.submit()
-        skip.verdict = .gotIt
-        await skip.advance { _ in Issue.record("Partial write") }
-        skip.skip()
+        skip.answers = [.text("unchecked")]
+        await skip.skipEmptyQuestion()
         #expect(skip.ended && skip.finished.isEmpty && skip.responses.isEmpty)
         #expect(try await reopened.workspace(module.id) == updated)
         let removed = try await reopened.setPracticeKind(nil, moduleID: module.id, fileID: file.id, expected: updated.revision)
@@ -394,7 +392,7 @@ extension PracticePilotTests {
         await session.submit()
         let third = try #require(session.current)
         let pending = try #require(ask(third))
-        session.skip()
+        await session.skipEmptyQuestion()
         await pending.value
         #expect(pending.isCancelled && comparison.state(for: third) == .ready)
         #expect(session.finished.isEmpty && session.ended)
@@ -532,7 +530,7 @@ extension PracticePilotTests {
         }
         let skipped = try await open()
         #expect(skipped.tasks.map(\.title) == ["Question 2", "Question 4", "Question 1"])
-        while !skipped.ended { skipped.skip() }
+        while !skipped.ended { await skipped.skipEmptyQuestion() }
         #expect(try await store.workspace(id) == workspace)
         let session = try await open()
         #expect(session.current?.supplied == false && session.current?.task.parts.count == 2)
@@ -548,9 +546,9 @@ extension PracticePilotTests {
             }
         }
         #expect(session.current?.pages?.question == 4)
-        session.skip()
+        await session.skipEmptyQuestion()
         #expect(session.current?.pages?.question == 1 && session.current?.supplied == true)
-        session.skip()
+        await session.skipEmptyQuestion()
         let record = try #require(controller.workspace.practice)
         #expect(record.attempts.count == 1 && record.attempts[0].scope == .theme(theme.id))
         #expect(record.goodSessions == [a.id: 1])
@@ -638,8 +636,10 @@ extension PracticePilotTests {
         #expect(skipped.tasks.map(\.title) == ["Question 1","Question 3","Question 2","Question 1"])
         #expect(skipped.tasks.map(\.source) == ["Chart","Chart","Chart","Alternate"])
         #expect(skipped.tasks.map(\.id) == controller.modulePractice.plan(now: Date()).ids)
-        try await finish(skipped, .missed)
-        while !skipped.ended { skipped.skip() }
+        skipped.answers = [.text("work")]
+        await skipped.submit()
+        skipped.verdict = .missed
+        while !skipped.ended { await skipped.skipEmptyQuestion() }
         #expect(try await store.workspace(id) == initial)
         let one = try await open()
         let q = try #require(one.current)
@@ -650,8 +650,8 @@ extension PracticePilotTests {
         try await finish(one, .gotIt)
         #expect(one.current?.supplied == true && one.current?.pages?.solution == 1 && one.current?.part.solution == "Verified")
         try await finish(one, .gotIt)
-        one.skip()
-        one.skip()
+        await one.skipEmptyQuestion()
+        await one.skipEmptyQuestion()
         #expect(one.ended && one.finished.count == 2)
         let saved = try await LibraryStore(rootURL: root).workspace(id)
         #expect(saved.practice?.attempts == one.finished)
@@ -682,7 +682,7 @@ extension PracticePilotTests {
         #expect(configured.practice == prior.practice && configured.map == prior.map && configured.files == prior.files)
         let short = try await open()
         #expect(short.tasks.count == 1 && controller.modulePractice.plan(now: Date()).count == 1)
-        short.skip()
+        await short.skipEmptyQuestion()
         #expect(try await store.workspace(id) == configured)
         let sequential = try await PracticeSession.openTopic(first.id, store: store, controller: controller)
         #expect(sequential?.tasks.map(\.title) == ["Question 1","Question 2","Question 1"])

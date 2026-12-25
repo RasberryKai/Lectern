@@ -56,7 +56,14 @@ import SwiftUI
 
     func isRetry(_ item: Item) -> Bool { retried.contains(item.key) }
     var hasAnswer: Bool { PracticeAttempt.Response(answers: answers, verdict: .partly, helped: false).hasWork }
-    var completedParts: Int { responses.count + skipped.count }
+    var completedParts: Int {
+        current?.task.visibleParts.filter { responses[$0] != nil || skipped.contains($0) }.count ?? 0
+    }
+
+    private var visit = UUID()
+    private var revealed = Set<PracticeComparison.Key>()
+    func hasRevealed(_ item: Item) -> Bool { revealed.contains(item.key) }
+    func reveal(_ item: Item) { if isCurrent(item) { revealed.insert(item.key) } }
 
     func linked(_ item: Item) -> [UUID] {
         guard let source = sources[item.task.id] else {
@@ -226,6 +233,7 @@ import SwiftUI
     // SwiftUI can evaluate a retained working view after the summary has taken over.
     // Resolve its task, part and page references together, before building child views.
     struct Item {
+        let visit: UUID
         let task: PracticeTask
         let part: PracticeTask.Part
         let responses: [Int: PracticeAttempt.Response]
@@ -247,12 +255,12 @@ import SwiftUI
         let task = tasks[position]
         guard task.parts.indices.contains(partIndex) else { return nil }
         let source = sources[task.id]
-        return Item(task: task, part: task.parts[partIndex], responses: responses, index: partIndex,
+        return Item(visit: visit, task: task, part: task.parts[partIndex], responses: responses, index: partIndex,
                     fileID: source?.sheet.fileID, supplied: source.map { $0.sheet.hasVerifiedSolution(at: $0.index) } ?? false, pages: source.flatMap { $0.sheet.pages(at: $0.index) })
     }
 
     func isCurrent(_ item: Item) -> Bool {
-        !ended && tasks[position].id == item.task.id && partIndex == item.index
+        !ended && item.visit == visit && tasks[position].id == item.task.id && partIndex == item.index
     }
 
     var isModule: Bool { scope == .module }
@@ -310,7 +318,7 @@ import SwiftUI
         }
         tasks[position] = revised
         if !revised.visibleParts.contains(partIndex) {
-            drafts[partIndex] = Draft(answers: answers, feedback: feedback, verdict: verdict, helped: helped, review: review)
+            rememberPart()
             showPart(revised.visibleParts.first { $0 > partIndex } ?? first)
         }
     }
@@ -320,12 +328,11 @@ import SwiftUI
         checking = true
         let delay = Task {
             try await Task.sleep(for: .milliseconds(300))
-            loading = true
+            if isCurrent(item) { loading = true }
         }
         defer {
             delay.cancel()
-            checking = false
-            loading = false
+            if isCurrent(item) { checking = false; loading = false }
         }
         let submitted = answers
         let result = await check(item.part, submitted)
@@ -356,50 +363,37 @@ import SwiftUI
         guard !saving else { return }
         cancelGrading()
         review = nil
-        if let item = current {
-            assessments[item.key] = nil
-            for index in item.task.visibleParts where index > partIndex {
-                if drafts[index]?.review?.proposed == true || assessment(for: item.task.id, part: index) != nil {
-                    invalidate(index)
-                }
-            }
-        }
-        comparison.cancel()
-        responses[partIndex] = nil
+        // Editing is provisional. The previous confirmation remains effective until replaced.
+        if let item = current { revealed.remove(item.key) }
+        skipped.remove(partIndex)
         feedback = nil
         helped = true
         verdict = nil
         error = nil
     }
 
-    func selectPart(_ index: Int) {
-        guard let item = current, !sheets.isEmpty, !saving, !checking,
-              item.task.visibleParts.contains(index), index != partIndex else { return }
-        cancelGrading()
+    private func rememberPart() {
         drafts[partIndex] = Draft(answers: answers, feedback: feedback, verdict: verdict, helped: helped, review: review)
+    }
+
+    func selectPart(_ index: Int) {
+        guard let item = current, !saving, item.task.visibleParts.contains(index), index != partIndex else { return }
+        cancelGrading()
+        // An interrupted check returns to editable work, never to an invented result.
+        if review?.cancelled == true && review?.failure != true { feedback = nil; review = nil }
+        rememberPart()
         showPart(index)
     }
 
     private func showPart(_ index: Int) {
         partIndex = index
         resetPart()
-        if let draft = drafts.removeValue(forKey: index) {
-            answers = draft.answers
-            feedback = draft.feedback
-            verdict = draft.verdict
-            helped = draft.helped
-            review = draft.review
-        } else if let previous = responses[index] {
-            answers = previous.answers
-            feedback = Feedback(marks: [])
-            verdict = previous.verdict
-            helped = previous.helped
-            if let rows = previous.observations {
-                review = Review(answers: answers, helped: helped, rows: rows,
-                                assessment: current.flatMap { assessments[$0.key] })
-                verdict = nil
-            }
-        }
+        guard let draft = drafts.removeValue(forKey: index) else { return }
+        answers = draft.answers
+        feedback = draft.feedback
+        verdict = draft.verdict
+        helped = draft.helped
+        review = draft.review
     }
 
     func advance(save: (PracticeAttempt) async throws -> Void) async {
@@ -430,54 +424,63 @@ import SwiftUI
             response = PracticeAttempt.Response(answers: answers, verdict: verdict, helped: helped)
         }
         if isRetry(item) { response.retried = true }
-        comparison.cancel()
-        var completed = responses
-        skipped.remove(partIndex)
-        completed[partIndex] = response
-        await commit(item, completed: completed, ending: false, save: save)
+        guard let result else { return }
+        let checked = review?.assessment ?? PracticeAssessment(rating: result, feedback: "", rows: [])
+        let prior = responses[partIndex]
+        let wasSkipped = skipped.remove(partIndex) != nil
+        responses[partIndex] = response
+        let previousCheck = assessments.updateValue(checked, forKey: item.key)
+        if let next = nextPart(in: item.task) {
+            rememberPart()
+            showPart(next)
+        } else if !(await completeQuestion(item, save: save)) {
+            responses[partIndex] = prior
+            assessments[item.key] = previousCheck
+            if wasSkipped { skipped.insert(partIndex) }
+        }
     }
 
-    /// Skip consumes just this part. End commits earlier confirmed parts only.
-    func leavePart(ending: Bool, save: (PracticeAttempt) async throws -> Void) async {
+    private func nextPart(in task: PracticeTask) -> Int? {
+        let remaining = task.visibleParts.filter { responses[$0] == nil && !skipped.contains($0) }
+        return remaining.first { $0 > partIndex } ?? remaining.first
+    }
+
+    /// Declining a grade advances one part. Skip question and End leave the whole exercise.
+    func continueWithoutGrade(save: (PracticeAttempt) async throws -> Void) async {
+        guard let item = current, !saving, result == .unassessed else { return }
+        skipped.insert(partIndex)
+        if let next = nextPart(in: item.task) {
+            rememberPart()
+            showPart(next)
+        } else if !(await completeQuestion(item, save: save)) { skipped.remove(partIndex) }
+    }
+
+    func leaveQuestion(ending: Bool, save: (PracticeAttempt) async throws -> Void) async {
         guard let item = current, !saving else { return }
         cancelGrading()
         checking = false
-        error = nil
-        skipped.insert(item.index)
-        var completed = responses
-        completed[item.index] = nil
-        await commit(item, completed: completed, ending: ending, save: save)
-        if error != nil { skipped.remove(item.index) }
-        else if ending { end() }
+        loading = false
+        if await completeQuestion(item, save: save), ending { end() }
     }
 
-    private func commit(_ item: Item, completed: [Int: PracticeAttempt.Response], ending: Bool,
-                        save: (PracticeAttempt) async throws -> Void) async {
+    private func completeQuestion(_ item: Item, save: (PracticeAttempt) async throws -> Void) async -> Bool {
         let task = item.task
-        // Keep the answer result independent of any change to the suggested skill grade.
-        let checked = review?.assessment ?? result.map { PracticeAssessment(rating: $0, feedback: "", rows: []) }
-        if ending || task.visibleParts.allSatisfy({ completed[$0] != nil || skipped.contains($0) }) {
-            guard task.visibleParts.contains(where: { completed[$0] != nil }) else { moveOn(); return }
-            // Empty legacy-compatible placeholders preserve part alignment and carry no evidence.
-            let ordered = task.visibleParts.map { completed[$0] ?? .init(answers: [], verdict: .partly, helped: false) }
-            let attempt = PracticeAttempt(sessionID: id, scope: scope, task: task, responses: ordered,
-                                          ownerTopic: source(for: task.id)?.topicID ?? variant?.topicID)
-            saving = true
-            defer { saving = false }
-            do { try await save(attempt) }
-            catch {
-                self.error = error.localizedDescription
-                return
-            }
-            if completed[item.index] != nil { assessments[item.key] = checked }
-            finished.append(attempt)
-            moveOn()
-            return
-        } else {
-            if completed[item.index] != nil { assessments[item.key] = checked }
-            responses = completed
-            if let next = task.visibleParts.first(where: { responses[$0] == nil && !skipped.contains($0) }) { showPart(next) }
+        error = nil
+        guard task.visibleParts.contains(where: { responses[$0] != nil }) else { moveOn(); return true }
+        // Keep legacy part alignment without attributing work or grades to untouched parts.
+        let ordered = task.visibleParts.map { responses[$0] ?? .init(answers: [], verdict: .partly, helped: false) }
+        let attempt = PracticeAttempt(sessionID: id, scope: scope, task: task, responses: ordered,
+                                      ownerTopic: source(for: task.id)?.topicID ?? variant?.topicID)
+        saving = true
+        defer { saving = false }
+        do { try await save(attempt) }
+        catch {
+            self.error = error.localizedDescription
+            return false
         }
+        finished.append(attempt)
+        moveOn()
+        return true
     }
 
     func save(_ attempt: PracticeAttempt, controller: TopicController, store: LibraryStore) async throws {
@@ -488,11 +491,6 @@ import SwiftUI
                                                          pilot: source(for: attempt.taskID), modulePreferences: modulePreferences)
         revision = saved.revision
         if saved.revision >= controller.workspace.revision { controller.workspace = saved }
-    }
-
-    func skip() {
-        guard !ended, !checking, !saving else { return }
-        moveOn()
     }
 
     private func moveOn() {
@@ -506,6 +504,9 @@ import SwiftUI
     }
 
     private func resetPart() {
+        visit = UUID()
+        checking = false
+        loading = false
         cancelGrading()
         review = nil
         comparison.cancel()

@@ -4,9 +4,10 @@ import SwiftUI
 struct PracticePartsStrip: View {
     let session: PracticeSession
     let item: PracticeSession.Item
+    let select: (Int) -> Void
 
     private func rating(_ index: Int) -> PracticeAssessment.Rating? {
-        if index == item.index { return session.result }
+        if index == item.index, let result = session.result { return result }
         if let result = session.assessment(for: item.task.id, part: index) { return result.rating }
         guard let response = item.responses[index], response.hasWork else { return nil }
         switch response.verdict {
@@ -25,8 +26,18 @@ struct PracticePartsStrip: View {
         case .partial: .partly
         default: nil
         }
-        return PracticePartBadge(letter: letter, verdict: verdict, current: index == item.index,
-            description: "Part " + letter + (value.map { ", " + $0.title } ?? ""))
+        let label = "Part " + letter + (value.map { ", " + $0.title } ?? "")
+        let confirmed = item.responses[index] != nil
+        return Button {
+            select(index)
+        } label: {
+            PracticePartBadge(letter: letter, verdict: verdict, current: index == item.index, description: label)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityValue(confirmed ? "Confirmed" : "Unconfirmed")
+            .accessibilityAddTraits(index == item.index ? .isSelected : [])
+            .help("Part \(letter)" + (confirmed ? " · Confirmed" : ""))
     }
 
     var body: some View {
@@ -47,6 +58,7 @@ struct PracticeActions: View {
     let item: PracticeSession.Item
     let check: (Bool) -> Void
     let skip: () -> Void
+    let withoutGrade: () -> Void
     let advance: () -> Void
 
     private func grade(_ verdict: PracticeVerdict, skill: UUID) {
@@ -78,7 +90,7 @@ struct PracticeActions: View {
                         PracticeTool(title: "Check again", key: "R") { check(true) }.keyboardShortcut("r", modifiers: [])
                     }
                     if picks.isEmpty {
-                        PracticeTool(title: "Continue without a grade", key: "↩", action: skip).keyboardShortcut(.defaultAction)
+                        PracticeTool(title: "Continue without a grade", key: "↩", action: withoutGrade).keyboardShortcut(.defaultAction)
                     } else {
                         Button("Continue", action: advance).buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
                     }
@@ -109,7 +121,10 @@ struct PracticeActions: View {
                         .disabled(!session.hasAnswer)
                 }
                 Spacer()
+            }
+            if session.result == nil || item.task.visibleParts.count > 1 {
                 PracticeTool(title: "Skip question", action: skip)
+                    .help("Move to the next exercise and keep confirmed parts.")
             }
         }.frame(minHeight: 38).disabled(session.saving).lineLimit(1)
     }

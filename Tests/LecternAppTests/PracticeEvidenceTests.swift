@@ -198,7 +198,7 @@ private actor DelayedGrade: AIProvider {
             let item = try #require(session.current)
             session.grade(item, controller: lab.controller, module: lab.module, runner: runner,
                           backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
-            session.skip()
+            await session.skipEmptyQuestion()
             await Task.yield()
             #expect(session.review == nil && session.finished.isEmpty)
         } else {
@@ -211,7 +211,7 @@ private actor DelayedGrade: AIProvider {
                 _ = try await lab.store.updateModuleSettings(moduleID: lab.module.id, name: lab.module.name,
                                                             plannedLectureCount: 1, examDate: nil, instructions: "Changed after grading")
             }
-            if mode == "skip" { session.skip() }
+            if mode == "skip" { await session.skipEmptyQuestion() }
             else { await lab.save(session) }
         }
         let latest = try await lab.store.workspace(lab.module.id)
@@ -308,7 +308,7 @@ private actor DelayedGrade: AIProvider {
         await session.checkAnswer(item, controller: controller, module: module, runner: runner,
                                   backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
         let pending = session.grading
-        if mode == "cancel" { session.skip() }
+        if mode == "cancel" { await session.skipEmptyQuestion() }
         await pending?.value
         if ["local", "blank", "helped", "stale"].contains(mode) {
             #expect(await fake.requests.isEmpty && session.review?.assessment == nil)
@@ -370,12 +370,15 @@ private actor DelayedGrade: AIProvider {
         case "edit": session.revise()
         case "cancel": session.cancelGrading()
         case "skip", "end":
-            await session.leavePart(ending: action == "end") { _ in Issue.record("No grade to persist") }
-            #expect(action == "end" ? session.ended : session.current?.index == 1)
+            await session.leaveQuestion(ending: action == "end") { _ in Issue.record("No grade to persist") }
+            #expect(session.ended)
         case "timeout":
             try await Task.sleep(for: .milliseconds(800))
             #expect(session.review?.failure == true && session.answers == [.text(work)])
-        default: session.selectPart(1)
+        default:
+            session.selectPart(1)
+            session.selectPart(0)
+            session.answers = [.text("Newer answer")]
         }
         await provider.finish(reply)
         await pending.value
@@ -384,8 +387,7 @@ private actor DelayedGrade: AIProvider {
         if action == "revision" { #expect(session.error != nil) }
         if action == "cancel" { #expect(session.review?.cancelled == true) }
         if action == "part" {
-            session.selectPart(0)
-            #expect(session.review?.cancelled == true && session.review?.assessment == nil)
+            #expect(session.feedback == nil && session.review == nil && session.answers == [.text("Newer answer")])
         }
     }
 
@@ -660,7 +662,7 @@ private actor DelayedGrade: AIProvider {
         await lab.save(session)
         #expect(session.current?.index == 1 && session.finished.isEmpty)
         session.answers = [.text("never save this draft")]
-        await session.leavePart(ending: ending) { try await session.save($0, controller: lab.controller, store: lab.store) }
+        await session.leaveQuestion(ending: ending) { try await session.save($0, controller: lab.controller, store: lab.store) }
         let reopened = try await lab.store.workspace(lab.module.id)
         let attempt = try #require(reopened.practice?.attempts.first)
         #expect(attempt.taskID == first.task.id && attempt.responses.count == 2)
@@ -695,7 +697,7 @@ private actor DelayedGrade: AIProvider {
         await check()
         #expect(await provider.requests.count == 3)
         session.choose(.gotIt, skill: margin.id)
-        #expect(PracticeRun(session: session).rows.allSatisfy { $0.before == $0.after })
+        #expect(PracticeRun(session: session, proposing: true).rows.allSatisfy { $0.before == $0.after })
         await lab.save(session)
         #expect(session.finished.first?.responses.first?.retried == true)
         #expect(lab.controller.workspace.practice?.goodSessions[margin.id] == 0)
@@ -752,6 +754,126 @@ private actor DelayedGrade: AIProvider {
                                                  question: 1, figures: [4], solution: nil)
         }
         #expect(await fake.requests.isEmpty)
+    }
+
+
+    @Test(arguments: ["skip", "endOnA", "replace", "unconfirmedRetry", "saveFailure", "nothing", "noGrade"])
+    func navigateAndLeaveQuestion(_ action: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Navigation")
+        let prompts = ["Compute. (a) Find A. (b) Find B. (c) Find C. (d) Find D.", "Next exercise."]
+        let pdf = try CitedPracticeTests().pdf(prompts)
+        let file = PracticeFile(name: "Practice", kind: .exercises, questions: prompts.enumerated().map {
+            .init(page: $0.offset + 1, text: $0.element, type: "Exercise")
+        }, pageCount: 2, digest: PromptBuilder.hash(pdf))
+        _ = try await store.addPractice([(file, pdf)], moduleID: module.id)
+        let topic = TopicMap.Topic(title: "Navigation", parts: [margin, volume, unrelated])
+        let controller = TopicController(moduleID: module.id)
+        controller.workspace = try await store.changeWorkspace(module.id) { @Sendable workspace, _ in
+            var map = TopicMap()
+            map.contents.topics = [topic]
+            map.contents.evidence = [1, 2].map { .init(fileID: file.id, question: $0, partID: topic.parts[0].id) }
+            workspace.map = map
+            workspace.files[0].layouts = [0: ExerciseLayout(partStarts: ["(a) Find", "(b) Find", "(c) Find", "(d) Find"], mathSpans: [])]
+        }
+        let lab = Lab(store: store, module: module, controller: controller, topic: topic)
+        let opened = try await PracticeSession.openTopic(topic.id, store: store, controller: controller)
+        let session = try #require(opened)
+        let first = try #require(session.current)
+        try #require(first.task.visibleParts == [0, 1, 2, 3] && session.tasks.count == 2)
+        session.answers = [.text("Draft A")]
+        session.selectPart(3)
+        session.answers = [.text("Draft D")]
+        session.selectPart(2)
+        session.answers = [.text(work)]
+        await session.submit()
+        let reply = try diagnosis(session)
+        let provider = FakeAIProvider(responses: [.init(content: reply)])
+        let runner = JobRunner(store: store, providers: [provider])
+        try await lab.grade(session, runner: runner)
+        session.reveal(try #require(session.current))
+        session.selectPart(0)
+        #expect(!session.isCurrent(first) && session.answers == [.text("Draft A")])
+        session.selectPart(3)
+        #expect(session.answers == [.text("Draft D")] && session.feedback == nil)
+        session.selectPart(2)
+        #expect(session.result == .partial && session.review?.assessment?.feedback == "Check the unit margin.")
+        #expect(session.hasRevealed(try #require(session.current)))
+        #expect(session.completedParts == 0 && PracticeRun(session: session).rows.isEmpty)
+        var saves = 0
+        func leave() async {
+            await session.leaveQuestion(ending: action == "endOnA") { attempt in
+                saves += 1
+                try await session.save(attempt, controller: controller, store: store)
+            }
+        }
+        if action == "nothing" {
+            await leave()
+            #expect(saves == 0 && session.position == 1 && session.finished.isEmpty)
+            #expect(try await store.workspace(module.id).practice == nil)
+            return
+        }
+        session.selectPart(0)
+        session.answers = [.text(work)]
+        await session.submit()
+        let second = FakeAIProvider(responses: [.init(content: try diagnosis(session))])
+        try await lab.grade(session, runner: JobRunner(store: store, providers: [second]))
+        session.choose(.gotIt, skill: margin.id)
+        await lab.save(session)
+        #expect(session.current?.index == 1 && session.completedParts == 1)
+        session.answers = [.text("Confirmed B")]
+        await session.submit()
+        if action == "noGrade" {
+            await session.continueWithoutGrade { _ in Issue.record("Saved too early") }
+            #expect(session.current?.index == 2 && session.responses[1] == nil)
+            session.selectPart(1)
+        }
+        session.choose(.gotIt, skill: margin.id)
+        await lab.save(session)
+        #expect(session.current?.index == 2 && session.completedParts == 2 && session.result == .partial)
+        for _ in 0..<2 {
+            session.selectPart(0)
+            let current = try #require(session.current)
+            #expect(session.result == .partial && session.answers == [.text(work)])
+            #expect(session.picks(current).first?.1 == .gotIt)
+            #expect(session.completedParts == 2 && session.responses.count == 2)
+            #expect(PracticeRun(session: session).rows.first { $0.id == margin.id }?.marks.map(\.part) == ["A", "B"])
+            session.selectPart(2)
+        }
+        if action == "replace" || action == "unconfirmedRetry" || action == "endOnA" {
+            session.selectPart(0)
+            if action == "replace" {
+                session.choose(.missed, skill: margin.id)
+                await lab.save(session)
+                #expect(session.current?.index == 2 && session.completedParts == 2)
+            } else if action == "unconfirmedRetry" {
+                session.tryAgain()
+                session.answers = [.text("Unconfirmed replacement")]
+                #expect(session.responses.count == 2)
+            }
+        }
+        if action == "saveFailure" {
+            await session.leaveQuestion(ending: false) { _ in throw LectureError.staleSnapshot }
+            #expect(session.error != nil && session.position == 0 && session.responses.count == 2)
+        }
+        await leave()
+        #expect(saves == 1 && session.position == 1 && session.finished.count == 1)
+        #expect(action == "endOnA" ? session.ended : session.current?.task.id == session.tasks[1].id)
+        let reopened = try await LibraryStore(rootURL: root).workspace(module.id)
+        let record = try #require(reopened.practice)
+        #expect(record.attempts == session.finished)
+        let attempt = try #require(record.attempts.first)
+        #expect(attempt.responses.map(\.answers) == [[.text(work)], [.text("Confirmed B")], [], []])
+        #expect(record.goodSessions == [margin.id: action == "replace" ? 0 : 1, volume.id: 1])
+        let recap = PracticeRun(session: session)
+        #expect(recap.rows.first { $0.id == margin.id }?.marks.map(\.part) == ["A", "B"])
+        #expect(recap.rows.first { $0.id == volume.id }?.marks.map(\.part) == ["A"])
+        #expect(recap.rows.first { $0.id == margin.id }?.after == (action == "replace" ? .notYet : .shaky))
+        #expect(await provider.requests.count == 1)
+        #expect(await second.requests.count == 1)
     }
 
     @Test func previewUsesSeparateStorage() {

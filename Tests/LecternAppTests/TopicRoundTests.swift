@@ -86,7 +86,7 @@ private actor PausedGenerator: AIProvider {
             #expect(try await store.workspace(module.id).variants == nil)
         }
         if path == "skip" || path == "cancel" || path == "stale" {
-            session.skip()
+            await session.skipEmptyQuestion()
             drive()
             #expect(round.stage == .drafting && session.ended)
         } else { await finish(path == "mastered" ? .gotIt : .missed) }
@@ -111,7 +111,7 @@ private actor PausedGenerator: AIProvider {
         #expect(session.variant?.matchedKey == nil)
         #expect(await provider.calls == 1)
         let generated = session.current?.task.id
-        session.skip()
+        await session.skipEmptyQuestion()
         drive()
         try await until { round.stage == .failed }
         #expect(session.current == nil && generated != nil)

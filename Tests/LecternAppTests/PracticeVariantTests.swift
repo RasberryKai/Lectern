@@ -97,7 +97,7 @@ import Testing
         hidden.map?.contents.topics[0].parts[0].hidden = true
         #expect(scope(hidden) == nil)
         let session = try #require(PracticeSession.generated(variant, workspace: saved))
-        session.skip()
+        await session.skipEmptyQuestion()
         #expect(session.ended && session.finished.isEmpty)
         let reopened = try await store.workspace(module.id)
         let resume = try #require(scope(reopened))
