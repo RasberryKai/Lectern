@@ -74,12 +74,14 @@ import SwiftUI
 
     func prepareReference(_ item: Item, controller: TopicController, runner: JobRunner, backend: AIBackend,
                           model: String, retry: Bool = false) {
-        guard isCurrent(item), usesAI(item), hasAnswer, revision == controller.workspace.revision,
+        guard isCurrent(item), usesAI(item), revision == controller.workspace.revision,
               let source = sources[item.task.id],
               let file = controller.workspace.files.first(where: { $0.id == item.fileID }) else { return }
-        let visual = visuals(item, file: file)
+        let pages = item.task.visibleParts.flatMap { index in
+            source.sheet.visuals(at: source.index, in: file, part: index, multipart: item.task.parts.count > 1).pages
+        }
         comparison.prepare(item, controller: controller, runner: runner, backend: backend, model: model,
-            reference: source.sheet.reference(at: source.index), figures: visual.pages, retry: retry)
+            reference: source.sheet.reference(at: source.index), figures: Array(Set(pages)).sorted(), retry: retry)
     }
     // Answer feedback is session-only. Only explicitly confirmed skill rows enter the record.
     private var assessments: [PracticeComparison.Key: PracticeAssessment] = [:]
@@ -118,9 +120,9 @@ import SwiftUI
               backend: backend, model: model, template: template, requireReference: true)
     }
 
-    func cancelGrading() {
+    func cancelGrading(keepReference: Bool = false) {
         timeout?.cancel()
-        comparison.cancel()
+        if !keepReference { comparison.cancel() }
         if grading != nil { review?.cancelled = true }
         grading?.cancel()
         grading = nil
@@ -306,7 +308,7 @@ import SwiftUI
         guard snapshot.revision >= controller.workspace.revision, isCurrent(item),
               let revised = try sheet.material(in: snapshot).first(where: { $0.id == item.task.id }),
               let first = revised.visibleParts.first else { throw LectureError.staleSnapshot }
-        comparison.invalidate(task: item.task.id)
+        comparison.clear()
         // A held variant was checked against the old workspace. Never publish it after an edit.
         if let round, round.stage.waiting { round.retry() }
         revision = snapshot.revision
@@ -378,7 +380,7 @@ import SwiftUI
 
     func selectPart(_ index: Int) {
         guard let item = current, !saving, item.task.visibleParts.contains(index), index != partIndex else { return }
-        cancelGrading()
+        cancelGrading(keepReference: true)
         // An interrupted check returns to editable work, never to an invented result.
         if review?.cancelled == true && review?.failure != true { feedback = nil; review = nil }
         rememberPart()
@@ -494,6 +496,7 @@ import SwiftUI
     }
 
     private func moveOn() {
+        comparison.clear()
         responses = [:]
         drafts = [:]
         skipped = []
@@ -507,9 +510,8 @@ import SwiftUI
         visit = UUID()
         checking = false
         loading = false
-        cancelGrading()
+        cancelGrading(keepReference: true)
         review = nil
-        comparison.cancel()
         feedback = nil
         self.verdict = nil
         hint = false
@@ -620,7 +622,7 @@ import SwiftUI
         return session
     }
 
-    func end() { if !saving { cancelGrading(); comparison.cancel(); stopped = true } }
+    func end() { if !saving { cancelGrading(); comparison.clear(); stopped = true } }
 }
 
 /// Only slot bundles can play the synthetic examples in the app.

@@ -113,7 +113,8 @@ struct PracticeActions: View {
             } else {
                 if session.checking || session.grading != nil {
                     CheckingBar()
-                    Text("Checking your answer…").foregroundStyle(Theme.quiet).padding(.leading, 6)
+                    Text(session.comparison.state(for: item) == .loading ? "Preparing the model solution…" : "Checking your answer…")
+                        .foregroundStyle(Theme.quiet).padding(.leading, 6)
                 } else {
                     Button { check(false) } label: {
                         HStack { Text("Check"); ShortcutKey(text: "⌘↩", primary: true) }

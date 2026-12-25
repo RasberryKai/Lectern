@@ -17,6 +17,12 @@ struct PracticeScreen: View {
     @State private var showingSkills = false
     @State private var caseOpen = false
 
+    private func prepareExercise() {
+        guard app.settingsLoaded, let item = session.current, session.feedback == nil else { return }
+        session.prepareReference(item, controller: controller, runner: app.runner,
+                                 backend: app.settings.backend, model: app.settings.selectedModel)
+    }
+
     private func drive() {
         guard let round = session.round else { return }
         guard let module = app.module(controller.moduleID) else { round.stop(.failed); return }
@@ -77,6 +83,19 @@ struct PracticeScreen: View {
                 guard preview == nil, !editingParts else { return false }
                 return PracticePresentation.handleEscape(event, editing: editing)
             })
+            .onChange(of: session.current?.key, initial: true) { prepareExercise() }
+            .onChange(of: app.settingsLoaded) { prepareExercise() }
+            .onChange(of: app.settings) {
+                cancelCheck()
+                session.comparison.clear()
+                prepareExercise()
+            }
+            .onChange(of: controller.workspace.revision) {
+                if session.revision != controller.workspace.revision {
+                    cancelCheck()
+                    session.comparison.clear()
+                } else { prepareExercise() }
+            }
             .onChange(of: session.position, initial: true) { editingParts = false; showingSkills = false; caseOpen = false; drive() }
             .onDisappear { cancelCheck(); session.round?.stop() }
             .sheet(item: $preview) { item in
@@ -121,10 +140,10 @@ struct PracticeScreen: View {
         }.frame(maxWidth: .infinity, alignment: .leading).panel(padding: 34).frame(maxWidth: 560).padding(.top, 146)
     }
 
-    private func cancelCheck() {
+    private func cancelCheck(keepReference: Bool = false) {
         checkTask?.cancel()
         checkTask = nil
-        session.cancelGrading()
+        session.cancelGrading(keepReference: keepReference)
     }
 
     private func finish() {
@@ -138,7 +157,7 @@ struct PracticeScreen: View {
     private func select(_ index: Int, from item: PracticeSession.Item) {
         guard session.isCurrent(item), index != item.index, !session.saving else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
-        cancelCheck()
+        cancelCheck(keepReference: true)
         session.selectPart(index)
     }
 
@@ -272,12 +291,6 @@ struct PracticeScreen: View {
                             skip: { leave(ending: false) }, withoutGrade: { advance(item, withoutGrade: true) },
                             advance: { advance(item) })
         }.padding(26)
-            .onChange(of: session.answers) {
-                if session.feedback == nil {
-                    session.prepareReference(item, controller: controller, runner: app.runner, backend: app.settings.backend,
-                                             model: app.settings.selectedModel)
-                }
-            }
     }
 
     private func tools(_ item: PracticeSession.Item, file: PracticeFile?) -> some View {
@@ -309,7 +322,12 @@ struct PracticeScreen: View {
                 }
             }
             if session.usesAI(item), session.feedback == nil {
-                Text("Typing may send the exercise and source page to \(app.settings.backend.displayName). Check sends your work and skill criteria.")
+                let provider = app.settings.backend.displayName
+                let status = session.comparison.state(for: item) == .loading ? "Preparing the model solution… " : ""
+                let notice = item.fileID != nil
+                    ? "\(provider) may receive the exercise and source pages on open. Check sends your work and skill criteria."
+                    : "Check sends the exercise, your work and skill criteria to \(provider)."
+                Text(status + notice)
                     .font(Theme.small).foregroundStyle(Theme.quiet).multilineTextAlignment(.center)
             }
         }

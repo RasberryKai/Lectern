@@ -198,6 +198,15 @@ actor AskFixtureProvider: AIProvider {
                 else if request.prompt.contains("e^{bt}") { answer = #"Use the chain rule. The derivative of \(e^{bt}\) is \(b e^{bt}\)."# }
                 else if request.prompt.contains("h′ₓ(S)") { answer = "Compare h′ₓ(S) with ±7 at S(2,0)." }
                 else { answer = "" }
+                if schema.contains(#""parts""#),
+                   let line = request.prompt.components(separatedBy: "Parts: ").last?.components(separatedBy: "\n").first,
+                   let parts = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [[String: Any]] {
+                    let rows = parts.compactMap { part -> [String: Any]? in
+                        guard let id = part["part"] as? Int else { return nil }
+                        return ["part": id, "sufficientContext": !answer.isEmpty, "workedAnswer": answer]
+                    }
+                    return AIResponse(content: String(decoding: try JSONSerialization.data(withJSONObject: ["parts": rows]), as: UTF8.self))
+                }
                 let result: [String: Any] = ["sufficientContext": !answer.isEmpty, "workedAnswer": answer]
                 return AIResponse(content: String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
             }

@@ -3,6 +3,36 @@ import Testing
 @testable import LecternApp
 @testable import LecternCore
 
+private actor PausedPracticeProvider: AIProvider {
+    nonisolated let backend = AIBackend.claudeCLI
+    private(set) var requests = [AIRequest]()
+    private(set) var cancelled = 0
+    private var replies = [Int: String]()
+
+    func release(_ number: Int, with reply: String) { replies[number] = reply }
+
+    func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        requests.append(request)
+        let number = requests.count
+        do {
+            for _ in 0..<1200 {
+                try Task.checkCancellation()
+                if let reply = replies[number] { return .init(content: reply) }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            throw AIError.transport("Fixture timeout")
+        } catch {
+            if Task.isCancelled { cancelled += 1 }
+            throw error
+        }
+    }
+
+    func waitFor(_ count: Int) async throws {
+        for _ in 0..<600 where requests.count < count { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(requests.count == count)
+    }
+}
+
 private actor DelayedGrade: AIProvider {
     nonisolated let backend = AIBackend.claudeCLI
     private var pending: CheckedContinuation<AIResponse, Never>?
@@ -10,7 +40,7 @@ private actor DelayedGrade: AIProvider {
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         if request.outputSchemaOverride?.contains("workedAnswer") == true {
-            return .init(content: #"{"sufficientContext":true,"workedAnswer":"Find margin then divide."}"#)
+            return .init(content: #"{"parts":[{"part":1,"sufficientContext":true,"workedAnswer":"Find margin."},{"part":2,"sufficientContext":true,"workedAnswer":"Divide."}]}"#)
         }
         return await withCheckedContinuation { pending = $0 }
     }
@@ -223,6 +253,99 @@ private actor DelayedGrade: AIProvider {
         }
     }
 
+    @Test(arguments: ["check", "swap", "leave", "settings", "revision", "invalidParts"])
+    func prepareOnOpen(_ path: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await lab(root.appendingPathComponent("Library"), multipart: true)
+        let session = try await lab.open()
+        let provider = PausedPracticeProvider()
+        let runner = JobRunner(store: lab.store, providers: [provider])
+        func openPart(_ model: String = "opus") throws -> PracticeSession.Item {
+            let item = try #require(session.current)
+            session.prepareReference(item, controller: lab.controller, runner: runner, backend: .claudeCLI, model: model)
+            return item
+        }
+        let first = try openPart()
+        try await provider.waitFor(1)
+        #expect(!session.hasAnswer && session.grading == nil && session.comparison.state(for: first) == .loading)
+        let solution = #"{"parts":[{"part":2,"sufficientContext":true,"workedAnswer":"Divide by eight."},{"part":1,"sufficientContext":true,"workedAnswer":"Subtract twelve."}]}"#
+        let request = try #require(await provider.requests.first)
+        #expect(request.prompt.contains("unit margin") && request.prompt.contains("break-even volume"))
+        #expect(!request.prompt.contains("20 - 12 = 6") && !request.prompt.contains("Current submission:"))
+        #expect(request.chatSnapshot == nil && request.pdf != nil)
+        if path == "leave" {
+            await session.skipEmptyQuestion()
+            for _ in 0..<500 {
+                if await provider.cancelled == 1 { break }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(await provider.cancelled == 1 && session.ended)
+            #expect(session.comparison.state(for: first) != .loading)
+            return
+        }
+        if path == "settings" {
+            _ = try openPart("sonnet")
+            try await provider.waitFor(2)
+            #expect(await provider.cancelled == 1)
+            #expect(await provider.requests.last?.model == "sonnet")
+            await provider.release(2, with: solution)
+            #expect(try await session.comparison.prepared(first) == "Subtract twelve.")
+            return
+        }
+        if path == "revision" {
+            lab.controller.workspace = try await lab.store.changeWorkspace(lab.module.id) { @Sendable value, _ in
+                value.practiceOptions = PracticeSettings()
+            }
+            await provider.release(1, with: solution)
+            await #expect(throws: (any Error).self) { try await session.comparison.prepared(first) }
+            #expect(session.comparison.state(for: first) != .answer("Subtract twelve."))
+            return
+        }
+        session.answers = [.text(work)]
+        func check(_ item: PracticeSession.Item) async {
+            await session.checkAnswer(item, controller: lab.controller, module: lab.module, runner: runner,
+                                      backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)
+        }
+        await check(first)
+        let original = try #require(session.grading)
+        if path == "swap" {
+            session.selectPart(1)
+            let second = try openPart()
+            #expect(session.grading == nil && session.comparison.state(for: second) == .loading)
+            session.answers = [.text(work)]
+            await check(second)
+        }
+        let current = try #require(session.current)
+        let pending = try #require(session.grading)
+        #expect(await provider.requests.count == 1 && session.comparison.state(for: current) == .loading)
+        if path == "invalidParts" {
+            await provider.release(1, with: solution.replacingOccurrences(of: #""part":2"#, with: #""part":1"#))
+            await pending.value
+            #expect(session.review?.failure == true && session.result == .unassessed)
+            #expect(await provider.requests.count == 1)
+            return
+        }
+        await provider.release(1, with: solution)
+        try await provider.waitFor(2)
+        let grade = try #require(await provider.requests.last)
+        #expect(grade.prompt.contains("20 - 12 = 6"))
+        #expect(grade.prompt.contains(path == "swap" ? "Divide by eight." : "Subtract twelve."))
+        #expect(!grade.prompt.contains(path == "swap" ? "Subtract twelve." : "Divide by eight."))
+        #expect(session.comparison.state(for: current) != .loading && session.grading != nil)
+        await provider.release(2, with: try diagnosis(session))
+        await pending.value
+        await original.value
+        #expect(session.result == .partial && session.finished.isEmpty)
+        session.selectPart(path == "swap" ? 0 : 1)
+        let revisited = try openPart()
+        #expect(try await session.comparison.prepared(revisited) == (path == "swap" ? "Subtract twelve." : "Divide by eight."))
+        #expect(session.feedback == nil && session.review == nil)
+        #expect(await provider.requests.count == 2)
+        #expect(await provider.cancelled == 0)
+    }
+
     @Test func powerRuleWithUnrelatedWorksheetSkill() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -251,7 +374,7 @@ private actor DelayedGrade: AIProvider {
         try #require(item.index == 1)
         let rubric = try #require(item.part.rubrics?.first)
         let reply = #"{"rating":"correct","feedback":"The power rule gives -5w^-6.","observations":[{"id":"\#(rubric.id)","skillID":"\#(quotient.id)","decision":"unassessed","certain":false,"quote":"","reason":"No quotient in this part."}]}"#
-        let reference = #"{"sufficientContext":true,"workedAnswer":"Apply the power rule."}"#
+        let reference = #"{"parts":[{"part":1,"sufficientContext":true,"workedAnswer":"Apply the quotient rule."},{"part":2,"sufficientContext":true,"workedAnswer":"Apply the power rule."}]}"#
         let provider = FakeAIProvider(responses: [.init(content: reference), .init(content: reply)])
         let runner = JobRunner(store: store, providers: [provider])
         session.answers = [.text("-5w^-6")]
@@ -302,6 +425,8 @@ private actor DelayedGrade: AIProvider {
         let reply = #"{"rating":"\#(expected.rawValue)","feedback":"Review the mechanism.","observations":[]}"#
         let fake = FakeAIProvider(responses: (mode == "retry" ? ["{}", reply] : [reply]).map { .init(content: $0) })
         let runner = JobRunner(store: store, providers: [fake])
+        session.prepareReference(item, controller: controller, runner: runner, backend: .claudeCLI, model: "opus")
+        #expect(await fake.requests.isEmpty)
         session.answers = [.text(mode == "local" ? "0" : mode == "blank" ? "   " : "An explanation.")]
         session.helped = mode == "helped"
         if mode == "stale" { session.revision = controller.workspace.revision + 1 }

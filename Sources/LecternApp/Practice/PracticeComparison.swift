@@ -13,16 +13,29 @@ import Observation
         case ready, loading, answer(String), missingContext, failed
     }
 
+    private struct Scope: Equatable {
+        let module: UUID
+        let revision: Int
+        let task: UUID
+        let backend: AIBackend
+        let model: String
+    }
+
+    private var scope: Scope?
     private var cache = [Key: State]()
     private var pending: Task<Void, Never>?
-    private var active: Key?
-    private var excerpts = [Key: Data]()
+    private var active = Set<Key>()
+    private var excerpt: Data?
 
-    func pages(for item: PracticeSession.Item) -> Data? { excerpts[item.key] }
+    func pages(for item: PracticeSession.Item) -> Data? {
+        scope?.task == item.task.id ? excerpt : nil
+    }
 
     func prepared(_ item: PracticeSession.Item) async throws -> String? {
-        if active == item.key { await pending?.value }
+        let expected = scope
+        if active.contains(item.key) { await pending?.value }
         try Task.checkCancellation()
+        guard scope == expected else { throw LectureError.staleSnapshot }
         switch cache[item.key] {
         case .answer(let value): return value
         case .missingContext: return nil
@@ -30,65 +43,75 @@ import Observation
         }
     }
 
-    /// Start with the question only. The answer is sent later, on Check.
+    /// One in-flight request per exercise. Changing the selected part does not change its inputs.
     func prepare(_ item: PracticeSession.Item, controller: TopicController, runner: JobRunner,
                  backend: AIBackend, model: String, reference: String?, figures: [Int], retry: Bool) {
-        guard let fileID = item.fileID, let page = item.pages, pending == nil,
+        guard let fileID = item.fileID, let page = item.pages,
               let file = controller.workspace.files.first(where: { $0.id == fileID }) else { return }
-        let key = item.key
         let revision = controller.workspace.revision
-        var question = item.question ?? PracticeWorkedQuestion(stem: item.task.facts, question: item.part.prompt)
-        question.previousQuestions = item.task.visibleParts.filter { $0 < item.index }.map { item.task.parts[$0].prompt }
-        question.table = item.task.table
-        let needsPages = !figures.isEmpty || !question.previousQuestions.isEmpty || !question.table.isEmpty ||
-            question.needsSource || item.task.requiresOriginal == true || (reference == nil && page.solution != nil)
-        let solution: String?
-        switch cache[key] {
-        case .answer(let value) where needsPages && excerpts[key] == nil: solution = value
-        case .failed where retry: solution = reference
-        case nil: solution = reference
-        default: return
+        let context = Scope(module: controller.moduleID, revision: revision, task: item.task.id, backend: backend, model: model)
+        if scope != context {
+            clear()
+            scope = context
         }
-        active = key
+        guard pending == nil, cache[item.key] == nil || (retry && cache[item.key] == .failed) else { return }
+        var question = item.question ?? PracticeWorkedQuestion(stem: item.task.facts, question: item.part.prompt)
+        question.table = item.task.table
+        let indices = item.task.visibleParts
+        let prompts = Dictionary(uniqueKeysWithValues: indices.map { ($0, item.task.parts[$0].prompt) })
+        let needsPages = !figures.isEmpty || indices.count > 1 || !question.table.isEmpty ||
+            question.needsSource || item.task.requiresOriginal == true || (reference == nil && page.solution != nil)
+        let keys = indices.map { Key(taskID: item.task.id, part: $0) }
+        active = Set(keys)
         pending = Task { [weak self] in
-            var result: State = .failed
+            var results = [Key: State]()
             var pages: Data?
             do {
+                try Task.checkCancellation()
                 if needsPages {
-                    pages = try await runner.practiceExcerpt(module: controller.moduleID, revision: revision, file: file,
+                    pages = try await runner.practiceExcerpt(module: context.module, revision: revision, file: file,
                         question: page.question, figures: figures, solution: reference == nil ? page.solution : nil)
                 }
                 try Task.checkCancellation()
-                if let solution { result = .answer(solution) }
-                else {
+                guard controller.workspace.revision == revision else { throw LectureError.staleSnapshot }
+                if let reference {
+                    results[item.key] = .answer(reference)
+                } else if indices.count > 1 {
+                    let answers = try await runner.workedParts(stem: question.stem, prompts: prompts, first: item.index,
+                        table: question.table, backend: backend, model: model, pages: pages)
+                    for key in keys { results[key] = answers[key.part].map(State.answer) ?? .missingContext }
+                } else {
                     let answer = try await runner.workedAnswer(for: question, backend: backend, model: model, pages: pages)
-                    result = answer.map(State.answer) ?? .missingContext
+                    results[item.key] = answer.map(State.answer) ?? .missingContext
                 }
-            } catch { result = .failed }
-            guard !Task.isCancelled, let self, self.active == key else { return }
-            self.cache[key] = controller.workspace.revision == revision ? result : .failed
-            // Only keep the PDF for the active question.
-            self.excerpts = pages.map { [key: $0] } ?? [:]
+            } catch {
+                for key in keys { results[key] = .failed }
+            }
+            guard !Task.isCancelled, let self, self.scope == context else { return }
+            guard controller.workspace.revision == revision else { self.clear(); return }
+            self.cache = results
+            self.excerpt = pages
             self.pending = nil
-            self.active = nil
+            self.active = []
         }
     }
 
-    func invalidate(task: UUID) {
+    func clear() {
         cancel()
-        cache = cache.filter { $0.key.taskID != task }
-        excerpts = [:]
+        scope = nil
+        cache = [:]
+        excerpt = nil
     }
 
     func state(for item: PracticeSession.Item) -> State {
-        if active == item.key { return .loading }
+        if active.contains(item.key) { return .loading }
         return cache[item.key] ?? (item.task.requiresOriginal == true || item.question?.needsSource == true ? .missingContext : .ready)
     }
 
     func cancel() {
         pending?.cancel()
         pending = nil
-        active = nil
+        active = []
     }
 
     @discardableResult
@@ -96,7 +119,7 @@ import Observation
         guard let question = item.question, pending == nil,
               [.ready, .failed].contains(state(for: item)) else { return nil }
         let key = item.key
-        active = key
+        active = [key]
         cache[key] = nil
         pending = Task { [weak self] in
             let result: State
@@ -106,9 +129,9 @@ import Observation
             } catch {
                 result = .failed
             }
-            guard !Task.isCancelled, let self, self.active == key else { return }
+            guard !Task.isCancelled, let self, self.active.contains(key) else { return }
             self.cache[key] = result
-            self.active = nil
+            self.active = []
             self.pending = nil
         }
         return pending
