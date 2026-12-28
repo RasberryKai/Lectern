@@ -602,6 +602,16 @@ final class AppModel {
         return module
     }
 
+    func removeLecture(_ ref: LectureRef) async {
+        await perform {
+            guard lectureWindows[ref.lectureID] == nil, activeLecture != ref else {
+                throw LibraryError.invalid("Close this lecture before removing it.")
+            }
+            try await store.removeLecture(moduleID: ref.moduleID, lectureID: ref.lectureID)
+            try await reloadNow()
+        }
+    }
+
     func setLectureStatus(_ status: LectureProgressStatus?, for ref: LectureRef) async {
         await perform {
             _ = try await store.updateLecture(moduleID: ref.moduleID, lectureID: ref.lectureID) {

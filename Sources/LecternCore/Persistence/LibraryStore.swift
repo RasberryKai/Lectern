@@ -660,6 +660,7 @@ public actor LibraryStore {
         return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]).filter { try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true }
     }
     func lectureFiles(_ moduleID: UUID) throws -> [UUID] {
+        try recoverLectureRemovals(in: moduleID)
         if let sqlite { return try sqlite.lectureIDs(moduleID: moduleID) }
         return try directories(moduleDirectory(moduleID).appendingPathComponent("Lectures")).compactMap { directory in
             let url = directory.appendingPathComponent("lecture.json")
@@ -669,6 +670,7 @@ public actor LibraryStore {
         }
     }
     func readLecture(_ module: UUID, _ id: UUID) throws -> Lecture {
+        try recoverLectureRemoval(module, id)
         let directory = lectureDirectory(module, id)
         try finishPDFEdit(in: directory)
         let lecture: Lecture

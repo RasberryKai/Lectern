@@ -8,6 +8,7 @@ struct ModuleView: View {
 
     private var allLectures: [LectureRowSummary] { model.lectureRows(in: moduleID) }
     @State private var showArchive = false
+    @State private var lectureToRemove: LectureRowSummary?
 
     private var lectures: [LectureRowSummary] { allLectures.filter { !$0.isArchived } }
     private var archivedLectures: [LectureRowSummary] { allLectures.filter(\.isArchived) }
@@ -67,6 +68,17 @@ struct ModuleView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .alert("Remove lecture?", isPresented: Binding(
+            get: { lectureToRemove != nil },
+            set: { if !$0 { lectureToRemove = nil } }
+        ), presenting: lectureToRemove) { lecture in
+            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            Button("Remove", role: .destructive) {
+                Task { await model.removeLecture(LectureRef(moduleID: moduleID, lectureID: lecture.id)) }
+            }
+        } message: { lecture in
+            Text("“\(lecture.name)” and its imported slides, flashcards, and notes will be removed from Lectern. This can’t be undone.")
+        }
     }
 
     // MARK: Header
@@ -108,6 +120,10 @@ struct ModuleView: View {
                         .contextMenu {
                             if let lecture = allLectures.first(where: { $0.id == slot.lectureID }) {
                                 LecturePDFExportMenu(lecture: lecture)
+                                if !archived {
+                                    Divider()
+                                    Button("Remove Lecture…", role: .destructive) { lectureToRemove = lecture }
+                                }
                             }
                             if !archived {
                                 LectureStatusOptions(current: slot.statusOverride?.cardMakingStatus) { status in
@@ -166,8 +182,8 @@ struct ModuleView: View {
                                progress: progress?.lectures.first { $0.lectureID == lecture.id }, archived: archived,
                                dropCount: dropLectureID == lecture.id ? dropCount : 0) { mode in
                         model.openLecture(LectureRef(moduleID: moduleID, lectureID: lecture.id), mode: mode)
-                    } archive: {
-                        setArchived(true, lecture: lecture)
+                    } remove: {
+                        lectureToRemove = lecture
                     }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("lectureTable")) } action: { rowFrames[lecture.id] = $0 }
                     .onDisappear { rowFrames[lecture.id] = nil }
@@ -223,7 +239,7 @@ struct ModuleView: View {
                     HStack {
                         Text(lecture.name)
                         Spacer()
-                        Button("Restore") { setArchived(false, lecture: lecture) }
+                        Button("Restore") { restoreLegacyLecture(lecture) }
                             .buttonStyle(LinkButtonStyle())
                             .disabled(archived)
                     }
@@ -232,15 +248,15 @@ struct ModuleView: View {
                     .contextMenu { LecturePDFExportMenu(lecture: lecture) }
                 }
             } label: {
-                Text("Archived lectures (\(archivedLectures.count))")
+                Text("Previously archived lectures (\(archivedLectures.count))")
             }
         }
     }
 
-    private func setArchived(_ archived: Bool, lecture: LectureRowSummary) {
+    private func restoreLegacyLecture(_ lecture: LectureRowSummary) {
         Task {
             await model.perform {
-                try await model.store.setLectureArchived(moduleID: moduleID, lectureID: lecture.id, archived: archived)
+                try await model.store.setLectureArchived(moduleID: moduleID, lectureID: lecture.id, archived: false)
                 try await model.reloadNow()
             }
         }
@@ -374,7 +390,7 @@ private struct LectureRow: View {
     /// Files hovering over this row, 0 when none.
     var dropCount: Int = 0
     let open: (LectureMode?) -> Void
-    let archive: () -> Void
+    let remove: () -> Void
 
     private var ref: LectureRef { LectureRef(moduleID: lecture.moduleID, lectureID: lecture.id) }
 
@@ -417,7 +433,7 @@ private struct LectureRow: View {
             LecturePDFExportMenu(lecture: lecture)
             Button("Export Lecture Backup…") { exportBackup() }
             Divider()
-            Button("Archive Lecture", action: archive).disabled(archived)
+            Button("Remove Lecture…", role: .destructive, action: remove).disabled(archived)
         }
     }
 

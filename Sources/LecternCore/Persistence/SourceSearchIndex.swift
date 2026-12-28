@@ -126,6 +126,28 @@ public final class SourceSearchIndex: @unchecked Sendable {
         }
     }
 
+    func removeLecture(moduleID: UUID, lectureID: UUID) throws {
+        guard FileManager.default.fileExists(atPath: databaseURL.path) else { return }
+        try withDatabase { db in
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                try Self.deleteRows(db, moduleID: moduleID, lectureID: lectureID, kind: .slide)
+                try Self.deleteRows(db, moduleID: moduleID, lectureID: lectureID, kind: .card)
+                let statement = try prepare(db, "DELETE FROM source_lectures WHERE module_id=? AND lecture_id=?")
+                defer { sqlite3_finalize(statement) }
+                bind(moduleID.uuidString, to: statement, at: 1)
+                bind(lectureID.uuidString, to: statement, at: 2)
+                guard sqlite3_step(statement) == SQLITE_DONE else {
+                    throw SourceSearchIndexError.storage("Could not remove lecture search metadata.")
+                }
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
+    }
+
     func metadata(for lectureID: UUID, moduleID: UUID) throws -> SourceLectureMetadata? {
         try withDatabase { try Self.lectureMetadata($0, moduleID: moduleID, lectureID: lectureID) }
     }
