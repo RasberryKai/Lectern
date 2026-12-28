@@ -68,15 +68,10 @@ A built-in **MCP server** gives Claude, Codex and other local clients scoped acc
 | **Testing** | About 670 test cases across the core and the app, covering migrations, concurrency, AI contracts and UI state. Separate QA builds run on disposable data. |
 | **Design system** | Shared tokens and components for light and dark mode, defined once in [`Theme.swift`](Sources/LecternApp/Design/Theme.swift). |
 
-```mermaid
-flowchart LR
-    PDF[Lecture PDFs] --> Cards[Flashcards]
-    PDF --> Map[Topic map]
-    Exams[Old exams and worksheets] --> Map
-    Cards --> Study[Spaced repetition]
-    Map --> Practice[Graded practice]
-    Practice -->|skill levels| Map
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Docs/images/flow-dark.png">
+  <img src="Docs/images/flow-light.png" alt="How Lectern fits together. Lecture PDFs become flashcards, which feed spaced repetition. Lecture PDFs, old exams and worksheets build the topic map, which feeds graded practice. Practice results update the skill levels on the map." width="100%">
+</picture>
 
 ## Privacy
 
