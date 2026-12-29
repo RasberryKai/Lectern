@@ -58,9 +58,13 @@ struct ModuleView: View {
                     sidebarWidth = max(300, $0)
                 } focusChanged: { _ in
                 } collapse: { asking = false }
+                .ignoresSafeArea(.container, edges: .top)
+                // The traffic lights sit over the library sidebar. Only the right pane
+                // should extend into the hidden title bar, leaving the overview in place.
                 TopicAskPanel(controller: controller, map: controller.workspace.conversation, topicID: nil,
                               overview: true, requestRemoval: requestRemoval)
                     .frame(width: sidebar)
+                    .ignoresSafeArea(.container, edges: .top)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }

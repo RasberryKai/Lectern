@@ -700,6 +700,34 @@ struct ProviderTests {
         }
     }
 
+    @Test func moduleOverviewClaudeTracksOnlyAssistantToolCalls() async throws {
+        let f = try await ModuleAskFixture()
+        defer { f.clean() }
+        let request = try await f.request()
+        let cli = try fakeCLI(in: f.root, body: #"""
+        if [ "$1" = "auth" ]; then
+          printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}'
+          exit 0
+        fi
+        cat > /dev/null
+        cat <<'EVENTS'
+        {"type":"user","message":{"content":[{"type":"tool_use","name":"list_lectures","input":{}}]}}
+        {"type":"assistant","message":{"content":[{"type":"text","text":"list_themes"},{"type":"tool_use","name":"mcp__lectern__search_sources","input":{"groups":[{"idea":"  interest\nrates ","terms":["rate"]},{"idea":"inflation","terms":["prices"]}]}}]}}
+        {"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__lectern__read_source","input":{"refs":["[M1 L1 C1]","L1 S2","invalid"]}},{"type":"tool_use","name":"mcp__lectern__list_skills","input":{}},{"type":"tool_use","name":"mcp__lectern__propose_lecture_order","input":{}}]}}
+        {"type":"result","subtype":"success","structured_output":{"message":"Answer","edits":[],"proposalID":null}}
+        EVENTS
+        """#)
+        let recorder = ProviderEventRecorder()
+        var provider = ClaudeCLIProvider(executableURL: cli, timeout: 15)
+        // Swift Testing runs outside the app bundle. The offline CLI replays the server's event stream.
+        provider.sourceMCPExecutableURL = ProcessInfo.processInfo.environment["LECTERN_MCP_EXECUTABLE"]
+            .map { URL(fileURLWithPath: $0) } ?? cli
+        let response = try await provider.execute(request, onEvent: recorder.append)
+        #expect(response.content.contains("Answer"))
+        #expect(recorder.moduleSteps == [.searching(ideas: ["interest rates", "inflation"]),
+                                         .reading(lectures: [1, 1], slides: true, cards: true), .topicMap])
+    }
+
     @Test func moduleOverviewMessagesCombinesTools() async throws {
         let f = try await ModuleAskFixture()
         defer { f.clean() }
@@ -714,7 +742,11 @@ struct ProviderTests {
         let answer = #"{"message":"Read.","edits":[],"proposalID":null}"#
         URLSessionStub.state.enqueue(sseChat(blocks: [["type": "text", "text": answer]], stop: "end_turn", input: 20, output: 9))
         let provider = MessagesAPIProvider(apiKey: { "fixture" }, session: session, endpoint: URL(string: "https://api.example.test/v1/messages")!)
-        let result = try await provider.execute(request, onEvent: { _ in })
+        let recorder = ProviderEventRecorder()
+        let result = try await provider.execute(request, onEvent: recorder.append)
+        let module = try await f.store.loadModule(moduleID: f.module.id)
+        #expect(recorder.moduleSteps == [.topicMap, .overview(imported: 1, planned: module.plannedLectureCount),
+                                         .reading(lectures: [1], slides: false, cards: true)])
         #expect(result.content == answer)
         let data = try #require(URLSessionStub.state.lastRequest()?.httpBody)
         let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -844,6 +876,9 @@ private final class ProviderEventRecorder: @unchecked Sendable {
     private var recorded: [AIEvent] = []
     var text: String { lock.lock(); defer { lock.unlock() }; return content }
     var events: [AIEvent] { lock.lock(); defer { lock.unlock() }; return recorded }
+    var moduleSteps: [ModuleAskActivity] {
+        events.compactMap { if case .moduleActivity(let step) = $0 { step } else { nil } }
+    }
     func append(_ event: AIEvent) {
         lock.lock(); defer { lock.unlock() }
         recorded.append(event)

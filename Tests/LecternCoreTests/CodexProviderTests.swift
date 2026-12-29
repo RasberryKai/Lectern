@@ -82,8 +82,16 @@ import Testing
         let executable = try fixture(in: f.root, mode: "moduleAsk")
         let provider = makeProvider(executable: executable, root: f.root)
         let runner = JobRunner(store: f.store, providers: [provider])
+        let (events, sink) = AsyncStream<TopicMapAskStep>.makeStream()
         let result = try await runner.askMap("Rename my first lecture to Cash", in: f.module.id,
-            backend: .codexCLI, model: "gpt-fixture", revision: 0, topicID: nil, overviewSources: .init())
+            backend: .codexCLI, model: "gpt-fixture", revision: 0, topicID: nil, overviewSources: .init()) { sink.yield($0) }
+        sink.finish()
+        var steps = [TopicMapAskStep]()
+        for await step in events { steps.append(step) }
+        let module = try await f.store.loadModule(moduleID: f.module.id)
+        let overview = TopicMapAskStep.module(.overview(imported: 1, planned: module.plannedLectureCount))
+        // A list_themes call without a map and a change proposal should both be silent.
+        #expect(steps == [overview, .module(.reading(lectures: [1], slides: false, cards: true)), overview, .module(.writing)])
         guard case .module(let proposal) = result else { Issue.record("Missing proposal"); return }
         #expect(proposal.lectureID == f.lecture.id)
         #expect(try await f.store.loadLecture(moduleID: f.module.id, lectureID: f.lecture.id).name == "Ledger")
@@ -742,6 +750,7 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                     result = read()["result"]
                     assert result["success"], result
                     return json.loads(result["contentItems"][0]["text"])
+                call(509, "list_themes", {})
                 row = call(510, "list_lectures", {})["items"][0]
                 assert "UniqueEvidence" not in str(params) and "Ledger" not in str(params)
                 assert "UniqueEvidence" in str(call(511, "read_lecture", {"lectureID":row["lectureID"], "content":"cards"}))

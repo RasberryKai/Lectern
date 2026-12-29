@@ -127,7 +127,7 @@ struct TopicAskPanel: View {
                             }
                         }
                     }
-                    if let hint { ChatWorkingIndicator(hint) }
+                    if let hint { ChatWorkingIndicator(hint, module: overview) }
                     if let failure = controller.askFailure { banner(failure) }
                     if !showsEmptyIntro { Color.clear.frame(height: 1).id("chat-end") }
                 }.padding(18)
@@ -216,13 +216,10 @@ struct TopicAskPanel: View {
     var hint: ChatWorkHint? {
         guard controller.asking != nil else { return nil }
         if controller.stoppingAsk { return ChatWorkHint(doing: "Stopping") }
-        if overview { return ChatWorkHint(doing: "Checking your module") }
+        if overview { return controller.moduleActivity.hint(map: map) }
         switch controller.askStep {
-        case .searching:
-            let topics = Format.count(map.topics.count { !$0.hidden }, "topic")
-            let themes = map.themes.count
-            let detail = themes == 0 ? topics : "\(topics) in \(Format.count(themes, "theme"))"
-            return ChatWorkHint(doing: "Reading your topic map", glyph: .topicMap, detail: detail)
+        case .searching, .module:
+            return ChatWorkHint(doing: "Reading your topic map", glyph: .topicMap, detail: ModuleWorkProgress.mapDetail(map))
         case .answering(let pages):
             return ChatWorkHint(doing: pages == 0 ? "Writing the answer" : "Reading \(Format.count(pages, "page"))",
                                 done: "Read your topic map", glyph: pages == 0 ? .writing : .slides, groups: 2)

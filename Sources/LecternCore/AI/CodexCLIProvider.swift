@@ -264,7 +264,8 @@ public struct CodexCLIProvider: AIProvider {
                     let output = try context.tool(params, onRead: { ref in
                         if !read.contains(ref) { read.append(ref) }
                         onEvent(.read(ref))
-                    }, onStage: { stage in onEvent(.stage(stage)) }, onLookup: { onEvent(.activity(.loading($0))) })
+                    }, onStage: { stage in onEvent(.stage(stage)) }, onLookup: { onEvent(.activity(.loading($0))) },
+                       onModuleActivity: { onEvent(.moduleActivity($0)) })
                     searched = true
                     try connection.send(["id": id, "result": ["contentItems": output, "success": true]])
                 } catch let error as AIError {
@@ -395,12 +396,16 @@ struct CodexStudyContext {
     }
 
     func tool(_ params: [String: Any], onRead: (ContextRef) -> Void,
-              onStage: (String) -> Void, onLookup: (ContextRef) -> Void) throws -> [[String: Any]] {
+              onStage: (String) -> Void, onLookup: (ContextRef) -> Void,
+              onModuleActivity: (ModuleAskActivity) -> Void) throws -> [[String: Any]] {
         let arguments: [String: Any]
         if let object = params["arguments"] as? [String: Any] { arguments = object }
         else if let text = params["arguments"] as? String,
                 let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] { arguments = object }
         else { throw AIError.invalidResponse("Codex sent invalid lecture tool arguments.") }
+        if let name = params["tool"] as? String, let step = request.mapLookup?.activity(for: name, arguments: arguments) {
+            onModuleActivity(step)
+        }
         if let lookup = request.mapLookup, let name = params["tool"] as? String, ChatSourceToolContract.localName(for: name) == nil {
             let text = try lookup.call(name, arguments, in: request.workingDirectory)
             return [["type": "inputText", "text": text]]

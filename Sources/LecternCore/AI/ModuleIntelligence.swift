@@ -34,6 +34,7 @@ extension JobRunner {
                                                prompt: String, schema: String, pdf: Data? = nil,
                                                lookup: MapLookup? = nil, attachments: [MapAttachment] = [],
                                                turnDirectory: URL? = nil,
+                                               onModuleActivity: (@Sendable (ModuleAskActivity) async -> Void)? = nil,
                                                onStart: @Sendable () async -> Void = {},
                                                onLiveText: (@Sendable (String) -> Void)? = nil) async throws -> T {
         try requireStartupReady()
@@ -76,8 +77,43 @@ extension JobRunner {
         if live { request.isLive = true }
         await onStart()
         try Task.checkCancellation()
-        let result = try await provider.execute(request) { event in
-            if case .text(let text) = event { onLiveText?(text) }
+        let result: AIResponse
+        if let onModuleActivity {
+            // Serialize callbacks from provider worker threads. Drain before returning
+            // so no activity can leak into the next question, including on cancellation.
+            let (events, sink) = AsyncStream<ModuleAskActivity>.makeStream()
+            let forwarding = Task {
+                var last: ModuleAskActivity?
+                for await step in events {
+                    guard !Task.isCancelled else { break }
+                    if step == .writing && last == .writing { continue }
+                    await onModuleActivity(step)
+                    last = step
+                }
+            }
+            do {
+                result = try await provider.execute(request) { event in
+                    switch event {
+                    case .moduleActivity(let step): sink.yield(step)
+                    case .activity(.writing), .stage("Writing"): sink.yield(.writing)
+                    case .text(let text) where !text.isEmpty: sink.yield(.writing)
+                    default: break
+                    }
+                }
+                try Task.checkCancellation()
+                sink.yield(.writing) // A provider may return the entire answer in one block.
+                sink.finish()
+                await forwarding.value
+            } catch {
+                forwarding.cancel()
+                sink.finish()
+                await forwarding.value
+                throw error
+            }
+        } else {
+            result = try await provider.execute(request) { event in
+                if case .text(let text) = event { onLiveText?(text) }
+            }
         }
         try Task.checkCancellation()
         return try JSONDecoder().decode(T.self, from: Data(result.content.utf8))

@@ -169,6 +169,7 @@ import SwiftUI
     }
     private(set) var asking: String?
     private(set) var askStep = TopicMapAskStep.searching
+    private(set) var moduleActivity = ModuleWorkProgress()
     private(set) var stoppingAsk = false
     private(set) var askFailure: AskFailure?
     private var askTask: Task<Void, Never>?
@@ -559,11 +560,13 @@ import SwiftUI
         working = true
         asking = question
         askStep = .searching
+        moduleActivity = ModuleWorkProgress()
         askFailure = nil
         askTask = Task {
             defer {
                 working = false
                 asking = nil
+                moduleActivity = ModuleWorkProgress()
                 stoppingAsk = false
                 askTask = nil
                 resume(app)
@@ -572,7 +575,11 @@ import SwiftUI
                 let result = try await app.runner.askMap(question, in: moduleID, backend: app.settings.backend,
                                                          model: app.settings.selectedModel, revision: revision,
                                                          topicID: target, pending: pending, attachments: files, overviewSources: linked) { step in
-                    await MainActor.run { self.askStep = step }
+                    await MainActor.run {
+                        guard self.asking != nil, !self.stoppingAsk else { return }
+                        if case .module(let activity) = step { self.moduleActivity.receive(activity) }
+                        else { self.askStep = step }
+                    }
                 }
                 switch result {
                 case .answer(let value): if value.revision >= workspace.revision { workspace = value }

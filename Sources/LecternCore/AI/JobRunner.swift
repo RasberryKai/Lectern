@@ -62,6 +62,7 @@ public struct JobProgress: Equatable, Sendable {
         case .read(let ref):
             if !read.contains(ref) { read.append(ref) }
             note(.reading(ref))
+        case .moduleActivity: break // Only moduleRequest consumes these ephemeral events.
         case .activity(let step):
             if case .provided(let ref) = step, !read.contains(ref) { read.append(ref) }
             note(step)
