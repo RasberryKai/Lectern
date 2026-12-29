@@ -189,6 +189,9 @@ struct TopicAskPanel: View {
             VStack(alignment: .trailing, spacing: 5) {
                 if let index, let files = controller.sentFiles[index] {
                     ChatAttachmentStrip(model: controller, attachments: files.map(\.metadata)) { openPreview($0, draft: false) }
+                } else if text.isEmpty {
+                    // Upload previews are temporary. Keep the turn identifiable after a restart.
+                    Label("Attachment", systemImage: "paperclip").font(Theme.caption).foregroundStyle(Theme.quiet)
                 }
                 if !text.isEmpty { ChatQuestionBubble(text: text) }
             }

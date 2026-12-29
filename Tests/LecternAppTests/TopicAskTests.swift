@@ -152,6 +152,10 @@ struct TopicAskTests {
         try await settle(controller)
         #expect(controller.askFailure == nil && controller.sentFiles[0]?.count == 1)
         #expect(controller.workspace.conversation.messages.count == 2)
+        var history = controller.workspace.conversation
+        #expect(history.messages.first == "")
+        history.openChat(nil)
+        #expect(history.earlierChats.first?.title == "Attachment")
         for provider in fixture.providers {
             await provider.propose(#"[{"action":"rename","topic":"Revenue","part":"Price","value":"Pricing","sources":[]}]"#)
         }

@@ -433,8 +433,7 @@ extension JobRunner {
                                          question: question, lines: lines))
         }
         if let overviewSources {
-            let title = attachments.contains(where: { $0.metadata.isText }) ? "Pasted text" : "Image question"
-            return .answer(try await store.saveModuleAnswer(id, revision: revision, question: filesOnly ? title : question,
+            return .answer(try await store.saveModuleAnswer(id, revision: revision, question: filesOnly ? "" : question,
                                                             answer: reply.message, sources: overviewSources))
         }
         map.messages += [question, reply.message]

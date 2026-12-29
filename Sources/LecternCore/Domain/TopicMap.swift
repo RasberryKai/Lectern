@@ -145,7 +145,10 @@ public struct TopicMap: Codable, Equatable, Sendable {
         public var messages: [String]
         public var updatedAt: Date
         var linkedSources: ChatSources?
-        public var title: String { messages.first ?? "" }
+        public var title: String {
+            guard let first = messages.first else { return "" }
+            return first.isEmpty ? "Attachment" : first
+        }
     }
     /// Optional, because maps saved before chats were kept have no value.
     var savedChats: [Chat]?
