@@ -58,6 +58,18 @@ public struct Module: Codable, Equatable, Identifiable, Sendable {
         return slots
     }
 
+    /// A permutation fills only the already occupied positions. Archived lectures stay
+    /// in the identity list and planned gaps keep their own status overrides.
+    func orderedSlots(for activeOrder: [UUID]) throws -> [UUID: Int] {
+        let positions = lectureSlots.values.sorted()
+        guard activeOrder.count == positions.count, Set(activeOrder) == Set(lectureSlots.keys),
+              Set(positions).count == positions.count,
+              positions.allSatisfy({ $0 > 0 && $0 <= plannedLectureCount && $0 <= Self.maximumPlannedLectureCount }) else {
+            throw LibraryError.invalid("Include each imported lecture in this module exactly once.")
+        }
+        return Dictionary(uniqueKeysWithValues: zip(activeOrder, positions))
+    }
+
     public var nextImportSlot: Int? {
         let occupied = Set(lectureSlots.values)
         return (1...Self.maximumPlannedLectureCount).first {

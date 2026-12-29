@@ -720,6 +720,8 @@ struct ProviderTests {
         let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let messages = try #require(body["messages"] as? [[String: Any]])
         let results = try #require(messages.last?["content"] as? [[String: Any]])
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        #expect(tools.contains { $0["name"] as? String == "propose_lecture_order" })
         #expect(results.count == 4 && results.allSatisfy { $0["is_error"] == nil })
         let content = String(describing: results)
         #expect(content.contains("UniqueEvidence") && content.contains("proposalID") && !content.contains("LinkedEvidence"))

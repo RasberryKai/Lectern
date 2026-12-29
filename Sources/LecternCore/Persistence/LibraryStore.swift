@@ -155,12 +155,21 @@ public actor LibraryStore {
         updated.examDate = current.examDate
         updated.slotStatusOverrides = current.slotStatusOverrides
         // Reordering imported lectures reuses their occupied positions, preserving gaps.
-        let positions = current.lectureSlots.values.sorted()
         let activeOrder = updated.lectureIDs.filter { current.lectureSlots[$0] != nil }
-        updated.lectureSlots = Dictionary(uniqueKeysWithValues: zip(activeOrder, positions))
+        updated.lectureSlots = try current.orderedSlots(for: activeOrder)
         try validateModule(updated)
         try saveModule(updated)
     } }
+    func reorderLecturesUnlocked(_ module: inout Module, order: [UUID]) throws {
+        let slots = try module.orderedSlots(for: order)
+        let indices = module.lectureIDs.indices.filter { slots[module.lectureIDs[$0]] != nil }
+        guard indices.count == order.count, slots != module.lectureSlots else { throw LectureError.staleSnapshot }
+        for (index, id) in zip(indices, order) { module.lectureIDs[index] = id }
+        module.lectureSlots = slots
+        try validateModule(module)
+        try saveModule(module)
+    }
+
     /// Module settings are saved together. A stale instruction draft must not erase rules from Review.
     @discardableResult public func updateModuleSettings(moduleID: UUID, name: String, plannedLectureCount: Int, examDate: ExamDate?, instructions: String? = nil, expectedInstructions: String? = nil, look: ModuleLook? = nil) throws -> Module { try locked {
         var module = try moduleUnlocked(moduleID); try requireEditable(module)

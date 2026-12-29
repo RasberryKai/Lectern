@@ -15,6 +15,7 @@ struct ChatMention: Identifiable {
     var isSelected = false
     var id: Action { action }
 
+    static let sources = Self(label: "Sources", icon: "books.vertical", action: .openSources)
     static let attachment = Self(label: "Image or file…", icon: "paperclip", action: .attachFile)
 
     static func scopeChoices(context: ChatContext, cardsFirst: Bool, canPickSources: Bool) -> [Self] {
@@ -26,13 +27,19 @@ struct ChatMention: Identifiable {
                          isSelected: context.pins.contains(.allCards))
         var choices = cardsFirst ? [screen, cards, slides] : [screen, slides, cards]
         if canPickSources {
-            choices.append(Self(label: "Sources", icon: "books.vertical", action: .openSources))
+            choices.append(.sources)
         }
         return choices
     }
 }
 
 struct ChatMentionMenu {
+    static func query(in draft: String, focused: Bool, dismissed: String?) -> String? {
+        guard focused, dismissed != draft, let at = draft.lastIndex(of: "@") else { return nil }
+        let query = String(draft[draft.index(after: at)...])
+        return query.contains("\n") ? nil : query
+    }
+
     let rows: [ChatMention]
     let enabledRowIDs: [ChatMention.ID]
     let highlighted: ChatMention?

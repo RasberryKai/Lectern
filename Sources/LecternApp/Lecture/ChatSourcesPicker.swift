@@ -8,7 +8,8 @@ struct ChatSourcesPicker: View {
     private let overviewID: UUID?
     private let onLinked: ((ChatSources) -> Void)?
     @Binding var isPresented: Bool
-    @Binding var catalog: [ChatSourceModule]
+    @Binding private var allModules: [ChatSourceModule]
+    private var catalog: [ChatSourceModule] { allModules.filter { $0.id != overviewID } }
     @State private var selection: ChatSources
     @State private var query = ""
     @State private var expandedModules: Set<UUID> = []
@@ -29,7 +30,7 @@ struct ChatSourcesPicker: View {
         overviewID = nil
         onLinked = nil
         self._isPresented = isPresented
-        self._catalog = catalog
+        self._allModules = catalog
         self._selection = State(initialValue: initialSelection ?? ChatSources())
         self.onSaved = onSaved
         self.onSupportingSelection = onSupportingSelection
@@ -44,7 +45,7 @@ struct ChatSourcesPicker: View {
         onSupportingSelection = nil
         onSaved = {}
         _isPresented = isPresented
-        _catalog = catalog
+        _allModules = catalog
         _selection = State(initialValue: initialSelection)
     }
 
@@ -288,7 +289,7 @@ struct ChatSourcesPicker: View {
 
     private func loadCatalog() async {
         do {
-            catalog = try await store.chatSourceCatalog().filter { $0.id != overviewID }
+            allModules = try await store.chatSourceCatalog()
             if let model { expandedModules = [model.ref.moduleID] }
             loading = false
         } catch {

@@ -90,6 +90,7 @@ import Testing
         _ = try await f.store.applyModuleProposal(proposal)
         #expect(try await f.store.loadLecture(moduleID: f.module.id, lectureID: f.lecture.id).name == "Cash")
         let record = try String(contentsOf: f.root.appendingPathComponent("moduleAsk/requests.jsonl"), encoding: .utf8)
+        #expect(record.contains("propose_lecture_order"))
         #expect(record.contains("read_lecture") && record.contains("list_themes") && record.contains("propose_module_change"))
         #expect(!record.contains("LinkedEvidence") && !record.contains("NotApproved"))
     }
