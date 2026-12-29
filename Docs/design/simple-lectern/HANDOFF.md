@@ -12,7 +12,7 @@ Open `index.html` in a browser and click through the black bar on top (the bar i
 - Gone: module instructions, Generate topic map, Apply for map changes, Clicked, learning points.
 
 ## Build in four parts: one branch, at least one commit per part, one draft PR to `dev`
-1. **Notes.** Store notes per module (text, source, evidence, removed). Turn existing module instructions into notes, one per line, source "Module instructions". Send all notes, plus the card rules, with every AI action: making cards, card edits in lecture chat, Review and Study, answers, topic map, practice writing and grading. Today Ask AI gets no module instructions, and `LectureChatRunner` marks card rules "only for new cards". Build the notes page and telling it things in the sidebar.
+1. **Notes.** Store notes per module (text, source, evidence, removed). Move existing module instructions, see **Moving the module instructions**. Send all notes, plus the card rules, with every AI action: making cards, card edits in lecture chat, Review and Study, answers, topic map, practice writing and grading. Today Ask AI gets no module instructions, and `LectureChatRunner` marks card rules "only for new cards". Build the notes page and telling it things in the sidebar.
 2. **One way in for files.** One **Add files** button and drop target. The AI picks Lecture, Old exam, Exercises or Background. The module page shows Lectures and Other files, and the next step with its reason. The topic map starts with the first lecture and updates without Apply.
 3. **Learning from corrections.** Remove Clicked, learning points and their card suggestions. Use the same background step to look for lasting wishes. Keep the summary of long chats in `ChatDistillation.swift`.
 4. **After practice and MCP.** Recap with "Comes back", the 3 weeks before the exam, and the MCP tools `get_module_notes` and `add_module_notes`.
@@ -22,6 +22,7 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 ## Screens (`screens/*.png`, some also `*Dark.png`)
 - Module page: `ModuleNew`, `ModulePage`, `ModuleTold`, `ExamAdded` (one receipt, one question because two sources disagree), `ExamAnswered`, `ExamUndone`, `SummaryAdded`, `TypeMenu`, `TypeChanged`.
 - Reading a file, step by step: `FileReading`, `FileTopics`, `FileNotes`; a lecture: `LectureReading`, `LectureTopics`, `LectureRead`.
+- Moving the module instructions: `MoveStart`, `MoveRunning`, `MoveFailed` (only as a still), then the hints `MoveTip1`, `MoveTip2`, `MoveTip3`.
 - What Lectern knows: `FirstTime` (a line only gets a tick when the message covers it, clicking it does nothing), `Noting`, `Noted`, `AddNoteEmpty`, `AddNote`, `NoteChanged`, `Evidence`, `FilledByClaude` (through MCP, one Undo for all), `ThreeWeeks`, `ThreeWeeksTold`.
 - Making cards: `CardsMade` (says what it skipped and why), `CardsTold`.
 - Correcting cards: `CorrectOnce`, `CorrectTwice`, `NoteUndone`, `CorrectFact`, `CorrectAll`.
@@ -48,10 +49,20 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 - No AI text fields outside the Ask AI sidebar. Predefined work gets an animated block, a normal answer is text.
 - Corrections in Practice ("not like my exam") come later, not in this build.
 
+## Moving the module instructions
+- Only the instructions text moves. Name, planned lectures, exam date, picture, Study and Export stay in Module settings. Where the instructions field was: "Module instructions are now in What Lectern knows" and an **Open** button.
+- The modal opens the first time you open a module that has instructions. Modules without instructions, and archived ones, don't get it. It has no close button, and Escape or a click beside it does nothing (`interactiveDismissDisabled`).
+- **Start** makes one AI call that splits the text into notes, source "Module instructions". Keep the wording, never drop or add anything. Then What Lectern knows opens with Ask AI beside it.
+- Save the notes and mark the module as moved in one transaction. If the app quits or the call fails before that, the modal comes back. **Move as one note** needs no AI, so nobody gets locked out of a module without Claude.
+- Until a module is moved, every AI action keeps using its old text, for example when a lecture is opened from the Overview. Keep a copy of the old text in the database, but don't show it.
+- The three hints come once in total, not per module. There is no Undo here; single notes can be changed or removed.
+- MCP: `instructions` in the module settings tools is read-only until the module is moved, then empty, with a pointer to `get_module_notes`.
+
 ## Animations (`src/shared.css`, `src/real.css`)
 - Reading block, 2.4 s per loop, changes with the step: upright pages `.art3.ab` (`wr`), landscape pages `.art3.sd` (`wr`, `sdn`), topics `.art3.tps` (`scn`, `hit`, 0.4 s apart), notes `.art3.nts` (`scn`, `nw`). `Noting this down` uses the upright one.
 - `Writing your cards`: the app's `GenerationAnimation`, 3.2 s. Thinking: the app's `DrawingLogoMark`, 2.2 s. Reuse both, don't rebuild them.
 - New notes land in the list: `.nt.land`, `land`, 0.3 s ease-out, starts at 0.7 s, 0.26 s between notes.
+- Moving the instructions: `.mva.go` in `src/move.css`, 3.6 s, repeats, 0.55 s between lines (`mvo` leaves the page, `mvi` and `mvu` write the note).
 - Something gets noted: `.rcp[data-fresh]`, `land`, 0.3 s ease-out.
 - Reading bar: `.track i`, `sl`, 1.3 s, back and forth. Ticks: background 0.15 s.
 - Reduce Motion: none, show the end state.

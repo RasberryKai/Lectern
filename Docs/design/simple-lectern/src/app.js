@@ -63,6 +63,7 @@ const PRE = () => FIRST.add();
 const SCENES = {
   idea: ['How it works', () => ({ v: 'idea', mode: 'then' })],
   learn: ['How it learns', () => ({ v: 'learn' })],
+  move: ['Move instructions', () => ({ v: 'module', wk: 12, made: true, mv: 'ask', notes: [], script: [LATER] })],
   module: ['Module page', () => ({ v: 'module', wk: 12, notes: PRE(), script: [LATER] })],
   first: ['First time', () => ({ ask: true, v: 'brief', wk: 13, files: [], script: [FIRST, LATER], log: [{ k: 'ai', t: `Tell me what you’ve heard so far, one line is enough. You can add more any time.` }] })],
   lecture: ['Make cards', () => ({ v: 'lecture', wk: 12, files: [], notes: PRE(), script: [{ text: 'Make cards from the ticked slides.' }, STEPS] })],
@@ -129,9 +130,30 @@ const ticked = () => S.ticks.filter(Boolean).length, card = () => S.cards[S.at],
 
 // ==== frame: library sidebar, Ask AI button
 const side = () => `<nav class="side" aria-label="Library"><div class="wm">${mark(24, 'var(--accent)')}Lectern</div><div class="srow">${R.grid}Overview</div><p class="eyebrow">Study</p><div class="srow">${R.cards}Flashcards<b>46</b></div><div class="srow">${R.pen}Practice<em>Soon</em></div><p class="eyebrow">Modules</p><button type="button" class="srow on" data-do="module">${tile()}<span>${MODULE}</span><b>2 / 12</b></button><div class="srow">${tile(20, 'psy')}<span>Psychology</span><b>0 / 13</b></div><div class="srow new">+ New module</div><i class="sp"></i><div class="srow mu"><i class="gd"></i>Claude Code ready</div><div class="srow">${R.gear}Settings<b>⌘ ,</b></div></nav>`;
-const page = (h, c, bare) => `${strip()}<div class="app${bare ? ' bare' : ''}${c ? ' with' : ''}">${bare ? '' : side()}<main class="main">${h}</main>${c || ''}</div>`;
+const page = (h, c, bare) => `${strip()}<div class="app${bare ? ' bare' : ''}${c ? ' with' : ''}">${bare ? '' : side()}<main class="main">${h}</main>${c || ''}${S.mv ? moveModal() : ''}</div>`;
 const askBtn = () => `<button type="button" class="btn askb${S.ask ? ' act' : ''}" data-do="ask" aria-pressed="${!!S.ask}">${lineMark}Ask AI${key('⌘⇧A')}</button>`;
 const mhead = (t, extra = '') => `<header class="mhd"><div><div class="cr"><button type="button" class="btn bk" data-do="module" aria-label="Back to the module">${R.pv}</button>${tile(24)}<p class="eyebrow">${MODULE}</p></div><h1>${t}</h1></div>${extra}${askBtn()}</header>`;
+
+// ==== moving the module instructions, once per module that has any
+const OLD = 'Keep cards short, one idea each. Ask why something happens, don’t ask for definitions.\n\nThe exam is about 90 minutes. We only do FIFO and weighted average, never LIFO.\n\nPractice tasks should be like in the old exams.';
+const mvArt = c => `<div class="mva ${c}" aria-hidden="true"><div class="pp"><b></b>${[0, 1, 2, 3].map(i => `<s style="--i:${i}"></s>`).join('')}</div><i class="ar3">${ic('M4 12h16M14 6l6 6-6 6', 20, 1.8)}</i><div class="ls">${[0, 1, 2, 3].map(i => `<p style="--i:${i}"><s></s><u></u></p>`).join('')}</div></div>`;
+function moveModal() {
+  const k = S.mv, old = `<div class="old" tabindex="0" aria-label="Your module instructions">${esc(OLD)}</div>`;
+  const [t, p, body, btn] = {
+    ask: ['Your module instructions are moving', 'They get a better place: What Lectern knows. Every wish becomes its own note, and Lectern follows them everywhere, also in Ask AI.', `<div><p class="lbl">What you wrote</p>${old}</div>`, `<button type="button" class="btn lg pri" data-do="mvgo">Start</button>`],
+    run: ['Moving your instructions', 'Lectern turns them into notes.', `<span class="track"><i></i></span>`, ''],
+    err: ['That didn’t work', 'Claude didn’t answer. Your instructions are still there, nothing is lost.', '', `<button type="button" class="btn lg" data-do="mvone">Move as one note</button><button type="button" class="btn lg pri" data-do="mvgo">Try again</button>`]
+  }[k];
+  return `<div class="mdl"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="mvt">${mvArt({ run: 'go', err: 'no' }[k] || '')}<div class="dlb" aria-live="polite"><h2 id="mvt">${t}</h2><p>${p}</p>${body}</div>${btn ? `<footer>${k === 'ask' ? '<span>Name, exam date and picture stay in Module settings.</span>' : '<span></span>'}${btn}</footer>` : ''}</div></div>`;
+}
+const TOUR = [['Your instructions are notes now', 'Click a note to change it. The × removes it.'], ['It keeps learning', 'Files you add and cards you correct can add notes. Below each note you see where it comes from.'], ['Just tell it', 'Heard something new, or want something changed? Write it here.']];
+const tip = i => S.tour === i ? `<div class="tip t${i}" role="dialog" aria-label="How it works"><b>${TOUR[i][0]}</b><p>${TOUR[i][1]}</p><footer><span>${i + 1} of 3</span><button type="button" data-do="tour">${i < 2 ? 'Next' : 'Got it'}</button></footer></div>` : '';
+async function moveOver(one) {
+  const id = run; if (!one) { S.mv = 'run'; render(); await wait(3600, id); }
+  S.notes = one ? [N('cards', OLD.replace(/\n+/g, ' '), 'Module instructions')] : FIRST.add().map(n => ({ ...n, s: 'Module instructions' }));
+  S.notes.forEach((n, i) => { n.isNew = true; n.d = i; }); S.mv = ''; S.v = 'brief'; S.ask = true; S.tour = -1; render(); scrollTo(0, 0);
+  await wait(one ? 900 : 2200, id); S.notes.forEach(n => delete n.d); S.tour = 0; render();
+}
 
 // ==== module page
 const hasExam = () => S.files.some(f => f.n === 'Exam 2024' && f.y === 'exam');
@@ -175,7 +197,7 @@ const noteRow = n => `<div class="nt${n.isNew ? ' new' : ''}${n.d !== undefined 
 function briefView() {
   const none = !count();
   return page(`<div class="tmap kn">${mhead('What Lectern knows')}<div class="col"><p class="q ld">About your exam and how you learn. Every card, answer and practice question follows all of it.</p>
-  <section class="panel grp">${none ? `<h2>Good to tell</h2>${Object.entries(GROUPS).map(([k, [t, q, r]]) => `<div class="gt"><i class="tk${r.test(S.draft) ? ' ok' : ''}" data-tk="${k}">${I.tick}</i><div><b>${t}</b><p class="q">${q}</p></div></div>`).join('')}` : `${[...S.notes.filter(n => !n.own).reverse(), ...S.notes.filter(n => n.own)].map(noteRow).join('')}<button type="button" class="addn" data-add="exam">Add a note</button>`}</section>
+  <section class="panel grp">${none ? `<h2>Good to tell</h2>${Object.entries(GROUPS).map(([k, [t, q, r]]) => `<div class="gt"><i class="tk${r.test(S.draft) ? ' ok' : ''}" data-tk="${k}">${I.tick}</i><div><b>${t}</b><p class="q">${q}</p></div></div>`).join('')}` : `${[...S.notes.filter(n => !n.own).reverse(), ...S.notes.filter(n => n.own)].map(noteRow).join('')}<button type="button" class="addn" data-add="exam">Add a note</button>`}${tip(0)}${tip(1)}</section>
   ${none ? `<div class="panel cc"><div><b>Already told Claude all this?</b><p class="q">Copy a message that tells Claude to pass it on through the Lectern tools.</p></div><button type="button" class="btn" data-do="copy">${S.copied ? 'Copied' : 'Copy for Claude'}</button></div>` : ''}</div></div>`, S.ask && chat(), true);
 }
 
@@ -258,7 +280,7 @@ function chat() {
   const rv = S.v === 'review' && card(), lec = S.v === 'lecture' || S.v === 'review', stop = canStop(), sl = rv && S.rt === 'slide', e = EMPTY();
   const cards = S.v === 'lecture' && isMake(S.draft), chips = cards ? `<span class="cp ai">${I.ok}${ticked()} ticked slides</span>` : rv ? `<span class="cp">Card ${card().n}</span><span class="cp">Slide ${card().s}</span>` : S.v === 'lecture' ? `<span class="cp">Slide ${S.sl}</span>` : '';
   return `<aside class="chat" aria-label="Ask AI"><header>${rv ? `<button type="button" class="tab${sl ? '' : ' on'}" data-go="rai">${R.spark}AI</button><button type="button" class="tab${sl ? ' on' : ''}" data-go="rslide">${R.slide}Slide</button>` : `<span class="tab on">${R.spark}Ask AI</span>`}<span class="tls"><i title="Earlier chats">${R.hist}</i><i title="New chat">${R.edit}</i></span></header>${sl ? `<div class="ssl"><button type="button" class="lnk q un" disabled>Edit source slides</button><div class="th">${slide(card().s)}</div><p><b>Slide ${card().s}</b><button type="button" class="lnk un" data-prep="${card().s}">Prepare</button></p></div>` : `<div class="log" id="log">${S.log.map(item).join('') || `<div class="emp"><span>${mark(19)}</span><p class="eyebrow">${e[0]}</p><h2>${e[1]}</h2><p>${e[2]}</p></div>`}</div>
-  <div class="comp">${chips ? `<div class="chips">${chips}</div>` : ''}<div class="crow"><textarea id="msg" rows="${S.sc === 'first' && !count() ? 8 : Math.min(8, Math.max(1, Math.ceil(S.draft.length / 36)))}" aria-label="Message" placeholder="${stop ? 'Ask a follow-up' : lec ? '@ adds slides, cards, lectures' : S.v === 'map' ? 'Ask about topics · @ adds files' : 'Tell or ask anything · @ adds files'}">${esc(S.draft)}</textarea>${stop ? `<button type="button" class="send" data-do="stop" aria-label="Stop">${R.stop}</button>` : `<button type="button" class="send" data-do="send" aria-label="Send" ${S.busy ? 'disabled' : ''}>${I.up}</button>`}</div></div>`}</aside>`;
+  <div class="comp">${tip(2)}${chips ? `<div class="chips">${chips}</div>` : ''}<div class="crow"><textarea id="msg" rows="${S.sc === 'first' && !count() ? 8 : Math.min(8, Math.max(1, Math.ceil(S.draft.length / 36)))}" aria-label="Message" placeholder="${stop ? 'Ask a follow-up' : lec ? '@ adds slides, cards, lectures' : S.v === 'map' ? 'Ask about topics · @ adds files' : 'Tell or ask anything · @ adds files'}">${esc(S.draft)}</textarea>${stop ? `<button type="button" class="send" data-do="stop" aria-label="Stop">${R.stop}</button>` : `<button type="button" class="send" data-do="send" aria-label="Send" ${S.busy ? 'disabled' : ''}>${I.up}</button>`}</div></div>`}</aside>`;
 }
 const isMake = t => /\b(make|write|create)\b.*\bcards?\b/i.test(t);
 
@@ -311,7 +333,7 @@ function learnView() {
 const V = { idea: ideaView, learn: learnView, module: moduleView, brief: briefView, lecture: lectureView, review: reviewView, cover: coverView, map: mapView, recap: recapView };
 function render() {
   const a = document.activeElement, id = a?.id, p = a?.selectionStart;
-  const keep = ['#thl', '.crl', '.stg2', '#log'].map(q => [q, $(q)?.scrollTop]), was = $('#app').dataset.k; $('#app').innerHTML = V[S.v](); $('#app').dataset.k = S.v + S.sl;
+  const keep = ['#thl', '.crl', '.stg2', '#log'].map(q => [q, $(q)?.scrollTop]), was = $('#app').dataset.k; $('#app').innerHTML = V[S.v](); $('#app').dataset.k = S.v + S.sl; if (S.mv) { document.querySelectorAll('.app>:not(.mdl)').forEach(n => n.inert = true); $('.dlg .pri')?.focus(); }
   if (was === S.v + S.sl) keep.forEach(([q, y]) => { if (y && $(q)) $(q).scrollTop = y; }); else if (S.v === 'lecture') focusTh();
   if (S.v === 'cover') drawLines();
   const e = id && document.getElementById(id); if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(p, p); } catch {} }
@@ -483,6 +505,9 @@ addEventListener('click', async e => {
     case 'next': case 'prev': if (!S.busy) goCard(S.at + (d.do === 'next' ? 1 : -1)); return;
     case 'reveal': S.shown = true; return render();
     case 'restore': { const c = card(); Object.assign(c, c.o); delete c.o; return render(); }
+    case 'mvgo': return moveOver();
+    case 'mvone': return moveOver(true);
+    case 'tour': S.tour = S.tour > 1 ? undefined : S.tour + 1; S.notes.forEach(n => n.isNew = false); render(); return S.tour === undefined ? $('#msg').focus() : $('.tip button')?.focus();
     case 'ask': S.ask = !S.ask; render(); return bottom();
     case 'pl': S.lo = !S.lo; return render();
     case 'pr': S.ro = !S.ro; render(); return bottom();
