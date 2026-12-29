@@ -2,8 +2,7 @@
 
 /* Module overview: nine lecture squares fill in slot order, hold, then fade together. 2.4 s */
 .mo{display:block;flex:none;color:var(--ai);overflow:visible}
-.mo rect{fill:currentColor;opacity:.25;animation:slot 2.4s ease-out infinite;animation-delay:calc(var(--i)*.12s)}
-.mo.all rect{animation:none;opacity:1}
+.mo rect{fill:currentColor;opacity:1;animation:slot 2.4s ease-out infinite;animation-delay:calc(var(--i)*.12s)}
 /* Each square runs the same curve, so the fade also travels in slot order. */
 @keyframes slot{0%{opacity:.25}10%,55%{opacity:1}70%,100%{opacity:.25}}
 
@@ -11,8 +10,8 @@
 .se{display:block;flex:none;color:var(--ai);overflow:visible}
 .se path,.se circle{fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round}
 .se .dim{opacity:.35}
-.se .lens{animation:lens 2.8s ease-in-out infinite}
-.se .back{animation:back 2.8s ease-in-out infinite}
+.se .lens{transform:translate(12px,12px);animation:lens 2.8s ease-in-out infinite}
+.se .back{transform:translate(-12px,-12px);animation:back 2.8s ease-in-out infinite}
 .se .glass{fill:var(--surface);stroke:none}
 @keyframes lens{0%,8%{transform:translate(5px,4px)}38%{transform:translate(12px,4px)}54%{transform:translate(5px,12px)}84%,92%{transform:translate(12px,12px)}100%{transform:translate(5px,4px)}}
 @keyframes back{0%,8%{transform:translate(-5px,-4px)}38%{transform:translate(-12px,-4px)}54%{transform:translate(-5px,-12px)}84%,92%{transform:translate(-12px,-12px)}100%{transform:translate(-5px,-4px)}}
@@ -21,7 +20,7 @@
 .both{width:18px;height:18px;position:relative;flex:none;display:block}
 .both>.g{position:absolute;inset:0}
 .both>.a{animation:turnA 5.8s linear infinite}
-.both>.b{animation:turnB 5.8s linear infinite}
+.both>.b{opacity:0;animation:turnB 5.8s linear infinite}
 @keyframes turnA{0%,43%{opacity:1}46.5%,96.5%{opacity:0}100%{opacity:1}}
 @keyframes turnB{0%,43%{opacity:0}46.5%,96.5%{opacity:1}100%{opacity:0}}
 /* One slide scan (2.6 s), then two card fans (1.6 s each). Each turn starts at rest. */
@@ -32,11 +31,10 @@
 @keyframes fanRT{0%,44.8%,72.4%,100%{transform:rotate(0)}57.2%,61.4%,84.8%,89%{transform:rotate(16deg) translate(3px,1px)}}
 @keyframes liftT{0%,44.8%,72.4%,100%{transform:translateY(0)}58.6%,86.2%{transform:translateY(-2px)}}
 
-/* Still frames on the boards only: --t is the time in the loop. */
-.still *{animation-play-state:paused!important}
-.still .mo rect{animation-delay:calc(var(--i)*.12s - var(--t) - 2.4s)}
-.still .se .lens,.still .se .back{animation-delay:calc(0s - var(--t))}
-@media (prefers-reduced-motion:reduce){.mo rect{opacity:1}.both>.b{opacity:0}.se .lens{transform:translate(12px,12px)}.se .back{transform:translate(-12px,-12px)}}
+/* Still frames on the boards only: fixed values, no animation. */
+.still *{animation:none!important}
+
+/* Reduce Motion: lectern-base.css stops every animation, the values above are the still picture. */
 
 /* Chips sit next to the title, or under it if they don't fit, never under the glyph. */
 .now{flex-wrap:nowrap;align-items:flex-start}.now>.g,.now>svg,.now>.both{margin-top:1px}
