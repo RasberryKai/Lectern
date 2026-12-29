@@ -7,7 +7,9 @@ Follow the Lectern design system: https://claude.ai/artifact/Qy1QgQHqu5tUtF2ZxWP
 This is the whole design. Where to look:
 - `index.html`: the clickable version. Click through the black bar on top (the bar is not part of the app). `src/` holds its CSS and script.
 - `boards/`: one HTML page per screen, with the exact CSS in `lectern-simple.css`. Animations run. `Elements*` are the UI elements, `Anim*` the animations one by one, large.
-- `screens/`: a picture of every board, same names.
+- `screens/`: a picture of every board, same names. `BOARDS.md` says what each one shows.
+
+**Two smaller designs belong to this one and are on this branch too.** Build them first, unless they are on `dev` already: `../module-sidebar-animations/HANDOFF.md`, then `../ai-question/HANDOFF.md`.
 
 `HowItWorks` and `HowItLearns` explain the model and are not app screens. The prefilled text and all module data are samples. Typing your own text shows an error locally, because it needs Claude.
 
@@ -21,7 +23,7 @@ This is the whole design. Where to look:
 - **Ask AI** moves from the Lectures heading into the header, beside Module settings (`ModulePage`). Compact mode stays. The empty chat says "Tell or ask anything" and the message box "Tell or ask anything · @ adds files and sources".
 - Telling Lectern something goes in as a note at once, with Undo, never through an **Apply** card. So `instructions` leaves `propose_module_change` and `get_module_settings`, and the sidebar gets a tool that adds, changes and removes notes.
 - Name, exam date, picture, study settings and lecture changes keep their card with **Apply**, as built.
-- **Working steps** while it answers a question come from their own handoff, branch `design/module-sidebar-animations`: small lines such as "Searching your sources". The large reading block here is only for added files, "Noting this down" only for notes. They never show together. Where that handoff shows "Reading your module overview" for `get_module_settings`, keep it. Notes are sent with every question, so reading them is not a step.
+- **Working steps** while it answers a question come from `../module-sidebar-animations/HANDOFF.md`: small lines such as "Searching your sources". The large reading block here is only for added files, "Noting this down" only for notes. They never show together. Where that handoff shows "Reading your module overview" for `get_module_settings`, keep it. Notes are sent with every question, so reading them is not a step.
 
 ## How it learns (`HowItLearns`, `CorrectOnce` to `CorrectAll`)
 Notes come from three places, and all land in the same list with their source:
@@ -62,7 +64,6 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 - **A lecture** never opens by itself when a topic map exists; the receipt has **Open lecture**. Without a topic map it opens as soon as step 1 says it is a lecture, and the map starts in the background. Changing a file's type to Lecture also reads it again.
 - **One block for everything that gets noted**, whoever caused it: title "Noted", each note with its source below, one Undo. After a file the same note rows sit in the file's receipt. More than 6 notes: show 4 and "and 5 more".
 - The notes list uses the full width of the page.
-- Undoing an upload also removes its open question.
 - Existing cards never change because of a new note. Cards edited by hand don't create notes.
 - Only lectures create topics. Background files make topic explanations clearer and may add exam tips, but never go into making cards.
 - A missed task caused by a forgotten fact brings back the matching card. Otherwise a new task comes next time.
@@ -79,14 +80,10 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 - MCP: `instructions` in the module settings tools is read-only until the module is moved, then empty, with a pointer to `get_module_notes`.
 
 ## The AI asks a question
-One prompt for every Ask AI sidebar (module, topic map, lecture, Review, Study). More states: https://claude.ai/artifact/88DxAkpjUzMd5DT3aVx4SG. `question()` in `src/app.js`, `.qst` in `src/real.css`.
-- **Tool** `ask_question`: `question`, `options` (2 to 4, each `label` and optional `detail`). One question at a time. The app adds **Other**, the AI never sends it. Add it next to the tools in `ChatSourceToolContract.swift` and, for the module and topic map sidebars, to `MapLookup.scopedTools`; for Claude, Codex and the API provider. Calling it ends the AI's turn and the answer is the next message in the same chat, so no process waits and an open question survives closing the app.
-- **When:** only if two readings lead to different results, or a source contradicts a note. Never to collect information before starting.
-- **While it's open** it takes the place of the message box, so nothing else can be typed. A draft in the box is kept and comes back.
-- **One click answers.** Keys 1 to 5 also work when the question has the focus; it takes the focus only if the message box had it. In Review and Study the numbers keep rating the card.
-- **Other** turns into a text field in the same place. Return sends, Shift-Return makes a new line, Esc goes back. The other options stay clickable.
-- **Skip:** the AI goes on with its best guess and says which. If a source contradicted a note, the note stays.
-- **Afterwards** the question is normal AI text in the chat and the answer a normal message.
+Specified in `../ai-question/HANDOFF.md`. Build it once and reuse it. This design adds one case: **two sources disagree** (`ExamAdded`, `ExamOther`, `ExamAnswered`).
+- The AI asks when a new source contradicts a note, below the receipt of that upload.
+- The answer updates the note. **Skip** keeps the note as it was.
+- Undoing the upload also removes its open question.
 
 ## Animations (`src/shared.css`, `src/real.css`; each alone in `boards/Anim*.html`)
 - Reading block, 2.4 s per loop, changes with the step: upright pages `.art3.ab` (`wr`), landscape pages `.art3.sd` (`wr`, `sdn`), topics `.art3.tps` (`scn`, `hit`, 0.4 s apart), notes `.art3.nts` (`scn`, `nw`). `Noting this down` uses the upright one.
