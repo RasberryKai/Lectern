@@ -9,7 +9,9 @@ This is the whole design. Where to look:
 - `boards/`: one HTML page per screen, with the exact CSS in `lectern-simple.css`. Animations run. `Elements*` are the UI elements, `Anim*` the animations one by one, large.
 - `screens/`: a picture of every board, same names. `BOARDS.md` says what each one shows.
 
-**Two smaller designs belong to this one and are on this branch too.** Build them first, unless they are on `dev` already: `../module-sidebar-animations/HANDOFF.md`, then `../ai-question/HANDOFF.md`.
+**Two smaller designs belong to this one.**
+- `../ai-question/` is **already built** and on `dev`. Don't build or restyle it, use it. The folder is only for reference. If `ask_question` is missing on `dev`, stop and ask Kai.
+- `../module-sidebar-animations/HANDOFF.md`: build it first, unless it is on `dev` already.
 
 `HowItWorks` and `HowItLearns` explain the model and are not app screens. The prefilled text and all module data are samples. Typing your own text shows an error locally, because it needs Claude.
 
@@ -80,8 +82,8 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 - MCP: `instructions` in the module settings tools is read-only until the module is moved, then empty, with a pointer to `get_module_notes`.
 
 ## The AI asks a question
-Specified in `../ai-question/HANDOFF.md`. Build it once and reuse it. This design adds one case: **two sources disagree** (`ExamAdded`, `ExamOther`, `ExamAnswered`).
-- The AI asks when a new source contradicts a note, below the receipt of that upload.
+The question prompt and its tool `ask_question` exist already. Use them as they are, also where a board here looks slightly different. This design adds one case: **two sources disagree** (`ExamAdded`, `ExamOther`, `ExamAnswered`).
+- The AI may now also ask when a new source contradicts a note, right after the receipt of that upload. Add this to the rule in the prompt that says when it may ask. If the upload runs outside the chat, its question must still open in the module's sidebar chat.
 - The answer updates the note. **Skip** keeps the note as it was.
 - Undoing the upload also removes its open question.
 

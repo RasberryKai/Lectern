@@ -97,4 +97,4 @@ Click these in the black bar: every flow from start to end with its timing, the 
 
 ## In the two folders next to this one
 - `../module-sidebar-animations/boards`: the small working steps in the sidebar.
-- `../ai-question`: the AI's question with all its states, clickable.
+- `../ai-question`: the AI's question with all its states, clickable. Already built, for reference.
