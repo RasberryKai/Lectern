@@ -7,7 +7,7 @@ Follow the Lectern design system: https://claude.ai/artifact/Qy1QgQHqu5tUtF2ZxWP
 Open `index.html` in a browser and click through the black bar on top (the bar is not part of the app). `src/` holds its CSS and script, `screens/` a still of every screen that changes, the UI elements (`Elements*.png`) and the animations (`Anim*.png`). **How it works** and **How it learns** explain the model and are not app screens. The prefilled text and all module data are samples. Typing your own text shows an error locally, because it needs Claude.
 
 **The screens follow the app on `dev` (f7c00e5).** Whatever is not named below stays exactly as it is in the code; if a drawing and the app differ in a small detail, the app wins. Changed on purpose:
-- Module page: next step, What Lectern knows, one **Add files** button and an **Ask AI** button. Practice material is now **Other files**, with a type menu per file.
+- Module page: next step, What Lectern knows, one **Add files** button and an **Ask AI** button. Practice material is now **Other files**, in the same box as `PracticeMaterialBox` (dashed when empty), with a type menu per file.
 - Coverage shows why the AI skipped a slide right away, instead of behind "Why skipped?" (only in `index.html`: Make cards, then Coverage).
 - Gone: module instructions, Generate topic map, Apply for map changes, Clicked, learning points.
 
@@ -33,7 +33,7 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 - Lectern never overwrites what the student said. If a source contradicts it, the sidebar asks, with the options as buttons.
 - A correction always changes the card first. It becomes a note at once if it is worded for every card, or when the same wish comes on a second, different card. Wrong facts and single-card wishes never do. `RULES2` in `src/app.js` is a starting point for the prompt.
 - **Add a note** opens an empty note with the cursor in it at the bottom of the list, right above the button. Return finishes it. Notes you write there stay below the others, which are newest first. Only one empty note at a time, and it disappears if left empty.
-- **Adding any file** keeps you on the module page and opens Ask AI with the reading block. Until step 1 is done Lectern doesn't know what the file is, so every file starts with the same three steps, and its row waits at the end of the lecture list, then moves to its place.
+- **Adding any file** keeps you on the module page and opens Ask AI with the reading block. Until step 1 is done Lectern doesn't know what the file is, so every file starts with the same three steps, and its row loads in **Other files**. If step 1 says it is a lecture, the row moves up to the lectures and keeps loading there. An exam never shows up in the lectures.
   1. "Reading 8 pages". The page count comes from the PDF, without AI. Result: type and content, such as "Old exam with 6 questions".
   2. "Comparing with your topics", only if a topic map exists. Result: "6 of 10 topics came up".
   3. "Checking what Lectern knows". Result: "2 new notes" or "Nothing new".
