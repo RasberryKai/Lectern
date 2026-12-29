@@ -7,6 +7,11 @@ struct TopicAskPanel: View {
     @Bindable var controller: TopicController
     let map: TopicMap
     let topicID: UUID?
+    var overview = false
+    var requestRemoval: ((ModuleProposal) -> Void)?
+    @State private var links = ChatComposerSources()
+    @State private var navigation = ChatMentionNavigation<ChatMention.ID>()
+    private var moduleName: String { app.module(controller.moduleID)?.name ?? "Module" }
     @State private var preview: ChatAttachmentPreviewSelection?
     @State private var dismissedMentionDraft: String?
     @State private var followsTranscript = true
@@ -37,8 +42,8 @@ struct TopicAskPanel: View {
         } content: {
             VStack(spacing: 0) {
                 transcript.overlay(alignment: .bottom) {
-                    if let menu = fileMenu {
-                        ChatMentionPicker(menu: menu, mentionDetail: { _ in "or paste, drop" }, pick: { _ in pickFile() })
+                    if let query = mentionQuery, let menu = fileMenu {
+                        ChatMentionPicker(menu: menu, mentionDetail: { $0.action == .openSources ? "other lectures" : "or paste, drop" }, pick: pick).id(query)
                             .padding(.horizontal, 12)
                     }
                 }
@@ -57,9 +62,14 @@ struct TopicAskPanel: View {
             }
         }
         .onChange(of: controller.askDraft) { _, draft in
+            links.draftChanged(draft)
             if draft != dismissedMentionDraft { dismissedMentionDraft = nil }
         }
+        .onChange(of: mentionQuery) { _, query in navigation.reset(unlessQueryIs: query) }
         .task { focus = .ask }
+        .task(id: needsCatalog) {
+            if needsCatalog { await links.load(app.store) { controller.askFileError = $0 } }
+        }
         .background(KeyMonitor { event, _ in
             guard !app.showSettings, Key.modifiers(event) == .command, Key.letter(event) == "n" else { return false }
             newChat()
@@ -69,7 +79,7 @@ struct TopicAskPanel: View {
 
     private var showsEmptyIntro: Bool {
         map.messages.isEmpty && question == nil && controller.mapProposal == nil &&
-            controller.pendingHide == nil && controller.cancelledTurns.isEmpty
+            controller.pendingHide == nil && controller.cancelledTurns.isEmpty && controller.moduleProposal == nil && controller.moduleChangeError == nil
     }
 
     private var transcript: some View {
@@ -77,9 +87,14 @@ struct TopicAskPanel: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if showsEmptyIntro {
-                        ChatEmptyState(eyebrow: "Topic map · \(Format.count(map.lectureCount, "lecture"))",
-                                       title: "Ask about your topics",
-                                       line: "Ask what to focus on, or tell it what to change on the map.")
+                        if overview {
+                            ChatEmptyState(eyebrow: moduleName, title: "Ask about this module",
+                                           line: "Explore lectures, flashcards and topics, or ask to change your module settings.")
+                        } else {
+                            ChatEmptyState(eyebrow: "Topic map · \(Format.count(map.lectureCount, "lecture"))",
+                                           title: "Ask about your topics",
+                                           line: "Ask what to focus on, or tell it what to change on the map.")
+                        }
                     }
                     ForEach(map.messages.indices, id: \.self) { index in
                         if index.isMultiple(of: 2) {
@@ -89,6 +104,15 @@ struct TopicAskPanel: View {
                     }
                     cancelled(at: map.messages.count)
                     if let question { bubble(question, at: map.messages.count) }
+                    if let proposal = controller.moduleProposal {
+                        bubble(proposal.question, at: map.messages.count)
+                        moduleCard(proposal).id(proposal.id)
+                    }
+                    if let message = controller.moduleChangeError {
+                        Banner(.bad, title: "Check the module", message: message) {
+                            Button("Dismiss") { controller.moduleChangeError = nil }.buttonStyle(QuietButtonStyle(size: .sm))
+                        }
+                    }
                     if let proposal = controller.mapProposal {
                         bubble(proposal.question, at: map.messages.count)
                         proposalCard(proposal).id(proposal.id)
@@ -123,6 +147,26 @@ struct TopicAskPanel: View {
         }
     }
 
+    private func moduleCard(_ proposal: ModuleProposal) -> some View {
+        ChatChangeCard {
+            ChatChangeHeader { Text(overview ? "Change \(moduleName)?" : "Review in the module overview") }
+            ForEach(proposal.lines.indices, id: \.self) { index in
+                ChatChangeDivider()
+                Text(verbatim: proposal.lines[index]).font(Theme.body).fixedSize(horizontal: false, vertical: true).chatChangeSection()
+            }
+            ChatChangeButtons {
+                if overview {
+                    if proposal.removesLecture {
+                        Button("Remove Lecture…") { requestRemoval?(proposal) }.buttonStyle(SecondaryButtonStyle())
+                    } else {
+                        Button("Apply") { controller.applyModuleChange(app, id: proposal.id) }.buttonStyle(PrimaryButtonStyle())
+                    }
+                }
+                Button("Cancel") { controller.cancelModuleChange(proposal.id) }.buttonStyle(QuietButtonStyle(size: .sm))
+            }.disabled(busy)
+        }
+    }
+
     private func proposalCard(_ proposal: MapProposal) -> some View {
         ChatChangeCard {
             ChatChangeHeader { Text(proposal.lines.count == 1 ? "Change the topic map?" : "Apply these changes?") }
@@ -145,8 +189,11 @@ struct TopicAskPanel: View {
             VStack(alignment: .trailing, spacing: 5) {
                 if let index, let files = controller.sentFiles[index] {
                     ChatAttachmentStrip(model: controller, attachments: files.map(\.metadata)) { openPreview($0, draft: false) }
+                } else if text.isEmpty {
+                    // Upload previews are temporary. Keep the turn identifiable after a restart.
+                    Label("Attachment", systemImage: "paperclip").font(Theme.caption).foregroundStyle(Theme.quiet)
                 }
-                ChatQuestionBubble(text: text)
+                if !text.isEmpty { ChatQuestionBubble(text: text) }
             }
         }
     }
@@ -169,6 +216,7 @@ struct TopicAskPanel: View {
     var hint: ChatWorkHint? {
         guard controller.asking != nil else { return nil }
         if controller.stoppingAsk { return ChatWorkHint(doing: "Stopping") }
+        if overview { return ChatWorkHint(doing: "Checking your module") }
         switch controller.askStep {
         case .searching:
             let topics = Format.count(map.topics.count { !$0.hidden }, "topic")
@@ -236,20 +284,28 @@ struct TopicAskPanel: View {
         controller.askFiles.removeAll { $0.id == id }
     }
 
-    private var fileMenu: ChatMentionMenu? {
-        let draft = controller.askDraft
-        guard focus == .ask, !busy, dismissedMentionDraft != draft,
-              let at = draft.lastIndex(of: "@") else { return nil }
-        let query = String(draft[draft.index(after: at)...])
-        let menu = ChatMentionMenu(choices: [.attachment], query: query)
-        return menu.rows.isEmpty ? nil : menu
+    private var mentionQuery: String? {
+        guard !busy else { return nil }
+        return ChatMentionMenu.query(in: controller.askDraft, focused: focus == .ask, dismissed: dismissedMentionDraft)
     }
 
-    private func pickFile() {
-        guard let at = controller.askDraft.lastIndex(of: "@") else { return }
+    private var fileMenu: ChatMentionMenu? {
+        guard let query = mentionQuery else { return nil }
+        return ChatMentionMenu(choices: overview ? [.sources, .attachment] : [.attachment], query: query, navigation: navigation)
+    }
+
+    private func pick(_ mention: ChatMention) {
+        guard fileMenu?.enabledRowIDs.contains(mention.id) == true,
+              let at = controller.askDraft.lastIndex(of: "@") else { return }
+        navigation.reset()
         controller.askDraft = String(controller.askDraft[..<at])
-        attach(ChatImageInput.chooseFiles())
-        focus = .ask
+        if mention.action == .openSources {
+            dismissedMentionDraft = controller.askDraft
+            openSources(preferSuggestion: true)
+        } else {
+            attach(ChatImageInput.chooseFiles())
+            focus = .ask
+        }
     }
 
     private func attach(_ inputs: [ChatImageInput]) {
@@ -259,37 +315,65 @@ struct TopicAskPanel: View {
     private func pasteText(_ text: String) {
         guard !busy else { controller.askDraft += text; return }
         do {
-            let file = try MapAttachment(data: Data(text.utf8), filename: "Pasted text", mediaType: "text/plain")
+            let file = try MapAttachment(data: Data(text.utf8), filename: "Pasted text.txt", mediaType: "text/plain")
             try ChatAttachment.validateSelection((controller.askFiles + [file]).map(\.metadata))
             controller.askFiles.append(file)
             controller.askFileError = nil
         } catch { controller.askFileError = error.localizedDescription }
     }
 
+    private var sourceRange: ChatSourceRange? {
+        overview ? links.parse(controller.askDraft, overviewID: controller.moduleID) : nil
+    }
+    private var needsCatalog: Bool { overview && (!controller.sources.isEmpty || sourceRange != nil) }
+    private var suggestion: ChatSources? { sourceRange?.suggestion(inheriting: controller.sources) }
+
+    private func openSources(preferSuggestion: Bool) {
+        links.show(controller.sources, suggestion: suggestion, draft: controller.askDraft, preferSuggestion: preferSuggestion)
+    }
+
+    private func sourceChip(_ sources: ChatSources, suggested: Bool = false) -> some View {
+        links.chip(sources, suggestedBy: suggested ? controller.askDraft : nil, editable: !busy,
+                   remove: { controller.draftSources = ChatSources() }, edit: { openSources(preferSuggestion: suggested) })
+    }
+
+    private var canSend: Bool {
+        !busy && !links.presented && preview == nil && (!prompt.isEmpty || (overview && !controller.askFiles.isEmpty))
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ChatComposerSurface(focused: focus == .ask) {
-                if !controller.askFiles.isEmpty || controller.importingAskFiles || controller.askFileError != nil {
-                    ChatAttachmentStrip(model: controller, attachments: controller.askFiles.map(\.metadata), isDraft: true,
-                                        pendingCount: controller.importingAskFiles ? 1 : 0, error: controller.askFileError,
-                                        remove: removeFile, dismissError: { controller.askFileError = nil }) {
-                        openPreview($0, draft: true)
-                    }.padding(.horizontal, 6).padding(.top, 8)
+            if let suggestion {
+                sourceChip(suggestion, suggested: true).accessibilityHint("Suggested from your message")
+            }
+            ChatDraftComposer(model: controller, attachments: controller.askFiles.map(\.metadata),
+                              pendingCount: controller.pendingAskFileCount, error: controller.askFileError,
+                              remove: removeFile, dismissError: { controller.askFileError = nil },
+                              open: { openPreview($0, draft: true) }, focused: focus == .ask,
+                              pickingSources: $links.presented, refocus: { if !app.showSettings { focus = .ask } }) {
+                if overview && !controller.sources.isEmpty {
+                    sourceChip(controller.sources).padding(.horizontal, 9).padding(.top, 8)
                 }
-                ChatComposerRow {
-                    ChatComposerInput(text: $controller.askDraft,
-                                      placeholder: controller.asking == nil ? "Ask about topics · @ adds files" : "Ask a follow-up",
-                                      editable: preview == nil, focus: $focus, onSend: send, onMenuKey: menuKey,
-                                      onImages: { attach($0) }, onPastedTextAttachment: { pasteText($0) })
-                } action: {
-                    if controller.asking != nil {
-                        ChatComposerAction(icon: "stop.fill", label: controller.stoppingAsk ? "Stopping…" : "Stop answer",
-                                           disabled: controller.stoppingAsk, action: controller.stopAsking)
-                    } else {
-                        ChatComposerAction(icon: "arrow.up", label: "Send", disabled: prompt.isEmpty || busy, action: send)
-                    }
+            } input: {
+                ChatComposerInput(text: $controller.askDraft,
+                                  placeholder: controller.asking == nil ? (overview ? "@ adds files and sources" : "Ask about topics · @ adds files") : "Ask a follow-up",
+                                  sourceRange: sourceRange?.highlight, editable: preview == nil, focus: $focus,
+                                  onSend: send, onMenuKey: menuKey, onImages: attach, onPastedTextAttachment: pasteText)
+            } action: {
+                if controller.asking != nil {
+                    ChatComposerAction(icon: "stop.fill", label: controller.stoppingAsk ? "Stopping…" : "Stop answer",
+                                       disabled: controller.stoppingAsk, action: controller.stopAsking)
+                } else {
+                    ChatComposerAction(icon: "arrow.up", label: "Send", disabled: !canSend, action: send)
+                }
+            } picker: {
+                ChatSourcesPicker(store: app.store, overviewID: controller.moduleID, isPresented: $links.presented,
+                                  catalog: $links.catalog, initialSelection: links.initialSelection ?? controller.sources) {
+                    controller.draftSources = $0
+                    links.saved()
                 }
             }
+            links.warning(sourceRange) { openSources(preferSuggestion: true) }
             if let error = controller.askFileError {
                 Text(error).font(Theme.caption).foregroundStyle(Theme.bad).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -297,11 +381,15 @@ struct TopicAskPanel: View {
     }
 
     private func menuKey(_ key: UInt16) -> Bool {
-        if fileMenu != nil {
+        if key == Key.escape, links.presented { links.presented = false; return true }
+        if let fileMenu {
             switch key {
-            case Key.escape: dismissedMentionDraft = controller.askDraft
-            case Key.returnKey, Key.enter: pickFile()
-            case Key.up, Key.down: break
+            case Key.escape: dismissedMentionDraft = controller.askDraft; navigation.reset()
+            case Key.returnKey, Key.enter:
+                if let row = fileMenu.highlighted { pick(row) }
+            case Key.up, Key.down:
+                guard let query = mentionQuery, !fileMenu.rows.isEmpty else { return false }
+                navigation.move(by: key == Key.up ? -1 : 1, query: query, rowIDs: fileMenu.enabledRowIDs)
             default: return false
             }
             return true
@@ -313,14 +401,40 @@ struct TopicAskPanel: View {
 
     private func newChat() {
         focus = .ask
-        guard !busy, !map.messages.isEmpty || controller.askFailure != nil || controller.pendingHide != nil || controller.mapProposal != nil || !controller.askFiles.isEmpty || !controller.cancelledTurns.isEmpty else { return }
+        guard !busy, !links.presented, !map.messages.isEmpty || controller.askFailure != nil || controller.pendingHide != nil || controller.mapProposal != nil || controller.moduleProposal != nil || !controller.sources.isEmpty || !controller.askFiles.isEmpty || !controller.cancelledTurns.isEmpty else { return }
         controller.newChat(app)
     }
 
     private func send() {
+        guard canSend else { return }
+        if !links.loaded, sourceRange != nil {
+            let draft = controller.askDraft
+            Task {
+                await links.load(app.store) { controller.askFileError = $0 }
+                if links.loaded, controller.askDraft == draft { send() }
+            }
+            return
+        }
         let text = prompt
-        guard !text.isEmpty, !busy else { return }
+        if let suggestion { controller.draftSources = suggestion }
         controller.askDraft = ""
-        controller.ask(app, text, topicID: topicID)
+        controller.ask(app, text, topicID: topicID, overview: overview)
+    }
+}
+
+struct ModuleAskButton: View {
+    @Binding var asking: Bool
+    var body: some View {
+        Button { asking.toggle() } label: {
+            HStack(spacing: 6) {
+                LogoMark().stroke(lineWidth: 1.1).frame(width: 14, height: 14).accessibilityHidden(true)
+                Text("Ask AI").fontWeight(asking ? .semibold : .medium)
+                ShortcutKey(text: "⌘⇧A")
+            }
+        }.buttonStyle(SecondaryButtonStyle(foreground: asking ? Theme.accentText : Theme.ink,
+                                           stroke: asking ? Theme.accentText.opacity(0.25) : Theme.borderStrong,
+                                           fill: asking ? Theme.goodWash : Theme.surface))
+            .accessibilityAddTraits(asking ? .isSelected : [])
+            .keyboardShortcut("a", modifiers: [.command, .shift])
     }
 }

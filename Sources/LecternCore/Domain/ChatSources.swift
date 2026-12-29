@@ -32,7 +32,7 @@ public struct ChatSources: Codable, Equatable, Sendable {
         return result
     }
 
-    public func selectedLectures(in catalog: [ChatSourceModule], excluding currentLectureID: UUID) -> [ChatSourceLecture] {
+    public func selectedLectures(in catalog: [ChatSourceModule], excluding currentLectureID: UUID?) -> [ChatSourceLecture] {
         let individual = Set(lectureIDs)
         let whole = Set(wholeModuleIDs)
         return catalog.flatMap { module in

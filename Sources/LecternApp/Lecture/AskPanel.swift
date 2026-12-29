@@ -18,12 +18,7 @@ struct AskPanel: View {
     @State private var mentionNavigation = ChatMentionNavigation<ChatMention.ID>()
     @State private var dismissedMentionDraft: String?
     @State private var learningPointsExpanded = false
-    @State private var sourcePickerPresented = false
-    @State private var sourceCatalog: [ChatSourceModule] = []
-    @State private var sourceCatalogLoaded = false
-    @State private var dismissedSourceSuggestionDraft: String?
-    @State private var pickerInitialSelection: ChatSources?
-    @State private var pickerSuggestedDraft: String?
+    @State private var links = ChatComposerSources()
     @State private var followsTranscript = true
 
     private var streamingAnswer: ChatTranscriptRow? {
@@ -33,10 +28,7 @@ struct AskPanel: View {
     }
 
     private var mentionQuery: String? {
-        guard focus.wrappedValue == .ask, dismissedMentionDraft != model.chatDraft,
-              let at = model.chatDraft.range(of: "@", options: .backwards) else { return nil }
-        let query = String(model.chatDraft[at.upperBound...])
-        return query.contains("\n") ? nil : query
+        ChatMentionMenu.query(in: model.chatDraft, focused: focus.wrappedValue == .ask, dismissed: dismissedMentionDraft)
     }
     private var matchedMentions: ChatMentionMenu? {
         guard let query = mentionQuery else { return nil }
@@ -58,27 +50,15 @@ struct AskPanel: View {
         guard let streaming, !saved.contains(where: { $0.id == streaming.id }) else { return saved }
         return saved + [streaming]
     }
-    private var parsedSourceRange: ChatSourceRange? {
-        guard dismissedSourceSuggestionDraft != model.chatDraft else { return nil }
-        return ChatSourceRange.parse(model.chatDraft, catalog: sourceCatalog)
-    }
+    private var parsedSourceRange: ChatSourceRange? { links.parse(model.chatDraft) }
     private var needsSourceCatalog: Bool {
         model.displayedChat.sources?.isEmpty == false || parsedSourceRange != nil
     }
     private var sourceSuggestion: ChatSources? {
-        guard case let .resolved(sources, _)? = parsedSourceRange else { return nil }
-        return sources.inheritingFullSelections(from: model.displayedChat.sources)
-    }
-    private var hasUnresolvedSourceRange: Bool {
-        if case .unresolved? = parsedSourceRange { return true }
-        return false
-    }
-    private var promptSourceRange: NSRange? {
-        guard case let .resolved(_, range)? = parsedSourceRange else { return nil }
-        return range
+        parsedSourceRange?.suggestion(inheriting: model.displayedChat.sources)
     }
     private var currentSourceLabel: String {
-        ChatSourceLabel.selection(model.displayedChat.sources, catalog: sourceCatalog, currentLectureID: model.ref.lectureID)
+        ChatSourceLabel.selection(model.displayedChat.sources, catalog: links.catalog, currentLectureID: model.ref.lectureID)
     }
     private func workingSourceLabel(for jobID: UUID?) -> String {
         guard let jobID else { return currentSourceLabel }
@@ -124,7 +104,7 @@ struct AskPanel: View {
             if let stage { AccessibilityNotification.Announcement(stage).post() }
         }
         .onChange(of: model.displayedChat.id) { _, _ in
-            sourcePickerPresented = false
+            links.presented = false
             model.chatAttachmentPreview = nil
             mentionNavigation.reset()
             explicitlyFollowsScreen = false
@@ -136,7 +116,7 @@ struct AskPanel: View {
             model.chatAttachmentPreview = nil
         }
         .background(KeyMonitor { event, _ in
-            guard !model.app.showSettings, !sourcePickerPresented, model.chatAttachmentPreview == nil,
+            guard !model.app.showSettings, !links.presented, model.chatAttachmentPreview == nil,
                   Key.modifiers(event) == .command, Key.letter(event) == ".", canStop else { return false }
             if !event.isARepeat { stop() }
             return true
@@ -339,18 +319,13 @@ struct AskPanel: View {
                 composerBox(maximumChipHeight: maximumChipHeight).zIndex(1)
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: model.newChatLearningPoints.map(\.id))
-            if sourceCatalogLoaded, hasUnresolvedSourceRange {
-                HStack(spacing: 4) {
-                    Text("Couldn’t match that lecture range.").foregroundStyle(Theme.quiet)
-                    Button("Pick sources") { openSourcePicker(preferSuggestion: true) }.buttonStyle(.plain).foregroundStyle(Theme.ai)
-                }.font(.system(size: 11)).padding(.top, 1)
-            }
+            links.warning(parsedSourceRange) { openSourcePicker(preferSuggestion: true) }
             attachmentError
             if model.pendingNewChat != nil { newChatError }
         }.padding(.horizontal, 12).padding(.bottom, 12).padding(.top, 8)
             .onChange(of: model.chatDraft) { _, draft in
                 if draft != dismissedMentionDraft { dismissedMentionDraft = nil }
-                if draft != dismissedSourceSuggestionDraft { dismissedSourceSuggestionDraft = nil }
+                links.draftChanged(draft)
             }
             .onChange(of: model.chatContext.pins) { _, pins in
                 explicitlyPinnedStudyCards = explicitlyPinnedStudyCards.filter { pins.contains(.card($0)) }
@@ -359,7 +334,7 @@ struct AskPanel: View {
                 mentionNavigation.reset(unlessQueryIs: query)
             }
             .task(id: needsSourceCatalog ? model.displayedChat.id : nil) {
-                if needsSourceCatalog { await loadSourceCatalog() }
+                if needsSourceCatalog { await links.load(model.app.store) { model.errorMessage = $0 } }
             }
     }
     private var composerPlaceholder: String { canStop ? "Ask a follow-up" : "@ adds slides, cards, lectures" }
@@ -431,59 +406,33 @@ struct AskPanel: View {
     }
 
     private func composerBox(maximumChipHeight: CGFloat) -> some View {
-        let focused = focus.wrappedValue == .ask
-        return composerSurface(maximumChipHeight: maximumChipHeight, focused: focused)
-            .onChange(of: sourcePickerPresented) { _, isPresented in
-                if !isPresented, !model.readOnly, !model.app.showSettings { focus.wrappedValue = .ask }
-            }
-            .popover(isPresented: $sourcePickerPresented, arrowEdge: .bottom) {
-                composerSourcesPicker
-            }
-    }
-
-    private func composerSurface(maximumChipHeight: CGFloat, focused: Bool) -> some View {
-        ChatComposerSurface(focused: focused) {
-            composerAttachmentStrip
+        let remove: ((UUID) -> Void)? = canRemoveDraftAttachment ? { model.removeChatImage($0) } : nil
+        return ChatDraftComposer(model: model, attachments: model.chatDraftAttachments,
+                          pendingCount: model.pendingChatAttachmentCount, error: model.chatAttachmentError,
+                          remove: remove,
+                          dismissError: dismissAttachmentError, open: { openAttachment($0, isDraft: true) },
+                          focused: focus.wrappedValue == .ask, pickingSources: $links.presented, refocus: {
+                              if !model.readOnly, !model.app.showSettings { focus.wrappedValue = .ask }
+                          }) {
             composerChips(maximumHeight: maximumChipHeight)
-            ChatComposerRow {
-                composerEditor(focused: focused)
-            } action: {
-                if canStop { stopButton }
-                else { ChatComposerAction(icon: "arrow.up", label: "Send", disabled: !canSend, action: send) }
-            }
+        } input: {
+            composerEditor()
+        } action: {
+            if canStop { stopButton }
+            else { ChatComposerAction(icon: "arrow.up", label: "Send", disabled: !canSend, action: send) }
+        } picker: {
+            ChatSourcesPicker(model: model, isPresented: $links.presented, catalog: $links.catalog,
+                              initialSelection: links.initialSelection ?? model.displayedChat.sources, onSaved: { links.saved() })
         }
     }
 
-    @ViewBuilder private var composerAttachmentStrip: some View {
-        if !model.chatDraftAttachments.isEmpty || model.isImportingChatImages || model.chatAttachmentError != nil {
-            let remove: ((UUID) -> Void)? = canRemoveDraftAttachment ? { model.removeChatImage($0) } : nil
-            ChatAttachmentStrip(model: model, attachments: model.chatDraftAttachments, isDraft: true,
-                                pendingCount: model.pendingChatAttachmentCount, error: model.chatAttachmentError,
-                                remove: remove,
-                                dismissError: dismissAttachmentError) { attachment in
-                openAttachment(attachment, isDraft: true)
-            }
-            .padding(.horizontal, 6)
-            .padding(.top, 8)
-        }
-    }
-
-    private func composerEditor(focused: Bool) -> some View {
+    private func composerEditor() -> some View {
         ChatComposerInput(text: Binding(get: { model.chatDraft }, set: { model.setChatDraft($0) }),
-                          placeholder: composerPlaceholder, sourceRange: promptSourceRange,
+                          placeholder: composerPlaceholder, sourceRange: parsedSourceRange?.highlight,
                           editable: !model.readOnly && model.chatAttachmentPreview == nil, focus: focus,
                           onSend: send, onMenuKey: menuKey, onFlashcardKey: model.handleAskFlashcardKey,
                           onImages: { images in Task { await model.importChatImages(images) } },
                           onPastedTextAttachment: { text in Task { await model.importChatText(text) } })
-    }
-
-    private var composerSourcesPicker: some View {
-        ChatSourcesPicker(model: model, isPresented: $sourcePickerPresented, catalog: $sourceCatalog,
-                          initialSelection: pickerInitialSelection ?? model.displayedChat.sources,
-                          onSaved: {
-                              if let draft = pickerSuggestedDraft { dismissedSourceSuggestionDraft = draft }
-                              pickerSuggestedDraft = nil
-                          })
     }
 
     private var stopButton: some View {
@@ -538,58 +487,30 @@ struct AskPanel: View {
     }
 
     private func sourceChip(_ sources: ChatSources, suggested: Bool = false) -> some View {
-        let caption = ChatSourceLabel.selection(sources, catalog: sourceCatalog, currentLectureID: model.ref.lectureID)
-        let title = caption.isEmpty ? "Lecture sources" : caption
-        return ChatComposerChip(isSource: true, title: title, remove: model.canPickChatSources ? {
-            if suggested {
-                dismissedSourceSuggestionDraft = model.chatDraft
-            } else {
-                let chatID = model.displayedChat.id
-                Task {
-                    do {
-                        try await model.session.setChatSources(ChatSources(), chatID: chatID)
-                        try await model.session.refresh()
-                    } catch { model.errorMessage = LectureWindowModel.describe(error) }
-                }
+        links.chip(sources, currentLectureID: model.ref.lectureID, suggestedBy: suggested ? model.chatDraft : nil,
+                   editable: model.canPickChatSources, remove: {
+            let chatID = model.displayedChat.id
+            Task {
+                do {
+                    try await model.session.setChatSources(ChatSources(), chatID: chatID)
+                    try await model.session.refresh()
+                } catch { model.errorMessage = LectureWindowModel.describe(error) }
             }
-        } : nil) {
-            Button { openSourcePicker(preferSuggestion: suggested) } label: {
-                Label(title, systemImage: "books.vertical").lineLimit(1).truncationMode(.middle)
-            }
-            .buttonStyle(.plain)
-            .help(suggested ? "Review suggested sources" : "Edit lecture sources")
-            .disabled(!model.canPickChatSources)
-        }
+        }, edit: { openSourcePicker(preferSuggestion: suggested) })
     }
-    private func loadSourceCatalog() async {
-        do {
-            let catalog = try await model.app.store.chatSourceCatalog()
-            try Task.checkCancellation()
-            sourceCatalog = catalog
-            sourceCatalogLoaded = true
-        } catch is CancellationError {
-        } catch {
-            sourceCatalogLoaded = false
-            model.errorMessage = LectureWindowModel.describe(error)
-        }
-    }
+
     private func openSourcePicker(preferSuggestion: Bool) {
-        if preferSuggestion, let sourceSuggestion {
-            pickerInitialSelection = sourceSuggestion
-        } else {
-            pickerInitialSelection = model.displayedChat.sources ?? ChatSources()
-        }
-        pickerSuggestedDraft = sourceSuggestion == nil ? nil : model.chatDraft
-        sourcePickerPresented = true
+        links.show(model.displayedChat.sources, suggestion: sourceSuggestion, draft: model.chatDraft, preferSuggestion: preferSuggestion)
     }
+
     private func menuKey(_ key: UInt16) -> Bool {
         if key == Key.escape {
             if model.chatAttachmentPreview != nil {
                 closeAttachment()
                 return true
             }
-            if sourcePickerPresented {
-                sourcePickerPresented = false
+            if links.presented {
+                links.presented = false
                 return true
             }
             if mentionQuery == nil {
@@ -635,9 +556,9 @@ struct AskPanel: View {
         }
     }
     private func send() {
-        guard !sourcePickerPresented, model.chatAttachmentPreview == nil, canSend else { return }
+        guard !links.presented, model.chatAttachmentPreview == nil, canSend else { return }
         let selection = sourceSuggestion
-        let resolveSources = !sourceCatalogLoaded && parsedSourceRange != nil
+        let resolveSources = !links.loaded && parsedSourceRange != nil
         Task {
             await model.sendChat(sources: selection, resolveSources: resolveSources, offersAskActivity: offersAskActivity)
         }

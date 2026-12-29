@@ -152,7 +152,7 @@ public struct MessagesAPIProvider: AIProvider {
             ChatSourceToolContract.reportPastedTextIfPresent(in: snapshot, onEvent: onEvent)
         }
         let sourceService = request.hasSourceTools ? try SourceSearchService(jobDirectory: request.workingDirectory) : nil
-        let mapTools: [[String: Any]] = request.mapLookup == nil ? [] : MapLookup.tools.map { tool in
+        let mapTools: [[String: Any]] = (request.mapLookup?.scopedTools ?? []).map { tool in
             var result = tool
             result["input_schema"] = result.removeValue(forKey: "inputSchema")
             return result
@@ -218,9 +218,15 @@ public struct MessagesAPIProvider: AIProvider {
                       let input = tool["input"] as? [String: Any] else { throw AIError.invalidResponse("Malformed chat tool call.") }
                 var content: [[String: Any]]
                 var isToolError = false
-                if let lookup = request.mapLookup {
+                if let lookup = request.mapLookup, ChatSourceToolContract.localName(for: name) == nil {
                     guard tools.count <= 8 else { throw AIError.limit("Too many map lookups.") }
-                    content = [["type": "text", "text": try lookup.call(name, input)]]
+                    do {
+                        content = [["type": "text", "text": try lookup.call(name, input, in: request.workingDirectory)]]
+                    } catch {
+                        guard let message = ChatSourceToolContract.recoverableToolError(error) else { throw error }
+                        content = [["type": "text", "text": message]]
+                        isToolError = true
+                    }
                 } else if let stage = ChatSourceToolContract.stage(for: name) {
                     guard let sourceService else { throw AIError.invalidResponse("No source lectures attached.") }
                     onEvent(.stage(stage))

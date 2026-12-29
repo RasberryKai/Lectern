@@ -10,6 +10,17 @@ public struct MapLookup: Codable, Equatable, Sendable {
         var topicHidden: Bool?
         var hasHiddenItems: Bool?
     }
+    var overview: ModuleLookup?
+    package var hasSources: Bool { overview?.hasSources == true }
+    package var scopedTools: [[String: Any]] {
+        Self.tools + (overview == nil ? [] : ModuleLookup.tools)
+    }
+
+    package func call(_ name: String, _ args: [String: Any], in directory: URL) throws -> String {
+        if let overview, !Self.names.contains(name) { return try overview.call(name, args, in: directory) }
+        return try call(name, args)
+    }
+
     private let themes: [Row]
     private let savedThemes: [Row]
     private let topics: [UUID: [Row]]
@@ -211,6 +222,7 @@ public enum MapTurn: Sendable {
     case answer(ModuleWorkspace)
     case clarify(PendingHide)
     case proposal(MapProposal)
+    case module(ModuleProposal)
 }
 
 extension MapLookup {

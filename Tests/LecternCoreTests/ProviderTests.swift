@@ -700,6 +700,34 @@ struct ProviderTests {
         }
     }
 
+    @Test func moduleOverviewMessagesCombinesTools() async throws {
+        let f = try await ModuleAskFixture()
+        defer { f.clean() }
+        let request = try await f.request()
+        let first = sseChat(blocks: [
+            ["type": "tool_use", "id": "themes", "name": "list_themes", "input": [:]],
+            ["type": "tool_use", "id": "lectures", "name": "list_lectures", "input": [:]],
+            ["type": "tool_use", "id": "cards", "name": "read_lecture", "input": ["lectureID": f.lecture.id.uuidString, "content": "cards"]],
+            ["type": "tool_use", "id": "proposal", "name": "propose_module_change", "input": ["moduleID": f.module.id.uuidString, "colour": "rose"]]
+        ], stop: "tool_use", input: 12, output: 4)
+        let session = URLSessionStub.makeSession(status: 200, body: first)
+        let answer = #"{"message":"Read.","edits":[],"proposalID":null}"#
+        URLSessionStub.state.enqueue(sseChat(blocks: [["type": "text", "text": answer]], stop: "end_turn", input: 20, output: 9))
+        let provider = MessagesAPIProvider(apiKey: { "fixture" }, session: session, endpoint: URL(string: "https://api.example.test/v1/messages")!)
+        let result = try await provider.execute(request, onEvent: { _ in })
+        #expect(result.content == answer)
+        let data = try #require(URLSessionStub.state.lastRequest()?.httpBody)
+        let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let messages = try #require(body["messages"] as? [[String: Any]])
+        let results = try #require(messages.last?["content"] as? [[String: Any]])
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        #expect(tools.contains { $0["name"] as? String == "propose_lecture_order" })
+        #expect(results.count == 4 && results.allSatisfy { $0["is_error"] == nil })
+        let content = String(describing: results)
+        #expect(content.contains("UniqueEvidence") && content.contains("proposalID") && !content.contains("LinkedEvidence"))
+        #expect(try await f.store.loadModule(moduleID: f.module.id).look.colour == f.module.look.colour)
+    }
+
     @Test func messagesSourceReadErrorsAreRecoverableToolResults() async throws {
         let root = try temporaryDirectory(); defer { try? FileManager.default.removeItem(at: root) }
         let job = root.appendingPathComponent("job", isDirectory: true)

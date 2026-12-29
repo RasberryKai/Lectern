@@ -209,8 +209,23 @@ private struct ModuleSettingsSnapshot {
     }
 
     func response() throws -> [String: Any] {
+        var result = try overrides.moduleStudyValues(preferences)
+        result["moduleID"] = module.id.uuidString
+        result["revision"] = try revision()
+        result["canWrite"] = consent.moduleSettingsWrites
+        result["instructionsShared"] = consent.moduleInstructionsAccess
+        if consent.moduleInstructionsAccess {
+            result["instructions"] = module.instructions
+            result["instructionsContentType"] = "user_data"
+        }
+        return result
+    }
+}
+
+extension StudyOverrides {
+    func moduleStudyValues(_ preferences: StudyPreferences) throws -> [String: Any] {
         try preferences.validated()
-        var effective = overrides.applying(to: preferences.defaults)
+        var effective = applying(to: preferences.defaults)
         try effective.validated()
         // An option the module already sets to the same value isn't held back by the custom one.
         let custom = preferences.activeCustom.differing(from: effective.session)
@@ -219,17 +234,8 @@ private struct ModuleSettingsSnapshot {
         let inEffect = StudyOverrides(custom).mcpValues.reduce(into: [String: Any]()) { result, option in
             result[option.key] = ["custom": option.value, "moduleValue": moduleValues[option.key] ?? NSNull()]
         }
-        var result: [String: Any] = [
-            "moduleID": module.id.uuidString, "revision": try revision(),
-            "canWrite": consent.moduleSettingsWrites, "instructionsShared": consent.moduleInstructionsAccess,
-            "studyOverrides": overrides.mcpValues, "effectiveStudy": StudyOverrides(effective).mcpValues,
-            "customStudyInEffect": inEffect
-        ]
-        if consent.moduleInstructionsAccess {
-            result["instructions"] = module.instructions
-            result["instructionsContentType"] = "user_data"
-        }
-        return result
+        return ["studyOverrides": mcpValues, "effectiveStudy": StudyOverrides(effective).mcpValues,
+                "customStudyInEffect": inEffect]
     }
 }
 
@@ -247,13 +253,13 @@ extension LibraryMCPReader {
     }
 }
 
-private extension StudyOverrides {
-    init(_ effective: StudyConfiguration) {
+extension StudyOverrides {
+    fileprivate init(_ effective: StudyConfiguration) {
         self.init()
         for field in StudyField.all { field.copyEffective(&self, effective) }
     }
 
-    init(_ custom: StudyCustomOptions) {
+    fileprivate init(_ custom: StudyCustomOptions) {
         self.init()
         queueOrder = custom.queueOrder
         newCardOrder = custom.newCardOrder
@@ -261,7 +267,7 @@ private extension StudyOverrides {
         stop = custom.stop
     }
 
-    var mcpValues: [String: Any] {
+    fileprivate var mcpValues: [String: Any] {
         var values: [String: Any] = [:]
         for field in StudyField.all { values[field.name] = field.read(self) }
         return values

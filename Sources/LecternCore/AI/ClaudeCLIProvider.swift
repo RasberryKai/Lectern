@@ -295,10 +295,13 @@ public struct ClaudeCLIProvider: AIProvider {
             guard let executable = sourceMCPExecutableURL ?? resolveSourceMCPExecutableURL() else {
                 throw AIError.configuration("The Lectern source-search helper is missing. Run the packaged app or build the lectern command-line tool alongside the app.")
             }
-            if request.mapLookup != nil {
+            if let lookup = request.mapLookup {
                 let config = try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory, mapOnly: true)
-                arguments += ["--strict-mcp-config", "--mcp-config", config, "--max-turns", "16"]
-                for name in MapLookup.names { arguments += ["--allowedTools", "mcp__lectern__" + name] }
+                arguments += ["--strict-mcp-config", "--mcp-config", config, "--max-turns", lookup.hasSources ? "32" : "16"]
+                let tools = lookup.scopedTools + (lookup.hasSources ? ChatSourceToolContract.mcpTools : [])
+                for name in tools.compactMap({ $0["name"] as? String }) {
+                    arguments += ["--allowedTools", "mcp__lectern__" + name]
+                }
             } else {
                 arguments += ["--strict-mcp-config", "--mcp-config", try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory),
                               "--allowedTools", "mcp__lectern__search_sources",
