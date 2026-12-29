@@ -115,6 +115,53 @@ struct TopicAskTests {
         #expect(updated.map?.readings[lecture.id] == nil)
     }
 
+    @Test func overviewUsesSharedMentionsAndScopedSourceSuggestions() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let store = fixture.app.store
+        let id = fixture.controller.moduleID
+        let other = try await store.createModule(name: "Economics")
+        let extra = try await store.createLecture(.init(moduleID: other.id, name: "Extra"))
+        let links = ChatComposerSources()
+        await links.load(store) { Issue.record(Comment(rawValue: $0)) }
+        #expect(links.parse("Accounting L1–1", overviewID: id) == nil)
+        #expect(links.parse("Accounting L1–1")?.highlight != nil)
+        let draft = "Explain Economics L1–1"
+        let suggestion = links.parse(draft, overviewID: id)?.suggestion(inheriting: nil)
+        #expect(suggestion?.lectureIDs == [extra.id])
+        links.show(nil, suggestion: suggestion, draft: draft, preferSuggestion: true)
+        #expect(links.presented && links.initialSelection == suggestion)
+        links.saved()
+        #expect(links.parse(draft, overviewID: id) == nil)
+        links.draftChanged("another question")
+        #expect(links.parse(draft, overviewID: id)?.highlight != nil)
+        let menu = ChatMentionMenu(choices: [.sources, .attachment], query: "")
+        #expect(menu.enabledRowIDs == [.openSources, .attachFile])
+        #expect(ChatMentionMenu.query(in: "Read @file", focused: true, dismissed: nil) == "file")
+        #expect(ChatMentionMenu.query(in: "Read @file\nnext", focused: true, dismissed: nil) == nil)
+        #expect(ChatMentionMenu.query(in: "@", focused: true, dismissed: "@") == nil)
+    }
+
+    @Test func overviewAttachmentAloneCanAskButCannotAuthorizeChanges() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let file = try MapAttachment(data: Data("Rename this skill".utf8), filename: "Notes.txt", mediaType: "text/plain")
+        controller.askFiles = [file]
+        controller.ask(app, "", overview: true)
+        try await settle(controller)
+        #expect(controller.askFailure == nil && controller.sentFiles[0]?.count == 1)
+        #expect(controller.workspace.conversation.messages.count == 2)
+        for provider in fixture.providers {
+            await provider.propose(#"[{"action":"rename","topic":"Revenue","part":"Price","value":"Pricing","sources":[]}]"#)
+        }
+        controller.askFiles = [file]
+        controller.ask(app, "", overview: true)
+        try await settle(controller)
+        #expect(controller.askFailure != nil && controller.mapProposal == nil && controller.moduleProposal == nil)
+        #expect(controller.workspace.conversation.messages.count == 2 && controller.askFiles.count == 1)
+    }
+
     @Test func overviewUsesBackgroundControllerAndMapApproval() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }

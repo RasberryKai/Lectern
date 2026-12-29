@@ -11,11 +11,13 @@ struct SourceMCPProcessTests {
         guard let path = ProcessInfo.processInfo.environment["LECTERN_MCP_EXECUTABLE"] else { return }
         let f = try await ModuleAskFixture()
         defer { f.clean() }
+        let second = try await f.store.createLecture(.init(moduleID: f.module.id, name: "Second"))
         let request = try await f.request()
         let executable = URL(fileURLWithPath: path)
         let args = try ClaudeCLIProvider.arguments(for: request, model: "opus", pdfURL: nil,
                                                    sourceMCPExecutableURL: executable)
         #expect(args.contains("mcp__lectern__propose_lecture_change") && args.contains("mcp__lectern__read_lecture"))
+        #expect(args.contains("mcp__lectern__propose_lecture_order"))
         let config = try #require(args.firstIndex(of: "--mcp-config"))
         let server = try #require(JSONSerialization.jsonObject(with: Data(args[config + 1].utf8)) as? [String: [String: [String: Any]]])
         let launch = try #require(server["mcpServers"]?["lectern"]?["args"] as? [String])
@@ -31,7 +33,9 @@ struct SourceMCPProcessTests {
             ["name": "list_lectures"], ["name": "list_themes"],
             ["name": "read_lecture", "arguments": ["lectureID": f.lecture.id.uuidString, "content": "cards"]],
             ["name": "read_lecture", "arguments": ["lectureID": f.linked.id.uuidString, "content": "cards"]],
-            ["name": "propose_module_change", "arguments": ["moduleID": f.module.id.uuidString, "icon": "curve"]]
+            ["name": "propose_module_change", "arguments": ["moduleID": f.module.id.uuidString, "icon": "curve"]],
+            ["name": "propose_lecture_order", "arguments": ["moduleID": f.module.id.uuidString,
+                "lectureIDs": [second.id.uuidString, f.lecture.id.uuidString]]]
         ]
         for (id, params) in calls.enumerated() {
             let data = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params])
@@ -47,8 +51,8 @@ struct SourceMCPProcessTests {
             let blocks = try #require(result["content"] as? [[String: String]])
             return (result["isError"] as? Bool == true, blocks.first?["text"] ?? "")
         }
-        try #require(rows.count == 5)
-        #expect(rows.map(\.0) == [false, false, false, true, false])
+        try #require(rows.count == 6)
+        #expect(rows.map(\.0) == [false, false, false, true, false, false])
         #expect(rows[0].1.contains("Ledger") && rows[1].1.contains("All topics"))
         #expect(rows[2].1.contains("UniqueEvidence") && !rows[3].1.contains("LinkedEvidence"))
         let receipt = try #require(JSONSerialization.jsonObject(with: Data(rows[4].1.utf8)) as? [String: Any])
@@ -56,6 +60,8 @@ struct SourceMCPProcessTests {
         let lookup = try #require(request.mapLookup?.overview)
         let proposal = try lookup.proposal(token, in: request.workingDirectory, question: "Change icon")
         #expect(proposal.lines == ["Icon → curve"])
+        #expect(rows[5].1.contains("L2 → L1") && rows[5].1.contains("L1 → L2"))
+        #expect(try await f.store.loadModule(moduleID: f.module.id).lectureIDs == [f.lecture.id, second.id])
         #expect(try await f.store.loadModule(moduleID: f.module.id).look.icon == f.module.look.icon)
     }
 

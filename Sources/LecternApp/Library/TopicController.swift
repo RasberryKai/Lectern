@@ -120,16 +120,17 @@ import SwiftUI
         }
     }
     var pendingHide: PendingHide?
-    var importingAskFiles = false
+    private(set) var pendingAskFileCount = 0
+    var importingAskFiles: Bool { pendingAskFileCount > 0 }
     var askFileError: String?
     private var fileSession = UUID()
 
     func importAskFiles(_ inputs: [ChatImageInput]) async {
         guard !working, !importingAskFiles, !inputs.isEmpty else { return }
         let session = fileSession
-        importingAskFiles = true
+        pendingAskFileCount = inputs.count
         askFileError = nil
-        defer { importingAskFiles = false }
+        defer { pendingAskFileCount = 0 }
         do {
             let existing = askFiles
             let files = try await Task.detached(priority: .userInitiated) {

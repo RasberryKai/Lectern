@@ -52,7 +52,8 @@ struct ModuleAskTests {
     private func preview(_ snapshot: ModuleLookup, _ args: [String: Any], in root: URL) throws -> ModuleProposal {
         var input = args
         input["moduleID"] = snapshot.module.id.uuidString
-        let tool = args["lectureID"] == nil ? "propose_module_change" : "propose_lecture_change"
+        let tool = args["lectureIDs"] != nil ? "propose_lecture_order"
+            : args["lectureID"] == nil ? "propose_module_change" : "propose_lecture_change"
         let result = try snapshot.call(tool, input, in: root)
         let data = try #require(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
         let id = try #require(UUID(uuidString: data["proposalID"] as? String ?? ""))
@@ -200,6 +201,70 @@ struct ModuleAskTests {
         _ = try await f.store.setModuleArchived(moduleID: f.module.id, archived: true)
         await #expect(throws: LibraryError.self) { try await f.lookup() }
         #expect(try await f.store.loadModule(moduleID: f.other.id).name == "Law")
+    }
+
+    @Test func swapAndReorderUseOneAtomicOccupiedSlotPermutation() async throws {
+        let f = try await ModuleAskFixture()
+        defer { f.clean() }
+        let id = f.module.id
+        let a = f.lecture
+        var second = Lecture(moduleID: id, name: "Second")
+        second.progressOverride = .done
+        let b = try await f.store.createLecture(second, slot: 2)
+        let c = try await f.store.createLecture(.init(moduleID: id, name: "Third"), slot: 3)
+        let d = try await f.store.createLecture(.init(moduleID: id, name: "Fifth"), slot: 5)
+        try await f.store.updateModuleSettings(moduleID: id, name: f.module.name, plannedLectureCount: 8, examDate: nil)
+        try await f.store.setEmptySlotStatus(.preparing, slotID: .init(moduleID: id, index: 4))
+        let before = try await f.lookup()
+        let swap = try preview(before, ["lectureIDs": [a, c, b, d].map { $0.id.uuidString }], in: f.root)
+        #expect(swap.lines == ["L3 → L2  “Third”", "L2 → L3  “Second”"])
+        #expect(try await f.store.loadModule(moduleID: id) == before.module)
+        let workspace = try await f.store.applyModuleProposal(swap)
+        #expect(workspace.revision == before.revision + 1 && workspace.conversation.messages.count == 2)
+        let after = try await f.lookup()
+        #expect(after.module.lectureSlots == [a.id: 1, c.id: 2, b.id: 3, d.id: 5])
+        #expect(after.module.lectureIDs == [a.id, c.id, b.id, d.id])
+        #expect(after.states[b.id]?.manual == .done)
+        let shift = try preview(after, ["lectureIDs": [d, a, c, b].map { $0.id.uuidString }], in: f.root)
+        _ = try await f.store.applyModuleProposal(shift)
+        let final = try await f.store.loadModule(moduleID: id)
+        #expect(final.lectureSlots == [d.id: 1, a.id: 2, c.id: 3, b.id: 5])
+        #expect(final.lectureIDs == [d.id, a.id, c.id, b.id])
+        #expect(final.plannedLectureCount == 8 && final.slotStatusOverrides == [4: .preparing])
+        for lecture in [a, b, c, d] {
+            #expect(try await f.store.loadLecture(moduleID: id, lectureID: lecture.id) == lecture)
+        }
+        await #expect(throws: LectureError.self) { try await f.store.applyModuleProposal(swap) }
+        #expect(try await f.store.loadModule(moduleID: id) == final)
+    }
+
+    @Test func malformedForeignAndStaleOrdersNeverWrite() async throws {
+        let f = try await ModuleAskFixture()
+        defer { f.clean() }
+        let id = f.module.id
+        let second = try await f.store.createLecture(.init(moduleID: id, name: "Second"))
+        let first = f.lecture.id.uuidString
+        let last = second.id.uuidString
+        let snapshot = try await f.lookup(.init(lectureIDs: [f.linked.id]))
+        let invalid: [[String]] = [[], [last], [first, first], [last, "bad-id"], [last, UUID().uuidString],
+                                   [last, f.linked.id.uuidString], [first, last], [last, first, first]]
+        for order in invalid {
+            #expect(throws: AIError.self) { try preview(snapshot, ["lectureIDs": order], in: f.root) }
+        }
+        #expect(throws: AIError.self) { try preview(snapshot, ["lectureIDs": [last, first], "slots": [2, 0]], in: f.root) }
+        #expect(throws: AIError.self) {
+            try snapshot.call("propose_lecture_order", ["moduleID": f.other.id.uuidString, "lectureIDs": [last, first]], in: f.root)
+        }
+        let swap = try preview(snapshot, ["lectureIDs": [last, first]], in: f.root)
+        _ = try await f.store.updateLecture(moduleID: id, lectureID: second.id) { $0.name = "New name" }
+        await #expect(throws: LectureError.self) { try await f.store.applyModuleProposal(swap) }
+        #expect(try await f.store.loadModule(moduleID: id) == snapshot.module)
+        let next = try preview(try await f.lookup(), ["lectureIDs": [last, first]], in: f.root)
+        let moved = try await f.store.moveLecture(moduleID: id, lectureID: second.id, toSlot: 4)
+        await #expect(throws: LectureError.self) { try await f.store.applyModuleProposal(next) }
+        #expect(try await f.store.loadModule(moduleID: id) == moved)
+        #expect(try await f.store.workspace(id).revision == snapshot.revision)
+        #expect(try await f.store.loadLecture(moduleID: f.other.id, lectureID: f.linked.id) == f.linked)
     }
 
     @Test func lectureChangesRespectSlotsAndRemovalConfirmation() async throws {

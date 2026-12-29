@@ -120,7 +120,18 @@ actor AskFixtureProvider: AIProvider {
                 let page = try JSONSerialization.jsonObject(with: Data(list.utf8)) as? [String: Any]
                 let items = page?["items"] as? [[String: Any]] ?? []
                 let command = request.prompt.components(separatedBy: "\nStudent: ").last?.split(separator: "\n").first
-                if let row = items.first(where: { $0["readOnly"] as? Bool == false }),
+                let current = items.filter { $0["readOnly"] as? Bool == false }
+                if command == "swap lecture 2 and 3 please", let module = current.first?["moduleID"] as? String,
+                   let second = current.firstIndex(where: { $0["slot"] as? Int == 2 }),
+                   let third = current.firstIndex(where: { $0["slot"] as? Int == 3 }) {
+                    var order = current.compactMap { $0["lectureID"] as? String }
+                    order.swapAt(second, third)
+                    let preview = try lookup.call("propose_lecture_order", ["moduleID": module, "lectureIDs": order], in: directory)
+                    let object = try JSONSerialization.jsonObject(with: Data(preview.utf8)) as? [String: Any]
+                    guard let id = object?["proposalID"] as? String else { throw LectureError.staleSnapshot }
+                    return AIResponse(content: #"{"message":"Review this change.","edits":[],"proposalID":"\#(id)"}"#)
+                }
+                if let row = current.first,
                    let module = row["moduleID"] as? String, let lecture = row["lectureID"] as? String,
                    command == "qa-rename" || command == "qa-remove" || command == "qa-move" {
                     var args: [String: Any] = ["moduleID": module, "lectureID": lecture, "action": "remove"]
