@@ -8,7 +8,17 @@ struct ModuleView: View {
 
     private var allLectures: [LectureRowSummary] { model.lectureRows(in: moduleID) }
     @State private var showArchive = false
-    @State private var lectureToRemove: LectureRowSummary?
+    private struct Removal {
+        let lecture: LectureRowSummary
+        var proposalID: UUID?
+    }
+    @State private var lectureToRemove: Removal?
+    @State private var asking = false
+    @State private var availableWidth: CGFloat = 0
+    @AppStorage("v2.module.right") private var sidebarWidth = 360.0
+    private var maximum: CGFloat { max(300, min(680, availableWidth - 560)) }
+    private var sidebar: CGFloat { min(sidebarWidth, maximum) }
+    private var compact: Bool { asking && availableWidth - sidebar < 740 }
 
     private var lectures: [LectureRowSummary] { allLectures.filter { !$0.isArchived } }
     private var archivedLectures: [LectureRowSummary] { allLectures.filter(\.isArchived) }
@@ -41,6 +51,31 @@ struct ModuleView: View {
     }
 
     var body: some View {
+        HStack(spacing: 0) {
+            overview
+            if asking && !archived {
+                PaneDivider(side: .right, width: sidebar, maximum: maximum, defaultWidth: 360) {
+                    sidebarWidth = max(300, $0)
+                } focusChanged: { _ in
+                } collapse: { asking = false }
+                TopicAskPanel(controller: controller, map: controller.workspace.conversation, topicID: nil,
+                              overview: true, requestRemoval: requestRemoval)
+                    .frame(width: sidebar)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
+        .task { controller.sync(model, rows: allLectures) }
+    }
+
+    private func requestRemoval(_ proposal: ModuleProposal) {
+        guard proposal.moduleID == moduleID, let row = lectures.first(where: { $0.id == proposal.lectureID }) else {
+            controller.moduleChangeError = "The lecture changed. Check the module and ask again."
+            return
+        }
+        lectureToRemove = Removal(lecture: row, proposalID: proposal.id)
+    }
+
+    private var overview: some View {
         VStack(spacing: 0) {
             if archived { ReadOnlyBanner() }
             ScrollView {
@@ -54,7 +89,14 @@ struct ModuleView: View {
                                          : AnyLayout(HStackLayout(alignment: .top, spacing: 24))
                     columns {
                         VStack(alignment: .leading, spacing: 14) {
-                            Text("Lectures").font(Theme.heading(20)).fixedSize()
+                            HStack {
+                                Text("Lectures").font(Theme.heading(20)).fixedSize()
+                                Spacer()
+                                if !archived {
+                                    if !asking && controller.asking != nil { ProgressView().controlSize(.small) }
+                                    ModuleAskButton(asking: $asking)
+                                }
+                            }
                             if !slots.isEmpty { numberedSlots }
                             table
                             lectureArchive
@@ -64,20 +106,24 @@ struct ModuleView: View {
                     }
                 }
                 .onGeometryChange(for: Bool.self) { $0.size.width < 980 } action: { narrow = $0 }
-                .padding(.horizontal, 40).padding(.vertical, 32)
+                .padding(.horizontal, compact ? 20 : 40).padding(.vertical, 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .alert("Remove lecture?", isPresented: Binding(
             get: { lectureToRemove != nil },
             set: { if !$0 { lectureToRemove = nil } }
-        ), presenting: lectureToRemove) { lecture in
+        ), presenting: lectureToRemove) { target in
             Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
             Button("Remove", role: .destructive) {
-                Task { await model.removeLecture(LectureRef(moduleID: moduleID, lectureID: lecture.id)) }
+                if let id = target.proposalID {
+                    controller.applyModuleChange(model, id: id, confirmedRemoval: target.lecture.id)
+                } else {
+                    Task { await model.removeLecture(LectureRef(moduleID: moduleID, lectureID: target.lecture.id)) }
+                }
             }
-        } message: { lecture in
-            Text("“\(lecture.name)” and its imported slides, flashcards, and notes will be removed from Lectern. This can’t be undone.")
+        } message: { target in
+            Text("“\(target.lecture.name)” and its imported slides, flashcards, and notes will be removed from Lectern. This can’t be undone.")
         }
     }
 
@@ -86,7 +132,7 @@ struct ModuleView: View {
     @ViewBuilder private var header: some View {
         if let module {
             ModuleHeader(name: module.name, exam: Format.examLine(module.examDate, now: model.studyNow),
-                         look: module.look, pace: progress?.cardMakingPaceCaption(now: model.studyNow)) {
+                         look: module.look, pace: compact ? nil : progress?.cardMakingPaceCaption(now: model.studyNow), compact: compact) {
                 model.settingsModuleID = moduleID
             }
         }
@@ -122,7 +168,7 @@ struct ModuleView: View {
                                 LecturePDFExportMenu(lecture: lecture)
                                 if !archived {
                                     Divider()
-                                    Button("Remove Lecture…", role: .destructive) { lectureToRemove = lecture }
+                                    Button("Remove Lecture…", role: .destructive) { lectureToRemove = Removal(lecture: lecture) }
                                 }
                             }
                             if !archived {
@@ -168,8 +214,10 @@ struct ModuleView: View {
         return LazyVStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text("Lecture").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Slides").frame(width: 52, alignment: .leading)
-                Text("Cards").frame(width: 128, alignment: .leading)
+                if !compact {
+                    Text("Slides").frame(width: 52, alignment: .leading)
+                    Text("Cards").frame(width: 128, alignment: .leading)
+                }
                 Text("Progress").frame(width: 176, alignment: .leading)
                 Color.clear.frame(width: 80, height: 1)
             }
@@ -178,12 +226,12 @@ struct ModuleView: View {
             Divider().overlay(Theme.border)
             ForEach(allSlots.prefix(visibleCount)) { slot in
                 if let lectureID = slot.lectureID, let lecture = lectures.first(where: { $0.id == lectureID }) {
-                    LectureRow(slotNumber: slot.id.index, lecture: lecture,
+                    LectureRow(slotNumber: slot.id.index, lecture: lecture, compact: compact,
                                progress: progress?.lectures.first { $0.lectureID == lecture.id }, archived: archived,
                                dropCount: dropLectureID == lecture.id ? dropCount : 0) { mode in
                         model.openLecture(LectureRef(moduleID: moduleID, lectureID: lecture.id), mode: mode)
                     } remove: {
-                        lectureToRemove = lecture
+                        lectureToRemove = Removal(lecture: lecture)
                     }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("lectureTable")) } action: { rowFrames[lecture.id] = $0 }
                     .onDisappear { rowFrames[lecture.id] = nil }
@@ -385,6 +433,7 @@ private struct LectureRow: View {
     @Environment(AppModel.self) private var model
     let slotNumber: Int
     let lecture: LectureRowSummary
+    let compact: Bool
     let progress: LectureProgress?
     let archived: Bool
     /// Files hovering over this row, 0 when none.
@@ -403,9 +452,11 @@ private struct LectureRow: View {
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(lecture.pageCount > 0 ? "\(lecture.pageCount)" : "No slides")
-                .foregroundStyle(Theme.quiet).frame(width: 52, alignment: .leading)
-            Text(Format.moduleLectureCardCount(lecture)).frame(width: 128, alignment: .leading)
+            if !compact {
+                Text(lecture.pageCount > 0 ? "\(lecture.pageCount)" : "No slides")
+                    .foregroundStyle(Theme.quiet).frame(width: 52, alignment: .leading)
+                Text(Format.moduleLectureCardCount(lecture)).frame(width: 128, alignment: .leading)
+            }
             status.frame(width: 176, alignment: .leading)
             rowAction.frame(width: 80, alignment: .trailing)
         }

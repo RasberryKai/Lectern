@@ -136,6 +136,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
     public var canUndo: Bool { previous != nil }
     public var lectureCount: Int { readings.count }
     public var messages: [String] = []
+    package var linkedSources: ChatSources?
     /// When the current chat last got an answer.
     var chatUpdatedAt: Date?
     /// An Ask AI chat that New chat put aside. Questions and answers alternate in `messages`.
@@ -143,6 +144,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
         public var id = UUID()
         public var messages: [String]
         public var updatedAt: Date
+        var linkedSources: ChatSources?
         public var title: String { messages.first ?? "" }
     }
     /// Optional, because maps saved before chats were kept have no value.
@@ -154,9 +156,10 @@ public struct TopicMap: Codable, Equatable, Sendable {
         discardRedo()
         var chats = earlierChats
         chats.removeAll { $0.id == chat?.id }
-        if !messages.isEmpty { chats.insert(Chat(messages: messages, updatedAt: chatUpdatedAt ?? Date()), at: 0) }
+        if !messages.isEmpty { chats.insert(Chat(messages: messages, updatedAt: chatUpdatedAt ?? Date(), linkedSources: linkedSources), at: 0) }
         savedChats = chats
         messages = chat?.messages ?? []
+        linkedSources = chat?.linkedSources
         chatUpdatedAt = chat?.updatedAt
         if !changes.isEmpty {
             changes = []

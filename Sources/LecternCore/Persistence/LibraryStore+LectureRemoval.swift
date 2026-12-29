@@ -3,6 +3,10 @@ import Foundation
 extension LibraryStore {
     /// Remove one lecture and free its numbered slot without moving the others.
     public func removeLecture(moduleID: UUID, lectureID: UUID) throws {
+        try removeLecture(moduleID: moduleID, lectureID: lectureID, confirming: nil)
+    }
+
+    package func removeLecture(moduleID: UUID, lectureID: UUID, confirming proposal: ModuleProposal?) throws {
         try locked(openRecords: false) {
             let fm = FileManager.default
             let directory = lectureDirectory(moduleID, lectureID)
@@ -12,6 +16,11 @@ extension LibraryStore {
                 try withSQLiteRecords {
                     var module = try moduleUnlocked(moduleID)
                     try requireEditable(module)
+                    if let proposal {
+                        guard proposal.removesLecture, proposal.lectureID == lectureID, proposal.moduleID == moduleID
+                        else { throw LectureError.staleSnapshot }
+                        try validateProposal(proposal, module: module)
+                    }
                     guard module.lectureIDs.contains(lectureID) else {
                         throw LibraryError.unavailable("This lecture is no longer in the module.")
                     }
@@ -33,7 +42,7 @@ extension LibraryStore {
                         let key: [LibrarySQLite.Value] = [.text(moduleID.uuidString), .text(lectureID.uuidString)]
                         try sqlite.execute("DELETE FROM migrated_pdf_versions WHERE module_id=? AND lecture_id=?", key)
                         try sqlite.execute("DELETE FROM lectures WHERE module_id=? AND id=?", key)
-                        try sqlite.unlinkRemovedLecture(lectureID, from: moduleID)
+                        try sqlite.unlinkRemovedLecture(lectureID, from: moduleID, proposal: proposal)
                     }
                 }
             } catch {
@@ -82,7 +91,7 @@ extension LibraryStore {
 }
 
 private extension LibrarySQLite {
-    func unlinkRemovedLecture(_ lectureID: UUID, from moduleID: UUID) throws {
+    func unlinkRemovedLecture(_ lectureID: UUID, from moduleID: UUID, proposal: ModuleProposal?) throws {
         var value = try workspace(moduleID)
         let previous = value
         value.excludedLectures?.remove(lectureID)
@@ -96,6 +105,7 @@ private extension LibrarySQLite {
             value.deleted = .init(map: deleted.map.withoutDeletedLecture(lectureID),
                                   cache: cache, excluded: deleted.excluded.subtracting([lectureID]))
         }
+        proposal?.record(in: &value)
         guard value != previous else { return }
         value.revision += 1
         try execute("UPDATE module_workspace SET workspace=? WHERE module_id=?",

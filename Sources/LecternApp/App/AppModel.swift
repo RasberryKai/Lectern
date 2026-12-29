@@ -603,13 +603,31 @@ final class AppModel {
     }
 
     func removeLecture(_ ref: LectureRef) async {
-        await perform {
-            guard lectureWindows[ref.lectureID] == nil, activeLecture != ref else {
-                throw LibraryError.invalid("Close this lecture before removing it.")
-            }
-            try await store.removeLecture(moduleID: ref.moduleID, lectureID: ref.lectureID)
-            try await reloadNow()
+        await perform { try await removeLecture(ref, confirming: nil) }
+    }
+
+    private func removeLecture(_ ref: LectureRef, confirming proposal: ModuleProposal?) async throws {
+        guard lectureWindows[ref.lectureID] == nil, activeLecture != ref else {
+            throw LibraryError.invalid("Close this lecture before removing it.")
         }
+        try await store.removeLecture(moduleID: ref.moduleID, lectureID: ref.lectureID, confirming: proposal)
+        try await reloadNow()
+    }
+
+    func applyModuleChange(_ proposal: ModuleProposal, confirmedRemoval: UUID?) async throws -> ModuleWorkspace {
+        let moduleID = proposal.moduleID
+        guard selection == .module(moduleID), !isArchived(moduleID) else { throw LectureError.staleSnapshot }
+        if proposal.removesLecture {
+            guard let id = confirmedRemoval, proposal.lectureID == id else { throw LectureError.staleSnapshot }
+            try await removeLecture(.init(moduleID: moduleID, lectureID: id), confirming: proposal)
+            return try await store.workspace(moduleID)
+        }
+        let window = proposal.lectureID.flatMap { lectureWindows[$0] }
+        try await window?.flushAllThrowing()
+        let result = try await store.applyModuleProposal(proposal)
+        try await window?.session.refresh()
+        try await reloadNow()
+        return result
     }
 
     func setLectureStatus(_ status: LectureProgressStatus?, for ref: LectureRef) async {

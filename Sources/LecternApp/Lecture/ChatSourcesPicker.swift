@@ -3,7 +3,10 @@ import LecternCore
 import SwiftUI
 
 struct ChatSourcesPicker: View {
-    @Bindable var model: LectureWindowModel
+    private let model: LectureWindowModel?
+    private let store: LibraryStore
+    private let overviewID: UUID?
+    private let onLinked: ((ChatSources) -> Void)?
     @Binding var isPresented: Bool
     @Binding var catalog: [ChatSourceModule]
     @State private var selection: ChatSources
@@ -22,11 +25,27 @@ struct ChatSourcesPicker: View {
          initialSelection: ChatSources?, onSaved: @escaping () -> Void = {},
          onSupportingSelection: ((ChatSources) -> Void)? = nil) {
         self.model = model
+        store = model.app.store
+        overviewID = nil
+        onLinked = nil
         self._isPresented = isPresented
         self._catalog = catalog
         self._selection = State(initialValue: initialSelection ?? ChatSources())
         self.onSaved = onSaved
         self.onSupportingSelection = onSupportingSelection
+    }
+
+    init(store: LibraryStore, overviewID: UUID, isPresented: Binding<Bool>, catalog: Binding<[ChatSourceModule]>,
+         initialSelection: ChatSources, onLinked: @escaping (ChatSources) -> Void) {
+        self.store = store
+        self.overviewID = overviewID
+        self.onLinked = onLinked
+        model = nil
+        onSupportingSelection = nil
+        onSaved = {}
+        _isPresented = isPresented
+        _catalog = catalog
+        _selection = State(initialValue: initialSelection)
     }
 
     private var archivedModules: [ChatSourceModule] { catalog.filter(\.isArchived) }
@@ -148,7 +167,7 @@ struct ChatSourcesPicker: View {
                 }
                 .buttonStyle(.plain)
 
-                if module.id == model.ref.moduleID && !isForGeneration {
+                if module.id == model?.ref.moduleID && !isForGeneration {
                     Text("this lecture, always on").font(.system(size: 10.5)).foregroundStyle(Theme.quiet)
                 } else {
                     Text("\(selectedCount) of \(selectable.count)").font(.system(size: 10.5)).foregroundStyle(Theme.quiet)
@@ -169,7 +188,7 @@ struct ChatSourcesPicker: View {
     }
 
     private func lectureRow(_ lecture: ChatSourceLecture, module: ChatSourceModule) -> some View {
-        let isCurrent = lecture.id == model.ref.lectureID
+        let isCurrent = lecture.id == model?.ref.lectureID
         let selectable = canSelect(lecture)
         let chosen = isCurrent ? !isForGeneration : selectable && isSelected(lecture)
         let summary = isCurrent && isForGeneration ? "Primary lecture" : lectureSummary(lecture)
@@ -235,7 +254,7 @@ struct ChatSourcesPicker: View {
     }
 
     private var selectedLectures: [ChatSourceLecture] {
-        let chosen = selection.selectedLectures(in: catalog, excluding: model.ref.lectureID)
+        let chosen = selection.selectedLectures(in: catalog, excluding: model?.ref.lectureID)
         return isForGeneration ? chosen.filter(canSelect) : chosen
     }
 
@@ -269,8 +288,8 @@ struct ChatSourcesPicker: View {
 
     private func loadCatalog() async {
         do {
-            catalog = try await model.app.store.chatSourceCatalog()
-            expandedModules = [model.ref.moduleID]
+            catalog = try await store.chatSourceCatalog().filter { $0.id != overviewID }
+            if let model { expandedModules = [model.ref.moduleID] }
             loading = false
         } catch {
             self.error = error.localizedDescription
@@ -291,7 +310,12 @@ struct ChatSourcesPicker: View {
             isPresented = false
             return
         }
-        guard model.pendingNewChat == nil else { return }
+        if let onLinked {
+            onLinked(savedSelection)
+            isPresented = false
+            return
+        }
+        guard let model, model.pendingNewChat == nil else { return }
         saving = true
         error = nil
         let chatID = model.displayedChat.id
@@ -319,7 +343,7 @@ struct ChatSourcesPicker: View {
     }
 
     private func canSelect(_ lecture: ChatSourceLecture) -> Bool {
-        guard lecture.id != model.ref.lectureID else { return false }
+        guard lecture.id != model?.ref.lectureID else { return false }
         return lecture.slideCount > 0 || lecture.approvedCardCount > 0
     }
 
@@ -379,7 +403,7 @@ struct ChatSourcesPicker: View {
             guard !shouldSelect else { return }
             selection.wholeModuleIDs.removeAll { $0 == lecture.moduleID }
             guard let module = catalog.first(where: { $0.id == lecture.moduleID }) else { return }
-            for sibling in module.lectures where sibling.id != lecture.id && sibling.id != model.ref.lectureID {
+            for sibling in module.lectures where sibling.id != lecture.id && sibling.id != model?.ref.lectureID {
                 if !selection.lectureIDs.contains(sibling.id) { selection.lectureIDs.append(sibling.id) }
             }
             selection.lectureIDs.removeAll { $0 == lecture.id }
@@ -400,7 +424,7 @@ enum ChatSourceLabel {
         let range: String
     }
 
-    static func groups(_ sources: ChatSources?, catalog: [ChatSourceModule], currentLectureID: UUID) -> [Group] {
+    static func groups(_ sources: ChatSources?, catalog: [ChatSourceModule], currentLectureID: UUID?) -> [Group] {
         guard let sources else { return [] }
         let selected = sources.selectedLectures(in: catalog, excluding: currentLectureID)
         let selectedByModule = Dictionary(grouping: selected, by: \.moduleID)
@@ -413,7 +437,7 @@ enum ChatSourceLabel {
         }
     }
 
-    static func selection(_ sources: ChatSources?, catalog: [ChatSourceModule], currentLectureID: UUID) -> String {
+    static func selection(_ sources: ChatSources?, catalog: [ChatSourceModule], currentLectureID: UUID?) -> String {
         groups(sources, catalog: catalog, currentLectureID: currentLectureID)
             .map { "\($0.moduleName) \($0.range)" }.joined(separator: " · ")
     }

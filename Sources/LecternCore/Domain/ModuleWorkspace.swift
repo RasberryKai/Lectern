@@ -90,6 +90,39 @@ public struct ModuleWorkspace: Codable, Equatable, Sendable {
     public internal(set) var revision = 0
     public internal(set) var files: [PracticeFile] = []
     public internal(set) var map: TopicMap?
+    // Share the Ask AI transcript with the map without making an empty map appear generated.
+    var unmappedChat: TopicMap?
+    package var conversation: TopicMap {
+        get { map ?? unmappedChat ?? TopicMap() }
+        set {
+            if map != nil { map = newValue }
+            else { unmappedChat = newValue }
+        }
+    }
+
+    mutating func installMap(_ next: TopicMap) {
+        var next = next
+        if let chat = unmappedChat, !chat.messages.isEmpty || !chat.earlierChats.isEmpty {
+            // Undoing deletion restores the old map. Keep a conversation started in
+            // the meantime active, with the old map's conversation in History.
+            next.openChat(nil)
+            next.messages = chat.messages
+            next.savedChats = chat.earlierChats + next.earlierChats
+            next.chatUpdatedAt = chat.chatUpdatedAt
+            next.linkedSources = chat.linkedSources
+        }
+        unmappedChat = nil
+        map = next
+    }
+
+    mutating func recordAnswer(_ question: String, _ answer: String, sources: ChatSources) {
+        var chat = conversation
+        chat.discardRedo()
+        chat.messages += [question, answer]
+        chat.chatUpdatedAt = Date()
+        chat.linkedSources = sources.isEmpty ? nil : sources
+        conversation = chat
+    }
     public internal(set) var practice: PracticeRecord?
     var partEdits: [UUID: PartOverlay]?
     var variants: [PracticeVariant]?

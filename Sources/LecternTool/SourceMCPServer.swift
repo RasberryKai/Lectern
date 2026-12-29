@@ -14,8 +14,8 @@ struct SourceMCPServer {
     }
 
     func run(mapOnly: Bool = false) throws {
-        let service = mapOnly ? nil : try SourceSearchService(jobDirectory: jobDirectory)
         let lookup = mapOnly ? try JSONDecoder().decode(MapLookup.self, from: Data(contentsOf: jobDirectory.appendingPathComponent("map.json"))) : nil
+        let service = !mapOnly || lookup?.hasSources == true ? try SourceSearchService(jobDirectory: jobDirectory) : nil
         while let line = readLine() {
             let data = Data(line.utf8)
             guard let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -52,12 +52,12 @@ struct SourceMCPServer {
         case "ping":
             return [:]
         case "tools/list":
-            return ["tools": lookup == nil ? ChatSourceToolContract.mcpTools : MapLookup.tools]
+            return ["tools": (lookup?.scopedTools ?? []) + (service == nil ? [] : ChatSourceToolContract.mcpTools)]
         case "tools/call":
-            if let lookup {
+            if let lookup, ChatSourceToolContract.localName(for: params["name"] as? String ?? "") == nil {
                 guard let name = params["name"] as? String else { return toolError("Missing tool.") }
                 do {
-                    let result = try lookup.call(name, params["arguments"] as? [String: Any] ?? [:])
+                    let result = try lookup.call(name, params["arguments"] as? [String: Any] ?? [:], in: jobDirectory)
                     return ["content": [["type": "text", "text": result]], "isError": false]
                 } catch { return toolError(error.localizedDescription) }
             }

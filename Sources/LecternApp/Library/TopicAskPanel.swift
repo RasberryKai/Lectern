@@ -7,6 +7,12 @@ struct TopicAskPanel: View {
     @Bindable var controller: TopicController
     let map: TopicMap
     let topicID: UUID?
+    var overview = false
+    var requestRemoval: ((ModuleProposal) -> Void)?
+    @State private var showingSources = false
+    @State private var catalog: [ChatSourceModule] = []
+    @State private var navigation = ChatMentionNavigation<ChatMention.ID>()
+    private var moduleName: String { app.module(controller.moduleID)?.name ?? "Module" }
     @State private var preview: ChatAttachmentPreviewSelection?
     @State private var dismissedMentionDraft: String?
     @State private var followsTranscript = true
@@ -38,7 +44,7 @@ struct TopicAskPanel: View {
             VStack(spacing: 0) {
                 transcript.overlay(alignment: .bottom) {
                     if let menu = fileMenu {
-                        ChatMentionPicker(menu: menu, mentionDetail: { _ in "or paste, drop" }, pick: { _ in pickFile() })
+                        ChatMentionPicker(menu: menu, mentionDetail: { $0.action == .openSources ? "other lectures" : "or paste, drop" }, pick: pick)
                             .padding(.horizontal, 12)
                     }
                 }
@@ -57,6 +63,7 @@ struct TopicAskPanel: View {
             }
         }
         .onChange(of: controller.askDraft) { _, draft in
+            navigation.reset(unlessQueryIs: mentionQuery)
             if draft != dismissedMentionDraft { dismissedMentionDraft = nil }
         }
         .task { focus = .ask }
@@ -69,7 +76,7 @@ struct TopicAskPanel: View {
 
     private var showsEmptyIntro: Bool {
         map.messages.isEmpty && question == nil && controller.mapProposal == nil &&
-            controller.pendingHide == nil && controller.cancelledTurns.isEmpty
+            controller.pendingHide == nil && controller.cancelledTurns.isEmpty && controller.moduleProposal == nil && controller.moduleChangeError == nil
     }
 
     private var transcript: some View {
@@ -77,9 +84,14 @@ struct TopicAskPanel: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if showsEmptyIntro {
-                        ChatEmptyState(eyebrow: "Topic map · \(Format.count(map.lectureCount, "lecture"))",
-                                       title: "Ask about your topics",
-                                       line: "Ask what to focus on, or tell it what to change on the map.")
+                        if overview {
+                            ChatEmptyState(eyebrow: moduleName, title: "Ask about this module",
+                                           line: "Explore lectures, flashcards and topics, or ask to change your module settings.")
+                        } else {
+                            ChatEmptyState(eyebrow: "Topic map · \(Format.count(map.lectureCount, "lecture"))",
+                                           title: "Ask about your topics",
+                                           line: "Ask what to focus on, or tell it what to change on the map.")
+                        }
                     }
                     ForEach(map.messages.indices, id: \.self) { index in
                         if index.isMultiple(of: 2) {
@@ -89,6 +101,15 @@ struct TopicAskPanel: View {
                     }
                     cancelled(at: map.messages.count)
                     if let question { bubble(question, at: map.messages.count) }
+                    if let proposal = controller.moduleProposal {
+                        bubble(proposal.question, at: map.messages.count)
+                        moduleCard(proposal).id(proposal.id)
+                    }
+                    if let message = controller.moduleChangeError {
+                        Banner(.bad, title: "Check the module", message: message) {
+                            Button("Dismiss") { controller.moduleChangeError = nil }.buttonStyle(QuietButtonStyle(size: .sm))
+                        }
+                    }
                     if let proposal = controller.mapProposal {
                         bubble(proposal.question, at: map.messages.count)
                         proposalCard(proposal).id(proposal.id)
@@ -120,6 +141,26 @@ struct TopicAskPanel: View {
         ForEach(questions.indices, id: \.self) { i in
             bubble(questions[i], at: nil)
             ChatChangeReceipt(symbol: "xmark") { Text("Change cancelled") }
+        }
+    }
+
+    private func moduleCard(_ proposal: ModuleProposal) -> some View {
+        ChatChangeCard {
+            ChatChangeHeader { Text(overview ? "Change \(moduleName)?" : "Review in the module overview") }
+            ForEach(proposal.lines.indices, id: \.self) { index in
+                ChatChangeDivider()
+                Text(verbatim: proposal.lines[index]).font(Theme.body).fixedSize(horizontal: false, vertical: true).chatChangeSection()
+            }
+            ChatChangeButtons {
+                if overview {
+                    if proposal.removesLecture {
+                        Button("Remove Lecture…") { requestRemoval?(proposal) }.buttonStyle(SecondaryButtonStyle())
+                    } else {
+                        Button("Apply") { controller.applyModuleChange(app, id: proposal.id) }.buttonStyle(PrimaryButtonStyle())
+                    }
+                }
+                Button("Cancel") { controller.cancelModuleChange(proposal.id) }.buttonStyle(QuietButtonStyle(size: .sm))
+            }.disabled(busy)
         }
     }
 
@@ -169,6 +210,7 @@ struct TopicAskPanel: View {
     var hint: ChatWorkHint? {
         guard controller.asking != nil else { return nil }
         if controller.stoppingAsk { return ChatWorkHint(doing: "Stopping") }
+        if overview { return ChatWorkHint(doing: "Checking your module") }
         switch controller.askStep {
         case .searching:
             let topics = Format.count(map.topics.count { !$0.hidden }, "topic")
@@ -236,20 +278,26 @@ struct TopicAskPanel: View {
         controller.askFiles.removeAll { $0.id == id }
     }
 
+    private var mentionQuery: String? {
+        let draft = controller.askDraft
+        guard let at = draft.lastIndex(of: "@") else { return nil }
+        return String(draft[draft.index(after: at)...])
+    }
+
     private var fileMenu: ChatMentionMenu? {
         let draft = controller.askDraft
         guard focus == .ask, !busy, dismissedMentionDraft != draft,
-              let at = draft.lastIndex(of: "@") else { return nil }
-        let query = String(draft[draft.index(after: at)...])
-        let menu = ChatMentionMenu(choices: [.attachment], query: query)
+              let query = mentionQuery else { return nil }
+        let sources = ChatMention(label: "Sources", icon: "books.vertical", action: .openSources)
+        let menu = ChatMentionMenu(choices: overview ? [sources, .attachment] : [.attachment], query: query, navigation: navigation)
         return menu.rows.isEmpty ? nil : menu
     }
 
-    private func pickFile() {
+    private func pick(_ mention: ChatMention) {
         guard let at = controller.askDraft.lastIndex(of: "@") else { return }
         controller.askDraft = String(controller.askDraft[..<at])
-        attach(ChatImageInput.chooseFiles())
-        focus = .ask
+        if mention.action == .openSources { showingSources = true }
+        else { attach(ChatImageInput.chooseFiles()); focus = .ask }
     }
 
     private func attach(_ inputs: [ChatImageInput]) {
@@ -266,8 +314,40 @@ struct TopicAskPanel: View {
         } catch { controller.askFileError = error.localizedDescription }
     }
 
+    private var moduleAttachments: some View {
+        HStack(spacing: 8) {
+            Button { attach(ChatImageInput.chooseFiles()) } label: {
+                Image(systemName: "paperclip")
+            }.buttonStyle(QuietButtonStyle(size: .sm)).accessibilityLabel("Attach image or file")
+            let caption = ChatSourceLabel.selection(controller.sources, catalog: catalog, currentLectureID: nil)
+            if controller.sources.isEmpty {
+                Button { showingSources = true } label: {
+                    Label("Sources", systemImage: "books.vertical")
+                }.buttonStyle(QuietButtonStyle(size: .sm))
+            } else {
+                let label = caption.isEmpty ? "Linked sources" : caption
+                ChatComposerChip(isSource: true, title: label, remove: { controller.draftSources = ChatSources() }) {
+                    Button(label) { showingSources = true }.buttonStyle(.plain).help(label)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .disabled(busy)
+        .popover(isPresented: $showingSources, arrowEdge: .bottom) {
+            ChatSourcesPicker(store: app.store, overviewID: controller.moduleID, isPresented: $showingSources,
+                              catalog: $catalog, initialSelection: controller.sources) { controller.draftSources = $0 }
+        }
+        .onChange(of: showingSources) { _, showing in if !showing { focus = .ask } }
+        .task(id: controller.sources) {
+            if !controller.sources.isEmpty && catalog.isEmpty {
+                catalog = (try? await app.store.chatSourceCatalog()) ?? []
+            }
+        }
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if overview { moduleAttachments }
             ChatComposerSurface(focused: focus == .ask) {
                 if !controller.askFiles.isEmpty || controller.importingAskFiles || controller.askFileError != nil {
                     ChatAttachmentStrip(model: controller, attachments: controller.askFiles.map(\.metadata), isDraft: true,
@@ -278,7 +358,7 @@ struct TopicAskPanel: View {
                 }
                 ChatComposerRow {
                     ChatComposerInput(text: $controller.askDraft,
-                                      placeholder: controller.asking == nil ? "Ask about topics · @ adds files" : "Ask a follow-up",
+                                      placeholder: controller.asking == nil ? (overview ? "Ask about this module" : "Ask about topics · @ adds files") : "Ask a follow-up",
                                       editable: preview == nil, focus: $focus, onSend: send, onMenuKey: menuKey,
                                       onImages: { attach($0) }, onPastedTextAttachment: { pasteText($0) })
                 } action: {
@@ -297,11 +377,14 @@ struct TopicAskPanel: View {
     }
 
     private func menuKey(_ key: UInt16) -> Bool {
-        if fileMenu != nil {
+        if let fileMenu {
             switch key {
             case Key.escape: dismissedMentionDraft = controller.askDraft
-            case Key.returnKey, Key.enter: pickFile()
-            case Key.up, Key.down: break
+            case Key.returnKey, Key.enter:
+                if let row = fileMenu.highlighted { pick(row) }
+            case Key.up, Key.down:
+                guard let query = mentionQuery else { return false }
+                navigation.move(by: key == Key.up ? -1 : 1, query: query, rowIDs: fileMenu.enabledRowIDs)
             default: return false
             }
             return true
@@ -313,7 +396,7 @@ struct TopicAskPanel: View {
 
     private func newChat() {
         focus = .ask
-        guard !busy, !map.messages.isEmpty || controller.askFailure != nil || controller.pendingHide != nil || controller.mapProposal != nil || !controller.askFiles.isEmpty || !controller.cancelledTurns.isEmpty else { return }
+        guard !busy, !map.messages.isEmpty || controller.askFailure != nil || controller.pendingHide != nil || controller.mapProposal != nil || controller.moduleProposal != nil || !controller.sources.isEmpty || !controller.askFiles.isEmpty || !controller.cancelledTurns.isEmpty else { return }
         controller.newChat(app)
     }
 
@@ -321,6 +404,23 @@ struct TopicAskPanel: View {
         let text = prompt
         guard !text.isEmpty, !busy else { return }
         controller.askDraft = ""
-        controller.ask(app, text, topicID: topicID)
+        controller.ask(app, text, topicID: topicID, overview: overview)
+    }
+}
+
+struct ModuleAskButton: View {
+    @Binding var asking: Bool
+    var body: some View {
+        Button { asking.toggle() } label: {
+            HStack(spacing: 6) {
+                LogoMark().stroke(lineWidth: 1.1).frame(width: 14, height: 14).accessibilityHidden(true)
+                Text("Ask AI").fontWeight(asking ? .semibold : .medium)
+                ShortcutKey(text: "⌘⇧A")
+            }
+        }.buttonStyle(SecondaryButtonStyle(foreground: asking ? Theme.accentText : Theme.ink,
+                                           stroke: asking ? Theme.accentText.opacity(0.25) : Theme.borderStrong,
+                                           fill: asking ? Theme.goodWash : Theme.surface))
+            .accessibilityAddTraits(asking ? .isSelected : [])
+            .keyboardShortcut("a", modifiers: [.command, .shift])
     }
 }

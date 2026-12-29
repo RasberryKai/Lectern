@@ -90,6 +90,7 @@ struct ModuleHeader: View {
     let exam: String
     let look: ModuleLook
     var pace: String? = nil
+    var compact = false
     var settings: (() -> Void)? = nil
 
     var body: some View {
@@ -110,8 +111,8 @@ struct ModuleHeader: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, preview ? 24 : 28).padding(.vertical, preview ? 20 : 24)
-            ModulePicture(look: look).frame(width: preview ? 280 : 393)
-        }.frame(height: preview ? 168 : 236).background(roles.groundColor).clipped()
+            if !compact { ModulePicture(look: look).frame(width: preview ? 280 : 393) }
+        }.frame(height: preview || compact ? 168 : 236).background(roles.groundColor).clipped()
     }
 }
 

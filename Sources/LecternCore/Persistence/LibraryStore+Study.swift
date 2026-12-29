@@ -582,7 +582,7 @@ extension LibraryStore {
         return try readStudyPreferences(studyOverridesURL(in: moduleDirectory(moduleID))) ?? StudyOverrides()
     }
 
-    private func saveStudyOverridesUnlocked(moduleID: UUID, _ overrides: StudyOverrides) throws {
+    func saveStudyOverridesUnlocked(moduleID: UUID, _ overrides: StudyOverrides) throws {
         try overrides.applying(to: studyPreferencesUnlocked().defaults).validated()
         if let sqlite {
             try sqlite.saveOverrides(overrides, moduleID: moduleID)

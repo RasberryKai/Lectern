@@ -8,6 +8,7 @@ import SwiftUI
         let revision: Int
         let attachmentIDs: [UUID]
         let reviewOnly: Bool
+        var overviewSources: ChatSources? = nil
         let question: String
         let message: String
         let stopped: Bool
@@ -67,19 +68,49 @@ import SwiftUI
     var askDraft = ""
     var askFiles: [MapAttachment] = []
     private(set) var mapProposal: MapProposal?
+    private(set) var moduleProposal: ModuleProposal?
+    var draftSources: ChatSources?
+    var sources: ChatSources { draftSources ?? workspace.conversation.linkedSources ?? ChatSources() }
+    var moduleChangeError: String?
+
+    func cancelModuleChange(_ id: UUID) {
+        guard let proposal = moduleProposal, proposal.id == id else { return }
+        let index = workspace.conversation.messages.count
+        cancelledTurns[index, default: []].append(proposal.question)
+        sentFiles[index] = nil
+        moduleProposal = nil
+    }
+
+    func applyModuleChange(_ app: AppModel, id: UUID, confirmedRemoval: UUID? = nil) {
+        guard let proposal = moduleProposal, proposal.id == id, proposal.moduleID == moduleID,
+              !working, !generating, proposal.removesLecture == (confirmedRemoval != nil) else { return }
+        moduleProposal = nil
+        moduleChangeError = nil
+        working = true
+        Task {
+            defer { working = false; resume(app) }
+            do {
+                workspace = try await app.applyModuleChange(proposal, confirmedRemoval: confirmedRemoval)
+            } catch {
+                if let latest = try? await app.store.workspace(moduleID) { workspace = latest }
+                moduleChangeError = error.localizedDescription
+                if askDraft.isEmpty { askDraft = proposal.question }
+            }
+        }
+    }
     private(set) var cancelledTurns: [Int: [String]] = [:]
     private(set) var sentFiles: [Int: [MapAttachment]] = [:]
 
     func cancelProposal(_ id: UUID) {
         guard let proposal = mapProposal, proposal.id == id else { return }
-        let index = workspace.map?.messages.count ?? 0
+        let index = workspace.conversation.messages.count
         cancelledTurns[index, default: []].append(proposal.question)
         sentFiles[index] = nil
         mapProposal = nil
     }
 
     private func rememberAttachments(_ files: [MapAttachment]) {
-        let index = workspace.map?.messages.count ?? 0
+        let index = workspace.conversation.messages.count
         sentFiles[index] = files.isEmpty ? nil : files
         // Only the current conversation can preview uploads. Bound retained previews.
         var bytes = 0
@@ -121,6 +152,10 @@ import SwiftUI
         askFiles = []
         askFileError = nil
         mapProposal = nil
+        moduleProposal = nil
+        moduleChangeError = nil
+        draftSources = nil
+        askDraft = ""
         pendingHide = nil
     }
 
@@ -487,12 +522,13 @@ import SwiftUI
     func canRetry(_ failure: AskFailure) -> Bool {
         !failure.reviewOnly && failure.revision == workspace.revision &&
             failure.attachmentIDs == askFiles.map(\.id) &&
+            (failure.overviewSources == nil || failure.overviewSources == sources) &&
             (failure.topic == nil || workspace.map?.topics.contains { $0.id == failure.topic && !$0.hidden } == true)
     }
 
     func retryAsk(_ app: AppModel, failure: AskFailure) {
         guard failure.id == askFailure?.id, canRetry(failure) else { return }
-        ask(app, failure.question, topicID: failure.topic)
+        ask(app, failure.question, topicID: failure.topic, overview: failure.overviewSources != nil)
     }
 
     /// Never submit from here. The next explicit Send captures the selection in the panel.
@@ -504,10 +540,13 @@ import SwiftUI
         askFailure = nil
     }
 
-    func ask(_ app: AppModel, _ question: String, topicID: UUID? = nil) {
+    func ask(_ app: AppModel, _ question: String, topicID: UUID? = nil, overview: Bool = false) {
         guard !working && !generating && !importingAskFiles else { return }
         // Sending a new message supersedes the preview. A late click must never resolve a newer card.
         if let proposal = mapProposal { cancelProposal(proposal.id) }
+        if let proposal = moduleProposal { cancelModuleChange(proposal.id) }
+        moduleChangeError = nil
+        let linked = overview ? sources : nil
         let revision = workspace.revision
         let target = topicID
         let pending = pendingHide
@@ -531,12 +570,13 @@ import SwiftUI
             do {
                 let result = try await app.runner.askMap(question, in: moduleID, backend: app.settings.backend,
                                                          model: app.settings.selectedModel, revision: revision,
-                                                         topicID: target, pending: pending, attachments: files) { step in
+                                                         topicID: target, pending: pending, attachments: files, overviewSources: linked) { step in
                     await MainActor.run { self.askStep = step }
                 }
                 switch result {
                 case .answer(let value): if value.revision >= workspace.revision { workspace = value }
                 case .proposal(let proposal): mapProposal = proposal
+                case .module(let proposal): moduleProposal = proposal
                 case .clarify(let hide): pendingHide = hide
                 }
             } catch {
@@ -547,9 +587,9 @@ import SwiftUI
                     workspace = latest
                 }
                 // A clarification has consumed its one-turn intent. Never replay it as a fresh command.
-                let message = stopped ? "The topic map didn’t change." : error.localizedDescription
+                let message = stopped ? "No changes were applied." : error.localizedDescription
                 askFailure = AskFailure(topic: target, revision: revision, attachmentIDs: files.map(\.id),
-                                        reviewOnly: stale || pending != nil, question: question,
+                                        reviewOnly: stale || pending != nil, overviewSources: linked, question: question,
                                         message: stale ? "The topic map changed. Check the selected topic before sending again." : message,
                                         stopped: stopped)
             }

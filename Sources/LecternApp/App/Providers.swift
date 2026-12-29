@@ -112,6 +112,28 @@ actor AskFixtureProvider: AIProvider {
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         if let schema = request.outputSchemaOverride {
+            #if LECTERN_QA
+            if schema.contains("proposalID"), let lookup = request.mapLookup {
+                try await Task.sleep(for: .seconds(2))
+                let directory = request.workingDirectory
+                let list = try lookup.call("list_lectures", [:], in: directory)
+                let page = try JSONSerialization.jsonObject(with: Data(list.utf8)) as? [String: Any]
+                let items = page?["items"] as? [[String: Any]] ?? []
+                let command = request.prompt.components(separatedBy: "\nStudent: ").last?.split(separator: "\n").first
+                if let row = items.first(where: { $0["readOnly"] as? Bool == false }),
+                   let module = row["moduleID"] as? String, let lecture = row["lectureID"] as? String,
+                   command == "qa-rename" || command == "qa-remove" || command == "qa-move" {
+                    var args: [String: Any] = ["moduleID": module, "lectureID": lecture, "action": "remove"]
+                    if command == "qa-rename" { args["action"] = "rename"; args["name"] = "Revenue recognition" }
+                    if command == "qa-move" { args["action"] = "move"; args["slot"] = 4 }
+                    let preview = try lookup.call("propose_lecture_change", args, in: directory)
+                    let object = try JSONSerialization.jsonObject(with: Data(preview.utf8)) as? [String: Any]
+                    guard let id = object?["proposalID"] as? String else { throw LectureError.staleSnapshot }
+                    return AIResponse(content: #"{"message":"Review this change.","edits":[],"proposalID":"\#(id)"}"#)
+                }
+                return AIResponse(content: #"{"message":"I found \#(items.count) lectures in scope.","edits":[],"proposalID":null}"#)
+            }
+            #endif
             if let root = QAFixture.root,
                let target = try? String(contentsOf: root.appendingPathComponent("Library/lectern-format-target"), encoding: .utf8),
                UUID(uuidString: target) != nil {

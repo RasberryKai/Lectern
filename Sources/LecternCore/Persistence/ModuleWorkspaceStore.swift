@@ -147,7 +147,7 @@ extension LibraryStore {
     public func restoreMap(_ id: UUID, revision: Int) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { value, _ in
             guard let deleted = value.deleted, value.map == nil else { throw LectureError.staleSnapshot }
-            value.map = deleted.map
+            value.installMap(deleted.map)
             value.map?.removeStaleMaterial(value.files)
             value.cache = deleted.cache
             value.excludedLectures = deleted.excluded
@@ -245,27 +245,28 @@ extension LibraryStore {
     /// Starts an empty Ask AI chat. Its last change stays on the map and can no longer be undone.
     public func newMapChat(_ id: UUID, revision: Int) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { workspace, _ in
-            guard var map = workspace.map else { throw LectureError.staleSnapshot }
+            var map = workspace.conversation
             map.openChat(nil)
-            workspace.map = map
+            workspace.conversation = map
         }
     }
 
     public func resumeMapChat(_ id: UUID, chatID: UUID, revision: Int) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { workspace, _ in
-            guard var map = workspace.map, let chat = map.earlierChats.first(where: { $0.id == chatID }) else {
+            var map = workspace.conversation
+            guard let chat = map.earlierChats.first(where: { $0.id == chatID }) else {
                 throw LectureError.staleSnapshot
             }
             map.openChat(chat)
-            workspace.map = map
+            workspace.conversation = map
         }
     }
 
     public func deleteMapChat(_ id: UUID, chatID: UUID, revision: Int) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { workspace, _ in
-            guard var map = workspace.map else { throw LectureError.staleSnapshot }
+            var map = workspace.conversation
             map.savedChats?.removeAll { $0.id == chatID }
-            workspace.map = map
+            workspace.conversation = map
         }
     }
 
@@ -302,7 +303,7 @@ extension LibraryStore {
             var map = map
             if base != nil, let latest = value.map { map.refreshDetails(from: latest) }
             value.deleted = nil
-            value.map = map
+            value.installMap(map)
         }
     }
 }

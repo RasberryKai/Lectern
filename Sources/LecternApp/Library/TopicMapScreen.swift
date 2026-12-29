@@ -99,17 +99,7 @@ struct TopicMapScreen: View {
                         .contentShape(Rectangle())
                         .accessibilityLabel("Topic map options")
                         .anchorPreference(key: TopicOptionsAnchor.self, value: .bounds) { $0 }
-                    Button { asking.toggle() } label: {
-                        HStack(spacing: 6) {
-                            LogoMark().stroke(lineWidth: 1.1).frame(width: 14, height: 14).accessibilityHidden(true)
-                            Text("Ask AI").fontWeight(asking ? .semibold : .medium)
-                            ShortcutKey(text: "⌘⇧A")
-                        }
-                    }.buttonStyle(SecondaryButtonStyle(foreground: asking ? Theme.accentText : Theme.ink,
-                                                       stroke: asking ? Theme.accentText.opacity(0.25) : Theme.borderStrong,
-                                                       fill: asking ? Theme.goodWash : Theme.surface))
-                        .accessibilityAddTraits(asking ? .isSelected : [])
-                        .keyboardShortcut("a", modifiers: [.command, .shift])
+                    ModuleAskButton(asking: $asking)
                 }
                 if opening, let fileID = controller.formatting, let file = files.first(where: { $0.id == fileID }) {
                     HStack(spacing: 12) {

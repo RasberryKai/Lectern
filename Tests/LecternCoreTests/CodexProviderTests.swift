@@ -76,6 +76,24 @@ import Testing
         }
     }
 
+    @Test func moduleOverviewCodexRoundTrip() async throws {
+        let f = try await ModuleAskFixture()
+        defer { f.clean() }
+        let executable = try fixture(in: f.root, mode: "moduleAsk")
+        let provider = makeProvider(executable: executable, root: f.root)
+        let runner = JobRunner(store: f.store, providers: [provider])
+        let result = try await runner.askMap("Rename my first lecture to Cash", in: f.module.id,
+            backend: .codexCLI, model: "gpt-fixture", revision: 0, topicID: nil, overviewSources: .init())
+        guard case .module(let proposal) = result else { Issue.record("Missing proposal"); return }
+        #expect(proposal.lectureID == f.lecture.id)
+        #expect(try await f.store.loadLecture(moduleID: f.module.id, lectureID: f.lecture.id).name == "Ledger")
+        _ = try await f.store.applyModuleProposal(proposal)
+        #expect(try await f.store.loadLecture(moduleID: f.module.id, lectureID: f.lecture.id).name == "Cash")
+        let record = try String(contentsOf: f.root.appendingPathComponent("moduleAsk/requests.jsonl"), encoding: .utf8)
+        #expect(record.contains("read_lecture") && record.contains("list_themes") && record.contains("propose_module_change"))
+        #expect(!record.contains("LinkedEvidence") && !record.contains("NotApproved"))
+    }
+
     @Test func mapLookupRoundTrip() async throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -716,6 +734,19 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                 text = "{\"message\":\"Read the frozen material.\",\"edits\":[],\"quiz\":[]}"
             if mode == "solveCaseLookup":
                 text = "{\"message\":\"Read the frozen solve cases.\",\"edits\":[],\"quiz\":[]}"
+            if mode == "moduleAsk":
+                def call(i, name, args):
+                    send({"id": i, "method":"item/tool/call", "params": {
+                        "threadId":"thread-fixture", "turnId":"turn-fixture", "tool":name,"arguments":args}})
+                    result = read()["result"]
+                    assert result["success"], result
+                    return json.loads(result["contentItems"][0]["text"])
+                row = call(510, "list_lectures", {})["items"][0]
+                assert "UniqueEvidence" not in str(params) and "Ledger" not in str(params)
+                assert "UniqueEvidence" in str(call(511, "read_lecture", {"lectureID":row["lectureID"], "content":"cards"}))
+                assert "effectiveStudy" in call(512, "get_module_settings", {})
+                preview = call(513, "propose_lecture_change", {"moduleID":row["moduleID"], "lectureID":row["lectureID"], "action":"rename", "name":"Cash"})
+                text = json.dumps({"message":"Review the change.", "edits":[], "proposalID":preview["proposalID"]})
             if mode == "sourceRead" and "cards" not in params.get("outputSchema", {}).get("properties", {}):
                 text = "{\"message\":\"Read [L1 S1] from the selected source.\",\"edits\":[],\"quiz\":[]}"
             if mode == "webActivity":

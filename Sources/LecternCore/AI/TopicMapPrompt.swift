@@ -103,5 +103,12 @@ enum TopicMapPrompt {
     including value. Restore one item per turn without other actions. Restore a hidden parent topic first.
     For questionType, value=type. Otherwise value="". Hide rather than delete. Manual edits have no topic size limit.
     """
-    static let changes = #"{"type":"object","additionalProperties":false,"required":["message","edits"],"properties":{"message":{"type":"string"},"edits":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["action","topic","part","value","sources"],"properties":{"action":{"type":"string","enum":["add","rename","move","split","merge","hide","show","pin","unpin","questionType","renameTheme","moveTopic"]},"topic":{"type":"string"},"part":{"type":"string"},"value":{"type":"string"},"sources":{"type":"array","items":\#(page)}}}}}}"#
+    static var moduleChanges: String { changeSchema(module: true) }
+    static var changes: String { changeSchema(module: false) }
+
+    private static func changeSchema(module: Bool) -> String {
+        let required = module ? #","proposalID""# : ""
+        let property = module ? #""proposalID":{"type":["string","null"]},"# : ""
+        return #"{"type":"object","additionalProperties":false,"required":["message","edits"\#(required)],"properties":{\#(property)"message":{"type":"string"},"edits":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["action","topic","part","value","sources"],"properties":{"action":{"type":"string","enum":["add","rename","move","split","merge","hide","show","pin","unpin","questionType","renameTheme","moveTopic"]},"topic":{"type":"string"},"part":{"type":"string"},"value":{"type":"string"},"sources":{"type":"array","items":\#(page)}}}}}}"#
+    }
 }
