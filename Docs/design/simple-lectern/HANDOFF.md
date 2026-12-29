@@ -4,22 +4,42 @@ You add files and tell Lectern things. It updates itself, says what to do next a
 
 Follow the Lectern design system: https://claude.ai/artifact/Qy1QgQHqu5tUtF2ZxWPBsX; map colours, radii and type to Theme.swift tokens.
 
-Open `index.html` in a browser and click through the black bar on top (the bar is not part of the app). `src/` holds its CSS and script, `screens/` a still of every screen that changes, the UI elements (`Elements*.png`) and the animations (`Anim*.png`). **How it works** and **How it learns** explain the model and are not app screens. The prefilled text and all module data are samples. Typing your own text shows an error locally, because it needs Claude.
+This is the whole design. Where to look:
+- `index.html`: the clickable version. Click through the black bar on top (the bar is not part of the app). `src/` holds its CSS and script.
+- `boards/`: one HTML page per screen, with the exact CSS in `lectern-simple.css`. Animations run. `Elements*` are the UI elements, `Anim*` the animations one by one, large.
+- `screens/`: a picture of every board, same names.
 
-**The screens follow the app on `dev` (f7c00e5).** Whatever is not named below stays exactly as it is in the code; if a drawing and the app differ in a small detail, the app wins. Changed on purpose:
+`HowItWorks` and `HowItLearns` explain the model and are not app screens. The prefilled text and all module data are samples. Typing your own text shows an error locally, because it needs Claude.
+
+**The screens follow the app on `dev` (f7c00e5); the branch includes `dev` up to 990872f.** Whatever is not named below stays exactly as it is in the code; if a drawing and the app differ in a small detail, the app wins. Changed on purpose:
 - Module page: next step, What Lectern knows, one **Add files** button and an **Ask AI** button. Practice material is now **Other files**, in the same box as `PracticeMaterialBox` (dashed when empty), with a type menu per file.
 - Coverage shows why the AI skipped a slide right away, instead of behind "Why skipped?" (only in `index.html`: Make cards, then Coverage).
 - Gone: module instructions, Generate topic map, Apply for map changes, Clicked, learning points.
 
+## Build on the module sidebar that is already on `dev`
+`TopicAskPanel` with `overview: true`, `ModuleLookup` and `ModuleProposal` exist since ba3d740. Extend them, don't build a second sidebar. What changes:
+- **Ask AI** moves from the Lectures heading into the header, beside Module settings (`ModulePage`). Compact mode stays. The empty chat says "Tell or ask anything" and the message box "Tell or ask anything · @ adds files and sources".
+- Telling Lectern something goes in as a note at once, with Undo, never through an **Apply** card. So `instructions` leaves `propose_module_change` and `get_module_settings`, and the sidebar gets a tool that adds, changes and removes notes.
+- Name, exam date, picture, study settings and lecture changes keep their card with **Apply**, as built.
+- **Working steps** while it answers a question come from their own handoff, branch `design/module-sidebar-animations`: small lines such as "Searching your sources". The large reading block here is only for added files, "Noting this down" only for notes. They never show together. Where that handoff shows "Reading your module overview" for `get_module_settings`, keep it. Notes are sent with every question, so reading them is not a step.
+
+## How it learns (`HowItLearns`, `CorrectOnce` to `CorrectAll`)
+Notes come from three places, and all land in the same list with their source:
+1. **You say it** in any Ask AI sidebar, write it with **Add a note**, or let Claude pass it on through MCP.
+2. **Files you add**, such as how an old exam is built.
+3. **Cards you correct with the AI.** After the card is changed, a background step asks: is this wish about all cards, or only this one? Worded for all cards: noted at once. Only this card: remember the wish without showing it. The same wish on a second, different card: noted, with both cards as evidence. A wrong fact: never noted.
+
+Every AI action reads the whole list. Three weeks before the exam, the sidebar on that page says once what is good to tell now (`ThreeWeeks`).
+
 ## Build in four parts: one branch, at least one commit per part, one draft PR to `dev`
-1. **Notes.** Store notes per module (text, source, evidence, removed). Move existing module instructions, see **Moving the module instructions**. Send all notes, plus the card rules, with every AI action: making cards, card edits in lecture chat, Review and Study, answers, topic map, practice writing and grading. Today Ask AI gets no module instructions, and `LectureChatRunner` marks card rules "only for new cards". Build the notes page and telling it things in the sidebar.
+1. **Notes.** Store notes per module (text, source, evidence, removed). Move existing module instructions, see **Moving the module instructions**. Send all notes, plus the card rules, with every AI action: making cards, card edits in lecture chat, Review and Study, answers, topic map, practice writing and grading. Today the lecture, Review and Study chats get no module instructions, the module sidebar only looks them up with a tool, and `LectureChatRunner` marks card rules "only for new cards". Build the notes page and telling it things in the sidebar.
 2. **One way in for files.** One **Add files** button and drop target. The AI picks Lecture, Old exam, Exercises or Background. The module page shows Lectures and Other files, and the next step with its reason. The topic map starts with the first lecture and updates without Apply.
 3. **Learning from corrections.** Remove Clicked, learning points and their card suggestions. Use the same background step to look for lasting wishes. Keep the summary of long chats in `ChatDistillation.swift`.
 4. **After practice and MCP.** Recap with "Comes back", the 3 weeks before the exam, and the MCP tools `get_module_notes` and `add_module_notes`.
 
 Store everything in one schema upgrade and back up the library first. Hide existing learning points, don't delete them.
 
-## Screens (`screens/*.png`, some also `*Dark.png`)
+## Screens (`boards/*.html` and `screens/*.png`, some also `*Dark`)
 - Module page: `ModuleNew`, `ModulePage`, `ModuleTold`, `ExamAdded` (one receipt, one question because two sources disagree), `ExamOther` (typing an own answer), `ExamAnswered`, `ExamUndone`, `SummaryAdded`, `TypeMenu`, `TypeChanged`.
 - Reading a file, step by step: `FileReading`, `FileTopics`, `FileNotes`; a lecture: `LectureReading`, `LectureTopics`, `LectureRead`.
 - Moving the module instructions: `MoveStart`, `MoveRunning`, `MoveFailed` (only as a still), then the hints `MoveTip1`, `MoveTip2`, `MoveTip3`.
@@ -60,7 +80,7 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 
 ## The AI asks a question
 One prompt for every Ask AI sidebar (module, topic map, lecture, Review, Study). More states: https://claude.ai/artifact/88DxAkpjUzMd5DT3aVx4SG. `question()` in `src/app.js`, `.qst` in `src/real.css`.
-- **Tool** `ask_question`: `question`, `options` (2 to 4, each `label` and optional `detail`). One question at a time. The app adds **Other**, the AI never sends it. Add it next to the tools in `ChatSourceToolContract.swift`, for Claude and Codex. Calling it ends the AI's turn and the answer is the next message in the same chat, so no process waits and an open question survives closing the app.
+- **Tool** `ask_question`: `question`, `options` (2 to 4, each `label` and optional `detail`). One question at a time. The app adds **Other**, the AI never sends it. Add it next to the tools in `ChatSourceToolContract.swift` and, for the module and topic map sidebars, to `MapLookup.scopedTools`; for Claude, Codex and the API provider. Calling it ends the AI's turn and the answer is the next message in the same chat, so no process waits and an open question survives closing the app.
 - **When:** only if two readings lead to different results, or a source contradicts a note. Never to collect information before starting.
 - **While it's open** it takes the place of the message box, so nothing else can be typed. A draft in the box is kept and comes back.
 - **One click answers.** Keys 1 to 5 also work when the question has the focus; it takes the focus only if the message box had it. In Review and Study the numbers keep rating the card.
@@ -68,12 +88,13 @@ One prompt for every Ask AI sidebar (module, topic map, lecture, Review, Study).
 - **Skip:** the AI goes on with its best guess and says which. If a source contradicted a note, the note stays.
 - **Afterwards** the question is normal AI text in the chat and the answer a normal message.
 
-## Animations (`src/shared.css`, `src/real.css`)
+## Animations (`src/shared.css`, `src/real.css`; each alone in `boards/Anim*.html`)
 - Reading block, 2.4 s per loop, changes with the step: upright pages `.art3.ab` (`wr`), landscape pages `.art3.sd` (`wr`, `sdn`), topics `.art3.tps` (`scn`, `hit`, 0.4 s apart), notes `.art3.nts` (`scn`, `nw`). `Noting this down` uses the upright one.
 - `Writing your cards`: the app's `GenerationAnimation`, 3.2 s. Thinking: the app's `DrawingLogoMark`, 2.2 s. Reuse both, don't rebuild them.
 - New notes land in the list: `.nt.land`, `land`, 0.3 s ease-out, starts at 0.7 s, 0.26 s between notes.
 - Moving the instructions: `.mva.go` in `src/move.css`, 3.6 s, repeats, 0.55 s between lines (`mvo` leaves the page, `mvi` and `mvu` write the note).
 - The AI asks: `.qst[data-fresh]`, `qup`, slides up 16 px and fades in, 0.28 s. In SwiftUI use the `.snappy(duration: 0.28)` the composer already uses; opacity only with Reduce Motion.
+- The three hints after the move: `.tip` in `src/move.css`, `land`, 0.3 s ease-out.
 - Something gets noted: `.rcp[data-fresh]`, `land`, 0.3 s ease-out.
 - Reading bar: `.track i`, `sl`, 1.3 s, back and forth. Ticks: background 0.15 s.
 - Reduce Motion: none, show the end state.
@@ -83,4 +104,4 @@ One prompt for every Ask AI sidebar (module, topic map, lecture, Review, Study).
 - Adding several files at once gives one receipt for all of them.
 
 ## SwiftUI views and code touched
-`Library/ModuleView.swift`, `Library/PracticeMaterialBox.swift`, `Library/ModuleSettingsSheet.swift`, `Library/TopicController.swift`, `Library/TopicMapScreen.swift`, `Lecture/AskPanel.swift`, `Lecture/ChatMessageView.swift`, `Lecture/LearningPointDrawer.swift`, `Lecture/LectureChatModel.swift`, `Review/ReviewView.swift`, `Practice/PracticeSummary.swift`, `Settings/SettingsView.swift`. Core: `AI/PromptBuilder.swift`, `AI/LectureChatRunner.swift`, `AI/ChatDistillation.swift`, `AI/TopicMapRunner.swift`, `AI/PracticeVariantRunner.swift`, `AI/PracticeGrading.swift`, `Domain/ModuleWorkspace.swift` (`PracticeFile.Kind`), `Persistence/LibraryMCPModuleSettings.swift`, and `LecternTool/LibraryMCPServer.swift`.
+`Library/ModuleView.swift`, `Library/PracticeMaterialBox.swift`, `Library/ModuleSettingsSheet.swift`, `Library/TopicController.swift`, `Library/TopicAskPanel.swift`, `Library/TopicMapScreen.swift`, `Lecture/AskPanel.swift`, `Lecture/ChatMessageView.swift`, `Lecture/LearningPointDrawer.swift`, `Lecture/LectureChatModel.swift`, `Review/ReviewView.swift`, `Practice/PracticeSummary.swift`, `Settings/SettingsView.swift`. Core: `AI/PromptBuilder.swift`, `AI/LectureChatRunner.swift`, `AI/ChatDistillation.swift`, `AI/TopicMapRunner.swift`, `AI/ModuleLookup.swift`, `AI/MapLookup.swift`, `AI/PracticeVariantRunner.swift`, `AI/PracticeGrading.swift`, `Domain/ModuleWorkspace.swift` (`PracticeFile.Kind`), `Persistence/LibraryMCPModuleSettings.swift`, and `LecternTool/LibraryMCPServer.swift`.
