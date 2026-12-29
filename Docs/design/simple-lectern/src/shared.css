@@ -120,7 +120,6 @@ body{background-image:none}
 .hint.ok small{color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .msg{white-space:pre-line;background:var(--inset);border-radius:var(--radius-8);padding:10px 12px;font-size:12.5px;line-height:1.5;max-height:150px;overflow:auto;width:100%}
 .better{padding:18px 24px 20px;display:flex;flex-direction:column;gap:14px}.bt{display:flex;justify-content:space-between;align-items:baseline;gap:6px 16px;flex-wrap:wrap}.bt h2{font-size:18px}
-.picks{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.pick{flex:1 1 220px;max-width:340px;display:flex;flex-direction:column;text-align:left;border:1px solid var(--border-strong);border-radius:var(--radius-8);background:none;padding:10px 14px}.pick b{font-size:15px;font-weight:600}.pick span{font-size:13px;color:var(--quiet)}.pick:hover{border-color:var(--ink)}.picks .lnk{padding:8px 10px}
 .cl{display:flex;justify-content:space-between;gap:12px}
 @media(max-width:760px){.bgrid{grid-template-columns:minmax(0,1fr)}}
 .nt.new{background:none;margin-inline:0;padding-inline:0;border-top-color:var(--border);border-radius:0}.nt.new .src{color:var(--ai)}.nt.new .src::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ai);margin-right:6px;vertical-align:1px}
@@ -134,7 +133,6 @@ body{background-image:none}
 .ai{line-height:1.55}.ai ul,.bn ul{margin:6px 0 0;padding-left:18px}
 .bn{font-size:13.5px}.bn .lk{display:flex;gap:14px;margin-top:6px}.bn .lnk{font-size:13px}.cl{font-size:14px}
 .ebn{background:var(--bad-wash);color:var(--bad);border-radius:var(--radius-8);padding:11px 14px}
-.log .picks{flex-direction:column;align-items:stretch;gap:6px;margin-top:-4px}.log .pick{flex:none;max-width:none;padding:9px 12px}.log .pick b{font-size:13.5px}.log .pick span{font-size:12.5px}
 .tk{display:inline-flex;width:18px;height:18px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--border-strong);align-items:center;justify-content:center;margin-right:10px;vertical-align:-3px;color:var(--on-accent);transition:background .15s}.tk svg{visibility:hidden}.tk.ok{background:var(--accent);box-shadow:none}.tk.ok svg{visibility:visible}
 .none{border-top:0;padding:0}.grp h2:has(.tk)+.none{padding-left:28px}
 .cc{padding:16px 24px;display:flex;gap:12px 20px;align-items:center;justify-content:space-between;flex-wrap:wrap;font-size:13.5px}.cc>div{flex:1 1 260px}

@@ -272,15 +272,22 @@ function item(m, i) {
     case 'cdone': return m.off ? '<p class="und">Changes undone</p>' : `<div class="blk edt"><b class="chh">Edited ${chip2(m.n)}</b><p class="ef">${diff(m.o.f, m.c.f)}</p><p class="eb">${diff(m.o.b, m.c.b)}</p><footer><span class="apl">${I.ok}Applied · to review</span><button type="button" class="btn qt" data-undo="${i}">Undo</button></footer></div>`;
     case 'stop': return '<p class="und">Stopped</p>';
     case 'err': return `<div class="ebn" role="alert"><b>AI couldn’t finish</b><p>${esc(m.t)}</p></div>`;
-    case 'ask': return `<div class="ai">${esc(m.q)}</div>${m.end ? '' : `<div class="picks">${m.a.map((o, k) => `<button type="button" class="pick" data-pick="${i} ${k}"><b>${esc(o[0])}</b>${o[1] ? `<span>${esc(o[1])}</span>` : ''}</button>`).join('')}</div>`}`;
+    case 'ask': return m.end ? `<div class="ai">${esc(m.q)}</div>${m.sk ? '<p class="und">Skipped</p>' : ''}` : ''; // open: it stands where the message box is, see question()
   }
+}
+const openAsk = () => S.busy ? -1 : S.log.findIndex(m => m.k === 'ask' && !m.end);
+function question(i) {
+  const m = S.log[i], n = m.a.length;
+  return `<div class="qst" role="group" aria-label="Question"${m.seen ? '' : ' data-fresh'}><div class="qh"><p>${esc(m.q)}</p><button type="button" class="lnk q" data-noask="${i}">Skip</button></div>
+  <div class="picks">${m.a.map((o, k) => `<button type="button" class="pick" data-pick="${i} ${k}">${key(k + 1)}<b>${esc(o[0])}</b>${o[1] ? `<span>${esc(o[1])}</span>` : ''}</button>`).join('')}
+  ${m.own ? `<div class="pick own">${key(n + 1)}<textarea id="own" rows="1" aria-label="Your answer" placeholder="Type your answer">${esc(m.od || '')}</textarea><button type="button" class="send" data-own="${i}" aria-label="Send answer" ${m.od?.trim() ? '' : 'disabled'}>${I.up}</button></div>` : `<button type="button" class="pick" data-other="${i}">${key(n + 1)}<b>Other</b></button>`}</div></div>`;
 }
 const EMPTY = () => S.v === 'review' && card() ? [`Review · Card ${card().n} · Slide ${card().s}`, `Ask about card ${card().n}`, 'Ask about it, or tell it what to change on the card.'] : S.v === 'review' ? ['Review · 03 Inventory valuation', 'Ask about this lecture', 'Ask about the material in this lecture.'] : S.v === 'lecture' ? [`Prepare · Slide ${S.sl}`, `Ask about slide ${S.sl}`, 'Ask about this slide or how it connects to the lecture.'] : S.v === 'map' ? [`Topic map · ${hasLec() ? 5 : 4} lectures`, 'Ask about your topics', 'Ask what to focus on, or tell it what to change on the map.'] : [`Module · ${MODULE}`, 'Tell or ask anything', 'Heard something new about the exam? Just write it here.'];
 function chat() {
-  const rv = S.v === 'review' && card(), lec = S.v === 'lecture' || S.v === 'review', stop = canStop(), sl = rv && S.rt === 'slide', e = EMPTY();
+  const rv = S.v === 'review' && card(), lec = S.v === 'lecture' || S.v === 'review', stop = canStop(), sl = rv && S.rt === 'slide', e = EMPTY(), qi = openAsk();
   const cards = S.v === 'lecture' && isMake(S.draft), chips = cards ? `<span class="cp ai">${I.ok}${ticked()} ticked slides</span>` : rv ? `<span class="cp">Card ${card().n}</span><span class="cp">Slide ${card().s}</span>` : S.v === 'lecture' ? `<span class="cp">Slide ${S.sl}</span>` : '';
   return `<aside class="chat" aria-label="Ask AI"><header>${rv ? `<button type="button" class="tab${sl ? '' : ' on'}" data-go="rai">${R.spark}AI</button><button type="button" class="tab${sl ? ' on' : ''}" data-go="rslide">${R.slide}Slide</button>` : `<span class="tab on">${R.spark}Ask AI</span>`}<span class="tls"><i title="Earlier chats">${R.hist}</i><i title="New chat">${R.edit}</i></span></header>${sl ? `<div class="ssl"><button type="button" class="lnk q un" disabled>Edit source slides</button><div class="th">${slide(card().s)}</div><p><b>Slide ${card().s}</b><button type="button" class="lnk un" data-prep="${card().s}">Prepare</button></p></div>` : `<div class="log" id="log">${S.log.map(item).join('') || `<div class="emp"><span>${mark(19)}</span><p class="eyebrow">${e[0]}</p><h2>${e[1]}</h2><p>${e[2]}</p></div>`}</div>
-  <div class="comp">${tip(2)}${chips ? `<div class="chips">${chips}</div>` : ''}<div class="crow"><textarea id="msg" rows="${S.sc === 'first' && !count() ? 8 : Math.min(8, Math.max(1, Math.ceil(S.draft.length / 36)))}" aria-label="Message" placeholder="${stop ? 'Ask a follow-up' : lec ? '@ adds slides, cards, lectures' : S.v === 'map' ? 'Ask about topics · @ adds files' : 'Tell or ask anything · @ adds files'}">${esc(S.draft)}</textarea>${stop ? `<button type="button" class="send" data-do="stop" aria-label="Stop">${R.stop}</button>` : `<button type="button" class="send" data-do="send" aria-label="Send" ${S.busy ? 'disabled' : ''}>${I.up}</button>`}</div></div>`}</aside>`;
+  ${qi > -1 ? question(qi) : `<div class="comp">${tip(2)}${chips ? `<div class="chips">${chips}</div>` : ''}<div class="crow"><textarea id="msg" rows="${S.sc === 'first' && !count() ? 8 : Math.min(8, Math.max(1, Math.ceil(S.draft.length / 36)))}" aria-label="Message" placeholder="${stop ? 'Ask a follow-up' : lec ? '@ adds slides, cards, lectures' : S.v === 'map' ? 'Ask about topics · @ adds files' : 'Tell or ask anything · @ adds files'}">${esc(S.draft)}</textarea>${stop ? `<button type="button" class="send" data-do="stop" aria-label="Stop">${R.stop}</button>` : `<button type="button" class="send" data-do="send" aria-label="Send" ${S.busy ? 'disabled' : ''}>${I.up}</button>`}</div></div>`}`}</aside>`;
 }
 const isMake = t => /\b(make|write|create)\b.*\bcards?\b/i.test(t);
 
@@ -490,9 +497,12 @@ addEventListener('click', async e => {
   if (d.add) { const n = S.notes.find(x => !x.t.trim()) || { ...N(d.add, ''), own: true }; if (!S.notes.includes(n)) S.notes.push(n); render(); return $('#t-' + n.id).focus(); } // written where you clicked, below the list; one empty note at a time
   if (d.ev !== undefined) { const n = S.notes.find(n => n.id === id); n.open = !n.open; return render(); }
   if (d.undo) { if (S.busy) return; const m = S.log[d.undo]; m.off = true; if (m.k === 'added') { S.cards = []; S.made = S.just = false; S.at = 0; return render(); } if (m.k === 'cdone') { const c = S.cards.find(c => c.n === m.n); if (c) Object.assign(c, m.o); return render(); } if (m.k === 'learn') { S.gone.push(m.t); S.notes = S.notes.filter(n => n.t !== m.t); return render(); } S.notes = m.before; if (m.files) S.files = m.files; S.log = S.log.filter(x => x.k !== 'ask' || x.end); return render(); }
-  if (d.pick) {
+  if (d.other) { S.log[d.other].own = true; render(); return $('#own').focus(); }
+  if (d.noask) { const m = S.log[d.noask]; m.end = m.sk = true; S.log.push({ k: 'ai', t: 'OK, what you told me stays as it is.' }); return finish(); }
+  if (d.pick || d.own) {
     if (S.busy) return;
-    const [i, k] = d.pick.split(' '), m = S.log[i], o = m.a[k]; m.end = true;
+    const [i, k] = (d.pick || d.own).split(' '), m = S.log[i], own = m.od?.trim();
+    const o = d.pick ? m.a[k] : [own, '', [own, 'You'], 'Got it. I go by that from now on.', m.a.find(x => x[4])?.[4]]; m.end = true;
     S.log.push({ k: 'me', t: o[0] }); S.notes.forEach(n => n.isNew = false);
     if (o[2]) { const n = o[4] ? S.notes.find(x => x.id === o[4]) : S.notes.find(x => /LIFO/.test(x.t)); n ? Object.assign(n, { t: o[2][0], s: o[2][1], isNew: true }) : S.notes.push({ ...N('exam', ...o[2]), isNew: true }); }
     if (o[3]) S.log.push({ k: 'ai', t: o[3] });
@@ -528,7 +538,7 @@ addEventListener('click', async e => {
 });
 addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'sn') S.sn[S.sl] = t.value; else if (t.id === 'msg') { S.draft = t.value; document.querySelectorAll('[data-tk]').forEach(x => x.classList.toggle('ok', GROUPS[x.dataset.tk][2].test(S.draft))); }
+  if (t.id === 'own') { S.log[openAsk()].od = t.value; $('[data-own]').disabled = !t.value.trim(); } else if (t.id === 'sn') S.sn[S.sl] = t.value; else if (t.id === 'msg') { S.draft = t.value; document.querySelectorAll('[data-tk]').forEach(x => x.classList.toggle('ok', GROUPS[x.dataset.tk][2].test(S.draft))); }
   else if (t.dataset.note !== undefined) { S.notes.find(n => n.id === t.closest('[data-id]').dataset.id).t = t.value; t.parentNode.dataset.v = t.value; }
 });
 addEventListener('keydown', e => {
@@ -537,4 +547,12 @@ addEventListener('keydown', e => {
     if (k === 'good' || k === 'bad') { if (!S.test || S.shown) { card().v = k === 'good' ? 1 : 2; render(); } return; }
     if (k) { if (!S.busy) goCard(S.at + (k === 'next' ? 1 : -1)); return; }
     if (e.key === ' ' && S.test && !S.shown && e.target.tagName !== 'BUTTON') { e.preventDefault(); S.shown = true; return render(); }
-  } if (e.key === 'Escape' && S.menu > -1) { S.menu = -1; return render(); } if (e.target.dataset?.note !== undefined && e.key === 'Enter') { e.preventDefault(); return e.target.blur(); } if (e.target.id === 'msg' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (S.draft.trim() && !S.busy) send(S.draft.trim()); } });
+  } if (e.key === 'Escape' && S.menu > -1) { S.menu = -1; return render(); }
+  if (e.target.id === 'own') {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('[data-own]').click(); }
+    if (e.key === 'Escape') { const m = S.log[openAsk()]; m.own = false; render(); $('[data-other]').focus(); }
+    return;
+  }
+  // numbers answer only while nothing else on the page uses them
+  if ($('.qst') && /^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !/TEXTAREA|INPUT/.test(e.target.tagName) && (S.v !== 'review' || e.target.closest('.qst'))) { e.preventDefault(); return $('.picks').children[e.key - 1]?.click(); }
+ if (e.target.dataset?.note !== undefined && e.key === 'Enter') { e.preventDefault(); return e.target.blur(); } if (e.target.id === 'msg' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (S.draft.trim() && !S.busy) send(S.draft.trim()); } });

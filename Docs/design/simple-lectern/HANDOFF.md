@@ -20,7 +20,7 @@ Open `index.html` in a browser and click through the black bar on top (the bar i
 Store everything in one schema upgrade and back up the library first. Hide existing learning points, don't delete them.
 
 ## Screens (`screens/*.png`, some also `*Dark.png`)
-- Module page: `ModuleNew`, `ModulePage`, `ModuleTold`, `ExamAdded` (one receipt, one question because two sources disagree), `ExamAnswered`, `ExamUndone`, `SummaryAdded`, `TypeMenu`, `TypeChanged`.
+- Module page: `ModuleNew`, `ModulePage`, `ModuleTold`, `ExamAdded` (one receipt, one question because two sources disagree), `ExamOther` (typing an own answer), `ExamAnswered`, `ExamUndone`, `SummaryAdded`, `TypeMenu`, `TypeChanged`.
 - Reading a file, step by step: `FileReading`, `FileTopics`, `FileNotes`; a lecture: `LectureReading`, `LectureTopics`, `LectureRead`.
 - Moving the module instructions: `MoveStart`, `MoveRunning`, `MoveFailed` (only as a still), then the hints `MoveTip1`, `MoveTip2`, `MoveTip3`.
 - What Lectern knows: `FirstTime` (a line only gets a tick when the message covers it, clicking it does nothing), `Noting`, `Noted`, `AddNoteEmpty`, `AddNote`, `NoteChanged`, `Evidence`, `FilledByClaude` (through MCP, one Undo for all), `ThreeWeeks`, `ThreeWeeksTold`.
@@ -31,7 +31,7 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 ## Rules
 - Lectern **never** asks what it should know before it starts, also with no notes at all.
 - Notes go in directly. One upload or message gives one receipt with one Undo. A removed or undone note never comes back by itself.
-- Lectern never overwrites what the student said. If a source contradicts it, the sidebar asks, with the options as buttons.
+- Lectern never overwrites what the student said. If a source contradicts it, the sidebar asks (see "The AI asks a question").
 - A correction always changes the card first. It becomes a note at once if it is worded for every card, or when the same wish comes on a second, different card. Wrong facts and single-card wishes never do. `RULES2` in `src/app.js` is a starting point for the prompt.
 - **Add a note** opens an empty note with the cursor in it at the bottom of the list, right above the button. Return finishes it. Notes you write there stay below the others, which are newest first. Only one empty note at a time, and it disappears if left empty.
 - **Adding any file** keeps you on the module page and opens Ask AI with the reading block. Until step 1 is done Lectern doesn't know what the file is, so every file starts with the same three steps, and its row loads in **Other files**. If step 1 says it is a lecture, the row moves up to the lectures and keeps loading there. An exam never shows up in the lectures.
@@ -58,11 +58,22 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 - The three hints come once in total, not per module. There is no Undo here; single notes can be changed or removed.
 - MCP: `instructions` in the module settings tools is read-only until the module is moved, then empty, with a pointer to `get_module_notes`.
 
+## The AI asks a question
+One prompt for every Ask AI sidebar (module, topic map, lecture, Review, Study). More states: https://claude.ai/artifact/88DxAkpjUzMd5DT3aVx4SG. `question()` in `src/app.js`, `.qst` in `src/real.css`.
+- **Tool** `ask_question`: `question`, `options` (2 to 4, each `label` and optional `detail`). One question at a time. The app adds **Other**, the AI never sends it. Add it next to the tools in `ChatSourceToolContract.swift`, for Claude and Codex. Calling it ends the AI's turn and the answer is the next message in the same chat, so no process waits and an open question survives closing the app.
+- **When:** only if two readings lead to different results, or a source contradicts a note. Never to collect information before starting.
+- **While it's open** it takes the place of the message box, so nothing else can be typed. A draft in the box is kept and comes back.
+- **One click answers.** Keys 1 to 5 also work when the question has the focus; it takes the focus only if the message box had it. In Review and Study the numbers keep rating the card.
+- **Other** turns into a text field in the same place. Return sends, Shift-Return makes a new line, Esc goes back. The other options stay clickable.
+- **Skip:** the AI goes on with its best guess and says which. If a source contradicted a note, the note stays.
+- **Afterwards** the question is normal AI text in the chat and the answer a normal message.
+
 ## Animations (`src/shared.css`, `src/real.css`)
 - Reading block, 2.4 s per loop, changes with the step: upright pages `.art3.ab` (`wr`), landscape pages `.art3.sd` (`wr`, `sdn`), topics `.art3.tps` (`scn`, `hit`, 0.4 s apart), notes `.art3.nts` (`scn`, `nw`). `Noting this down` uses the upright one.
 - `Writing your cards`: the app's `GenerationAnimation`, 3.2 s. Thinking: the app's `DrawingLogoMark`, 2.2 s. Reuse both, don't rebuild them.
 - New notes land in the list: `.nt.land`, `land`, 0.3 s ease-out, starts at 0.7 s, 0.26 s between notes.
 - Moving the instructions: `.mva.go` in `src/move.css`, 3.6 s, repeats, 0.55 s between lines (`mvo` leaves the page, `mvi` and `mvu` write the note).
+- The AI asks: `.qst[data-fresh]`, `qup`, slides up 16 px and fades in, 0.28 s. In SwiftUI use the `.snappy(duration: 0.28)` the composer already uses; opacity only with Reduce Motion.
 - Something gets noted: `.rcp[data-fresh]`, `land`, 0.3 s ease-out.
 - Reading bar: `.track i`, `sl`, 1.3 s, back and forth. Ticks: background 0.15 s.
 - Reduce Motion: none, show the end state.
