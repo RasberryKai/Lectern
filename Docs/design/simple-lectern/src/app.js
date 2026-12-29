@@ -134,7 +134,7 @@ function briefView() {
   const none = !count();
   return page(`<div class="col"><header class="lead"><button type="button" class="btn ic" data-do="module" aria-label="Back to the module">${I.back}</button><div><h1>What Lectern knows</h1><p>About your exam and how you learn. Every card, answer and practice task in ${MODULE} follows all of it.</p></div></header>
   ${S.claude ? `<div class="bn cl"><b>Claude added ${S.notes.filter(n => n.isNew).length} notes</b><button type="button" class="lnk q" data-do="unclaude">Undo</button></div>` : ''}
-  <section class="panel grp">${none ? `<h2>Good to tell</h2>${Object.entries(GROUPS).map(([k, [t, q, r]]) => `<div class="gt"><i class="tk${r.test(S.draft) ? ' ok' : ''}" data-tk="${k}">${I.tick}</i><div><b>${t}</b><p class="q">${q}</p></div></div>`).join('')}` : `${[...S.notes].reverse().map(noteRow).join('')}<button type="button" class="addn" data-add="exam">Add a note</button>`}</section>
+  <section class="panel grp">${none ? `<h2>Good to tell</h2>${Object.entries(GROUPS).map(([k, [t, q, r]]) => `<div class="gt"><i class="tk${r.test(S.draft) ? ' ok' : ''}" data-tk="${k}">${I.tick}</i><div><b>${t}</b><p class="q">${q}</p></div></div>`).join('')}` : `${[...S.notes.filter(n => !n.own).reverse(), ...S.notes.filter(n => n.own)].map(noteRow).join('')}<button type="button" class="addn" data-add="exam">Add a note</button>`}</section>
   ${none ? `<div class="panel cc"><div><b>Already told Claude all this?</b><p class="q">Copy a message that tells Claude to pass it on through the Lectern tools.</p></div><button type="button" class="btn" data-do="copy">${S.copied ? 'Copied' : 'Copy for Claude'}</button></div>` : ''}</div>`, chat());
 }
 const lectureView = () => `${strip()}<div class="app full"><div><div class="lbar"><button type="button" class="btn ic" data-do="module" aria-label="Back to the module">${I.back}</button><b>03 Inventory valuation</b></div><div class="lec"><div class="stg"><div class="slide"><h2>Inventory valuation methods</h2><table><tr><td>FIFO</td><td>Oldest units are sold first</td></tr><tr><td>Weighted average</td><td>Every unit costs the same average</td></tr><tr><td>LIFO</td><td>Newest units are sold first</td></tr></table></div></div>${chat()}</div></div></div>`;
@@ -305,9 +305,9 @@ addEventListener('click', async e => {
   if (d.mode) { S.mode = d.mode; return render(); }
   if (d.skip) { S.off[d.skip] = !S.off[d.skip]; return render(); }
   if (d.del !== undefined) { S.notes = S.notes.filter(n => n.id !== id); return render(); }
-  if (d.add) { const n = N(d.add, ''); S.notes.push(n); render(); return $('#t-' + n.id).focus(); }
+  if (d.add) { const n = S.notes.find(x => !x.t.trim()) || { ...N(d.add, ''), own: true }; if (!S.notes.includes(n)) S.notes.push(n); render(); return $('#t-' + n.id).focus(); } // written where you clicked, below the list; one empty note at a time
   if (d.ev !== undefined) { const n = S.notes.find(n => n.id === id); n.open = !n.open; return render(); }
-  if (d.undo) { if (S.busy) return; const m = S.log[d.undo]; m.off = true; if (m.k === 'learn') { S.gone.push(m.t); S.notes = S.notes.filter(n => n.t !== m.t); return render(); } S.notes = m.before; if (m.files) S.files = m.files; S.log.forEach(x => { if (x.k === 'ask') x.end = true; }); return render(); }
+  if (d.undo) { if (S.busy) return; const m = S.log[d.undo]; m.off = true; if (m.k === 'learn') { S.gone.push(m.t); S.notes = S.notes.filter(n => n.t !== m.t); return render(); } S.notes = m.before; if (m.files) S.files = m.files; S.log = S.log.filter(x => x.k !== 'ask' || x.end); return render(); }
   if (d.pick) {
     if (S.busy) return;
     const [i, k] = d.pick.split(' '), m = S.log[i], o = m.a[k]; m.end = true;
@@ -318,7 +318,7 @@ addEventListener('click', async e => {
   }
   switch (d.do) {
     case 'send': if (S.draft.trim() && !S.busy) send(S.draft.trim()); return;
-    case 'module': run++; S.reading = false; S.log = S.log.filter(m => !/run|think/.test(m.k)); S.busy = false; S.v = S.sc = 'module'; S.draft = ''; S.script = []; S.at = 0; render(); return scrollTo(0, 0);
+    case 'module': run++; S.reading = false; S.log = S.log.filter(m => !/run|think/.test(m.k)); S.busy = false; S.v = S.sc = 'module'; S.notes = S.notes.filter(n => n.t.trim()); S.draft = ''; S.script = []; S.at = 0; render(); return scrollTo(0, 0);
     case 'open': if (S.busy) return; S.v = 'brief'; S.draft = ''; S.script = []; return show();
     case 'next': case 'prev': if (S.busy) return; S.at += d.do === 'next' ? 1 : -1; S.draft = S.script[0] && REVIEW.indexOf(S.script[0]) === S.at ? S.script[0].text : ''; return render();
     case 'brief': if (S.busy) return; S.v = 'brief'; return show();
@@ -337,4 +337,4 @@ addEventListener('input', e => {
   if (t.id === 'msg') { S.draft = t.value; document.querySelectorAll('[data-tk]').forEach(x => x.classList.toggle('ok', GROUPS[x.dataset.tk][2].test(S.draft))); }
   else if (t.dataset.note !== undefined) { S.notes.find(n => n.id === t.closest('[data-id]').dataset.id).t = t.value; t.parentNode.dataset.v = t.value; }
 });
-addEventListener('keydown', e => { if (e.key === 'Escape' && S.menu > -1) { S.menu = -1; return render(); } if (e.target.id === 'msg' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (S.draft.trim() && !S.busy) send(S.draft.trim()); } });
+addEventListener('keydown', e => { if (e.key === 'Escape' && S.menu > -1) { S.menu = -1; return render(); } if (e.target.dataset?.note !== undefined && e.key === 'Enter') { e.preventDefault(); return e.target.blur(); } if (e.target.id === 'msg' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (S.draft.trim() && !S.busy) send(S.draft.trim()); } });

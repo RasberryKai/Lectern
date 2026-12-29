@@ -46,7 +46,7 @@
 .rec{max-width:720px!important;display:flex;flex-direction:column;gap:20px;padding-top:12px}
 .rec .panel{padding:6px 24px}.rr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 20px;padding:14px 0;border-top:1px solid var(--border);align-items:center}.rr:first-child{border-top:0}
 .rr b{font-size:15.5px;font-weight:600}.rr .q{font-size:14px;grid-column:1}.rr .w{grid-row:1/3;grid-column:2;font-size:14px;text-align:right;white-space:nowrap;display:flex;gap:12px;align-items:center}
-.rr.off b,.rr.off .q{text-decoration:line-through;color:var(--faint)}
+.rr.off b,.rr.off>.q{text-decoration:line-through;color:var(--faint)}
 .rec h2{margin-bottom:-6px}.rec .bt1{display:flex;justify-content:flex-end}
 @media(max-width:900px){.flow{grid-template-columns:minmax(0,1fr)}.ar{padding:6px 0;transform:rotate(90deg)}.flow .c{grid-template-rows:auto}.back{grid-column:1;padding:16px 4px 0}}
 @media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}.mx thead{display:none}.mx tr{display:grid;padding:12px 18px;border-top:1px solid var(--border)}.mx tr:first-child{border-top:0}.mx th,.mx td,.mx tbody th{border:0;padding:4px 0}.mx td.no{display:none}.mx td::before{content:attr(data-l) ": ";font-weight:600}.mx td.nw{padding:4px 8px;margin:2px -8px;border-radius:4px}.next{padding:18px 20px}.rec .panel{padding:4px 16px}.files .tr .s{display:none}}

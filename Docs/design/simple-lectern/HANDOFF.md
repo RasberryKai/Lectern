@@ -4,7 +4,7 @@ You add files and tell Lectern things. It updates itself, says what to do next a
 
 Follow the Lectern design system: https://claude.ai/artifact/Qy1QgQHqu5tUtF2ZxWPBsX; map colours, radii and type to Theme.swift tokens.
 
-Open `index.html` in a browser and click through the black bar on top (the bar is not part of the app). `src/` holds its CSS and script, `screens/` stills. **How it works** and **How it learns** explain the model and are not app screens. The prefilled text and all module data are samples. Typing your own text shows an error locally, because it needs Claude.
+Open `index.html` in a browser and click through the black bar on top (the bar is not part of the app). `src/` holds its CSS and script, `screens/` a still of every screen and state, the UI elements (`Elements*.png`) and the animations (`Anim*.png`). **How it works** and **How it learns** explain the model and are not app screens. The prefilled text and all module data are samples. Typing your own text shows an error locally, because it needs Claude.
 
 ## Build in four parts: one branch, at least one commit per part, one draft PR to `dev`
 1. **Notes.** Store notes per module (text, source, evidence, removed). Turn existing module instructions into notes, one per line, source "Module instructions". Send all notes, plus the card rules, with every AI action: making cards, card edits in lecture chat, Review and Study, answers, topic map, practice writing and grading. Today Ask AI gets no module instructions, and `LectureChatRunner` marks card rules "only for new cards". Build the notes page and telling it things in the sidebar.
@@ -14,22 +14,20 @@ Open `index.html` in a browser and click through the black bar on top (the bar i
 
 Store everything in one schema upgrade and back up the library first. Hide existing learning points, don't delete them.
 
-## Screens
-- `Module page`: next step, Topics, What Lectern knows, Lectures, Other files.
-- `First time`: the empty notes page. Five things that are good to tell. A line only gets a tick when the message covers it. Clicking a line does nothing.
-- `Make cards`: starts at once and says what it skipped and why.
-- `Correct cards`: send the prefilled text on each card to see what gets noted.
-- `Add an old exam`: reading, one receipt with one Undo, and a question because two sources disagree.
-- `Add a summary`: the type menu on Other files.
-- `After practice`: what got better and what comes back. "Skip it" can be undone.
-- `3 weeks before`: the sidebar lists what is still missing.
-- `Filled by Claude`: notes that arrived through MCP, with one Undo for all.
+## Screens (`screens/*.png`, some also `*Dark.png`)
+- Module page: `ModuleNew`, `ModulePage`, `ModuleTold`, `FileReading`, `ExamAdded` (one receipt, one question because two sources disagree), `ExamAnswered`, `ExamUndone`, `SummaryAdded`, `TypeMenu`, `TypeChanged`.
+- What Lectern knows: `FirstTime` (a line only gets a tick when the message covers it, clicking it does nothing), `Noting`, `Noted`, `AddNoteEmpty`, `AddNote`, `NoteChanged`, `Evidence`, `FilledByClaude` (through MCP, one Undo for all), `ThreeWeeks`, `ThreeWeeksTold`.
+- Making cards: `CardsStart`, `CardsWriting`, `CardsMade` (says what it skipped and why), `CardsNoNotes`, `CardsTold`.
+- Correcting cards: `CorrectStart`, `Thinking`, `CorrectOnce`, `CorrectTwice`, `NoteUndone`, `CorrectFact`, `CorrectAll`.
+- After practice: `AfterPractice`, `AfterPracticeSkipped` ("Skip it" can be undone).
 
 ## Rules
 - Lectern **never** asks what it should know before it starts, also with no notes at all.
 - Notes go in directly. One upload or message gives one receipt with one Undo. A removed or undone note never comes back by itself.
 - Lectern never overwrites what the student said. If a source contradicts it, the sidebar asks, with the options as buttons.
 - A correction always changes the card first. It becomes a note at once if it is worded for every card, or when the same wish comes on a second, different card. Wrong facts and single-card wishes never do. `RULES2` in `src/app.js` is a starting point for the prompt.
+- **Add a note** opens an empty note with the cursor in it at the bottom of the list, right above the button. Return finishes it. Notes you write there stay below the others, which are newest first. Only one empty note at a time, and it disappears if left empty.
+- Undoing an upload also removes its open question.
 - Existing cards never change because of a new note. Cards edited by hand don't create notes.
 - Only lectures create topics. Background files make topic explanations clearer and may add exam tips, but never go into making cards.
 - A missed task caused by a forgotten fact brings back the matching card. Otherwise a new task comes next time.
