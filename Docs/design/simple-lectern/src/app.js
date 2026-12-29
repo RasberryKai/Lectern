@@ -44,15 +44,15 @@ const STEPS = { text: 'Lea says you have to write down every step in the calcula
 // Review: every correction changes the card. Only a lasting wish also reaches the brief.
 const CARDS = [
   { n: 4, f: 'Why does FIFO show a higher profit when prices rise?', b: 'FIFO assumes that the oldest units are sold first. When prices rise, those oldest units were the cheapest ones, so cost of goods sold is lower than with other methods, and a lower cost of goods sold leads to a higher gross profit and also a higher net profit.' },
-  { n: 9, f: 'What happens to ending inventory under FIFO when prices rise?', b: 'Under FIFO, the units left at the end of the period are the ones bought most recently. Because prices went up during the period, these are the most expensive units, which means the ending inventory on the balance sheet is higher.' },
-  { n: 12, f: 'A company buys 100 units at €10 and 100 at €14. What is the weighted average cost?', b: '€11 per unit.' },
-  { n: 15, f: 'When was IAS 2 first issued, and how does it value inventory?', b: 'In 1975. At the lower of cost and net realisable value.' }
+  { n: 5, f: 'What happens to ending inventory under FIFO when prices rise?', b: 'Under FIFO, the units left at the end of the period are the ones bought most recently. Because prices went up during the period, these are the most expensive units, which means the ending inventory on the balance sheet is higher.' },
+  { n: 6, f: 'A company buys 100 units at €10 and 100 at €14. What is the weighted average cost?', b: '€11 per unit.' },
+  { n: 7, f: 'When was IAS 2 first issued, and how does it value inventory?', b: 'In 1975. At the lower of cost and net realisable value.' }
 ];
 const REVIEW = [
   { text: 'Too long. One sentence is enough.', card: { b: 'The oldest, cheapest units count as sold, so costs are lower and profit is higher.' } },
-  { text: 'Same here, just one sentence please.', card: { b: 'It is higher, because the newest and most expensive units are left.' }, learn: { g: 'cards', t: 'Answers are one sentence.', ev: [[4, 'One sentence is enough.'], [9, 'just one sentence please.']] } },
+  { text: 'Same here, just one sentence please.', card: { b: 'It is higher, because the newest and most expensive units are left.' }, learn: { g: 'cards', t: 'Answers are one sentence.', ev: [[4, 'One sentence is enough.'], [5, 'just one sentence please.']] } },
   { text: 'That’s wrong, it’s €12.', card: { b: '€12 per unit.' }, reply: 'You’re right. 200 units cost €2,400, so €12 each.' },
-  { text: 'Years aren’t important, focus on how it works.', card: { f: 'How does IAS 2 value inventory?', b: 'At the lower of cost and net realisable value.' }, learn: { g: 'cards', t: 'Don’t ask for years. Ask how it works.', ev: [[15, 'Years aren’t important, focus on how it works.']] } }
+  { text: 'Years aren’t important, focus on how it works.', card: { f: 'How does IAS 2 value inventory?', b: 'At the lower of cost and net realisable value.' }, learn: { g: 'cards', t: 'Don’t ask for years. Ask how it works.', ev: [[7, 'Years aren’t important, focus on how it works.']] } }
 ];
 const start = () => [...FIRST.add(), ...EXAM.add()], later = () => [...start().map(n => /90 minutes/.test(n.t) ? { ...n, t: 'The exam is 120 minutes.' } : n), ...LATER.add()];
 
@@ -64,30 +64,74 @@ const SCENES = {
   idea: ['How it works', () => ({ v: 'idea', mode: 'then' })],
   learn: ['How it learns', () => ({ v: 'learn' })],
   module: ['Module page', () => ({ v: 'module', wk: 12, notes: PRE(), script: [LATER] })],
-  first: ['First time', () => ({ v: 'brief', wk: 13, files: [], script: [FIRST, LATER], log: [{ k: 'ai', t: `Tell me what you’ve heard so far, one line is enough. You can add more any time.` }] })],
+  first: ['First time', () => ({ ask: true, v: 'brief', wk: 13, files: [], script: [FIRST, LATER], log: [{ k: 'ai', t: `Tell me what you’ve heard so far, one line is enough. You can add more any time.` }] })],
   lecture: ['Make cards', () => ({ v: 'lecture', wk: 12, files: [], notes: PRE(), script: [{ text: 'Make cards from the ticked slides.' }, STEPS] })],
-  review: ['Correct cards', () => ({ v: 'review', wk: 10, made: true, notes: PRE(), script: [...REVIEW], cards: CARDS.map(c => ({ ...c })), at: 0, cues: [], gone: [] })],
+  review: ['Correct cards', () => ({ v: 'review', wk: 10, made: true, notes: PRE(), script: [...REVIEW], ask: true, cards: deck().map(c => ({ ...c, v: c.n < 4 ? 1 : 0 })), at: 3 })],
   exam: ['Add an old exam', () => ({ v: 'module', wk: 10, made: true, notes: PRE(), script: [LATER] })],
   summary: ['Add a summary', () => ({ v: 'module', wk: 9, made: true, notes: start(), files: [EXAM_F(), SHEET()], script: [LATER] })],
   recap: ['After practice', () => ({ v: 'recap', wk: 8, made: true, notes: start(), files: [EXAM_F(), SHEET()] })],
-  last: ['3 weeks before', () => ({ v: 'brief', wk: 3, made: true, done: true, notes: later(), files: [EXAM_F(), SHEET()], script: [LAST], log: [{ k: 'ai', t: 'Three weeks to go. If you’ve heard any of this by now, just write it here:', l: ['What you can bring', 'Whether wrong ticks cost points', 'What your professor stressed at the end'] }] })],
-  claude: ['Filled by Claude', () => { const n = [...FIRST.add(), ...LAST.add()].map(x => ({ ...x, s: x.s === 'You' ? 'You, via Claude' : x.s + ', via Claude', isNew: true })); return { v: 'brief', wk: 8, made: true, notes: n, claude: true, script: [LATER] }; }]
+  last: ['3 weeks before', () => ({ ask: true, v: 'brief', wk: 3, made: true, done: true, notes: later(), files: [EXAM_F(), SHEET()], script: [LAST], log: [{ k: 'ai', t: 'Three weeks to go. If you’ve heard any of this by now, just write it here:', l: ['What you can bring', 'Whether wrong ticks cost points', 'What your professor stressed at the end'] }] })],
+  claude: ['Filled by Claude', () => { const n = [...FIRST.add(), ...LAST.add()].map(x => ({ ...x, s: x.s === 'You' ? 'You, via Claude' : x.s + ', via Claude', isNew: true })); return { ask: true, v: 'brief', wk: 8, made: true, notes: n, claude: true, script: [LATER] }; }]
 };
 let S = {}, sample = null, run = 0;
 function scene(k) {
   run++;
-  S = { sc: k, notes: [], log: [], script: [], files: [SHEET()], off: {}, menu: -1, draft: '', busy: false, claude: false, copied: false, ...SCENES[k][1]() };
+  S = { sc: k, notes: [], log: [], script: [], files: [SHEET()], off: {}, menu: -1, draft: '', busy: false, cards: [], at: 0, cues: [], gone: [], ticks: newTicks(), sl: 4, sn: {}, rt: 'ai', claude: false, copied: false, ...SCENES[k][1]() };
   S.draft = S.script[0]?.text || '';
-  render(); scrollTo(0, 0); bottom();
+  delete $('#app').dataset.k; render(); scrollTo(0, 0); bottom();
   if (k === 'exam') wait(900).then(() => addFile('exam'));
   if (k === 'summary') wait(900).then(() => addFile('back'));
 }
 const count = () => S.notes.length;
 const inChat = () => S.v === 'lecture' || S.v === 'review';
 const strip = () => `<nav class="demo" aria-label="Design screens"><span>Design draft</span>${Object.entries(SCENES).map(([k, [n]]) => `<button type="button" data-scene="${k}" class="${S.sc === k ? 'on' : ''}">${n}</button>`).join('')}</nav>`;
-const side = () => `<nav class="side" aria-label="Library"><div class="wm"><svg width="22" height="22" viewBox="0 0 256 256" aria-hidden="true"><path d="M50 32h44v114.4l90.5-52.2 22 38.1L50 222.6z" fill="var(--accent)"/></svg>Lectern</div><div class="srow">Overview</div><p class="eyebrow">Study</p><div class="srow">Flashcards<b>46</b></div><div class="srow">Practice</div><p class="eyebrow">Modules</p><button type="button" class="srow on" data-do="module"><span>${MODULE}</span><b>2 / 12</b></button><div class="srow"><span>Psychology</span><b>0 / 13</b></div><div class="srow" style="color:var(--accent-text)">+ New module</div></nav>`;
+// ==== icons
+const L = { pre: 'M50 32h44v114.4l90.5-52.2 22 38.1L50 222.6z' };
+const mark = (w, f = 'currentColor') => `<svg width="${w}" height="${w}" viewBox="0 0 256 256" aria-hidden="true"><path d="${L.pre}" fill="${f}"/></svg>`;
+const lineMark = `<svg width="14" height="14" viewBox="0 0 256 256" aria-hidden="true"><path d="${L.pre}" fill="none" stroke="currentColor" stroke-width="20" stroke-linejoin="round"/></svg>`;
+const drawMark = `<svg class="dm" width="18" height="18" viewBox="0 0 256 256" aria-hidden="true"><path pathLength="1" d="${L.pre}"/></svg>`;
+const R = {
+  left: ic('M19 12H5M11 6l-6 6 6 6', 14, 2.2), spark: ic('M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9zM19 15.5v5M16.5 18h5', 14, 1.9),
+  pl: ic('M4 5h16v14H4zM10 5v14', 15, 1.8), pr: ic('M4 5h16v14H4zM14 5v14', 15, 1.8), hist: ic('M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5M12 8v4.5l3 1.8', 14, 1.8), edit: ic('M12 4H5v15h15v-7M19 3.5l1.5 1.5L12 13.5l-3 .8.8-3z', 14, 1.8),
+  slide: ic('M4 5h16v11H4zM12 16v4M8 20h8', 13, 1.9), find: ic('M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14M16.2 16.2L20 20', 13, 2), nx: ic('M9 6l6 6-6 6', 12, 2.4), pv: ic('M15 6l-6 6 6 6', 12, 2.4), down: ic('M6 9l6 6 6-6', 12, 2.2),
+  chat: ic('M4 5h16v11h-9l-4 4v-4H4z', 12, 1.8), note: ic('M6 3h12v18H6zM9 8h6M9 12h6M9 16h4', 12, 1.8), dots: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+  grid: ic('M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', 15, 1.8), cards: ic('M7 7h13v12H7zM4 4h13v3M4 4v12h3', 15, 1.8), pen: ic('M4 20h4L19 9l-4-4L4 16zM13 7l4 4', 15, 1.8), gear: ic('M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1', 15, 1.8),
+  led: 'M4 5h16v14H4zM4 9.5h16M11 9.5V19', psy: 'M3.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0M10.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0', stop: '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2" fill="currentColor"/></svg>'
+};
+const tile = (w = 20, c = 'fin') => `<span class="tile ${c}" style="width:${w}px;height:${w}px">${ic(c === 'fin' ? R.led : R.psy, Math.round(w * .62))}</span>`;
+const seg = (l, cur, cls = '') => `<div class="sg ${cls}" role="group">${l.map(([k, t]) => `<button type="button" data-go="${k}" class="${k === cur ? 'on' : ''}" aria-pressed="${k === cur}">${t}</button>`).join('')}</div>`;
+const key = t => `<span class="ky">${t}</span>`;
+const canStop = () => S.busy && S.log.some(m => /run|think/.test(m.k));
 
-const page = (h, chat) => `${strip()}<div class="app${chat ? ' with' : ''}">${side()}<main class="main">${h}</main>${chat || ''}</div>`;
+// ==== the sample lecture
+const SLIDES = [
+  ['Inventory valuation', 'Lecture 03'], ['Today', ['What counts as inventory', 'Three valuation methods', 'What the rules allow']],
+  ['What counts as inventory?', ['Goods held for sale', 'Goods still in production', 'Materials used in production']],
+  ['Inventory valuation methods', [['FIFO', 'Oldest units are sold first'], ['Weighted average', 'Every unit costs the same average'], ['LIFO', 'Newest units are sold first']]],
+  ['FIFO: first in, first out', ['The oldest units count as sold first', 'The newest units stay in inventory']], ['FIFO when prices rise', [['Cost of goods sold', 'lower'], ['Profit', 'higher'], ['Ending inventory', 'higher']]],
+  ['Weighted average cost', ['Total cost divided by total units', '100 units at €10, 100 units at €14']], ['IAS 2: inventories', ['Issued in 1975', 'Lower of cost and net realisable value']],
+  ['LIFO: last in, first out', ['The newest units count as sold first', 'Not allowed under IFRS']], ['LIFO when prices rise', [['Cost of goods sold', 'higher'], ['Profit', 'lower']]], ['The LIFO reserve', ['Difference between FIFO and LIFO inventory']],
+  ['Rising and falling prices', [['Prices rise', 'FIFO shows more profit'], ['Prices fall', 'FIFO shows less profit']]], ['Worked example', [['Bought', '200 at €10, 100 at €13'], ['Sold', '250 units']]], ['Write-downs', ['When net realisable value falls below cost', 'Can be reversed up to the original cost']],
+  ['Exercises for next week', ['Exercise sheet 1, tasks 4 to 7']], ['Reading', ['Chapter 6']]
+];
+const slide = i => { const [t, b] = SLIDES[i - 1]; return `<div class="sl${typeof b === 'string' ? ' cv' : ''}"><div><h3>${t}</h3>${typeof b === 'string' ? `<p>${b}</p>` : Array.isArray(b[0]) ? `<table>${b.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>` : `<ul>${b.map(x => `<li>${x}</li>`).join('')}</ul>`}</div></div>`; };
+const C4 = CARDS;
+const DECK = [[3, 'What counts as inventory?', 'Goods held for sale, goods still in production and materials used in production.'], [3, 'Why is a delivery van not inventory?', 'The company uses it, it doesn’t sell it.'], [4, 'Why does a company need a valuation method?', 'It bought the same units at different prices.'],
+  [5, C4[0].f, C4[0].b], [6, C4[1].f, C4[1].b], [7, C4[2].f, C4[2].b], [8, C4[3].f, C4[3].b],
+  [8, 'What is net realisable value?', 'The expected selling price minus the cost to finish and sell it.'], [12, 'Which method shows more profit when prices fall?', 'Weighted average, because FIFO counts the older, more expensive units as sold.'], [12, 'When do FIFO and weighted average give the same result?', 'When the purchase price never changes.'], [12, 'Which method is closer to current prices in cost of goods sold?', 'Weighted average. FIFO uses the oldest prices.'],
+  [13, 'You buy 200 units at €10, then 100 at €13, and sell 250. What is cost of goods sold under FIFO?', '€2,650. That’s 200 × €10 plus 50 × €13.'], [13, 'Same numbers: what is ending inventory under FIFO?', '€650. That’s 50 × €13.'], [13, 'Same numbers: what is cost of goods sold with weighted average?', '€2,750. That’s 250 × €11.'], [14, 'When do you write inventory down?', 'When net realisable value falls below cost.'], [14, 'Can a write-down be reversed?', 'Yes, up to the original cost.'],
+  [9, 'Which units does LIFO count as sold first?', 'The newest ones.'], [9, 'Where is LIFO not allowed?', 'Under IFRS.'], [10, 'What happens to profit under LIFO when prices rise?', 'It is lower, because the newest, most expensive units count as sold.'], [11, 'What is the LIFO reserve?', 'The difference between inventory under FIFO and under LIFO.']];
+const LIFOS = [9, 10, 11], noLifo = () => S.notes.some(n => /never LIFO/i.test(n.t)), newTicks = () => SLIDES.map((_, i) => i > 1 && i < 14);
+const deck = (ticks = newTicks(), skip = true) => DECK.filter(([s]) => ticks[s - 1] && !(skip && LIFOS.includes(s))).map(([s, f, b], i) => ({ n: i + 1, s, f, b, v: 0 }));
+const ticked = () => S.ticks.filter(Boolean).length, card = () => S.cards[S.at], made = () => S.cards.filter(c => c.n), short = n => `${n} ${n === 1 ? 'card' : 'cards'}`;
+
+// ==== frame: library sidebar, Ask AI button
+const side = () => `<nav class="side" aria-label="Library"><div class="wm">${mark(24, 'var(--accent)')}Lectern</div><div class="srow">${R.grid}Overview</div><p class="eyebrow">Study</p><div class="srow">${R.cards}Flashcards<b>46</b></div><div class="srow">${R.pen}Practice<em>Soon</em></div><p class="eyebrow">Modules</p><button type="button" class="srow on" data-do="module">${tile()}<span>${MODULE}</span><b>2 / 12</b></button><div class="srow">${tile(20, 'psy')}<span>Psychology</span><b>0 / 13</b></div><div class="srow new">+ New module</div><i class="sp"></i><div class="srow mu"><i class="gd"></i>Claude Code ready</div><div class="srow">${R.gear}Settings<b>⌘ ,</b></div></nav>`;
+const page = (h, c, bare) => `${strip()}<div class="app${bare ? ' bare' : ''}${c ? ' with' : ''}">${bare ? '' : side()}<main class="main">${h}</main>${c || ''}</div>`;
+const askBtn = () => `<button type="button" class="btn askb${S.ask ? ' act' : ''}" data-do="ask" aria-pressed="${!!S.ask}">${lineMark}Ask AI${key('⌘⇧A')}</button>`;
+const mhead = (t, extra = '') => `<header class="mhd"><div><div class="cr"><button type="button" class="btn bk" data-do="module" aria-label="Back to the module">${R.pv}</button>${tile(24)}<p class="eyebrow">${MODULE}</p></div><h1>${t}</h1></div>${extra}${askBtn()}</header>`;
+
+// ==== module page
 const hasExam = () => S.files.some(f => f.n === 'Exam 2024' && f.y === 'exam');
 function next() {
   const e = hasExam();
@@ -95,53 +139,130 @@ function next() {
   if (e && !S.done) return ['Practise Inventory valuation', 'It brought the most points in Exam 2024, and you haven’t practised it yet.', 'recap'];
   return ['Learn lecture 04, Adjusting entries', 'You have no cards for it yet.', 'other'];
 }
+const step = (k, t) => `<span class="lst s${k}"><i>${k === 2 ? I.tick : ''}</i>${t}</span>`;
 function moduleView() {
-  const e = hasExam(), nx = next(), c = count(), end = S.wk === 3 && !S.told;
-  const row = (n, t, c, go) => `<div class="tr"><b class="k">${n}</b><span class="n">${esc(t)}</span><span class="s">${c}</span><button type="button" class="btn" ${go ? `data-do="${go}"` : 'disabled style="opacity:1"'}>${c[0] === 'N' ? 'Learn' : 'Review'}</button></div>`;
-  return page(`<div class="col"><section class="panel hero"><div class="top" style="min-height:170px"><div><p class="eyebrow">Exam 29 Jan · ${S.wk} weeks</p><h1>${MODULE}</h1></div><div class="art"><div class="l">%LIGHT%</div><div class="d">%DARK%</div></div></div>
+  const e = hasExam(), nx = next(), c = count(), end = S.wk === 3 && !S.told, ex = S.files.filter(f => f.y === 'lecture'), nc = S.made ? S.nc || 16 : 0;
+  const row = (n, t, p, cards, k, go) => `<div class="lr"><span><b>${n}</b>${esc(t)}</span><span class="q">${p}</span><span class="q">${cards}</span><span class="sts">${step(k > 0 ? 2 : 1, 'Prepare')}<u></u>${step(k > 1 ? 2 : k, 'Review')}</span><button type="button" class="btn s" ${go ? `data-do="${go}"` : 'disabled'}>${['Prepare', 'Review', 'Open'][k]}</button></div>`;
+  const slots = Array.from({ length: 12 }, (_, i) => i < 2 ? 'done' : i === 2 ? S.made ? 'rev' : 'pre' : i < 4 + ex.length ? 'pre' : '');
+  return page(`<div class="col"><section class="panel hero"><div class="top"><div><div class="cr">${tile(28)}<p class="eyebrow">Exam 29 Jan · ${S.wk} weeks</p><span class="pace">${(10 / S.wk).toFixed(1)} lectures a week</span></div><h1>${MODULE}</h1><div class="hb"><button type="button" class="btn" disabled>Module settings</button>${askBtn()}</div></div><div class="art"><div class="l">%LIGHT%</div><div class="d">%DARK%</div></div></div>
   <div class="next" aria-live="polite"><div><h2>${nx[0]}</h2><p>${nx[1]}</p></div><button type="button" class="btn lg pri" data-do="${nx[2]}">Start</button></div>
-  <div class="two"><div><div><h2>Topics</h2><p>3 of 10 solid.${e ? ' 6 came up in Exam 2024.' : ''}</p><div class="mbar"><i style="width:30%"></i></div></div><button type="button" class="btn" disabled style="opacity:1">Open</button></div>
+  <div class="two"><div><div><h2>Topic map</h2><p>3 of 10 topics solid.${e ? ' 6 came up in Exam 2024.' : ''}</p><div class="pb"><i style="width:30%"></i><i class="h" style="width:30%"></i></div></div><button type="button" class="btn" data-do="map">Open</button></div>
   <div><div><h2>What Lectern knows</h2><p>${!c ? 'Only your slides so far. You can tell it more about the exam and your cards.' : end ? 'Three weeks to go. Add what you’ve heard about the exam since.' : `${c} ${c === 1 ? 'note' : 'notes'} about your exam and how you learn.`}</p></div><button type="button" class="btn" data-do="${c && !end ? 'brief' : 'tell'}">${c && !end ? 'Open' : 'Tell Lectern'}</button></div></div></section>
-  <section class="files"><div class="ph" style="margin-bottom:14px"><h2>Lectures</h2><button type="button" class="btn" data-do="add" ${S.reading || S.files.length > 2 ? 'disabled' : ''}>Add files</button></div><div class="panel">${row('01', 'Accounting principles', '18 cards')}${row('02', 'Recording transactions', '28 cards')}${row('03', 'Inventory valuation', S.made ? '28 cards' : 'No cards yet', S.made ? 'review' : 'lecture')}${row('04', 'Adjusting entries', 'No cards yet')}${S.files.filter(f => f.y === 'lecture').map((f, i) => row('0' + (5 + i), f.n, 'No cards yet')).join('')}</div></section>
-  <section class="files"><h2>Other files</h2><p class="q sm" style="margin:2px 0 14px">Nothing to go through here. Lectern uses these for your topics and practice.</p><div class="panel oth">${S.reading ? `<div class="tr"><span class="n">${S.reading}</span><span class="s"><span class="track" style="display:block"><i></i></span></span></div>` : ''}${S.files.map((f, i) => f.y === 'lecture' ? '' : `<div class="tr"><span class="n">${f.n}</span><span class="ty"><button type="button" class="btn" id="ty${i}" data-menu="${i}" aria-expanded="${S.menu === i}" aria-label="Type of ${f.n}: ${TYPES[f.y][0]}">${TYPES[f.y][0]}${ic('M6 9l6 6 6-6', 12)}</button>${S.menu === i ? `<div class="menu">${Object.entries(TYPES).map(([k, [a, d]]) => `<button type="button" data-type="${i} ${k}" class="${k === f.y ? 'on' : ''}"><b>${a}</b><span>${d}</span></button>`).join('')}</div>` : ''}</span></div>`).join('')}<div class="drop">Drop any file anywhere on this page</div></div></section></div>`, chat());
+  <div class="cols2"><section class="files"><div class="sh1"><h2>Lectures</h2><span class="q">2 of 12 done${nc ? ` · ${nc} cards to review` : ''}</span><button type="button" class="btn" data-do="add" ${S.reading || S.files.length > 2 ? 'disabled' : ''}>Add files</button></div>
+  <div class="slots" aria-label="Lecture slots">${slots.map((k, i) => `<span class="${k}">${String(i + 1).padStart(2, '0')}</span>`).join('')}</div>
+  <div class="panel ltab"><div class="lr eyebrow"><span>Lecture</span><span>Slides</span><span>Cards</span><span>Progress</span><span></span></div>${row('01', 'Accounting principles', 24, '18 cards', 2)}${row('02', 'Recording transactions', 31, '28 cards', 2)}${row('03', 'Inventory valuation', 16, nc ? nc + ' to review' : 'No cards yet', nc ? 1 : 0, nc ? 'review' : 'lecture')}${row('04', 'Adjusting entries', 27, 'No cards yet', 0)}${ex.map((f, i) => row('0' + (5 + i), f.n, 12, 'No cards yet', 0)).join('')}<div class="dropr">Drop any file here, Lectern sorts it</div></div></section>
+  <section class="files"><div class="sh1"><h2>Other files</h2></div><p class="q sm">Nothing to go through here. Lectern uses these for your topics and practice.</p><div class="oth">${S.reading ? `<div class="mr"><span class="pdf">PDF</span><span class="n"><b>${S.reading}</b><span class="track"><i></i></span></span></div>` : ''}${S.files.map((f, i) => f.y === 'lecture' ? '' : `<div class="mr"><span class="pdf">PDF</span><span class="n"><b>${f.n}</b><span class="q">${{ 'Exam 2024': '6 questions', 'Exercise sheet 1': '9 tasks' }[f.n] || '12 pages'}</span></span><span class="ty"><button type="button" class="btn s" id="ty${i}" data-menu="${i}" aria-expanded="${S.menu === i}" aria-label="Type of ${f.n}: ${TYPES[f.y][0]}">${TYPES[f.y][0]}${R.down}</button>${S.menu === i ? `<div class="menu">${Object.entries(TYPES).map(([k, [a, d]]) => `<button type="button" data-type="${i} ${k}" class="${k === f.y ? 'on' : ''}"><b>${a}</b><span>${d}</span></button>`).join('')}</div>` : ''}</span></div>`).join('')}</div></section></div></div>`, S.ask && chat());
 }
 
-// ---- sidebar: a normal answer is just text, a process gets a block with its own animation
-const ART = {
-  brief: `<div class="art2 ab" aria-hidden="true"><i></i>${[0, 1, 2].map(i => `<p><b></b><u style="--i:${i * 2}"></u><u style="--i:${i * 2 + 1}"></u></p>`).join('')}</div>`,
-  cards: `<div class="art2 ac" aria-hidden="true"><p></p><p></p><p><u style="--i:0"></u><u style="--i:1"></u></p></div>`
-};
-const runBlock = (art, t, sub) => `<div class="blk run" role="status">${ART[art]}<div><b>${t}</b><span class="q">${esc(sub)}</span></div></div>`;
-function item(m, i) {
-  switch (m.k) {
-    case 'me': return `${m.on ? `<span class="on1">${m.on}</span>` : ''}<div class="me">${esc(m.t)}</div>`;
-    case 'ai': return `<div class="ai">${esc(m.t)}${m.l ? `<ul>${m.l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`;
-    case 'think': return '<div class="think" role="status"><i></i><i></i><i></i><span class="sr">Thinking</span></div>';
-    case 'run': return m.file ? runBlock('brief', 'Reading ' + m.file, 'Comparing it with your topics') : runBlock('brief', 'Noting this down', 'Reading your message');
-    case 'crun': return runBlock('cards', 'Writing your cards', 'Reading 12 slides');
-    case 'done': return m.off ? '<div class="rcp"><b style="font-weight:400;color:var(--quiet)">Undone. Everything is as before.</b></div>' : `<div class="rcp"><b>${I.ok}${m.t}</b><dl>${m.l.map(([a, x]) => `<div><dt>${a}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl><footer>${S.v === 'brief' ? '' : '<button type="button" class="lnk" data-do="open">See all notes</button>'}<button type="button" class="lnk q" data-undo="${i}">Undo</button></footer></div>`;
-    case 'learn': return `<div class="blk learn" role="status"${m.seen ? '' : ' data-fresh'}><div class="art2 al" aria-hidden="true"><i></i><u></u><u></u><u></u></div><div>${m.off ? '<span class="q">Undone. I won’t add this one again.</span>' : `<span class="q">Noted for next time</span><b>${esc(m.t)}</b><span class="q">${esc(m.w)}</span><div class="lk"><button type="button" class="lnk" data-do="open">See all notes</button><button type="button" class="lnk q" data-undo="${i}">Undo</button></div>`}</div></div>`;
-    case 'cdone': return `<div class="bn"><b>${m.t}</b>${m.d ? `<br>${m.d}` : ''}</div>`;
-    case 'err': return `<div class="ebn" role="alert">${esc(m.t)}</div>`;
-    case 'ask': return `<div class="ai">${esc(m.q)}</div>${m.end ? '' : `<div class="picks">${m.a.map((o, k) => `<button type="button" class="pick" data-pick="${i} ${k}"><b>${esc(o[0])}</b>${o[1] ? `<span>${esc(o[1])}</span>` : ''}</button>`).join('')}</div>`}`;
-  }
+// ==== topic map
+const THEMES = [['Accounting basics', 3, 2, 1], ['Assets', 3, 1, 1, ['Inventory valuation', 'Property, plant and equipment', 'Receivables']], ['Liabilities and equity', 2, 0, 1], ['Financial statements', 2, 0, 0]];
+const ring = k => `<i class="ring${k ? ' r' + k : ''}"></i>`;
+const pbar = (n, s, h) => `<div class="pb"><i style="width:${s / n * 100}%"></i><i class="h" style="width:${h / n * 100}%"></i></div>`;
+function mapView() {
+  const d = S.done, doc = (n, t) => `<div class="doc"><span class="pdf">PDF</span><span><b>${n}</b><span class="q">${t}</span></span></div>`;
+  return page(`<div class="tmap">${mhead('Topic map', `<button type="button" class="btn bk" aria-label="Topic map options" disabled style="width:34px;height:30px">${R.dots}</button>`)}<div class="tmb"><nav class="toc2" aria-label="Topics"><button type="button" class="btn pm" data-do="recap"><b>Practice module</b><span>8 questions</span></button><p class="q cap2">${hasExam() ? 'What came up in Exam 2024 goes first.' : '3 to revisit · 5 new'}</p>
+  <div class="fld">${R.find}Find a topic, skill or lecture</div><div class="alls"><span>All themes</span><span>3 / 10 solid</span></div>${THEMES.map(([t, n, s, h, k]) => `<div class="thm${k ? ' open' : ''}">${R.nx}<div><p><b>${t}</b><span>${s} / ${n}</span></p>${pbar(n, s, h)}</div></div>${k ? `<div class="kids"><button type="button" class="ptm" data-do="recap">${R.pen}<b>Practice theme</b><span>8 questions</span></button>${k.map((x, i) => `<div class="tp${i ? '' : ' on'}"><span>${x}</span>${ring(i === 1 ? 2 : i ? 0 : 1)}</div>`).join('')}</div>` : ''}`).join('')}</nav>
+  <article class="panel tsh"><header><h2>Inventory valuation</h2><span class="q lv">${ring(1)}Shaky</span><span class="q">${d ? '1 question' : '8 questions'}</span><button type="button" class="btn pri" data-do="recap">Practice topic</button></header><div class="tg"><section><p>A company buys the same goods at different prices. The method decides which of those costs count as sold, and which stay on the balance sheet.</p><p>When prices rise, FIFO gives lower costs and a higher profit. Weighted average lies in between.</p><div class="exb"><p class="q">Example</p><p><b>You buy 100 units at €10 and 100 at €14, then sell 150. What are the costs with each method?</b></p><p>FIFO: 100 × €10 plus 50 × €14 is €1,700. Weighted average: 150 × €12 is €1,800.</p></div></section>
+  <section class="src2"><h3>Lectures</h3>${doc('03 Inventory valuation', '12 pages')}<h3>Other files</h3>${hasExam() ? doc('Exam 2024', 'Question 2: Case, 15 marks') : ''}${doc('Exercise sheet 1', 'Tasks 4 to 7')}</section>
+  <section><h3>What you should be able to do</h3><ul>${['Calculate cost of goods sold with FIFO', 'Calculate the weighted average cost', 'Compare profit under FIFO and weighted average', 'Decide when to write inventory down'].map(x => `<li>${x}</li>`).join('')}</ul></section></div></article></div></div>`, S.ask && chat(), true);
 }
-const chat = () => `<aside class="chat" aria-label="Ask AI"><header>Ask AI</header><div class="log" id="log">${S.log.map(item).join('') || `<p class="q mid">${S.v === 'review' ? 'Ask about this card, or say what should be different.' : S.v === 'lecture' ? 'Ask about the slides, or make cards from them.' : 'Heard something new about the exam? Just write it here.'}</p>`}</div>
-  <div class="comp">${S.v === 'lecture' ? `<div class="chips"><span class="chip g">${S.log.length ? 'Slide 14' : '12 ticked slides'}</span></div>` : S.v === 'review' ? `<div class="chips"><span class="chip g">Card ${S.cards[S.at].n}</span></div>` : ''}<textarea id="msg" rows="${S.sc === 'first' && !count() ? 8 : 3}" aria-label="Message" placeholder="${inChat() ? 'Ask anything' : 'Tell or ask anything'}">${esc(S.draft)}</textarea><button type="button" class="send" data-do="send" aria-label="Send" ${S.busy ? 'disabled style="opacity:.4"' : ''}>${I.up}</button></div></aside>`;
-// ---- brief page
+
+// ==== What Lectern knows
 const noteRow = n => `<div class="nt${n.isNew ? ' new' : ''}${n.d !== undefined ? ' land' : ''}" ${n.d !== undefined ? `style="--d:${n.d}"` : ''} data-id="${n.id}"><div class="grow" data-v="${esc(n.t)}"><textarea rows="1" id="t-${n.id}" data-note aria-label="Note" placeholder="Write a note">${esc(n.t)}</textarea></div><button type="button" class="x" data-del aria-label="Remove note">${I.x}</button><span class="src">${n.ev ? `<button type="button" class="lnk q" data-ev aria-expanded="${!!n.open}">${esc(n.s)}</button>` : esc(n.s)}${n.was ? `, before: “${esc(n.was)}”` : ''}${n.ev && n.open ? `<ul>${n.ev.map(([c, t]) => `<li>Card ${c}: “${esc(t)}”</li>`).join('')}</ul>` : ''}</span></div>`;
 function briefView() {
   const none = !count();
-  return page(`<div class="col"><header class="lead"><button type="button" class="btn ic" data-do="module" aria-label="Back to the module">${I.back}</button><div><h1>What Lectern knows</h1><p>About your exam and how you learn. Every card, answer and practice task in ${MODULE} follows all of it.</p></div></header>
+  return page(`<div class="tmap kn">${mhead('What Lectern knows')}<div class="col"><p class="q ld">About your exam and how you learn. Every card, answer and practice question follows all of it.</p>
   ${S.claude ? `<div class="bn cl"><b>Claude added ${S.notes.filter(n => n.isNew).length} notes</b><button type="button" class="lnk q" data-do="unclaude">Undo</button></div>` : ''}
   <section class="panel grp">${none ? `<h2>Good to tell</h2>${Object.entries(GROUPS).map(([k, [t, q, r]]) => `<div class="gt"><i class="tk${r.test(S.draft) ? ' ok' : ''}" data-tk="${k}">${I.tick}</i><div><b>${t}</b><p class="q">${q}</p></div></div>`).join('')}` : `${[...S.notes.filter(n => !n.own).reverse(), ...S.notes.filter(n => n.own)].map(noteRow).join('')}<button type="button" class="addn" data-add="exam">Add a note</button>`}</section>
-  ${none ? `<div class="panel cc"><div><b>Already told Claude all this?</b><p class="q">Copy a message that tells Claude to pass it on through the Lectern tools.</p></div><button type="button" class="btn" data-do="copy">${S.copied ? 'Copied' : 'Copy for Claude'}</button></div>` : ''}</div>`, chat());
+  ${none ? `<div class="panel cc"><div><b>Already told Claude all this?</b><p class="q">Copy a message that tells Claude to pass it on through the Lectern tools.</p></div><button type="button" class="btn" data-do="copy">${S.copied ? 'Copied' : 'Copy for Claude'}</button></div>` : ''}</div></div>`, S.ask && chat(), true);
 }
-const lectureView = () => `${strip()}<div class="app full"><div><div class="lbar"><button type="button" class="btn ic" data-do="module" aria-label="Back to the module">${I.back}</button><b>03 Inventory valuation</b></div><div class="lec"><div class="stg"><div class="slide"><h2>Inventory valuation methods</h2><table><tr><td>FIFO</td><td>Oldest units are sold first</td></tr><tr><td>Weighted average</td><td>Every unit costs the same average</td></tr><tr><td>LIFO</td><td>Newest units are sold first</td></tr></table></div></div>${chat()}</div></div></div>`;
+
+// ==== lecture window: Prepare, Coverage, Review
+function lecWin(right, left, mid, lw) {
+  const rv = S.v === 'review';
+  return `${strip()}<div class="lw"><header class="tb"><div><button type="button" class="btn ic2" data-do="module" aria-label="Back to the module">${R.left}</button><b>03 Inventory valuation</b></div>${seg([['lecture', 'Prepare'], ['cover', 'Coverage'], ['review', 'Review']], S.v)}<div class="r">${right}${left ? `<button type="button" class="btn ic2" data-do="pl" aria-label="Left pane" aria-pressed="${!S.lo}">${R.pl}</button><button type="button" class="btn ic2" data-do="pr" aria-label="Right pane" aria-pressed="${!S.ro}">${R.pr}</button>` : ''}</div></header><div class="lb">${left && !S.lo ? `<aside class="lp${rv ? ' in' : ''}" style="width:${lw}px">${left}</aside>` : ''}<main class="stg2">${mid}</main>${left && !S.ro ? chat() : ''}</div></div>`;
+}
+function lectureView() {
+  const run = S.log.find(m => m.k === 'crun'), l = SLIDES.map((_, i) => i + 1).filter(i => !S.only || S.ticks[i - 1]);
+  const cell = i => `<div class="cell${i === S.sl ? ' foc' : ''}${S.ticks[i - 1] ? '' : ' off'}"><button type="button" class="pg" data-sl="${i}" aria-label="Slide ${i}"><span>${i}</span><span class="th${run && i === 5 ? ' rd' : ''}">${slide(i)}${run ? i > 2 && i < 5 ? '<i class="rdd"></i>' : '' : S.made && S.ticks[i - 1] ? '<i class="rdd"></i>' : ''}</span></button><div class="cf">${i === 4 && S.log.some(m => m.on === 'on Slide 4') ? `<em>${R.chat}</em>` : ''}${S.sn[i] ? R.note : ''}<button type="button" class="tb1${S.ticks[i - 1] ? ' on' : ''}" data-tick="${i}" role="checkbox" aria-checked="${S.ticks[i - 1]}" aria-label="Use slide ${i}">${I.tick}</button></div></div>`;
+  return lecWin(`<span class="pos"><b>${S.sl}</b> / ${SLIDES.length}</span><button type="button" class="btn pri" data-do="make" ${S.busy || !ticked() ? 'disabled' : ''}>${R.spark}Make cards</button>`,
+    `<div class="lph">${seg([['all', 'All'], ['only', 'Selected']], S.only ? 'only' : 'all', 'fill')}</div><div class="thl" id="thl">${l.map(cell).join('')}</div>`,
+    `<div class="big2">${slide(S.sl)}</div><textarea class="sn" id="sn" aria-label="Note for this slide" placeholder="Note for this slide: what matters, what to skip. Steers card generation.">${esc(S.sn[S.sl] || '')}</textarea>`, 180);
+}
+function coverView() {
+  const sel = SLIDES.map((_, i) => i + 1).filter(i => S.ticks[i - 1]), cs = made(), of = i => cs.filter(c => c.s === i), no = sel.filter(i => !of(i).length).length;
+  return lecWin(`<span class="pos"><b>${sel.length - no}</b> of ${sel.length} selected slides have cards${no ? ` · <b class="bad">${no}</b> without` : ''}</span>${seg([['front', 'Front'], ['back', 'Front + back']], S.backs ? 'back' : 'front')}`, '',
+    `<div class="cvw">${sel.map(i => { const k = of(i); return `<div class="cvr"><div class="cvs"><p class="eyebrow">Slide ${i}</p><div class="th${k.length ? '' : ' nca'}">${slide(i)}</div>${k.length ? '' : `<p class="nc">${cs.length && LIFOS.includes(i) ? 'No cards · AI skipped it: “Your professor said LIFO never comes up”' : 'No cards'}</p>`}</div><svg class="cvl" aria-hidden="true"></svg><div class="cvc">${k.map(c => `<div class="cvd"><p>${dot(c)}<span class="sqt">C${c.n}</span></p><span>${esc(c.f)}</span>${S.backs ? `<small>${esc(c.b)}</small>` : ''}</div>`).join('')}</div></div>`; }).join('')}</div>`);
+}
+const dot = c => `<i class="dt v${c.v}"></i>`;
+function drawLines() {
+  document.querySelectorAll('.cvr').forEach(r => { const s = r.querySelector('.cvl'), b = s.getBoundingClientRect(), t = r.querySelector('.th').getBoundingClientRect(), y0 = t.top + t.height / 2 - b.top, w = b.width;
+    s.setAttribute('viewBox', `0 0 ${w} ${b.height}`); s.innerHTML = [...r.querySelectorAll('.cvd')].map(c => { const q = c.getBoundingClientRect(), y = q.top + q.height / 2 - b.top; return `<path d="M4 ${y0}C${w * .5} ${y0} ${w * .45} ${y} ${w - 6} ${y}M${w - 13} ${y - 5}L${w - 6} ${y}L${w - 13} ${y + 5}"/>`; }).join(''); });
+}
 function reviewView() {
-  const c = S.cards[S.at], end = S.at === S.cards.length - 1;
-  return `${strip()}<div class="app full"><div><div class="lbar"><button type="button" class="btn ic" data-do="module" aria-label="Back to the module">${I.back}</button><b>03 Inventory valuation</b><span class="q">Review</span></div><div class="lec"><div class="stg rv"><div class="rc"><div class="rh"><span class="q">Card ${c.n} of 28</span>${c.ch ? '<span class="chip">Updated</span>' : ''}</div><div class="fc"><p>${esc(c.f)}</p><p>${esc(c.b)}</p></div><div class="rn"><button type="button" class="btn" data-do="prev" ${S.at ? '' : 'disabled'}>Previous</button><button type="button" class="btn ${c.ch && !end ? 'pri' : ''}" data-do="next" ${end ? 'disabled' : ''}>Next card</button></div></div></div>${chat()}</div></div></div>`;
+  const cs = made(), done = cs.filter(c => c.v).length, c = card(), list = S.todo ? cs.filter(x => !x.v) : cs, run = S.log.find(m => m.k === 'crun'), hid = S.test && !S.shown;
+  const left = `<div class="lph g"><div class="sr1"><div class="fld">${R.find}Search cards</div><button type="button" class="btn ic2" disabled aria-label="New card">${I.plus}</button></div>${seg([['all2', 'All'], ['todo', 'To Review']], S.todo ? 'todo' : 'all2', 'fill')}</div><div class="crl">${run ? `<div class="crr"><span>${scene2(.2)}</span><div><b>Writing your cards</b><small>0:08 · they land here</small><u class="pr3"><i></i></u></div></div>` : ''}${S.just && cs.length ? '<p class="eyebrow">Just added</p>' : ''}${list.map(x => `<button type="button" class="crw${x === c ? ' on' : ''}" data-card="${x.n}"><span class="num2">${x.n}</span><span>${esc(x.f)}</span>${dot(x)}</button>`).join('')}</div>`;
+  const vb = (v, t, k) => `<button type="button" class="vb v${v}${c.v === v ? ' on' : ''}" data-verdict="${v}"><i></i>${t}${key(k)}</button>`;
+  const mid = !c ? run ? '' : `<div class="none2"><h2>No cards yet</h2><p class="q">Select slides in Prepare, then choose Make cards. New cards land here for review.</p><button type="button" class="btn pri" data-go="lecture">Go to Prepare</button></div>`
+    : `<div class="rvs"><div class="rvh"><div class="pgr"><button type="button" data-do="prev" aria-label="Previous card" ${S.at ? '' : 'disabled'}>${R.pv}</button><span>${c.n} / ${cs.length}</span><button type="button" data-do="next" aria-label="Next card" ${S.at < cs.length - 1 ? '' : 'disabled'}>${R.nx}</button></div>${seg([['browse', 'Browse'], ['test', 'Test']], S.test ? 'test' : 'browse', 'ink')}</div>
+  <div class="fcd"><div><p class="eyebrow">Front</p><p class="fr">${esc(c.f)}</p></div><div><p class="eyebrow">Back</p>${hid ? '<p class="bk1 f">Answer it in your head first.</p>' : `<p class="bk1">${esc(c.b)}</p>`}</div><footer>${hid ? `<button type="button" class="btn" data-do="reveal">Show answer${key('Space')}</button>` : vb(1, 'Good', '1') + vb(2, 'Bad', '2')}</footer></div>
+  <p class="hin">${hid ? '<span>Space show answer</span><span>← → skip</span>' : '<span>← → move</span><span>U undo</span>' + (S.test ? '<span>Rate the card, not your memory</span>' : '')}</p>${c.o && !hid ? `<p class="hst"><span>1 revision since the original</span><button type="button" class="lnk q un" data-do="restore">Restore original</button></p>` : ''}</div>`;
+  return lecWin(`<span class="pos">${cs.length ? done === cs.length ? 'Review done' : `${done} of ${cs.length} reviewed` : ''}</span>`, left, mid, 270);
 }
+
+// ==== sidebar: a normal answer is just text, a process gets a block with its own animation
+const lines = [0, 1].map(i => `<i class="q${i}"></i>`).join('') + '<i class="ru"></i>' + [0, 1, 2].map(i => `<i class="a${i}"></i>`).join('');
+const scene2 = z => `<div class="scn" style="width:${280 * z}px;height:${200 * z}px" aria-hidden="true"><div style="transform:scale(${z})">${[2, 1, 0].map(i => `<div class="skc p${i}">${lines}</div>`).join('')}<div class="skc top">${lines}${mark(24, 'var(--accent)')}</div></div></div>`;
+const ART = {
+  brief: `<div class="art3 ab" aria-hidden="true"><i></i>${[0, 1, 2].map(i => `<p><b></b><u style="--i:${i * 2}"></u><u style="--i:${i * 2 + 1}"></u></p>`).join('')}</div>`,
+  cards: `<div class="art3">${scene2(.4)}</div>`
+};
+const runBlock = (art, t, a, b) => `<div class="blk run" role="status"><div class="rb">${ART[art]}<div><b>${t}</b><span>${esc(a)}</span>${b ? `<small>${b}</small>` : ''}<u class="pr3"><i></i></u></div></div><footer>Stop with ${R.stop} below or ${key('⌘.')}</footer></div>`;
+const chip2 = n => `<span class="sqt ai">C${n}</span>`;
+function diff(a, b) { // word diff, like ChatWordDiff
+  if (a === b) return esc(a);
+  const x = a.split(' '), y = b.split(' '), l = x.map(() => 0).concat(0).map(() => Array(y.length + 1).fill(0));
+  for (let i = x.length; i--;) for (let j = y.length; j--;) l[i][j] = x[i] === y[j] ? x[i].length + l[i + 1][j + 1] : Math.max(l[i + 1][j], l[i][j + 1]);
+  const out = []; let i = 0, j = 0; const put = (k, w) => out.at(-1)?.[0] === k ? out.at(-1)[1].push(w) : out.push([k, [w]]);
+  if (l[0][0] < .25 * b.length) return `<del>${esc(a)}</del> <ins>${esc(b)}</ins>`; // hardly anything shared
+  while (i < x.length || j < y.length) if (i < x.length && j < y.length && x[i] === y[j]) { put('', x[i++]); j++; } else if (j >= y.length || (i < x.length && l[i + 1][j] >= l[i][j + 1])) put('del', x[i++]); else put('ins', y[j++]);
+  return out.map(([k, w]) => k ? `<${k}>${esc(w.join(' '))}</${k}>` : esc(w.join(' '))).join(' ');
+}
+function item(m, i) {
+  switch (m.k) {
+    case 'me': return `<div class="mq">${m.on ? `<span class="on1">${m.on}</span>` : ''}<div class="me">${esc(m.t)}</div></div>`;
+    case 'ai': return `<div class="ai">${m.r ? `<p class="rd1">${I.ok}${m.r}</p>` : ''}${esc(m.t)}${m.l ? `<ul>${m.l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`;
+    case 'think': return `<div class="think" role="status"><p>${drawMark}<b>${m.t || 'Thinking about your question'}</b></p><span><i></i></span></div>`;
+    case 'run': return m.file ? runBlock('brief', 'Reading ' + m.file, 'Comparing it with your topics') : runBlock('brief', 'Noting this down', 'Reading your message');
+    case 'crun': return runBlock('cards', 'Writing your cards', `${m.n} slides · Claude Code · 0:08`, 'Claude is reading your slides');
+    case 'done': return m.off ? '<p class="und">Changes undone</p>' : `<div class="rcp"><b class="chh">${m.t}</b><dl>${m.l.map(([a, x]) => `<div><dt>${a}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl><footer>${S.v === 'brief' ? `<span class="apl">${I.ok}Noted</span>` : '<button type="button" class="lnk" data-do="open">See all notes</button>'}<button type="button" class="btn qt" data-undo="${i}">Undo</button></footer></div>`;
+    case 'learn': return m.off ? '<p class="und">Note removed. I won’t add this one again.</p>' : `<div class="blk learn" role="status"${m.seen ? '' : ' data-fresh'}><div class="lnr"><div class="art2 al" aria-hidden="true"><i></i><u></u><u></u><u></u></div><div><span class="q">Noted for next time</span><b>${esc(m.t)}</b><span class="q">${esc(m.w)}</span></div></div><footer><button type="button" class="lnk" data-do="open">See all notes</button><button type="button" class="btn qt" data-undo="${i}">Undo</button></footer></div>`;
+    case 'added': return m.off ? '<p class="und">Cards removed</p>' : `<div class="bn2"><i class="okc">${I.tick}</i><div><b>${m.t}</b><p>${m.d}</p><div class="chs">${[1, 2, 3].filter(n => n <= m.n).map(chip2).join('')}${m.n > 3 ? `<span>… C${m.n}</span>` : ''}</div><div class="bt2"><button type="button" class="btn s" data-go="review">Review them</button><button type="button" class="btn qt" data-undo="${i}" ${S.busy ? 'disabled' : ''}>Undo</button></div></div></div>`;
+    case 'cdone': return m.off ? '<p class="und">Changes undone</p>' : `<div class="blk edt"><b class="chh">Edited ${chip2(m.n)}</b><p class="ef">${diff(m.o.f, m.c.f)}</p><p class="eb">${diff(m.o.b, m.c.b)}</p><footer><span class="apl">${I.ok}Applied · to review</span><button type="button" class="btn qt" data-undo="${i}">Undo</button></footer></div>`;
+    case 'stop': return '<p class="und">Stopped</p>';
+    case 'err': return `<div class="ebn" role="alert"><b>AI couldn’t finish</b><p>${esc(m.t)}</p></div>`;
+    case 'ask': return `<div class="ai">${esc(m.q)}</div>${m.end ? '' : `<div class="picks">${m.a.map((o, k) => `<button type="button" class="pick" data-pick="${i} ${k}"><b>${esc(o[0])}</b>${o[1] ? `<span>${esc(o[1])}</span>` : ''}</button>`).join('')}</div>`}`;
+  }
+}
+const EMPTY = () => S.v === 'review' && card() ? [`Review · Card ${card().n} · Slide ${card().s}`, `Ask about card ${card().n}`, 'Ask about it, or tell it what to change on the card.'] : S.v === 'review' ? ['Review · 03 Inventory valuation', 'Ask about this lecture', 'Ask about the material in this lecture.'] : S.v === 'lecture' ? [`Prepare · Slide ${S.sl}`, `Ask about slide ${S.sl}`, 'Ask about this slide or how it connects to the lecture.'] : S.v === 'map' ? ['Topic map · 4 lectures', 'Ask about your topics', 'Ask what to focus on, or tell it what to change on the map.'] : [`Module · ${MODULE}`, 'Tell or ask anything', 'Heard something new about the exam? Just write it here.'];
+function chat() {
+  const rv = S.v === 'review' && card(), lec = S.v === 'lecture' || S.v === 'review', stop = canStop(), sl = rv && S.rt === 'slide', e = EMPTY();
+  const cards = S.v === 'lecture' && isMake(S.draft), chips = cards ? `<span class="cp ai">${I.ok}${ticked()} ticked slides</span>` : rv ? `<span class="cp">Card ${card().n}</span><span class="cp">Slide ${card().s}</span>` : S.v === 'lecture' ? `<span class="cp">Slide ${S.sl}</span>` : '';
+  return `<aside class="chat" aria-label="Ask AI"><header>${rv ? `<button type="button" class="tab${sl ? '' : ' on'}" data-go="rai">${R.spark}AI</button><button type="button" class="tab${sl ? ' on' : ''}" data-go="rslide">${R.slide}Slide</button>` : `<span class="tab on">${R.spark}Ask AI</span>`}<span class="tls"><i title="Earlier chats">${R.hist}</i><i title="New chat">${R.edit}</i></span></header>${sl ? `<div class="ssl"><button type="button" class="lnk q un" disabled>Edit source slides</button><div class="th">${slide(card().s)}</div><p><b>Slide ${card().s}</b><button type="button" class="lnk un" data-prep="${card().s}">Prepare</button></p></div>` : `<div class="log" id="log">${S.log.map(item).join('') || `<div class="emp"><span>${mark(19)}</span><p class="eyebrow">${e[0]}</p><h2>${e[1]}</h2><p>${e[2]}</p></div>`}</div>
+  <div class="comp">${chips ? `<div class="chips">${chips}</div>` : ''}<div class="crow"><textarea id="msg" rows="${S.sc === 'first' && !count() ? 8 : Math.min(8, Math.max(1, Math.ceil(S.draft.length / 36)))}" aria-label="Message" placeholder="${stop ? 'Ask a follow-up' : lec ? '@ adds slides, cards, lectures' : S.v === 'map' ? 'Ask about topics · @ adds files' : 'Tell or ask anything · @ adds files'}">${esc(S.draft)}</textarea>${stop ? `<button type="button" class="send" data-do="stop" aria-label="Stop">${R.stop}</button>` : `<button type="button" class="send" data-do="send" aria-label="Send" ${S.busy ? 'disabled' : ''}>${I.up}</button>`}</div></div>`}</aside>`;
+}
+const isMake = t => /\b(make|write|create)\b.*\bcards?\b/i.test(t);
+
+// ==== after practice, in the Practice frame
+const REC = [['c', 'How do you calculate the weighted average cost per unit?', 'You forgot the formula.', 'Card, today'], ['p', 'Weighted average after a customer returns goods', 'You knew the formula but averaged too early.', 'New question, next practice']];
+function recapView() {
+  const up = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--good)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="up to"><path d="M12 19V5M6 11l6-6 6 6"/></svg>', LV = ['Not yet', 'Shaky', 'Solid'], sk = (t, p, a, b) => `<div class="skr"><b>${t}</b><span class="pts">${p.map(([x, ok]) => `<i class="${ok ? 'g' : 'b'}">${x}</i>`).join('')}</span><span class="lv">${ring(a)}<span class="q">${a === b ? 'Stays at ' + LV[a] : LV[a]}</span>${a === b ? '' : up + ring(b) + `<b>${LV[b]}</b>`}</span></div>`;
+  return `${strip()}<div class="lw"><header class="tb pr"><div><button type="button" class="btn ic2" data-do="moduleX" aria-label="Back to the topic map">${R.pv}</button><b class="t17">Practice</b><span class="q">Inventory valuation</span></div><span class="ptr"><i></i></span><span>Done</span><div class="r"></div></header><main class="stg2 rcs"><div class="panel rec2"><h1>2 skills up</h1><div class="ov"><p>${ring(1)}<b>Inventory valuation</b><span><b>2 of 4 skills solid</b><span class="q">before: 1</span></span></p><div class="trk"><i style="width:50%"></i></div></div>
+  <div class="rg1">${sk('Calculate cost of goods sold with FIFO', [['A', 1], ['B', 1], ['AI', 1]], 1, 2)}${sk('Compare profit under FIFO and weighted average', [['C', 1], ['D', 1]], 0, 1)}${sk('Calculate the weighted average cost', [['E', 0], ['AI', 0]], 0, 0)}</div>
+  <div class="cb"><h2>Comes back</h2>${REC.map(([k, t, w, d]) => `<div class="rr${S.off[k] ? ' off' : ''}"><b>${t}</b><span class="q">${w}</span><span class="w">${S.off[k] ? '' : `<span>${d}</span>`}<button type="button" class="lnk q" data-skip="${k}">${S.off[k] ? 'Undo' : 'Skip it'}</button></span></div>`).join('')}</div>
+  <div class="bt1"><button type="button" class="btn lg" disabled>Practice more</button><button type="button" class="btn lg pri" data-do="moduleX">Back to topic map${key('↩')}</button></div></div></main></div>`;
+}
+// ==== end
 // ---- how it works
 const COLS = ['Topics', 'What Lectern knows', 'Cards', 'Practice'];
 // [action, [today x4], [then x4]]; '' = nothing happens
@@ -178,28 +299,24 @@ function learnView() {
   <div class="cols"><section><h2>Rules</h2><ul><li>A note goes in directly, with an Undo. If you undo or delete it, it never comes back by itself.</li><li>Lectern never overwrites your own notes. If something contradicts one, it asks you.</li><li>Every note shows where it comes from, down to your own words.</li><li>Cards you already have stay as they are. A note counts from the next card or edit on.</li><li>Lectern never asks for more before it starts. It works with what it knows.</li><li>Cards you edit by hand don’t become notes. Lectern would have to guess why.</li><li>Summaries stay out of card making. They can contain mistakes.</li></ul></section>
   <section><h2>For the build</h2><ul><li><b>Fix first:</b> send all notes and your card rules with every card edit. Ask AI doesn’t do that today.</li><li><b>Goes:</b> the Clicked button, learning points and card suggestions.</li><li><b>Stays:</b> the summary of long chats, which runs in the same step.</li><li><b>New:</b> two tools so Claude can read and add notes.</li><li><b>After cards:</b> corrections in Practice count too, like “not like my exam”.</li></ul></section></div></div></main>`;
 }
-// ---- after practice
-const REC = [['c', 'How do you calculate the weighted average cost per unit?', 'You forgot the formula.', 'Card, today'], ['p', 'Weighted average after a customer returns goods', 'You knew the formula but averaged too early.', 'New task, next practice']];
-const recapView = () => page(`<div class="rec"><div><h1 style="font-size:40px">Inventory valuation</h1><p class="q" style="font-size:16px;margin-top:8px">5 of 7 tasks right.</p></div>
-  <h2>Better now</h2><div class="panel"><div class="rr"><b>Calculate cost of goods sold with FIFO</b><span class="q">Two good sessions</span><span class="w"><span class="lv"><i class="ring r2"></i>Solid</span></span></div><div class="rr"><b>Compare profit under FIFO and weighted average</b><span class="q">One good session, one more to go</span><span class="w"><span class="lv"><i class="ring r1"></i>Shaky</span></span></div></div>
-  <h2>Comes back</h2><div class="panel">${REC.map(([k, t, w, d]) => `<div class="rr${S.off[k] ? ' off' : ''}"><b>${t}</b><span class="q">${w}</span><span class="w">${S.off[k] ? '' : `<span>${d}</span>`}<button type="button" class="lnk q" data-skip="${k}">${S.off[k] ? 'Undo' : 'Skip it'}</button></span></div>`).join('')}</div>
-  <div class="bt1"><button type="button" class="btn lg pri" data-do="moduleX">Done</button></div></div>`);
-
-const V = { idea: ideaView, learn: learnView, module: moduleView, brief: briefView, lecture: lectureView, review: reviewView, recap: recapView };
+const V = { idea: ideaView, learn: learnView, module: moduleView, brief: briefView, lecture: lectureView, review: reviewView, cover: coverView, map: mapView, recap: recapView };
 function render() {
   const a = document.activeElement, id = a?.id, p = a?.selectionStart;
-  $('#app').innerHTML = V[S.v]();
+  const keep = ['#thl', '.crl', '.stg2', '#log'].map(q => [q, $(q)?.scrollTop]), was = $('#app').dataset.k; $('#app').innerHTML = V[S.v](); $('#app').dataset.k = S.v + S.sl;
+  if (was === S.v + S.sl) keep.forEach(([q, y]) => { if (y && $(q)) $(q).scrollTop = y; }); else if (S.v === 'lecture') focusTh();
+  if (S.v === 'cover') drawLines();
   const e = id && document.getElementById(id); if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(p, p); } catch {} }
 }
 const bottom = () => { const l = $('#log'); if (l) l.scrollTop = l.scrollHeight; };
 const show = () => { render(); bottom(); S.log.forEach(m => m.seen = true); };
+const focusTh = () => { const l = $('#thl'), f = l?.querySelector('.foc'); if (f) l.scrollTop = f.offsetTop - l.offsetTop - l.clientHeight / 2 + f.offsetHeight / 2; };
 const wait = (ms, id = run) => new Promise(r => setTimeout(() => id === run && r(), ms)); // never resolves once the scene changed
 
 // One read of a file updates everything. It never overwrites what the student said: a clash becomes a question.
 const snap = () => ({ before: S.notes.map(n => ({ ...n })), files: S.files.map(f => ({ ...f })) });
 async function addFile(y) {
   if (S.reading || S.busy) return;
-  const id = run, b = snap(), f = y === 'exam' ? EXAM_F() : SUM();
+  S.ask = true; const id = run, b = snap(), f = y === 'exam' ? EXAM_F() : SUM();
   S.reading = f.n; S.busy = true; S.log.push({ k: 'run', file: f.n }); show(); await wait(3200, id);
   S.log = S.log.filter(m => m.k !== 'run'); S.reading = S.busy = false; S.files.unshift(f); S.notes.forEach(n => n.isNew = false);
   if (y === 'exam') {
@@ -243,13 +360,13 @@ async function liveCard(text, c) {
 }
 async function correct(text) {
   const id = run, c = S.cards[S.at], sc = S.script[0]?.text === text ? S.script.shift() : null;
-  S.busy = true; S.draft = ''; S.log.push({ k: 'me', t: text, on: `on card ${c.n}` }, { k: 'think' }); show();
+  S.busy = true; S.draft = ''; S.log.push({ k: 'me', t: text, on: `on Card ${c.n}` }, { k: 'think', t: `Reading card ${c.n}` }); show();
   let o = sc;
   if (sc) await wait(1100, id); else try { o = await liveCard(text, c); } catch { if (id === run) { S.log.pop(); S.log.push({ k: 'err', t: 'Claude didn’t answer. Try again, or pick a screen above to go back to the sample.' }); S.draft = text; S.busy = false; show(); } return; }
   if (id !== run) return;
   S.log.pop();
   if (o.reply) S.log.push({ k: 'ai', t: o.reply });
-  if (o.card) { Object.assign(c, o.card, { ch: true }); S.log.push({ k: 'cdone', t: `Changed card ${c.n}` }); }
+  if (o.card) { const old = { f: c.f, b: c.b }; c.o ||= old; Object.assign(c, o.card, { v: 0 }); S.log.push({ k: 'cdone', n: c.n, o: old, c: { f: c.f, b: c.b } }); }
   show();
   const l = o.learn;
   if (l && !S.gone.includes(l.t)) { // the watcher runs after the answer, in the background
@@ -261,10 +378,10 @@ async function correct(text) {
   S.cues.push([c.n, text]); S.busy = false; show();
 }
 async function send(text) {
-  if (S.v === 'review') return correct(text);
-  const id = run, sc = S.script[0]?.text === text ? S.script.shift() : null, cards = S.v === 'lecture' && /\b(make|write|create)\b.*\bcards?\b/i.test(text);
+  if (S.v === 'review' && card()) return correct(text);
+  const id = run, sc = S.script[0]?.text === text ? S.script.shift() : null, cards = S.v === 'lecture' && isMake(text);
   S.busy = true; S.draft = ''; S.claude = false; S.notes.forEach(n => { n.isNew = false; delete n.d; });
-  S.log.push({ k: 'me', t: text, on: cards ? 'on 12 ticked slides' : '' }, { k: 'think' }); show();
+  S.log.push({ k: 'me', t: text, on: cards ? `on ${ticked()} ticked slides` : S.v === 'lecture' ? `on Slide ${S.sl}` : '' }, { k: 'think' }); show();
   let o = sc;
   if (sc) await wait(700, id); else if (!cards) try { o = await live(text); } catch { if (id === run) { S.log.pop(); S.log.push({ k: 'err', t: 'Claude didn’t answer. Try again, or pick a screen above to go back to the sample.' }); S.draft = text; S.busy = false; show(); } return; } else await wait(500, id);
   if (id !== run) return;
@@ -291,15 +408,32 @@ async function apply(o, id) {
   if (o.ask) S.log.push({ k: 'ask', ...o.ask });
 }
 async function makeCards(id) {
-  S.busy = true; S.log.push({ k: 'crun' }); show(); await wait(2600, id); S.log.pop();
-  const no = S.notes.some(n => /never LIFO/i.test(n.t));
-  S.made = true; S.log.push({ k: 'cdone', t: `Added ${no ? 9 : 12} cards from ${no ? 9 : 12} slides`, d: no ? 'Skipped 3 slides about LIFO, because it never comes up.' : '' }); finish();
+  const n = ticked(), no = noLifo(), sk = no ? LIFOS.filter(i => S.ticks[i - 1]).length : 0;
+  S.busy = true; S.log.push({ k: 'crun', n }); show(); await wait(2600, id); S.log = S.log.filter(m => m.k !== 'crun');
+  S.cards = deck(S.ticks, no); S.at = 0; S.made = S.just = true; S.nc = S.cards.length;
+  S.log.push({ k: 'added', n: S.nc, t: `Added ${short(S.nc)}`, d: `From ${n} slides, in Just added.${sk ? ` Skipped ${sk} slides about LIFO, because it never comes up.` : ''}` }); finish();
 }
-function finish() { S.busy = false; if (!S.draft) S.draft = S.script[0]?.text || ''; show(); }
+function goCard(i) {
+  if (i < 0 || i >= S.cards.length) return;
+  S.at = i; S.shown = false; S.draft = S.script[0] && REVIEW.indexOf(S.script[0]) === i - 3 ? S.script[0].text : ''; render();
+}
+function finish() { S.busy = false; if (!S.draft && S.v !== 'review') S.draft = S.script[0]?.text || ''; show(); }
 addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b && S.menu > -1) { S.menu = -1; return render(); } if (!b || b.disabled) return;
   const d = b.dataset, id = b.closest('[data-id]')?.dataset.id;
   if (d.scene) return scene(d.scene);
+  if (d.go) {
+    const g = d.go, at = S.v;
+    if (g === 'all' || g === 'only') S.only = g === 'only'; else if (g === 'all2' || g === 'todo') S.todo = g === 'todo'; else if (g === 'front' || g === 'back') S.backs = g === 'back';
+    else if (g === 'browse' || g === 'test') { S.test = g === 'test'; S.shown = false; } else if (g === 'rai' || g === 'rslide') S.rt = g.slice(1);
+    else { S.v = g; S.rt = 'ai'; if (at !== g && !S.busy) S.draft = g === 'review' && S.script[0] && REVIEW.indexOf(S.script[0]) === S.at - 3 ? S.script[0].text : ''; }
+    render(); return bottom();
+  }
+  if (d.sl) { S.sl = +d.sl; return render(); }
+  if (d.prep) { S.sl = +d.prep; S.v = 'lecture'; S.rt = 'ai'; return render(); }
+  if (d.tick) { S.ticks[d.tick - 1] = !S.ticks[d.tick - 1]; return render(); }
+  if (d.card) { if (!S.busy) goCard(+d.card - 1); return; }
+  if (d.verdict) { const c = card(); c.v = c.v === +d.verdict ? 0 : +d.verdict; return render(); }
   if (d.menu) { S.menu = S.menu === +d.menu ? -1 : +d.menu; return render(); }
   if (d.type) { const [i, k] = d.type.split(' '), f = S.files[i]; S.menu = -1; if (f.y !== k) { f.y = k; S.log.push({ k: 'ai', t: k === 'lecture' ? `${f.n} is a lecture now. Its topics go on the list, and you can go through it.` : `I use ${f.n} as ${{ exam: 'an old exam', tasks: 'exercises', back: 'background' }[k]} now.` }); } return render(); }
   if (d.mode) { S.mode = d.mode; return render(); }
@@ -307,7 +441,7 @@ addEventListener('click', async e => {
   if (d.del !== undefined) { S.notes = S.notes.filter(n => n.id !== id); return render(); }
   if (d.add) { const n = S.notes.find(x => !x.t.trim()) || { ...N(d.add, ''), own: true }; if (!S.notes.includes(n)) S.notes.push(n); render(); return $('#t-' + n.id).focus(); } // written where you clicked, below the list; one empty note at a time
   if (d.ev !== undefined) { const n = S.notes.find(n => n.id === id); n.open = !n.open; return render(); }
-  if (d.undo) { if (S.busy) return; const m = S.log[d.undo]; m.off = true; if (m.k === 'learn') { S.gone.push(m.t); S.notes = S.notes.filter(n => n.t !== m.t); return render(); } S.notes = m.before; if (m.files) S.files = m.files; S.log = S.log.filter(x => x.k !== 'ask' || x.end); return render(); }
+  if (d.undo) { if (S.busy) return; const m = S.log[d.undo]; m.off = true; if (m.k === 'added') { S.cards = []; S.made = S.just = false; S.at = 0; return render(); } if (m.k === 'cdone') { const c = S.cards.find(c => c.n === m.n); if (c) Object.assign(c, m.o); return render(); } if (m.k === 'learn') { S.gone.push(m.t); S.notes = S.notes.filter(n => n.t !== m.t); return render(); } S.notes = m.before; if (m.files) S.files = m.files; S.log = S.log.filter(x => x.k !== 'ask' || x.end); return render(); }
   if (d.pick) {
     if (S.busy) return;
     const [i, k] = d.pick.split(' '), m = S.log[i], o = m.a[k]; m.end = true;
@@ -318,23 +452,38 @@ addEventListener('click', async e => {
   }
   switch (d.do) {
     case 'send': if (S.draft.trim() && !S.busy) send(S.draft.trim()); return;
-    case 'module': run++; S.reading = false; S.log = S.log.filter(m => !/run|think/.test(m.k)); S.busy = false; S.v = S.sc = 'module'; S.notes = S.notes.filter(n => n.t.trim()); S.draft = ''; S.script = []; S.at = 0; render(); return scrollTo(0, 0);
-    case 'open': if (S.busy) return; S.v = 'brief'; S.draft = ''; S.script = []; return show();
-    case 'next': case 'prev': if (S.busy) return; S.at += d.do === 'next' ? 1 : -1; S.draft = S.script[0] && REVIEW.indexOf(S.script[0]) === S.at ? S.script[0].text : ''; return render();
-    case 'brief': if (S.busy) return; S.v = 'brief'; return show();
+    case 'module': run++; S.reading = false; S.log = S.log.filter(m => !/run|think/.test(m.k)); S.busy = false; S.v = S.sc = 'module'; S.ask = false; S.log = []; S.notes = S.notes.filter(n => n.t.trim()); S.draft = ''; S.script = []; S.at = 0; render(); return scrollTo(0, 0);
+    case 'open': if (S.busy) return; S.v = 'brief'; S.ask = true; S.draft = ''; S.script = []; return show();
+    case 'next': case 'prev': if (!S.busy) goCard(S.at + (d.do === 'next' ? 1 : -1)); return;
+    case 'reveal': S.shown = true; return render();
+    case 'restore': { const c = card(); Object.assign(c, c.o); delete c.o; return render(); }
+    case 'ask': S.ask = !S.ask; render(); return bottom();
+    case 'pl': S.lo = !S.lo; return render();
+    case 'pr': S.ro = !S.ro; render(); return bottom();
+    case 'map': if (S.busy) return; S.v = 'map'; S.ask = false; S.draft = ''; S.script = []; S.log = []; render(); return scrollTo(0, 0);
+    case 'make': S.ro = false; S.draft = 'Make cards from the ticked slides.'; render(); return $('#msg').focus();
+    case 'stop': run++; S.reading = false; S.log = S.log.filter(m => !/run|think/.test(m.k)); S.log.push({ k: 'stop' }); S.notes.forEach(n => delete n.d); return finish();
+    case 'brief': if (S.busy) return; S.v = 'brief'; S.ask = true; return show();
     case 'tell': { const f = S.files; scene(S.wk === 3 ? 'last' : 'first'); S.files = f; return; }
     case 'add': return addFile(S.files.some(f => f.n === 'Exam 2024') ? 'back' : 'exam');
-    case 'other': if (S.busy) return; S.log.push({ k: 'ai', t: 'This draft only opens lecture 03.' }); return show();
-    case 'moduleX': scene('recap'); S.v = S.sc = 'module'; S.done = true; return render();
+    case 'other': if (S.busy) return; S.ask = true; S.log.push({ k: 'ai', t: 'This draft only opens lecture 03.' }); return show();
+    case 'moduleX': scene('recap'); S.v = 'map'; S.done = true; return render();
     case 'lecture': { if (S.busy) return; const n = S.notes, f = S.files; scene('lecture'); S.notes = n; S.files = f; return; }
-    case 'review': case 'recap': if (S.busy) return; return scene(d.do);
+    case 'review': { if (S.busy) return; const { notes, files, cards, wk } = S; scene('review'); Object.assign(S, { notes, files, wk }); if (cards.length) Object.assign(S, { cards, at: 0, draft: '' }); return render(); }
+    case 'recap': { if (S.busy) return; const { notes, files } = S; scene('recap'); S.notes = notes; S.files = files; return; }
     case 'unclaude': S.notes = S.notes.filter(n => !n.isNew); S.claude = false; return render();
     case 'copy': try { await navigator.clipboard.writeText(ASK); S.copied = true; } catch { S.log.push({ k: 'err', t: 'Copying was blocked in this window.' }); } return render();
   }
 });
 addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'msg') { S.draft = t.value; document.querySelectorAll('[data-tk]').forEach(x => x.classList.toggle('ok', GROUPS[x.dataset.tk][2].test(S.draft))); }
+  if (t.id === 'sn') S.sn[S.sl] = t.value; else if (t.id === 'msg') { S.draft = t.value; document.querySelectorAll('[data-tk]').forEach(x => x.classList.toggle('ok', GROUPS[x.dataset.tk][2].test(S.draft))); }
   else if (t.dataset.note !== undefined) { S.notes.find(n => n.id === t.closest('[data-id]').dataset.id).t = t.value; t.parentNode.dataset.v = t.value; }
 });
-addEventListener('keydown', e => { if (e.key === 'Escape' && S.menu > -1) { S.menu = -1; return render(); } if (e.target.dataset?.note !== undefined && e.key === 'Enter') { e.preventDefault(); return e.target.blur(); } if (e.target.id === 'msg' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (S.draft.trim() && !S.busy) send(S.draft.trim()); } });
+addEventListener('keydown', e => {
+  if (S.v === 'review' && card() && !/TEXTAREA|INPUT/.test(e.target.tagName) && !e.metaKey && !e.ctrlKey) {
+    const k = { ArrowLeft: 'prev', ArrowRight: 'next', 1: 'good', 2: 'bad' }[e.key];
+    if (k === 'good' || k === 'bad') { if (!S.test || S.shown) { card().v = k === 'good' ? 1 : 2; render(); } return; }
+    if (k) { if (!S.busy) goCard(S.at + (k === 'next' ? 1 : -1)); return; }
+    if (e.key === ' ' && S.test && !S.shown && e.target.tagName !== 'BUTTON') { e.preventDefault(); S.shown = true; return render(); }
+  } if (e.key === 'Escape' && S.menu > -1) { S.menu = -1; return render(); } if (e.target.dataset?.note !== undefined && e.key === 'Enter') { e.preventDefault(); return e.target.blur(); } if (e.target.id === 'msg' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (S.draft.trim() && !S.busy) send(S.draft.trim()); } });

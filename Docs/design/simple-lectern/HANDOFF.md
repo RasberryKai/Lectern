@@ -6,6 +6,11 @@ Follow the Lectern design system: https://claude.ai/artifact/Qy1QgQHqu5tUtF2ZxWP
 
 Open `index.html` in a browser and click through the black bar on top (the bar is not part of the app). `src/` holds its CSS and script, `screens/` a still of every screen and state, the UI elements (`Elements*.png`) and the animations (`Anim*.png`). **How it works** and **How it learns** explain the model and are not app screens. The prefilled text and all module data are samples. Typing your own text shows an error locally, because it needs Claude.
 
+**The screens follow the app on `dev` (f7c00e5).** Whatever is not named below stays exactly as it is in the code; if a drawing and the app differ in a small detail, the app wins. Changed on purpose:
+- Module page: next step, What Lectern knows, one **Add files** button and an **Ask AI** button. Practice material is now **Other files**, with a type menu per file.
+- Coverage shows why the AI skipped a slide right away, instead of behind "Why skipped?".
+- Gone: module instructions, Generate topic map, Apply for map changes, Clicked, learning points.
+
 ## Build in four parts: one branch, at least one commit per part, one draft PR to `dev`
 1. **Notes.** Store notes per module (text, source, evidence, removed). Turn existing module instructions into notes, one per line, source "Module instructions". Send all notes, plus the card rules, with every AI action: making cards, card edits in lecture chat, Review and Study, answers, topic map, practice writing and grading. Today Ask AI gets no module instructions, and `LectureChatRunner` marks card rules "only for new cards". Build the notes page and telling it things in the sidebar.
 2. **One way in for files.** One **Add files** button and drop target. The AI picks Lecture, Old exam, Exercises or Background. The module page shows Lectures and Other files, and the next step with its reason. The topic map starts with the first lecture and updates without Apply.
@@ -16,8 +21,10 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 
 ## Screens (`screens/*.png`, some also `*Dark.png`)
 - Module page: `ModuleNew`, `ModulePage`, `ModuleTold`, `FileReading`, `ExamAdded` (one receipt, one question because two sources disagree), `ExamAnswered`, `ExamUndone`, `SummaryAdded`, `TypeMenu`, `TypeChanged`.
+- Topic map: `TopicMap`, `TopicMapAsk`.
 - What Lectern knows: `FirstTime` (a line only gets a tick when the message covers it, clicking it does nothing), `Noting`, `Noted`, `AddNoteEmpty`, `AddNote`, `NoteChanged`, `Evidence`, `FilledByClaude` (through MCP, one Undo for all), `ThreeWeeks`, `ThreeWeeksTold`.
-- Making cards: `CardsStart`, `CardsWriting`, `CardsMade` (says what it skipped and why), `CardsNoNotes`, `CardsTold`.
+- Making cards: `CardsStart`, `CardsWriting`, `CardsMade` (says what it skipped and why), `CardsNoNotes`, `CardsTold`, `Coverage`.
+- Review: `ReviewWriting` (cards still coming in), `ReviewNew`, `ReviewSlide`, `ReviewTest`.
 - Correcting cards: `CorrectStart`, `Thinking`, `CorrectOnce`, `CorrectTwice`, `NoteUndone`, `CorrectFact`, `CorrectAll`.
 - After practice: `AfterPractice`, `AfterPracticeSkipped` ("Skip it" can be undone).
 
@@ -34,12 +41,12 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 - No AI text fields outside the Ask AI sidebar. Predefined work gets an animated block, a normal answer is text.
 - Corrections in Practice ("not like my exam") come later, not in this build.
 
-## Animations (all in `src/shared.css`)
-- `Noting this down` / `Reading <file>`: `.ab u`, `wr`, 2.4 s ease-out, repeats, 0.24 s between lines.
-- `Writing your cards`: `.ac p`, `deal`, plus the same lines.
+## Animations (`src/shared.css`, `src/real.css`)
+- `Noting this down` / `Reading <file>`: `.art3.ab u`, `wr`, 2.4 s ease-out, repeats, 0.24 s between lines.
+- `Writing your cards`: the app's `GenerationAnimation`, 3.2 s. Thinking: the app's `DrawingLogoMark`, 2.2 s. Reuse both, don't rebuild them.
 - New notes land in the list: `.nt.land`, `land`, 0.3 s ease-out, starts at 0.7 s, 0.26 s between notes.
 - `Noted for next time`: `.learn[data-fresh]`, `land`, 0.3 s, then its lines draw once (`wr1`).
-- Reading bar: `.track i`, `sl`, 1.3 s, back and forth. Thinking dots: `.think i`, `th`, 1 s, 0.2 s apart. Ticks: background 0.15 s.
+- Reading bar: `.track i`, `sl`, 1.3 s, back and forth. Ticks: background 0.15 s.
 - Reduce Motion: none, show the end state.
 
 ## Not drawn, ask Kai before deciding differently
