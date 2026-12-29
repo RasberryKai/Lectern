@@ -49,6 +49,36 @@ struct ModuleAskFixture: Sendable {
 }
 
 struct ModuleAskTests {
+    @Test(arguments: [false, true])
+    func topicMapCanAskDuringSearchOrReply(duringSearch: Bool) async throws {
+        let f = try await ModuleAskFixture()
+        defer { f.clean() }
+        let initial = try await f.store.workspace(f.module.id)
+        let workspace = try await f.store.publish(TopicMap(), moduleID: f.module.id, revision: initial.revision)
+        let prompt = try ChatQuestion(arguments: ["question": "Which topic?", "options": [["label": "Tax"], ["label": "Costs"]]])
+        let pages = AIResponse(content: #"{"pages":[]}"#)
+        let provider = FakeAIProvider(responses: (duringSearch ? [] : [pages]) + [
+            AIResponse(question: prompt), pages, AIResponse(content: #"{"message":"Study costs.","edits":[]}"#)
+        ])
+        let runner = JobRunner(store: f.store, providers: [provider])
+        let turn = try await runner.askMap("What should I study?", in: f.module.id, backend: .claudeCLI,
+                                           model: "opus", revision: workspace.revision, topicID: nil)
+        guard case .answer(let saved) = turn else { Issue.record("Missing prompt"); return }
+        #expect(saved.map?.pendingQuestion == prompt)
+        #expect(await provider.requests.count == (duringSearch ? 1 : 2))
+        let answer = prompt.answer("Costs")
+        let submitted = try await f.store.submitMapAnswer(answer, in: f.module.id, revision: saved.revision)
+        #expect(submitted.map?.pendingQuestion == nil)
+        await #expect(throws: LectureError.self) {
+            try await f.store.submitMapAnswer(answer, in: f.module.id, revision: submitted.revision)
+        }
+        let next = try await runner.askMap(answer.message, in: f.module.id, backend: .claudeCLI, model: "opus",
+                                           revision: submitted.revision, topicID: nil, answer: answer)
+        guard case .answer(let complete) = next else { Issue.record("Missing answer"); return }
+        #expect(complete.map?.messages == ["What should I study?", "Which topic?", "Costs", "Study costs."])
+        #expect(complete.map?.questionPrompt == nil)
+    }
+
     private func preview(_ snapshot: ModuleLookup, _ args: [String: Any], in root: URL) throws -> ModuleProposal {
         var input = args
         input["moduleID"] = snapshot.module.id.uuidString

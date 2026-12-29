@@ -5,6 +5,65 @@ import Testing
 
 @Suite(.serialized)
 struct ProviderTests {
+    @Test func questionContractValidatesOptionsAndReservesOther() throws {
+        for count in 1...5 {
+            let args: [String: Any] = ["question": " Which? ", "options": (1...count).map { ["label": String($0)] }]
+            if (2...4).contains(count) {
+                let prompt = try ChatQuestion(arguments: args)
+                #expect(prompt.question == "Which?")
+                #expect(prompt.options.count == count)
+            } else { #expect(throws: AIError.self) { try ChatQuestion(arguments: args) } }
+        }
+        for label in [" ", "Other", " OTHER ", "first"] {
+            #expect(throws: AIError.self) {
+                try ChatQuestion(arguments: ["question": "Which?", "options": [["label": "First"], ["label": label]]])
+            }
+        }
+    }
+
+    @Test func messagesQuestionWithoutSourcesEndsTheRound() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let request = try chatRequest(in: root)
+        let event = sseChat(blocks: [["type": "tool_use", "id": "q", "name": "ask_question",
+            "input": ["question": "Which?", "options": [["label": "One", "detail": "First"], ["label": "Two"]]]]],
+            stop: "tool_use", input: 12, output: 4)
+        let session = URLSessionStub.makeSession(status: 200, body: event)
+        let provider = MessagesAPIProvider(apiKey: { "fixture" }, session: session, endpoint: URL(string: "https://api.example.test/v1/messages")!)
+        let result = try await provider.execute(request, onEvent: { _ in })
+        #expect(result.question?.options.first?.detail == "First")
+        #expect(result.usage.inputTokens == 12)
+        let data = try #require(URLSessionStub.state.lastRequest()?.httpBody)
+        let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        #expect(tools.contains { $0["name"] as? String == "ask_question" && $0["input_schema"] != nil })
+        #expect(!tools.contains { $0["name"] as? String == "read_source" })
+    }
+
+    @Test func claudeQuestionEndsWithoutWaitingForStructuredOutput() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cli = try fakeCLI(in: root, body: #"""
+        if [ "$1" = "auth" ]; then
+          echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}'
+          exit 0
+        fi
+        cat > /dev/null
+        echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"q","name":"mcp__lectern__ask_question","input":{"question":"Which?","options":[{"label":"One"},{"label":"Two"}]}}]}}'
+        exec sleep 30
+        """#)
+        var provider = ClaudeCLIProvider(executableURL: cli, timeout: 10)
+        provider.sourceMCPExecutableURL = cli
+        let request = try chatRequest(in: root)
+        let args = try ClaudeCLIProvider.arguments(for: request, model: "opus", pdfURL: nil, sourceMCPExecutableURL: cli)
+        #expect(args.contains("mcp__lectern__ask_question"))
+        #expect(!args.contains("mcp__lectern__search_sources"))
+        let start = ContinuousClock.now
+        let result = try await provider.execute(request, onEvent: { _ in })
+        #expect(result.question?.question == "Which?")
+        #expect(start.duration(to: .now) < .seconds(9))
+    }
+
     @Test func cliEnvironmentAddsPDFToolsToFinderPathWithoutChangingPrecedence() throws {
         let environment = ClaudeCLIProvider.sanitizedEnvironment(inheriting: [
             "PATH": "/custom/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -87,7 +146,9 @@ struct ProviderTests {
         request.chatSnapshot = ChatSnapshot(slides: [], cards: [], initialRefs: [])
         try Data("[]".utf8).write(to: root.appendingPathComponent("cards.json"))
         do {
-            _ = try await ClaudeCLIProvider(executableURL: cli, timeout: 3).execute(request, onEvent: { _ in })
+            var provider = ClaudeCLIProvider(executableURL: cli, timeout: 3)
+            provider.sourceMCPExecutableURL = cli
+            _ = try await provider.execute(request, onEvent: { _ in })
             Issue.record("Expected a provider limit error")
         } catch let error as AIError {
             #expect(error == .limit("You have hit your limit. Try again after 8pm."))
@@ -378,7 +439,7 @@ struct ProviderTests {
     @Test func cliChatScopesFilesAndTracesOnlyCompletedReads() throws {
         let root = try temporaryDirectory(); defer { try? FileManager.default.removeItem(at: root) }
         let request = try chatRequest(in: root)
-        let arguments = try ClaudeCLIProvider.arguments(for: request, model: "opus", pdfURL: nil)
+        let arguments = try ClaudeCLIProvider.arguments(for: request, model: "opus", pdfURL: nil, sourceMCPExecutableURL: root.appendingPathComponent("lectern"))
         #expect(arguments.contains("stream-json")); #expect(arguments.contains("--json-schema"))
         let toolsIndex = try #require(arguments.firstIndex(of: "--tools"))
         #expect(arguments[toolsIndex + 1] == "Read,WebSearch,WebFetch")
@@ -427,7 +488,7 @@ struct ProviderTests {
         let server = try #require(servers["lectern"] as? [String: Any])
         #expect(server["command"] as? String == helper.path)
         let serverArgs = try #require(server["args"] as? [String])
-        #expect(serverArgs == ["mcp-sources", "--job", root.path])
+        #expect(serverArgs == ["mcp-chat-sources", "--job", root.path])
 
         let recorder = ProviderEventRecorder()
         let tracker = ChatSourceProgressTracker(onEvent: recorder.append)
@@ -521,7 +582,9 @@ struct ProviderTests {
         cat stream.jsonl
         """#)
         do {
-            let response = try await ClaudeCLIProvider(executableURL: cli, timeout: 15).execute(request, onEvent: { _ in })
+            var provider = ClaudeCLIProvider(executableURL: cli, timeout: 15)
+            provider.sourceMCPExecutableURL = cli
+            let response = try await provider.execute(request, onEvent: { _ in })
             #expect(!readFails)
             #expect(response.read == [.slide(7)])
             #expect(response.content.contains("Answer"))

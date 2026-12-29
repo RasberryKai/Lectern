@@ -583,7 +583,7 @@ public actor JobRunner {
                     try Task.checkCancellation()
                     if work.request.chatSnapshot != nil {
                         try await landLectureChat(work, response: response, trace: trace)
-                        chatSucceeded = true
+                        chatSucceeded = response.question == nil
                     } else {
                         autoDistilAnchor = try await land(work, response: response, trace: trace)
                     }

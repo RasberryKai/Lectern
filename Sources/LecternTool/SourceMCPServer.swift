@@ -13,9 +13,11 @@ struct SourceMCPServer {
         self.output = output
     }
 
-    func run(mapOnly: Bool = false) throws {
+    func run(mode: String) throws {
+        let mapOnly = mode == "mcp-map"
+        let chat = mode == "mcp-chat" || mode == "mcp-chat-sources"
         let lookup = mapOnly ? try JSONDecoder().decode(MapLookup.self, from: Data(contentsOf: jobDirectory.appendingPathComponent("map.json"))) : nil
-        let service = !mapOnly || lookup?.hasSources == true ? try SourceSearchService(jobDirectory: jobDirectory) : nil
+        let service = mode == "mcp-sources" || mode == "mcp-chat-sources" || lookup?.hasSources == true ? try SourceSearchService(jobDirectory: jobDirectory) : nil
         while let line = readLine() {
             let data = Data(line.utf8)
             guard let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -30,7 +32,7 @@ struct SourceMCPServer {
             }
             guard let id = request["id"], !(id is NSNull) else { continue }
             do {
-                let result = try handle(method: method, params: request["params"] as? [String: Any] ?? [:], service: service, lookup: lookup)
+                let result = try handle(method: method, params: request["params"] as? [String: Any] ?? [:], service: service, lookup: lookup, chat: chat)
                 try write(["jsonrpc": "2.0", "id": id, "result": result])
             } catch MCPServerError.methodNotFound(let method) {
                 try write(jsonRPCError(id: id, code: -32601, message: "Unsupported MCP method: \(method)."))
@@ -40,7 +42,7 @@ struct SourceMCPServer {
         }
     }
 
-    private func handle(method: String, params: [String: Any], service: SourceSearchService?, lookup: MapLookup?) throws -> [String: Any] {
+    private func handle(method: String, params: [String: Any], service: SourceSearchService?, lookup: MapLookup?, chat: Bool) throws -> [String: Any] {
         switch method {
         case "initialize":
             let requested = params["protocolVersion"] as? String ?? "2025-11-25"
@@ -52,8 +54,15 @@ struct SourceMCPServer {
         case "ping":
             return [:]
         case "tools/list":
-            return ["tools": (lookup?.scopedTools ?? []) + (service == nil ? [] : ChatSourceToolContract.mcpTools)]
+            let scoped = lookup?.scopedTools ?? (chat ? [ChatSourceToolContract.questionTool] : [])
+            return ["tools": scoped + (service == nil ? [] : ChatSourceToolContract.mcpTools)]
         case "tools/call":
+            if chat || lookup != nil, params["name"] as? String == ChatSourceToolContract.questionName {
+                do {
+                    _ = try ChatQuestion(arguments: params["arguments"] as? [String: Any] ?? [:])
+                    return ["content": [["type": "text", "text": "Question submitted. End the turn now."]], "isError": false]
+                } catch { return toolError(error.localizedDescription) }
+            }
             if let lookup, ChatSourceToolContract.localName(for: params["name"] as? String ?? "") == nil {
                 guard let name = params["name"] as? String else { return toolError("Missing tool.") }
                 do {

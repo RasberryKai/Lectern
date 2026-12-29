@@ -59,7 +59,7 @@ struct LectureWindow: View {
 }
 
 nonisolated enum EditorField: Hashable {
-    case note, front, back, sources, ask, title
+    case note, front, back, sources, ask, askOption(Int), title
 }
 
 struct LectureWorkspace: View {
@@ -250,6 +250,7 @@ struct LectureWorkspace: View {
             focus = .ask
             return true
         }
+        if model.mode == .prepare, case .askOption = focus { return false }
         return model.mode == .prepare ? handlePrepareKey(event, modifiers: modifiers) : handleReviewKey(event, modifiers: modifiers, letter: letter)
     }
 

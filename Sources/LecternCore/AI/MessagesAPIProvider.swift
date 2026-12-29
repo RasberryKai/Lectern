@@ -152,12 +152,13 @@ public struct MessagesAPIProvider: AIProvider {
             ChatSourceToolContract.reportPastedTextIfPresent(in: snapshot, onEvent: onEvent)
         }
         let sourceService = request.hasSourceTools ? try SourceSearchService(jobDirectory: request.workingDirectory) : nil
-        let mapTools: [[String: Any]] = (request.mapLookup?.scopedTools ?? []).map { tool in
+        let scopedTools = request.mapLookup?.scopedTools ?? (context == nil ? [] : [ChatSourceToolContract.questionTool])
+        let sidebarTools: [[String: Any]] = scopedTools.map { tool in
             var result = tool
             result["input_schema"] = result.removeValue(forKey: "inputSchema")
             return result
         }
-        let tools = mapTools + (context == nil ? [] : Self.chatTools) + (sourceService == nil ? [] : ChatSourceToolContract.messagesTools)
+        let tools = sidebarTools + (context == nil ? [] : Self.chatTools) + (sourceService == nil ? [] : ChatSourceToolContract.messagesTools)
         let maximumRounds = sourceService == nil ? 16 : 24
         let initial = try context?.initialContent() ?? (blocks: [], refs: [])
         var read = initial.refs
@@ -167,7 +168,7 @@ public struct MessagesAPIProvider: AIProvider {
         var proposed: [ChatCardEdit] = []
         var searched = false
         var urlRequest = try Self.makeURLRequest(prompt: request.prompt, kind: request.kind, pdf: request.pdf,
-                systemPrompt: request.systemPrompt, apiKey: apiKey,
+                systemPrompt: request.providerSystemPrompt, apiKey: apiKey,
                 model: request.model.hasPrefix("claude-") ? request.model : model,
                 apiVersion: apiVersion, endpoint: endpoint, maxOutputTokens: maxOutputTokens, outputSchema: request.outputSchema,
                 supportingImages: (request.generationImages ?? []).map { ($0, try $0.verifiedData(in: request.workingDirectory)) })
@@ -209,6 +210,12 @@ public struct MessagesAPIProvider: AIProvider {
                 return response
             }
             guard round.stopReason == "tool_use" else { throw AIError.invalidResponse("Claude returned unfinished chat tool calls.") }
+            if request.supportsQuestions, let call = tools.first(where: { $0["name"] as? String == ChatSourceToolContract.questionName }) {
+                guard tools.count == 1, call["id"] is String, let input = call["input"] as? [String: Any] else {
+                    throw AIError.invalidResponse("Ask one question at a time.")
+                }
+                return try AIResponse(question: ChatQuestion(arguments: input), usage: total, read: read, searched: searched)
+            }
             messages.append(["role": "assistant", "content": blocks])
             var results: [[String: Any]] = []
             trace?.phase("tool_execution")

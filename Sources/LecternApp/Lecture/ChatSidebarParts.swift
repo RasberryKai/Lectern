@@ -111,6 +111,7 @@ struct ChatComposerInput: View {
     @Binding var text: String
     let placeholder: String
     var inputLabel = "Ask AI message"
+    var isQuestionAnswer = false
     var sourceRange: NSRange?
     let editable: Bool
     let focus: FocusState<EditorField?>.Binding
@@ -131,7 +132,7 @@ struct ChatComposerInput: View {
             }
             ChatComposerTextView(
                 text: $text, height: $height, hasContentAbove: $hasContentAbove,
-                placeholder: placeholder, inputLabel: inputLabel, sourceRange: sourceRange,
+                placeholder: placeholder, inputLabel: inputLabel, isQuestionAnswer: isQuestionAnswer, sourceRange: sourceRange,
                 focused: focus.wrappedValue == .ask, editable: editable,
                 onFocus: { hasFocus in
                     if hasFocus { focus.wrappedValue = .ask }

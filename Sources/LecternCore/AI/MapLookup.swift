@@ -13,7 +13,7 @@ public struct MapLookup: Codable, Equatable, Sendable {
     var overview: ModuleLookup?
     package var hasSources: Bool { overview?.hasSources == true }
     package var scopedTools: [[String: Any]] {
-        Self.tools + (overview == nil ? [] : ModuleLookup.tools)
+        Self.tools + [ChatSourceToolContract.questionTool] + (overview == nil ? [] : ModuleLookup.tools)
     }
 
     package func call(_ name: String, _ args: [String: Any], in directory: URL) throws -> String {

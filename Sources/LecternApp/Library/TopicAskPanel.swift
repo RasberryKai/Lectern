@@ -22,8 +22,12 @@ struct TopicAskPanel: View {
     private var prompt: String { controller.askDraft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var question: String? { controller.asking ?? controller.askFailure?.question }
 
+    private var pendingQuestion: ChatQuestion? {
+        controller.answering == nil ? map.pendingQuestion : nil
+    }
+
     private var imageHandler: (([ChatImageInput]) -> Bool)? {
-        guard !busy, preview == nil else { return nil }
+        guard pendingQuestion == nil, !busy, preview == nil else { return nil }
         return { receiveDrop($0) }
     }
 
@@ -47,7 +51,10 @@ struct TopicAskPanel: View {
                             .padding(.horizontal, 12)
                     }
                 }
-                composer
+                ChatQuestionSlot(prompt: pendingQuestion, working: controller.asking != nil, focus: $focus,
+                                 enabled: !busy, submit: { answer in
+                    controller.ask(app, answer.message, topicID: topicID, overview: overview, answer: answer)
+                }) { composer }
             }
             .allowsHitTesting(preview == nil)
             .accessibilityHidden(preview != nil)
@@ -66,7 +73,7 @@ struct TopicAskPanel: View {
             if draft != dismissedMentionDraft { dismissedMentionDraft = nil }
         }
         .onChange(of: mentionQuery) { _, query in navigation.reset(unlessQueryIs: query) }
-        .task { focus = .ask }
+        .task { if pendingQuestion == nil { focus = .ask } }
         .task(id: needsCatalog) {
             if needsCatalog { await links.load(app.store) { controller.askFileError = $0 } }
         }
@@ -99,13 +106,23 @@ struct TopicAskPanel: View {
                     ForEach(map.messages.indices, id: \.self) { index in
                         if index.isMultiple(of: 2) {
                             cancelled(at: index)
-                            bubble(map.messages[index], at: index)
-                        } else { answer(index) }
+                            if map.skippedAnswers?.contains(index) == true { SkippedChatQuestion() }
+                            else { bubble(map.messages[index], at: index) }
+                        } else if !map.messages[index].isEmpty && (pendingQuestion == nil || index != map.messages.count - 1) {
+                            answer(index)
+                        }
                     }
                     cancelled(at: map.messages.count)
-                    if let question { bubble(question, at: map.messages.count) }
+                    if let question {
+                        if let answer = controller.answering ?? controller.askFailure?.answer, answer.text == nil { SkippedChatQuestion() }
+                        else { bubble(question, at: map.messages.count) }
+                    } else if let submitted = map.submittedAnswer, controller.mapProposal == nil,
+                              controller.moduleProposal == nil, controller.cancelledTurns[map.messages.count] == nil {
+                        if submitted.text == nil { SkippedChatQuestion() }
+                        else { bubble(submitted.message, at: map.messages.count) }
+                    }
                     if let proposal = controller.moduleProposal {
-                        bubble(proposal.question, at: map.messages.count)
+                        proposalMessage(proposal.question)
                         moduleCard(proposal).id(proposal.id)
                     }
                     if let message = controller.moduleChangeError {
@@ -114,7 +131,7 @@ struct TopicAskPanel: View {
                         }
                     }
                     if let proposal = controller.mapProposal {
-                        bubble(proposal.question, at: map.messages.count)
+                        proposalMessage(proposal.question)
                         proposalCard(proposal).id(proposal.id)
                     }
                     if let pending = controller.pendingHide {
@@ -145,6 +162,12 @@ struct TopicAskPanel: View {
             bubble(questions[i], at: nil)
             ChatChangeReceipt(symbol: "xmark") { Text("Change cancelled") }
         }
+    }
+
+    @ViewBuilder private func proposalMessage(_ text: String) -> some View {
+        if let submitted = map.submittedAnswer, submitted.text == nil, submitted.message == text {
+            SkippedChatQuestion()
+        } else { bubble(text, at: map.messages.count) }
     }
 
     private func moduleCard(_ proposal: ModuleProposal) -> some View {
@@ -234,7 +257,7 @@ struct TopicAskPanel: View {
             ChatChipFlow {
                 if retry {
                     Button("Try again") { controller.retryAsk(app, failure: failure) }.buttonStyle(SecondaryButtonStyle())
-                } else {
+                } else if failure.answer == nil {
                     Button("Review message") {
                         controller.reviewAsk(failure)
                         focus = .ask
@@ -282,7 +305,7 @@ struct TopicAskPanel: View {
     }
 
     private var mentionQuery: String? {
-        guard !busy else { return nil }
+        guard pendingQuestion == nil, !busy else { return nil }
         return ChatMentionMenu.query(in: controller.askDraft, focused: focus == .ask, dismissed: dismissedMentionDraft)
     }
 

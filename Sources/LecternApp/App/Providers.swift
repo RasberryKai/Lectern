@@ -111,6 +111,21 @@ actor AskFixtureProvider: AIProvider {
     init(backend: AIBackend) { self.backend = backend }
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
+        #if LECTERN_QA
+        if request.chatSnapshot != nil && request.prompt.hasSuffix(#""qa-question""#) ||
+            request.mapLookup != nil && request.prompt.contains("\nStudent: qa-question\n") {
+            try await Task.sleep(for: .seconds(2))
+            var response = AIResponse(content: "You have two cards about that. Which one do you mean?")
+            response.question = try ChatQuestion(arguments: [
+                "question": response.content, "options": [
+                    ["label": "Card 7", "detail": "How do you calculate the weighted average cost per unit?"],
+                    ["label": "Card 9", "detail": "When does the weighted average change?"],
+                    ["label": "Both"]
+                ]
+            ])
+            return response
+        }
+        #endif
         if let schema = request.outputSchemaOverride {
             #if LECTERN_QA
             if schema.contains("proposalID"), let lookup = request.mapLookup {

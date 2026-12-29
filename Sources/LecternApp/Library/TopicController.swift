@@ -9,6 +9,7 @@ import SwiftUI
         let attachmentIDs: [UUID]
         let reviewOnly: Bool
         var overviewSources: ChatSources? = nil
+        var answer: ChatQuestion.Answer? = nil
         let question: String
         let message: String
         let stopped: Bool
@@ -66,6 +67,15 @@ import SwiftUI
     private(set) var explainErrors: [UUID: String] = [:]
     /// Ask AI outlives the sidebar, so closing it keeps the draft, the running question and a failure.
     var askDraft = ""
+    private(set) var answering: ChatQuestion.Answer?
+    // Map attachments are session-only. Keep each hidden draft with its
+    // question when switching chats, without persisting the upload bytes.
+    private struct QuestionDraft {
+        let text: String
+        let files: [MapAttachment]
+        let sources: ChatSources?
+    }
+    private var questionDrafts: [UUID: QuestionDraft] = [:]
     var askFiles: [MapAttachment] = []
     private(set) var mapProposal: MapProposal?
     private(set) var moduleProposal: ModuleProposal?
@@ -523,14 +533,14 @@ import SwiftUI
 
     func canRetry(_ failure: AskFailure) -> Bool {
         !failure.reviewOnly && failure.revision == workspace.revision &&
-            failure.attachmentIDs == askFiles.map(\.id) &&
-            (failure.overviewSources == nil || failure.overviewSources == sources) &&
+            (failure.answer != nil || (failure.attachmentIDs == askFiles.map(\.id) &&
+                                       (failure.overviewSources == nil || failure.overviewSources == sources))) &&
             (failure.topic == nil || workspace.map?.topics.contains { $0.id == failure.topic && !$0.hidden } == true)
     }
 
     func retryAsk(_ app: AppModel, failure: AskFailure) {
         guard failure.id == askFailure?.id, canRetry(failure) else { return }
-        ask(app, failure.question, topicID: failure.topic, overview: failure.overviewSources != nil)
+        ask(app, failure.question, topicID: failure.topic, overview: failure.overviewSources != nil, answer: failure.answer)
     }
 
     /// Never submit from here. The next explicit Send captures the selection in the panel.
@@ -542,21 +552,27 @@ import SwiftUI
         askFailure = nil
     }
 
-    func ask(_ app: AppModel, _ question: String, topicID: UUID? = nil, overview: Bool = false) {
+    func ask(_ app: AppModel, _ question: String, topicID: UUID? = nil, overview: Bool = false,
+             answer: ChatQuestion.Answer? = nil) {
+        let chat = workspace.conversation
+        guard chat.pendingQuestion?.id == answer?.questionID || (answer != nil && answer == chat.submittedAnswer) else { return }
         guard !working && !generating && !importingAskFiles else { return }
         // Sending a new message supersedes the preview. A late click must never resolve a newer card.
         if let proposal = mapProposal { cancelProposal(proposal.id) }
         if let proposal = moduleProposal { cancelModuleChange(proposal.id) }
         moduleChangeError = nil
-        let linked = overview ? sources : nil
-        let revision = workspace.revision
+        let linked = overview ? (answer == nil ? sources : chat.linkedSources ?? ChatSources()) : nil
+        var revision = workspace.revision
         let target = topicID
         let pending = pendingHide
         pendingHide = nil
-        let files = askFiles
-        rememberAttachments(files)
-        askFiles = []
-        askFileError = nil
+        let files = answer == nil ? askFiles : []
+        if answer == nil {
+            rememberAttachments(files)
+            askFiles = []
+            askFileError = nil
+        }
+        answering = answer
         working = true
         asking = question
         askStep = .searching
@@ -566,15 +582,20 @@ import SwiftUI
             defer {
                 working = false
                 asking = nil
+                answering = nil
                 moduleActivity = ModuleWorkProgress()
                 stoppingAsk = false
                 askTask = nil
                 resume(app)
             }
             do {
+                if let answer, chat.submittedAnswer == nil {
+                    workspace = try await app.store.submitMapAnswer(answer, in: moduleID, revision: revision)
+                    revision = workspace.revision
+                }
                 let result = try await app.runner.askMap(question, in: moduleID, backend: app.settings.backend,
                                                          model: app.settings.selectedModel, revision: revision,
-                                                         topicID: target, pending: pending, attachments: files, overviewSources: linked) { step in
+                                                         topicID: target, pending: pending, attachments: files, overviewSources: linked, answer: answer) { step in
                     await MainActor.run {
                         guard self.asking != nil, !self.stoppingAsk else { return }
                         if case .module(let activity) = step { self.moduleActivity.receive(activity) }
@@ -588,7 +609,7 @@ import SwiftUI
                 case .clarify(let hide): pendingHide = hide
                 }
             } catch {
-                askFiles = files
+                if answer == nil { askFiles = files }
                 let stopped = Task.isCancelled
                 let stale = (error as? LectureError) == .staleSnapshot
                 if stale, let latest = try? await app.store.workspace(moduleID), latest.revision > workspace.revision {
@@ -597,7 +618,7 @@ import SwiftUI
                 // A clarification has consumed its one-turn intent. Never replay it as a fresh command.
                 let message = stopped ? "No changes were applied." : error.localizedDescription
                 askFailure = AskFailure(topic: target, revision: revision, attachmentIDs: files.map(\.id),
-                                        reviewOnly: stale || pending != nil, overviewSources: linked, question: question,
+                                        reviewOnly: stale || pending != nil, overviewSources: linked, answer: answer, question: question,
                                         message: stale ? "The topic map changed. Check the selected topic before sending again." : message,
                                         stopped: stopped)
             }
@@ -611,27 +632,45 @@ import SwiftUI
     }
 
     func dismissAskFailure() {
-        if askDraft.isEmpty, let askFailure { askDraft = askFailure.question }
+        if askDraft.isEmpty, let askFailure, askFailure.answer == nil { askDraft = askFailure.question }
         askFailure = nil
     }
 
-    func newChat(_ app: AppModel) {
-        clearAskContext()
-        let revision = workspace.revision
-        askFailure = nil
-        update(app) { try await app.store.newMapChat(self.moduleID, revision: revision) }
-    }
+    func newChat(_ app: AppModel) { switchChat(app, to: nil) }
+    func resumeChat(_ app: AppModel, _ chatID: UUID) { switchChat(app, to: chatID) }
 
-    func resumeChat(_ app: AppModel, _ chatID: UUID) {
-        clearAskContext()
+    private func switchChat(_ app: AppModel, to chatID: UUID?) {
         let revision = workspace.revision
-        askFailure = nil
-        update(app) { try await app.store.resumeMapChat(self.moduleID, chatID: chatID, revision: revision) }
+        let leaving = workspace.conversation.pendingQuestion?.id
+        update(app) {
+            let next: ModuleWorkspace
+            if let chatID {
+                next = try await app.store.resumeMapChat(self.moduleID, chatID: chatID, revision: revision)
+            } else {
+                next = try await app.store.newMapChat(self.moduleID, revision: revision)
+            }
+            if let leaving {
+                self.questionDrafts[leaving] = QuestionDraft(text: self.askDraft, files: self.askFiles, sources: self.draftSources)
+            }
+            self.clearAskContext()
+            self.askFailure = nil
+            if let id = next.conversation.pendingQuestion?.id, let draft = self.questionDrafts.removeValue(forKey: id) {
+                self.askDraft = draft.text
+                self.askFiles = draft.files
+                self.draftSources = draft.sources
+            }
+            return next
+        }
     }
 
     func deleteChat(_ app: AppModel, _ chatID: UUID) {
         let revision = workspace.revision
-        update(app) { try await app.store.deleteMapChat(self.moduleID, chatID: chatID, revision: revision) }
+        let promptID = workspace.conversation.earlierChats.first { $0.id == chatID }?.questionPrompt?.id
+        update(app) {
+            let next = try await app.store.deleteMapChat(self.moduleID, chatID: chatID, revision: revision)
+            if let promptID { self.questionDrafts.removeValue(forKey: promptID) }
+            return next
+        }
     }
 
     func redo(_ app: AppModel) {

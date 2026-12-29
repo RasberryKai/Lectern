@@ -67,6 +67,7 @@ struct ChatPreparationFailure {
     let message: String
     let wasStopped: Bool
     var restoredInDraft: Bool
+    var answer: ChatQuestion.Answer? = nil
 }
 
 struct PendingChatMessage {
@@ -186,15 +187,17 @@ extension LectureWindowModel {
         }
     }
     func sendChat(retrying failure: ChatPreparationFailure? = nil, sources: ChatSources? = nil,
-                  resolveSources: Bool = false, offersAskActivity: Bool = false) async {
+                  resolveSources: Bool = false, offersAskActivity: Bool = false, answering: ChatQuestion.Answer? = nil) async {
+        let answer = failure?.answer ?? answering
+        guard displayedChat.messages.last?.questionPrompt?.id == answer?.questionID else { return }
         guard !readOnly, pendingNewChat == nil, runningChat == nil, !isStartingChat, !isImportingChatImages, !isShowingAskActivity else { return }
         guard failure != nil || canSendStudyFocus else { return }
         let studyFocus = failure == nil ? (chatContext.followsScreen ? currentStudyFocus?() : nil) : failure?.studyFocus
-        let question = failure?.question ?? chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let question = answer?.message ?? failure?.question ?? chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let isPrepare = mode == .prepare && !isStudyChat
-        let pages = usesTickedSlides ? generationPages : nil
+        let pages = answer == nil && usesTickedSlides ? generationPages : nil
         let refs = pages?.map(ContextRef.slide) ?? failure?.refs ?? resolvedChatContext
-        let attachments = failure?.attachments ?? chatDraftAttachments
+        let attachments = failure?.attachments ?? (answer == nil ? chatDraftAttachments : [])
         let studyContext = failure == nil ? (studyFocus?.checkedExerciseContext ?? studySolveContext) : failure?.studyContext
         let followsOtherLecture = (studyFocus?.entry.lectureID ?? ref.lectureID) != ref.lectureID
         let allowsCardCreation = failure?.allowsCardCreation ?? (!isStudyChat && studyContext == nil && !followsOtherLecture)
@@ -216,9 +219,10 @@ extension LectureWindowModel {
         let messageID = failure?.messageID ?? UUID()
         let turn = AskTurn(chatID: chatID, questionID: messageID)
         let activity = offersAskActivity && pages == nil && !Job.requestsCards(question) && failure == nil && app.adhdModeEnabled ? app.adhdModeActivity.activity() : nil
-        let consumesDraft = failure == nil ||
-            (chatPreparationFailure?.messageID == messageID && chatPreparationFailure?.restoredInDraft == true)
+        let consumesDraft = answer == nil && (failure == nil ||
+            (chatPreparationFailure?.messageID == messageID && chatPreparationFailure?.restoredInDraft == true))
         var message = ChatMessage(id: messageID, role: .user, text: question)
+        if let answer, answer.text == nil { message.skippedQuestion = true }
         message.context = refs
         if followsOtherLecture { message.studyFocusLabel = studyFocus?.label }
         message.attachments = attachments
@@ -264,7 +268,7 @@ extension LectureWindowModel {
             let started = try await session.chat(question: question, contextRefs: refs, attachments: attachments,
                                        sources: selection, messageID: messageID, expectedChatID: chatID, draftSubmission: draftSubmission, backend: backend, model: model,
                                        allowsCardCreation: allowsCardCreation, isPrepareChat: isPrepare, studyExerciseContext: studyContext,
-                                       preservesCardApproval: isStudyChat, studyFocus: studyFocus)
+                                       preservesCardApproval: isStudyChat, studyFocus: studyFocus, answer: answer)
             studyChatStarted?(started)
         }
         chatPreparationTask = preparation
@@ -281,7 +285,7 @@ extension LectureWindowModel {
                 let retryText = failure == nil ? submittedDraft : question
                 var restoredInDraft = false
                 // The separate retry request survives any subsequent typing.
-                if chatDraftEditID == editorRevision, chatDraft.isEmpty, chatDraftAttachments.isEmpty,
+                if answer == nil, chatDraftEditID == editorRevision, chatDraft.isEmpty, chatDraftAttachments.isEmpty,
                    consumesDraft || (persistedChat.draft.isEmpty && persistedChat.draftAttachments.isEmpty) {
                     do {
                         let restored = try await session.restoreUnsentQuestion(retryText, attachments: attachments, chatID: chatID,
@@ -298,7 +302,7 @@ extension LectureWindowModel {
                                                                     allowsCardCreation: allowsCardCreation, studyContext: studyContext,
                                                                     studyFocus: studyFocus, sourcePage: sourcePage, sources: sourceSelection, resolveSources: shouldResolveSources,
                                                                     message: stopped ? "You can send this question again." : Self.describe(error),
-                                                                    wasStopped: stopped, restoredInDraft: restoredInDraft)
+                                                                    wasStopped: stopped, restoredInDraft: restoredInDraft, answer: answer)
                 }
             }
         }

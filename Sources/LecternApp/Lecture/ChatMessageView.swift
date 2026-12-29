@@ -22,7 +22,8 @@ struct ChatMessageView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if message.role == .user { question }
+        if message.skippedQuestion == true { SkippedChatQuestion() }
+        else if message.role == .user { question }
         else { answer }
     }
 

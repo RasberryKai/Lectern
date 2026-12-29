@@ -62,7 +62,7 @@ nonisolated enum ChatImageInput: Sendable {
 }
 
 extension LectureWindowModel {
-    var canAttachChatImages: Bool { !readOnly && !isImportingChatImages && !isStartingChat && pendingNewChat == nil }
+    var canAttachChatImages: Bool { chatMessages.last?.questionPrompt == nil && !readOnly && !isImportingChatImages && !isStartingChat && pendingNewChat == nil }
     func chooseChatAttachments() {
         guard canAttachChatImages else { return }
         let inputs = ChatImageInput.chooseFiles()

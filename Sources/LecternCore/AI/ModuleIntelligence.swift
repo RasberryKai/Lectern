@@ -29,6 +29,10 @@ public struct PracticeImportFailure: LocalizedError, Sendable {
     }
 }
 
+struct ModuleQuestionRequested: Error {
+    let prompt: ChatQuestion
+}
+
 extension JobRunner {
     func moduleRequest<T: Decodable & Sendable>(_ type: T.Type, backend: AIBackend, model: String,
                                                prompt: String, schema: String, pdf: Data? = nil,
@@ -116,6 +120,7 @@ extension JobRunner {
             }
         }
         try Task.checkCancellation()
+        if lookup != nil, let prompt = result.question { throw ModuleQuestionRequested(prompt: prompt) }
         return try JSONDecoder().decode(T.self, from: Data(result.content.utf8))
     }
 

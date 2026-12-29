@@ -1,11 +1,20 @@
 import Foundation
 
 extension LibraryStore {
-    func saveModuleAnswer(_ id: UUID, revision: Int, question: String, answer: String,
-                          sources: ChatSources) throws -> ModuleWorkspace {
+    package func submitMapAnswer(_ answer: ChatQuestion.Answer, in id: UUID, revision: Int) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { workspace, _ in
             try Task.checkCancellation()
-            workspace.recordAnswer(question, answer, sources: sources)
+            guard workspace.conversation.pendingQuestion?.id == answer.questionID else { throw LectureError.staleSnapshot }
+            workspace.conversation.submittedAnswer = answer
+            workspace.conversation.chatUpdatedAt = Date()
+        }
+    }
+
+    func saveModuleAnswer(_ id: UUID, revision: Int, question: String, answer: String,
+                          sources: ChatSources, prompt: ChatQuestion? = nil) throws -> ModuleWorkspace {
+        try changeWorkspace(id, expected: revision) { workspace, _ in
+            try Task.checkCancellation()
+            workspace.recordAnswer(question, answer, sources: sources, prompt: prompt)
         }
     }
 

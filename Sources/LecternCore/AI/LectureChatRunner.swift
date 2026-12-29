@@ -2,7 +2,7 @@ import Foundation
 
 extension JobRunner {
     @discardableResult
-    public func chat(moduleID: UUID, lectureID: UUID, question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, isPrepareChat: Bool = false, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false, studyFocus: StudyChatFocus? = nil) async throws -> UUID {
+    public func chat(moduleID: UUID, lectureID: UUID, question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, isPrepareChat: Bool = false, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false, studyFocus: StudyChatFocus? = nil, answer: ChatQuestion.Answer? = nil) async throws -> UUID {
         try requireStartupReady()
         try Task.checkCancellation()
         try ChatAttachment.validateSelection(attachments)
@@ -15,6 +15,14 @@ extension JobRunner {
         guard expectedChatID == nil || lecture.currentChat.id == expectedChatID else { throw AIError.configuration("The chat changed while preparing this answer.") }
         if let existing = lecture.currentChat.messages.first(where: { $0.id == messageID }), let jobID = existing.editJobID { return jobID }
         guard !lecture.hasRunningAnswer(in: lecture.currentChat.id) else { throw AIError.configuration("Wait for this answer or stop it first.") }
+        let promptToAnswer = lecture.currentChat.messages.last?.questionPrompt
+        guard promptToAnswer?.id == answer?.questionID else { throw LectureError.staleSnapshot }
+        let studentRequest: String
+        if let promptToAnswer, let answer {
+            guard answer.message == question, let original = lecture.currentChat.messages.dropLast().last,
+                  original.role == .user else { throw LectureError.staleSnapshot }
+            studentRequest = try promptToAnswer.continuation(request: original.text, answer: answer)
+        } else { studentRequest = question }
         let resolvedModel: String
         switch backend {
         case .claudeCLI: resolvedModel = model.isEmpty ? AISettings.defaultCLIModel : model
@@ -84,6 +92,7 @@ extension JobRunner {
             studyReads = []
         }
         var userMessage = ChatMessage(id: messageID, role: .user, text: question)
+        if let answer, answer.text == nil { userMessage.skippedQuestion = true }
         userMessage.attachments = attachments
         userMessage.studyFocusLabel = externalFocus?.label
         userMessage.sourceLectures = selectedLectures.isEmpty ? nil : selectedLectures
@@ -169,7 +178,7 @@ extension JobRunner {
             }
             return "[\(read.ref)] Slide text: \(read.text)"
         }
-        var prompt = try Self.chatPrompt(lecture: lecture, question: question, snapshot: snapshot,
+        var prompt = try Self.chatPrompt(lecture: lecture, question: studentRequest, snapshot: snapshot,
                                         sourceLegend: sourceService?.promptLegend)
         if let first = studyReads.first {
             prompt += """
@@ -225,7 +234,8 @@ extension JobRunner {
                 latest.currentChat.title = question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? attachmentTitle : LectureChat.title(for: question)
             }
-            guard latest.currentChat.sources == lecture.currentChat.sources else { throw LectureError.staleSnapshot }
+            guard latest.currentChat.messages.last?.questionPrompt?.id == answer?.questionID,
+                  latest.currentChat.sources == lecture.currentChat.sources else { throw LectureError.staleSnapshot }
             if let savedSelection { latest.currentChat.sources = savedSelection.isEmpty ? nil : savedSelection }
             draftSubmission?.consume(from: &latest.currentChat)
             latest.currentChat.messages.append(message); latest.currentChat.updatedAt = Date(); latest.jobs.append(frozen)
@@ -391,7 +401,8 @@ extension JobRunner {
     }
     func landLectureChat(_ work: Work, response: AIResponse, trace: AIInteractionTrace) async throws {
         trace.phase("response_validation")
-        let reply = try JSONDecoder().decode(ChatReply.self, from: Data(response.content.utf8))
+        let reply = try response.question.map { ChatReply(message: $0.question) }
+            ?? JSONDecoder().decode(ChatReply.self, from: Data(response.content.utf8))
         let snapshot = work.request.chatSnapshot
         let frozenCards = Dictionary(uniqueKeysWithValues: (snapshot?.editableCards ?? []).map { ($0.id, $0) })
         // Older retries used a text-only contract and ignored edits targeting solve cards.
@@ -453,6 +464,7 @@ extension JobRunner {
             try Task.checkCancellation()
             guard let j = lecture.jobs.firstIndex(where: { $0.id == work.job.id }), lecture.jobs[j].state == .running, let destination = lecture.chatPath(work.job.threadID) else { throw LectureError.jobNotRunning(work.job.id) }
             var message = ChatMessage(role: .assistant, text: reply.message); message.editJobID = work.job.id; message.quiz = reply.quiz ?? []; message.read = response.read; message.searchedLecture = response.searchedLecture
+            message.questionPrompt = response.question
             message.sourceReceipt = sourceReceipt
             message.webReceipt = webReceipt
             let user = lecture[keyPath: destination].messages.last { $0.role == .user && $0.editJobID == work.job.id }

@@ -27,8 +27,12 @@ struct AskPanel: View {
         return ChatTranscriptRow.streaming(jobID: job.id, text: progress.streamedText)
     }
 
+    private var prompt: ChatQuestion? {
+        waitingFlashcard == nil ? model.chatMessages.last?.questionPrompt : nil
+    }
     private var mentionQuery: String? {
-        ChatMentionMenu.query(in: model.chatDraft, focused: focus.wrappedValue == .ask, dismissed: dismissedMentionDraft)
+        guard prompt == nil else { return nil }
+        return ChatMentionMenu.query(in: model.chatDraft, focused: focus.wrappedValue == .ask, dismissed: dismissedMentionDraft)
     }
     private var matchedMentions: ChatMentionMenu? {
         guard let query = mentionQuery else { return nil }
@@ -42,6 +46,7 @@ struct AskPanel: View {
         return model.chatMessages.contains { $0.role == .assistant && $0.editJobID == waitingJobID && !$0.stopped }
     }
     private var visibleMessages: [ChatMessage] {
+        if prompt != nil { return Array(model.chatMessages.dropLast()) }
         guard let waitingJobID else { return model.chatMessages }
         return model.chatMessages.filter { $0.role != .assistant || $0.editJobID != waitingJobID }
     }
@@ -97,7 +102,7 @@ struct AskPanel: View {
             }
         }
         .task(id: model.displayedChat.id) {
-            guard model.currentWaitTower == nil, !model.readOnly else { return }
+            guard model.currentWaitTower == nil, !model.readOnly, prompt == nil else { return }
             focus.wrappedValue = .ask
         }
         .onChange(of: announcedChatStage) { _, stage in
@@ -191,7 +196,13 @@ struct AskPanel: View {
                             .padding(.horizontal, 12)
                     }
                 }
-                composer(maximumChipHeight: chipTrayLimit(for: geometry.size.height))
+                ChatQuestionSlot(prompt: prompt, working: model.displayedRunningChat != nil, focus: focus,
+                                 allowsNumbers: model.mode == .prepare && !model.isStudyChat,
+                                 enabled: !model.readOnly && !model.isStartingChat && !model.isImportingChatImages && model.canSendStudyFocus,
+                                 submit: { answer in Task { await model.sendChat(answering: answer) } }) {
+                    composer(maximumChipHeight: chipTrayLimit(for: geometry.size.height))
+                }
+                .id(model.displayedChat.id)
             }
             .allowsHitTesting(model.chatAttachmentPreview == nil)
             .accessibilityHidden(model.chatAttachmentPreview != nil)

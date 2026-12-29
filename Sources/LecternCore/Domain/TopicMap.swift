@@ -137,6 +137,23 @@ public struct TopicMap: Codable, Equatable, Sendable {
     public var lectureCount: Int { readings.count }
     public var messages: [String] = []
     package var linkedSources: ChatSources?
+    // The transcript stores pairs. Keep the submitted answer durable even while
+    // the matching reply is in flight or a change is awaiting approval.
+    package var questionPrompt: ChatQuestion?
+    package var submittedAnswer: ChatQuestion.Answer?
+    package var skippedAnswers: Set<Int>?
+    package var pendingQuestion: ChatQuestion? { submittedAnswer == nil ? questionPrompt : nil }
+
+    mutating func appendTurn(_ text: String, reply: String, prompt: ChatQuestion? = nil) {
+        if let answer = submittedAnswer {
+            if answer.text == nil { skippedAnswers = (skippedAnswers ?? []).union([messages.count]) }
+            if answer.message != text { messages += [answer.message, ""] }
+        }
+        messages += [text, reply]
+        submittedAnswer = nil
+        questionPrompt = prompt
+        chatUpdatedAt = Date()
+    }
     /// When the current chat last got an answer.
     var chatUpdatedAt: Date?
     /// An Ask AI chat that New chat put aside. Questions and answers alternate in `messages`.
@@ -145,6 +162,9 @@ public struct TopicMap: Codable, Equatable, Sendable {
         public var messages: [String]
         public var updatedAt: Date
         var linkedSources: ChatSources?
+        package var questionPrompt: ChatQuestion?
+        var submittedAnswer: ChatQuestion.Answer?
+        var skippedAnswers: Set<Int>?
         public var title: String {
             guard let first = messages.first else { return "" }
             return first.isEmpty ? "Attachment" : first
@@ -159,10 +179,15 @@ public struct TopicMap: Codable, Equatable, Sendable {
         discardRedo()
         var chats = earlierChats
         chats.removeAll { $0.id == chat?.id }
-        if !messages.isEmpty { chats.insert(Chat(messages: messages, updatedAt: chatUpdatedAt ?? Date(), linkedSources: linkedSources), at: 0) }
+        if !messages.isEmpty { chats.insert(Chat(messages: messages, updatedAt: chatUpdatedAt ?? Date(), linkedSources: linkedSources,
+                                                questionPrompt: questionPrompt, submittedAnswer: submittedAnswer,
+                                                skippedAnswers: skippedAnswers), at: 0) }
         savedChats = chats
         messages = chat?.messages ?? []
         linkedSources = chat?.linkedSources
+        questionPrompt = chat?.questionPrompt
+        submittedAnswer = chat?.submittedAnswer
+        skippedAnswers = chat?.skippedAnswers
         chatUpdatedAt = chat?.updatedAt
         if !changes.isEmpty {
             changes = []

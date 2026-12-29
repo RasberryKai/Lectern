@@ -110,16 +110,18 @@ public struct ModuleWorkspace: Codable, Equatable, Sendable {
             next.savedChats = chat.earlierChats + next.earlierChats
             next.chatUpdatedAt = chat.chatUpdatedAt
             next.linkedSources = chat.linkedSources
+            next.questionPrompt = chat.questionPrompt
+            next.submittedAnswer = chat.submittedAnswer
+            next.skippedAnswers = chat.skippedAnswers
         }
         unmappedChat = nil
         map = next
     }
 
-    mutating func recordAnswer(_ question: String, _ answer: String, sources: ChatSources) {
+    mutating func recordAnswer(_ question: String, _ answer: String, sources: ChatSources, prompt: ChatQuestion? = nil) {
         var chat = conversation
         chat.discardRedo()
-        chat.messages += [question, answer]
-        chat.chatUpdatedAt = Date()
+        chat.appendTurn(question, reply: answer, prompt: prompt)
         chat.linkedSources = sources.isEmpty ? nil : sources
         conversation = chat
     }

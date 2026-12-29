@@ -40,7 +40,7 @@ struct ChatImageProviderTests {
 
     @Test func cliRequiresActualCurrentImageReadWithoutInventingLectureTrace() throws {
         let (request, root, current, prior) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
-        let args = try ClaudeCLIProvider.arguments(for: request, model: "opus", pdfURL: nil)
+        let args = try ClaudeCLIProvider.arguments(for: request, model: "opus", pdfURL: nil, sourceMCPExecutableURL: root.appendingPathComponent("lectern"))
         #expect(args.contains { $0.contains(current.relativePath) }); #expect(args.contains { $0.contains(prior.relativePath) })
         let prompt = try ClaudeCLIProvider.inputPrompt(for: request, pdfURL: nil)
         #expect(prompt.replacingOccurrences(of: "\\/", with: "/").contains(current.relativePath)); #expect(!prompt.contains("current-png-fixture"))

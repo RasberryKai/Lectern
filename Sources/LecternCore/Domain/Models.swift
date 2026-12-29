@@ -299,10 +299,12 @@ public struct ChatWebReceipt: Codable, Equatable, Sendable {
 }
 
 public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
-    private enum CodingKeys: String, CodingKey { case id, role, text, citedPages, at, editJobID, attachments, sourceLectures, sourceReceipt, studyFocusLabel, webReceipt, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
+    private enum CodingKeys: String, CodingKey { case id, role, text, questionPrompt, skippedQuestion, citedPages, at, editJobID, attachments, sourceLectures, sourceReceipt, studyFocusLabel, webReceipt, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); role = try c.decode(MessageRole.self, forKey: .role); text = try c.decode(String.self, forKey: .text)
+        questionPrompt = try c.decodeIfPresent(ChatQuestion.self, forKey: .questionPrompt)
+        skippedQuestion = try c.decodeIfPresent(Bool.self, forKey: .skippedQuestion)
         citedPages = try c.decodeIfPresent([Int].self, forKey: .citedPages) ?? []; at = try c.decode(Date.self, forKey: .at); editJobID = try c.decodeIfPresent(UUID.self, forKey: .editJobID)
         attachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
         sourceLectures = try c.decodeIfPresent([ChatSourceLecture].self, forKey: .sourceLectures)
@@ -319,6 +321,8 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var id: UUID
+    public var questionPrompt: ChatQuestion?
+    public var skippedQuestion: Bool?
     public var role: MessageRole
     public var text: String
     public var citedPages: [Int]

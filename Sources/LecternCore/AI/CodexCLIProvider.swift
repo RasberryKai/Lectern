@@ -261,6 +261,11 @@ public struct CodexCLIProvider: AIProvider {
                 guard toolCalls <= maximumToolCalls else { throw AIError.limit("Codex reached the lecture lookup limit. Ask a more focused question.") }
                 trace.phase("codex_tool_execution")
                 do {
+                    if request.supportsQuestions, params["tool"] as? String == ChatSourceToolContract.questionName {
+                        let question = try ChatQuestion(arguments: CodexStudyContext.arguments(params))
+                        try connection.send(["id": id, "result": ["contentItems": [], "success": true]])
+                        return AIResponse(question: question, usage: usage, read: read, searched: searched)
+                    }
                     let output = try context.tool(params, onRead: { ref in
                         if !read.contains(ref) { read.append(ref) }
                         onEvent(.read(ref))
@@ -333,6 +338,7 @@ public struct CodexCLIProvider: AIProvider {
                 ["type": "function", "name": "get_cards", "description": ChatProviderContext.cardLookupDescription,
                  "inputSchema": ChatProviderContext.cardLookupSchema],
                 tool("read_images", "Read earlier uploaded images by their frozen attachment UUID.", "ids", "string", maxItems: 4)]
+        tools.append(ChatSourceToolContract.questionTool.merging(["type": "function"]) { value, _ in value })
         if includeSources { tools += ChatSourceToolContract.codexTools }
         return tools
     }
@@ -395,14 +401,17 @@ struct CodexStudyContext {
         return ["type": "image", "url": "data:\(type);base64,\(data)"]
     }
 
+    static func arguments(_ params: [String: Any]) throws -> [String: Any] {
+        if let object = params["arguments"] as? [String: Any] { return object }
+        if let text = params["arguments"] as? String,
+           let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] { return object }
+        throw AIError.invalidResponse("Codex sent invalid lecture tool arguments.")
+    }
+
     func tool(_ params: [String: Any], onRead: (ContextRef) -> Void,
               onStage: (String) -> Void, onLookup: (ContextRef) -> Void,
               onModuleActivity: (ModuleAskActivity) -> Void) throws -> [[String: Any]] {
-        let arguments: [String: Any]
-        if let object = params["arguments"] as? [String: Any] { arguments = object }
-        else if let text = params["arguments"] as? String,
-                let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] { arguments = object }
-        else { throw AIError.invalidResponse("Codex sent invalid lecture tool arguments.") }
+        let arguments = try Self.arguments(params)
         if let name = params["tool"] as? String, let step = request.mapLookup?.activity(for: name, arguments: arguments) {
             onModuleActivity(step)
         }

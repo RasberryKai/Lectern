@@ -7,6 +7,19 @@ import Testing
 @testable import LecternCore
 
 @Suite struct CodexProviderTests {
+    @Test func questionToolEndsAnEphemeralThreadWithoutSources() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = try fixture(in: root, mode: "question")
+        var request = try makeRequest(root: root, kind: .chat)
+        let cards = Data("[]".utf8)
+        try cards.write(to: request.workingDirectory.appendingPathComponent("cards.json"))
+        request.chatSnapshot = ChatSnapshot(slides: [], cards: [], initialRefs: [])
+        request.chatSnapshot?.assetHashes = ["cards.json": PromptBuilder.hash(cards)]
+        let result = try await makeProvider(executable: executable, root: root).execute(request, onEvent: { _ in })
+        #expect(result.question?.options.map(\.label) == ["One", "Two"])
+    }
+
     // Feed the same pipe callback synchronously before starting the consumer.
     private func unstartedConnection() -> CodexRPCConnection {
         let root = FileManager.default.temporaryDirectory
@@ -627,9 +640,17 @@ private func fixture(in root: URL, mode: String) throws -> URL {
             send({"id": request_id, "result": {"loginId": "fixture", "authUrl": "https://auth.openai.com/fixture"}})
             send({"method": "account/login/completed", "params": {"loginId": "fixture", "success": True}})
         elif method == "thread/start":
+            if mode == "question":
+                names = [tool["name"] for tool in params["dynamicTools"]]
+                assert "ask_question" in names and "search_sources" not in names
             send({"id": request_id, "result": {"thread": {"id": "thread-fixture"}, "model": params.get("model")}})
         elif method == "turn/start":
             send({"id": request_id, "result": {"turn": {"id": "turn-fixture"}}})
+            if mode == "question":
+                send({"id": 901, "method": "item/tool/call", "params": {"tool": "ask_question",
+                     "arguments": {"question": "Which?", "options": [{"label": "One"}, {"label": "Two"}]}}})
+                read()
+                break
             if mode in ("largeEchoes", "oversizedAnswer", "oversizedRequest", "oversizedEOF"):
                 image = "data:image/png;base64," + "A" * (17 * 1024 * 1024)
                 user = {"id": "user-1", "type": "userMessage", "content": [{"type": "image", "url": image}]}
