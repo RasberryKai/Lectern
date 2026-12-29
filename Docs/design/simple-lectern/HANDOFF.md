@@ -1,0 +1,52 @@
+# Lectern, simplified
+
+You add files and tell Lectern things. It updates itself, says what to do next and learns from your corrections. "What Lectern knows", one flat list of notes per module, replaces the module instructions and goes with **every** AI action.
+
+Follow the Lectern design system: https://claude.ai/artifact/Qy1QgQHqu5tUtF2ZxWPBsX; map colours, radii and type to Theme.swift tokens.
+
+Open `index.html` in a browser and click through the black bar on top (the bar is not part of the app). `src/` holds its CSS and script, `screens/` stills. **How it works** and **How it learns** explain the model and are not app screens. The prefilled text and all module data are samples. Typing your own text shows an error locally, because it needs Claude.
+
+## Build in four parts: one branch, at least one commit per part, one draft PR to `dev`
+1. **Notes.** Store notes per module (text, source, evidence, removed). Turn existing module instructions into notes, one per line, source "Module instructions". Send all notes, plus the card rules, with every AI action: making cards, card edits in lecture chat, Review and Study, answers, topic map, practice writing and grading. Today Ask AI gets no module instructions, and `LectureChatRunner` marks card rules "only for new cards". Build the notes page and telling it things in the sidebar.
+2. **One way in for files.** One **Add files** button and drop target. The AI picks Lecture, Old exam, Exercises or Background. The module page shows Lectures and Other files, and the next step with its reason. The topic map starts with the first lecture and updates without Apply.
+3. **Learning from corrections.** Remove Clicked, learning points and their card suggestions. Use the same background step to look for lasting wishes. Keep the summary of long chats in `ChatDistillation.swift`.
+4. **After practice and MCP.** Recap with "Comes back", the 3 weeks before the exam, and the MCP tools `get_module_notes` and `add_module_notes`.
+
+Store everything in one schema upgrade and back up the library first. Hide existing learning points, don't delete them.
+
+## Screens
+- `Module page`: next step, Topics, What Lectern knows, Lectures, Other files.
+- `First time`: the empty notes page. Five things that are good to tell. A line only gets a tick when the message covers it. Clicking a line does nothing.
+- `Make cards`: starts at once and says what it skipped and why.
+- `Correct cards`: send the prefilled text on each card to see what gets noted.
+- `Add an old exam`: reading, one receipt with one Undo, and a question because two sources disagree.
+- `Add a summary`: the type menu on Other files.
+- `After practice`: what got better and what comes back. "Skip it" can be undone.
+- `3 weeks before`: the sidebar lists what is still missing.
+- `Filled by Claude`: notes that arrived through MCP, with one Undo for all.
+
+## Rules
+- Lectern **never** asks what it should know before it starts, also with no notes at all.
+- Notes go in directly. One upload or message gives one receipt with one Undo. A removed or undone note never comes back by itself.
+- Lectern never overwrites what the student said. If a source contradicts it, the sidebar asks, with the options as buttons.
+- A correction always changes the card first. It becomes a note at once if it is worded for every card, or when the same wish comes on a second, different card. Wrong facts and single-card wishes never do. `RULES2` in `src/app.js` is a starting point for the prompt.
+- Existing cards never change because of a new note. Cards edited by hand don't create notes.
+- Only lectures create topics. Background files make topic explanations clearer and may add exam tips, but never go into making cards.
+- A missed task caused by a forgotten fact brings back the matching card. Otherwise a new task comes next time.
+- No AI text fields outside the Ask AI sidebar. Predefined work gets an animated block, a normal answer is text.
+- Corrections in Practice ("not like my exam") come later, not in this build.
+
+## Animations (all in `src/shared.css`)
+- `Noting this down` / `Reading <file>`: `.ab u`, `wr`, 2.4 s ease-out, repeats, 0.24 s between lines.
+- `Writing your cards`: `.ac p`, `deal`, plus the same lines.
+- New notes land in the list: `.nt.land`, `land`, 0.3 s ease-out, starts at 0.7 s, 0.26 s between notes.
+- `Noted for next time`: `.learn[data-fresh]`, `land`, 0.3 s, then its lines draw once (`wr1`).
+- Reading bar: `.track i`, `sl`, 1.3 s, back and forth. Thinking dots: `.think i`, `th`, 1 s, 0.2 s apart. Ticks: background 0.15 s.
+- Reduce Motion: none, show the end state.
+
+## Not drawn, ask Kai before deciding differently
+- A lecture that was guessed wrong can change its type only while it has no cards.
+- Adding several files at once gives one receipt for all of them.
+
+## SwiftUI views and code touched
+`Library/ModuleView.swift`, `Library/PracticeMaterialBox.swift`, `Library/ModuleSettingsSheet.swift`, `Library/TopicController.swift`, `Library/TopicMapScreen.swift`, `Lecture/AskPanel.swift`, `Lecture/ChatMessageView.swift`, `Lecture/LearningPointDrawer.swift`, `Lecture/LectureChatModel.swift`, `Review/ReviewView.swift`, `Practice/PracticeSummary.swift`, `Settings/SettingsView.swift`. Core: `AI/PromptBuilder.swift`, `AI/LectureChatRunner.swift`, `AI/ChatDistillation.swift`, `AI/TopicMapRunner.swift`, `AI/PracticeVariantRunner.swift`, `AI/PracticeGrading.swift`, `Domain/ModuleWorkspace.swift` (`PracticeFile.Kind`), `Persistence/LibraryMCPModuleSettings.swift`, and `LecternTool/LibraryMCPServer.swift`.
