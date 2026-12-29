@@ -69,9 +69,10 @@ const SCENES = {
   review: ['Correct cards', () => ({ v: 'review', wk: 10, made: true, notes: PRE(), script: [...REVIEW], ask: true, cards: deck().map(c => ({ ...c, v: c.n < 4 ? 1 : 0 })), at: 3 })],
   exam: ['Add an old exam', () => ({ v: 'module', wk: 10, made: true, notes: PRE(), script: [LATER] })],
   summary: ['Add a summary', () => ({ v: 'module', wk: 9, made: true, notes: start(), files: [EXAM_F(), SHEET()], script: [LATER] })],
+  newlec: ['Add a lecture', () => ({ v: 'module', wk: 9, made: true, notes: start(), files: [EXAM_F(), SHEET()], script: [LATER] })],
   recap: ['After practice', () => ({ v: 'recap', wk: 8, made: true, notes: start(), files: [EXAM_F(), SHEET()] })],
   last: ['3 weeks before', () => ({ ask: true, v: 'brief', wk: 3, made: true, done: true, notes: later(), files: [EXAM_F(), SHEET()], script: [LAST], log: [{ k: 'ai', t: 'Three weeks to go. If you’ve heard any of this by now, just write it here:', l: ['What you can bring', 'Whether wrong ticks cost points', 'What your professor stressed at the end'] }] })],
-  claude: ['Filled by Claude', () => { const n = [...FIRST.add(), ...LAST.add()].map(x => ({ ...x, s: x.s === 'You' ? 'You, via Claude' : x.s + ', via Claude', isNew: true })); return { ask: true, v: 'brief', wk: 8, made: true, notes: n, claude: true, script: [LATER] }; }]
+  claude: ['Filled by Claude', () => { const n = [...FIRST.add(), ...LAST.add()].map(x => ({ ...x, s: x.s === 'You' ? 'You, via Claude' : x.s + ', via Claude', isNew: true })); return { ask: true, v: 'brief', wk: 8, made: true, notes: n, log: [{ k: 'done', l: n.map(x => ({ ...x })), before: [] }], script: [LATER] }; }]
 };
 let S = {}, sample = null, run = 0;
 function scene(k) {
@@ -80,6 +81,7 @@ function scene(k) {
   S.draft = S.script[0]?.text || '';
   delete $('#app').dataset.k; render(); scrollTo(0, 0); bottom();
   if (k === 'exam') wait(900).then(() => addFile('exam'));
+  if (k === 'newlec') wait(900).then(() => addFile('lecture'));
   if (k === 'summary') wait(900).then(() => addFile('back'));
 }
 const count = () => S.notes.length;
@@ -140,18 +142,19 @@ function next() {
   return ['Learn lecture 04, Adjusting entries', 'You have no cards for it yet.', 'other'];
 }
 const step = (k, t) => `<span class="lst s${k}"><i>${k === 2 ? I.tick : ''}</i>${t}</span>`;
+const hasLec = () => S.files.some(f => f.n === 'Depreciation' && f.y === 'lecture'), tcount = () => hasLec() ? 11 : 10;
 function moduleView() {
   const e = hasExam(), nx = next(), c = count(), end = S.wk === 3 && !S.told, ex = S.files.filter(f => f.y === 'lecture'), nc = S.made ? S.nc || 16 : 0;
   const row = (n, t, p, cards, k, go) => `<div class="lr"><span><b>${n}</b>${esc(t)}</span><span class="q">${p}</span><span class="q">${cards}</span><span class="sts">${step(k > 0 ? 2 : 1, 'Prepare')}<u></u>${step(k > 1 ? 2 : k, 'Review')}</span><button type="button" class="btn s" ${go ? `data-do="${go}"` : 'disabled'}>${['Prepare', 'Review', 'Open'][k]}</button></div>`;
   const slots = Array.from({ length: 12 }, (_, i) => i < 2 ? 'done' : i === 2 ? S.made ? 'rev' : 'pre' : i < 4 + ex.length ? 'pre' : '');
   return page(`<div class="col"><section class="panel hero"><div class="top"><div><div class="cr">${tile(28)}<p class="eyebrow">Exam 29 Jan · ${S.wk} weeks</p><span class="pace">${(10 / S.wk).toFixed(1)} lectures a week</span></div><h1>${MODULE}</h1><div class="hb"><button type="button" class="btn" disabled>Module settings</button>${askBtn()}</div></div><div class="art"><div class="l">%LIGHT%</div><div class="d">%DARK%</div></div></div>
   <div class="next" aria-live="polite"><div><h2>${nx[0]}</h2><p>${nx[1]}</p></div><button type="button" class="btn lg pri" data-do="${nx[2]}">Start</button></div>
-  <div class="two"><div><div><h2>Topic map</h2><p>3 of 10 topics solid.${e ? ' 6 came up in Exam 2024.' : ''}</p><div class="pb"><i style="width:30%"></i><i class="h" style="width:30%"></i></div></div><button type="button" class="btn" data-do="map">Open</button></div>
+  <div class="two"><div><div><h2>Topic map</h2><p>3 of ${tcount()} topics solid.${e ? ' 6 came up in Exam 2024.' : ''}</p><div class="pb"><i style="width:30%"></i><i class="h" style="width:30%"></i></div></div><button type="button" class="btn" data-do="map">Open</button></div>
   <div><div><h2>What Lectern knows</h2><p>${!c ? 'Only your slides so far. You can tell it more about the exam and your cards.' : end ? 'Three weeks to go. Add what you’ve heard about the exam since.' : `${c} ${c === 1 ? 'note' : 'notes'} about your exam and how you learn.`}</p></div><button type="button" class="btn" data-do="${c && !end ? 'brief' : 'tell'}">${c && !end ? 'Open' : 'Tell Lectern'}</button></div></div></section>
-  <div class="cols2"><section class="files"><div class="sh1"><h2>Lectures</h2><span class="q">2 of 12 done${nc ? ` · ${nc} cards to review` : ''}</span><button type="button" class="btn" data-do="add" ${S.reading || S.files.length > 2 ? 'disabled' : ''}>Add files</button></div>
+  <div class="cols2"><section class="files"><div class="sh1"><h2>Lectures</h2><span class="q">2 of 12 done${nc ? ` · ${nc} cards to review` : ''}</span><button type="button" class="btn" data-do="add" ${S.reading || S.files.length > 3 ? 'disabled' : ''}>Add files</button></div>
   <div class="slots" aria-label="Lecture slots">${slots.map((k, i) => `<span class="${k}">${String(i + 1).padStart(2, '0')}</span>`).join('')}</div>
-  <div class="panel ltab"><div class="lr eyebrow"><span>Lecture</span><span>Slides</span><span>Cards</span><span>Progress</span><span></span></div>${row('01', 'Accounting principles', 24, '18 cards', 2)}${row('02', 'Recording transactions', 31, '28 cards', 2)}${row('03', 'Inventory valuation', 16, nc ? nc + ' to review' : 'No cards yet', nc ? 1 : 0, nc ? 'review' : 'lecture')}${row('04', 'Adjusting entries', 27, 'No cards yet', 0)}${ex.map((f, i) => row('0' + (5 + i), f.n, 12, 'No cards yet', 0)).join('')}<div class="dropr">Drop any file here, Lectern sorts it</div></div></section>
-  <section class="files"><div class="sh1"><h2>Other files</h2></div><p class="q sm">Nothing to go through here. Lectern uses these for your topics and practice.</p><div class="oth">${S.reading ? `<div class="mr"><span class="pdf">PDF</span><span class="n"><b>${S.reading}</b><span class="track"><i></i></span></span></div>` : ''}${S.files.map((f, i) => f.y === 'lecture' ? '' : `<div class="mr"><span class="pdf">PDF</span><span class="n"><b>${f.n}</b><span class="q">${{ 'Exam 2024': '6 questions', 'Exercise sheet 1': '9 tasks' }[f.n] || '12 pages'}</span></span><span class="ty"><button type="button" class="btn s" id="ty${i}" data-menu="${i}" aria-expanded="${S.menu === i}" aria-label="Type of ${f.n}: ${TYPES[f.y][0]}">${TYPES[f.y][0]}${R.down}</button>${S.menu === i ? `<div class="menu">${Object.entries(TYPES).map(([k, [a, d]]) => `<button type="button" data-type="${i} ${k}" class="${k === f.y ? 'on' : ''}"><b>${a}</b><span>${d}</span></button>`).join('')}</div>` : ''}</span></div>`).join('')}</div></section></div></div>`, S.ask && chat());
+  <div class="panel ltab"><div class="lr eyebrow"><span>Lecture</span><span>Slides</span><span>Cards</span><span>Progress</span><span></span></div>${row('01', 'Accounting principles', 24, '18 cards', 2)}${row('02', 'Recording transactions', 31, '28 cards', 2)}${row('03', 'Inventory valuation', 16, nc ? nc + ' to review' : 'No cards yet', nc ? 1 : 0, nc ? 'review' : 'lecture')}${row('04', 'Adjusting entries', 27, 'No cards yet', 0)}${ex.map((f, i) => row('0' + (5 + i), f.n, f.p || 12, 'No cards yet', 0)).join('')}${S.reading && S.ry === 'lecture' ? `<div class="lr"><span><b>0${5 + ex.length}</b>${S.reading}</span><span class="q">${LEC_F().p}</span><span class="q">No cards yet</span><span class="track"><i></i></span><span class="q rdg">Reading</span></div>` : ''}<div class="dropr">Drop any file here, Lectern sorts it</div></div></section>
+  <section class="files"><div class="sh1"><h2>Other files</h2></div><p class="q sm">Nothing to go through here. Lectern uses these for your topics and practice.</p><div class="oth">${S.reading && S.ry !== 'lecture' ? `<div class="mr"><span class="pdf">PDF</span><span class="n"><b>${S.reading}</b><span class="track"><i></i></span></span></div>` : ''}${S.files.map((f, i) => f.y === 'lecture' ? '' : `<div class="mr"><span class="pdf">PDF</span><span class="n"><b>${f.n}</b><span class="q">${{ 'Exam 2024': '6 questions', 'Exercise sheet 1': '9 tasks' }[f.n] || '12 pages'}</span></span><span class="ty"><button type="button" class="btn s" id="ty${i}" data-menu="${i}" aria-expanded="${S.menu === i}" aria-label="Type of ${f.n}: ${TYPES[f.y][0]}">${TYPES[f.y][0]}${R.down}</button>${S.menu === i ? `<div class="menu">${Object.entries(TYPES).map(([k, [a, d]]) => `<button type="button" data-type="${i} ${k}" class="${k === f.y ? 'on' : ''}"><b>${a}</b><span>${d}</span></button>`).join('')}</div>` : ''}</span></div>`).join('')}</div></section></div></div>`, S.ask && chat());
 }
 
 // ==== topic map
@@ -159,9 +162,9 @@ const THEMES = [['Accounting basics', 3, 2, 1], ['Assets', 3, 1, 1, ['Inventory 
 const ring = k => `<i class="ring${k ? ' r' + k : ''}"></i>`;
 const pbar = (n, s, h) => `<div class="pb"><i style="width:${s / n * 100}%"></i><i class="h" style="width:${h / n * 100}%"></i></div>`;
 function mapView() {
-  const d = S.done, doc = (n, t) => `<div class="doc"><span class="pdf">PDF</span><span><b>${n}</b><span class="q">${t}</span></span></div>`;
+  const T = THEMES.map(t => t[0] === 'Assets' && hasLec() ? ['Assets', 4, 1, 1, [...t[4], 'Depreciation']] : t), d = S.done, doc = (n, t) => `<div class="doc"><span class="pdf">PDF</span><span><b>${n}</b><span class="q">${t}</span></span></div>`;
   return page(`<div class="tmap">${mhead('Topic map', `<button type="button" class="btn bk" aria-label="Topic map options" disabled style="width:34px;height:30px">${R.dots}</button>`)}<div class="tmb"><nav class="toc2" aria-label="Topics"><button type="button" class="btn pm" data-do="recap"><b>Practice module</b><span>8 questions</span></button><p class="q cap2">${hasExam() ? 'What came up in Exam 2024 goes first.' : '3 to revisit · 5 new'}</p>
-  <div class="fld">${R.find}Find a topic, skill or lecture</div><div class="alls"><span>All themes</span><span>3 / 10 solid</span></div>${THEMES.map(([t, n, s, h, k]) => `<div class="thm${k ? ' open' : ''}">${R.nx}<div><p><b>${t}</b><span>${s} / ${n}</span></p>${pbar(n, s, h)}</div></div>${k ? `<div class="kids"><button type="button" class="ptm" data-do="recap">${R.pen}<b>Practice theme</b><span>8 questions</span></button>${k.map((x, i) => `<div class="tp${i ? '' : ' on'}"><span>${x}</span>${ring(i === 1 ? 2 : i ? 0 : 1)}</div>`).join('')}</div>` : ''}`).join('')}</nav>
+  <div class="fld">${R.find}Find a topic, skill or lecture</div><div class="alls"><span>All themes</span><span>3 / ${tcount()} solid</span></div>${T.map(([t, n, s, h, k]) => `<div class="thm${k ? ' open' : ''}">${R.nx}<div><p><b>${t}</b><span>${s} / ${n}</span></p>${pbar(n, s, h)}</div></div>${k ? `<div class="kids"><button type="button" class="ptm" data-do="recap">${R.pen}<b>Practice theme</b><span>8 questions</span></button>${k.map((x, i) => `<div class="tp${i ? '' : ' on'}"><span>${x}</span>${ring(i === 1 ? 2 : i ? 0 : 1)}</div>`).join('')}</div>` : ''}`).join('')}</nav>
   <article class="panel tsh"><header><h2>Inventory valuation</h2><span class="q lv">${ring(1)}Shaky</span><span class="q">${d ? '1 question' : '8 questions'}</span><button type="button" class="btn pri" data-do="recap">Practice topic</button></header><div class="tg"><section><p>A company buys the same goods at different prices. The method decides which of those costs count as sold, and which stay on the balance sheet.</p><p>When prices rise, FIFO gives lower costs and a higher profit. Weighted average lies in between.</p><div class="exb"><p class="q">Example</p><p><b>You buy 100 units at €10 and 100 at €14, then sell 150. What are the costs with each method?</b></p><p>FIFO: 100 × €10 plus 50 × €14 is €1,700. Weighted average: 150 × €12 is €1,800.</p></div></section>
   <section class="src2"><h3>Lectures</h3>${doc('03 Inventory valuation', '12 pages')}<h3>Other files</h3>${hasExam() ? doc('Exam 2024', 'Question 2: Case, 15 marks') : ''}${doc('Exercise sheet 1', 'Tasks 4 to 7')}</section>
   <section><h3>What you should be able to do</h3><ul>${['Calculate cost of goods sold with FIFO', 'Calculate the weighted average cost', 'Compare profit under FIFO and weighted average', 'Decide when to write inventory down'].map(x => `<li>${x}</li>`).join('')}</ul></section></div></article></div></div>`, S.ask && chat(), true);
@@ -172,7 +175,6 @@ const noteRow = n => `<div class="nt${n.isNew ? ' new' : ''}${n.d !== undefined 
 function briefView() {
   const none = !count();
   return page(`<div class="tmap kn">${mhead('What Lectern knows')}<div class="col"><p class="q ld">About your exam and how you learn. Every card, answer and practice question follows all of it.</p>
-  ${S.claude ? `<div class="bn cl"><b>Claude added ${S.notes.filter(n => n.isNew).length} notes</b><button type="button" class="lnk q" data-do="unclaude">Undo</button></div>` : ''}
   <section class="panel grp">${none ? `<h2>Good to tell</h2>${Object.entries(GROUPS).map(([k, [t, q, r]]) => `<div class="gt"><i class="tk${r.test(S.draft) ? ' ok' : ''}" data-tk="${k}">${I.tick}</i><div><b>${t}</b><p class="q">${q}</p></div></div>`).join('')}` : `${[...S.notes.filter(n => !n.own).reverse(), ...S.notes.filter(n => n.own)].map(noteRow).join('')}<button type="button" class="addn" data-add="exam">Add a note</button>`}</section>
   ${none ? `<div class="panel cc"><div><b>Already told Claude all this?</b><p class="q">Copy a message that tells Claude to pass it on through the Lectern tools.</p></div><button type="button" class="btn" data-do="copy">${S.copied ? 'Copied' : 'Copy for Claude'}</button></div>` : ''}</div></div>`, S.ask && chat(), true);
 }
@@ -215,9 +217,17 @@ const lines = [0, 1].map(i => `<i class="q${i}"></i>`).join('') + '<i class="ru"
 const scene2 = z => `<div class="scn" style="width:${280 * z}px;height:${200 * z}px" aria-hidden="true"><div style="transform:scale(${z})">${[2, 1, 0].map(i => `<div class="skc p${i}">${lines}</div>`).join('')}<div class="skc top">${lines}${mark(24, 'var(--accent)')}</div></div></div>`;
 const ART = {
   brief: `<div class="art3 ab" aria-hidden="true"><i></i>${[0, 1, 2].map(i => `<p><b></b><u style="--i:${i * 2}"></u><u style="--i:${i * 2 + 1}"></u></p>`).join('')}</div>`,
+  slides: `<div class="art3 sd" aria-hidden="true">${[2, 1, 0].map(k => `<i class="s${k}">${k ? '' : '<b></b><u style="--i:0"></u><u style="--i:1"></u><u style="--i:2"></u>'}</i>`).join('')}</div>`,
+  topics: `<div class="art3 tps" aria-hidden="true">${[1, 0, 1, 1].map((h, i) => `<p class="${h ? 'h' : ''}" style="--i:${i}"><b></b><s></s></p>`).join('')}</div>`,
+  notes: `<div class="art3 nts" aria-hidden="true">${[0, 1, 2].map(i => `<p style="--i:${i}"><s></s></p>`).join('')}<p class="nw"><s></s></p></div>`,
   cards: `<div class="art3">${scene2(.4)}</div>`
 };
 const runBlock = (art, t, a, b) => `<div class="blk run" role="status"><div class="rb">${ART[art]}<div><b>${t}</b><span>${esc(a)}</span>${b ? `<small>${b}</small>` : ''}<u class="pr3"><i></i></u></div></div><footer>Stop with ${R.stop} below or ${key('⌘.')}</footer></div>`;
+// a file being read: one step after the other, each with its own drawing
+const readBlock = m => `<div class="blk run" role="status"><div class="rb">${ART[m.st[Math.min(m.at, m.st.length - 1)][2]]}<div><b>Reading ${esc(m.file)}</b><span>Step ${Math.min(m.at + 1, m.st.length)} of ${m.st.length}</span><u class="pr3"><i style="width:${Math.min(1, (m.at + .5) / m.st.length) * 100}%"></i></u></div></div><ol class="rst">${m.st.map(([a, z], i) => `<li class="${i < m.at ? 'ok' : i === m.at ? 'now' : ''}"><i>${i < m.at ? I.tick : ''}</i>${i < m.at ? z : a}</li>`).join('')}</ol><footer>Stop with ${R.stop} below or ${key('⌘.')}</footer></div>`;
+// a note looks the same everywhere: what it says, and below it where it comes from
+const nfrom = n => esc(n.s) + (n.was ? `, before: “${esc(n.was)}”` : '');
+const nlist = l => `<div class="nl">${l.slice(0, l.length > 6 ? 4 : 6).map(n => `<div><p>${esc(n.t)}</p><span>${nfrom(n)}</span></div>`).join('')}${l.length > 6 ? `<div><span>and ${l.length - 4} more</span></div>` : ''}</div>`;
 const chip2 = n => `<span class="sqt ai">C${n}</span>`;
 function diff(a, b) { // word diff, like ChatWordDiff
   if (a === b) return esc(a);
@@ -233,10 +243,9 @@ function item(m, i) {
     case 'me': return `<div class="mq">${m.on ? `<span class="on1">${m.on}</span>` : ''}<div class="me">${esc(m.t)}</div></div>`;
     case 'ai': return `<div class="ai">${m.r ? `<p class="rd1">${I.ok}${m.r}</p>` : ''}${esc(m.t)}${m.l ? `<ul>${m.l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`;
     case 'think': return `<div class="think" role="status"><p>${drawMark}<b>${m.t || 'Thinking about your question'}</b></p><span><i></i></span></div>`;
-    case 'run': return m.file ? runBlock('brief', 'Reading ' + m.file, 'Comparing it with your topics') : runBlock('brief', 'Noting this down', 'Reading your message');
+    case 'run': return m.file ? readBlock(m) : runBlock('brief', 'Noting this down', 'Reading your message');
     case 'crun': return runBlock('cards', 'Writing your cards', `${m.n} slides · Claude Code · 0:08`, 'Claude is reading your slides');
-    case 'done': return m.off ? '<p class="und">Changes undone</p>' : `<div class="rcp"><b class="chh">${m.t}</b><dl>${m.l.map(([a, x]) => `<div><dt>${a}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl><footer>${S.v === 'brief' ? `<span class="apl">${I.ok}Noted</span>` : '<button type="button" class="lnk" data-do="open">See all notes</button>'}<button type="button" class="btn qt" data-undo="${i}">Undo</button></footer></div>`;
-    case 'learn': return m.off ? '<p class="und">Note removed. I won’t add this one again.</p>' : `<div class="blk learn" role="status"${m.seen ? '' : ' data-fresh'}><div class="lnr"><div class="art2 al" aria-hidden="true"><i></i><u></u><u></u><u></u></div><div><span class="q">Noted for next time</span><b>${esc(m.t)}</b><span class="q">${esc(m.w)}</span></div></div><footer><button type="button" class="lnk" data-do="open">See all notes</button><button type="button" class="btn qt" data-undo="${i}">Undo</button></footer></div>`;
+    case 'done': case 'learn': return m.off ? `<p class="und">${m.f ? 'Changes undone' : 'Undone. I won’t note this again.'}</p>` : `<div class="rcp${m.k === 'learn' ? ' learn' : ''}" role="status"${m.seen ? '' : ' data-fresh'}><b class="chh">${m.f ? 'Read ' + m.f : 'Noted'}</b><dl>${m.f ? m.l.map(([a, x]) => `<div><dt>${a}</dt><dd>${Array.isArray(x) ? nlist(x) : esc(x)}</dd></div>`).join('') : nlist(m.l)}</dl><footer>${m.y === 'lecture' ? '<button type="button" class="lnk" data-do="other">Open lecture</button>' : m.y === 'back' ? '<button type="button" class="lnk" data-do="map">Open topic map</button>' : S.v === 'brief' ? '<span></span>' : '<button type="button" class="lnk" data-do="open">See all notes</button>'}<button type="button" class="btn qt" data-undo="${i}">Undo</button></footer></div>`;
     case 'added': return m.off ? '<p class="und">Cards removed</p>' : `<div class="bn2"><i class="okc">${I.tick}</i><div><b>${m.t}</b><p>${m.d}</p><div class="chs">${[1, 2, 3].filter(n => n <= m.n).map(chip2).join('')}${m.n > 3 ? `<span>… C${m.n}</span>` : ''}</div><div class="bt2"><button type="button" class="btn s" data-go="review">Review them</button><button type="button" class="btn qt" data-undo="${i}" ${S.busy ? 'disabled' : ''}>Undo</button></div></div></div>`;
     case 'cdone': return m.off ? '<p class="und">Changes undone</p>' : `<div class="blk edt"><b class="chh">Edited ${chip2(m.n)}</b><p class="ef">${diff(m.o.f, m.c.f)}</p><p class="eb">${diff(m.o.b, m.c.b)}</p><footer><span class="apl">${I.ok}Applied · to review</span><button type="button" class="btn qt" data-undo="${i}">Undo</button></footer></div>`;
     case 'stop': return '<p class="und">Stopped</p>';
@@ -244,7 +253,7 @@ function item(m, i) {
     case 'ask': return `<div class="ai">${esc(m.q)}</div>${m.end ? '' : `<div class="picks">${m.a.map((o, k) => `<button type="button" class="pick" data-pick="${i} ${k}"><b>${esc(o[0])}</b>${o[1] ? `<span>${esc(o[1])}</span>` : ''}</button>`).join('')}</div>`}`;
   }
 }
-const EMPTY = () => S.v === 'review' && card() ? [`Review · Card ${card().n} · Slide ${card().s}`, `Ask about card ${card().n}`, 'Ask about it, or tell it what to change on the card.'] : S.v === 'review' ? ['Review · 03 Inventory valuation', 'Ask about this lecture', 'Ask about the material in this lecture.'] : S.v === 'lecture' ? [`Prepare · Slide ${S.sl}`, `Ask about slide ${S.sl}`, 'Ask about this slide or how it connects to the lecture.'] : S.v === 'map' ? ['Topic map · 4 lectures', 'Ask about your topics', 'Ask what to focus on, or tell it what to change on the map.'] : [`Module · ${MODULE}`, 'Tell or ask anything', 'Heard something new about the exam? Just write it here.'];
+const EMPTY = () => S.v === 'review' && card() ? [`Review · Card ${card().n} · Slide ${card().s}`, `Ask about card ${card().n}`, 'Ask about it, or tell it what to change on the card.'] : S.v === 'review' ? ['Review · 03 Inventory valuation', 'Ask about this lecture', 'Ask about the material in this lecture.'] : S.v === 'lecture' ? [`Prepare · Slide ${S.sl}`, `Ask about slide ${S.sl}`, 'Ask about this slide or how it connects to the lecture.'] : S.v === 'map' ? [`Topic map · ${hasLec() ? 5 : 4} lectures`, 'Ask about your topics', 'Ask what to focus on, or tell it what to change on the map.'] : [`Module · ${MODULE}`, 'Tell or ask anything', 'Heard something new about the exam? Just write it here.'];
 function chat() {
   const rv = S.v === 'review' && card(), lec = S.v === 'lecture' || S.v === 'review', stop = canStop(), sl = rv && S.rt === 'slide', e = EMPTY();
   const cards = S.v === 'lecture' && isMake(S.draft), chips = cards ? `<span class="cp ai">${I.ok}${ticked()} ticked slides</span>` : rv ? `<span class="cp">Card ${card().n}</span><span class="cp">Slide ${card().s}</span>` : S.v === 'lecture' ? `<span class="cp">Slide ${S.sl}</span>` : '';
@@ -268,7 +277,7 @@ const COLS = ['Topics', 'What Lectern knows', 'Cards', 'Practice'];
 // [action, [today x4], [then x4]]; '' = nothing happens
 const MX = [
   ['You add a lecture', ['New topics', '', 'When you make them', 'Tasks for its topics'], ['New topics', '', 'When you make them', 'Tasks for its topics']],
-  ['You add an old exam', ['Marks what came up', '', '', 'Style of new tasks'], ['Marks what came up', 'How the exam works', 'Follow the exam', 'Style, and what came up goes first']],
+  ['You add an old exam', ['Marks what came up', '', '', 'Style of new tasks'], ['Marks what came up', 'How the exam works', 'Follow the exam', 'Questions like in the exam, what came up first']],
   ['You add a summary', ['Clearer explanations', '', '', ''], ['Clearer explanations', 'Exam tips, if it has any', '', '']],
   ['You tell it something', ['', 'Module instructions', 'Not when you use Ask AI', 'All tasks'], ['What never comes up drops out', 'Remembers it', 'All cards, also edits', 'All tasks']],
   ['You correct a card', ['', '', 'Only that card', ''], ['', 'What you keep correcting', 'That card, and new ones', '']],
@@ -314,17 +323,34 @@ const wait = (ms, id = run) => new Promise(r => setTimeout(() => id === run && r
 
 // One read of a file updates everything. It never overwrites what the student said: a clash becomes a question.
 const snap = () => ({ before: S.notes.map(n => ({ ...n })), files: S.files.map(f => ({ ...f })) });
+const LEC_F = () => ({ n: 'Depreciation', y: 'lecture', p: 22 });
+const READ = {
+  exam: [['Reading 6 questions', '6 questions read', 'brief'], ['Comparing with your topics', '6 of 10 topics came up', 'topics'], ['Checking what Lectern knows', '2 new notes', 'notes']],
+  back: [['Reading 12 pages', '12 pages read', 'brief'], ['Comparing with your topics', '4 topics explained better', 'topics'], ['Checking what Lectern knows', 'Nothing new', 'notes']],
+  lecture: [['Reading 22 slides', '22 slides read', 'slides'], ['Updating your topics', '1 new topic', 'topics']]
+};
+async function readFile(f, st, id) {
+  S.ask = true; S.reading = f.n; S.ry = f.y; S.busy = true; const m = { k: 'run', file: f.n, st, at: 0 }; S.log.push(m); show();
+  for (; m.at < st.length; m.at++) { if (m.at) show(); await wait(1700, id); }
+  show(); await wait(600, id);
+  S.log = S.log.filter(m => m.k !== 'run'); S.reading = S.busy = false; S.notes.forEach(n => { n.isNew = false; });
+}
 async function addFile(y) {
   if (S.reading || S.busy) return;
-  S.ask = true; const id = run, b = snap(), f = y === 'exam' ? EXAM_F() : SUM();
-  S.reading = f.n; S.busy = true; S.log.push({ k: 'run', file: f.n }); show(); await wait(3200, id);
-  S.log = S.log.filter(m => m.k !== 'run'); S.reading = S.busy = false; S.files.unshift(f); S.notes.forEach(n => n.isNew = false);
+  const id = run, b = snap(), f = { exam: EXAM_F, back: SUM, lecture: LEC_F }[y](), done = l => S.log.push({ k: 'done', f: f.n, y, l, ...b });
+  await readFile(f, READ[y], id); S.files.unshift(f);
   if (y === 'exam') {
     const add = EXAM.add(); add.forEach(n => { n.isNew = true; S.notes.push(n); });
-    S.log.push({ k: 'done', t: 'Read Exam 2024', l: [['Topics', '6 of 10 came up. Inventory valuation brought the most points.'], ['Noted', add.map(n => n.t).join(' ')], ['Practice', 'What came up goes first, in the style of the exam.']], ...b });
+    done([['Topics', '6 of 10 came up. Inventory valuation brought the most points.'], ['Practice', 'New questions look like the ones in this exam. Topics that came up are asked first.'], ['Noted', add]]);
     if (S.notes.some(n => n.t === LIFO)) S.log.push({ k: 'ask', ...EXAM.ask });
-  } else S.log.push({ k: 'done', t: 'Read ' + f.n, l: [['Type', 'Background. You don’t have to go through it.'], ['Topics', 'Clearer explanations for 4 topics. No new ones.']], ...b });
+  } else if (y === 'back') done([['Type', 'Background. You don’t have to go through it.'], ['Topics', 'Clearer explanations for 4 topics. No new ones.'], ['Noted', 'Nothing new.']]);
+  else done([['New topic', 'Depreciation, under Assets'], ['Updated', 'Property, plant and equipment']]);
   show();
+}
+async function toLecture(f) {
+  const id = run, b = snap(), i = S.files.indexOf(f); b.files[i].y = f.was; delete f.was; S.files.splice(i, 1);
+  await readFile(f, [['Reading 12 pages', '12 pages read', 'slides'], ['Updating your topics', 'No new topics', 'topics']], id);
+  S.files.unshift(f); S.log.push({ k: 'done', f: f.n, y: 'lecture', l: [['Type', 'Lecture. You can go through it now.'], ['Updated', '4 topics. No new ones.']], ...b }); show();
 }
 const RULES = `You are the sidebar of a study app. The student is on the page "What Lectern knows": short notes the app follows when it writes flashcards, answers questions and builds practice tasks. Decide what the student's message is.
 If it tells you something about the module, the exam, their cards or their practice, turn it into notes. If it's only a question, just answer it.
@@ -373,7 +399,7 @@ async function correct(text) {
     await wait(1200, id);
     const before = S.notes.map(n => ({ ...n })), cs = [...new Set(l.ev.map(e => e[0]))];
     S.notes.push({ ...N(l.g, l.t, cs.length > 1 ? `From your corrections on cards ${cs.join(' and ')}` : `From your correction on card ${cs[0]}`), ev: l.ev, isNew: true });
-    S.log.push({ k: 'learn', t: l.t, w: cs.length > 1 ? `You asked for this on cards ${cs.join(' and ')}.` : 'It sounded like you mean every card.', before });
+    S.log.push({ k: 'learn', t: l.t, l: [{ ...S.notes.at(-1) }], before });
   }
   S.cues.push([c.n, text]); S.busy = false; show();
 }
@@ -402,7 +428,7 @@ async function apply(o, id) {
     S.log.push({ k: 'run' }); show();
     await wait(1500 + 260 * (add.length + ch.length), id);
     S.notes.forEach(n => delete n.d); S.log.pop();
-    S.told = true; S.log.push({ k: 'done', t: 'Got it', l: [...ch.map(c => ['Changed', c[1]]), ...add.map(n => ['Noted', n.t])], before, files: S.files.map(f => ({ ...f })) });
+    S.told = true; S.log.push({ k: 'done', l: [...ch.map(c => ({ ...c[0] })), ...add.map(n => ({ ...n }))], before, files: S.files.map(f => ({ ...f })) });
   }
   if (o.reply) S.log.push({ k: 'ai', t: o.reply });
   if (o.ask) S.log.push({ k: 'ask', ...o.ask });
@@ -435,7 +461,7 @@ addEventListener('click', async e => {
   if (d.card) { if (!S.busy) goCard(+d.card - 1); return; }
   if (d.verdict) { const c = card(); c.v = c.v === +d.verdict ? 0 : +d.verdict; return render(); }
   if (d.menu) { S.menu = S.menu === +d.menu ? -1 : +d.menu; return render(); }
-  if (d.type) { const [i, k] = d.type.split(' '), f = S.files[i]; S.menu = -1; if (f.y !== k) { f.y = k; S.log.push({ k: 'ai', t: k === 'lecture' ? `${f.n} is a lecture now. Its topics go on the list, and you can go through it.` : `I use ${f.n} as ${{ exam: 'an old exam', tasks: 'exercises', back: 'background' }[k]} now.` }); } return render(); }
+  if (d.type) { const [i, k] = d.type.split(' '), f = S.files[i]; S.menu = -1; if (S.busy) return; if (f.y !== k) { if (k === 'lecture') { f.was = f.y; f.y = k; return toLecture(f); } f.y = k; S.log.push({ k: 'ai', t: `I use ${f.n} as ${{ exam: 'an old exam', tasks: 'exercises', back: 'background' }[k]} now.` }); } return render(); }
   if (d.mode) { S.mode = d.mode; return render(); }
   if (d.skip) { S.off[d.skip] = !S.off[d.skip]; return render(); }
   if (d.del !== undefined) { S.notes = S.notes.filter(n => n.id !== id); return render(); }
@@ -465,7 +491,7 @@ addEventListener('click', async e => {
     case 'stop': run++; S.reading = false; S.log = S.log.filter(m => !/run|think/.test(m.k)); S.log.push({ k: 'stop' }); S.notes.forEach(n => delete n.d); return finish();
     case 'brief': if (S.busy) return; S.v = 'brief'; S.ask = true; return show();
     case 'tell': { const f = S.files; scene(S.wk === 3 ? 'last' : 'first'); S.files = f; return; }
-    case 'add': return addFile(S.files.some(f => f.n === 'Exam 2024') ? 'back' : 'exam');
+    case 'add': return addFile(['exam', 'back', 'lecture'].find((y, i) => !S.files.some(f => f.n === ['Exam 2024', 'Summary weeks 1 to 5', 'Depreciation'][i])));
     case 'other': if (S.busy) return; S.ask = true; S.log.push({ k: 'ai', t: 'This draft only opens lecture 03.' }); return show();
     case 'moduleX': scene('recap'); S.v = 'map'; S.done = true; return render();
     case 'lecture': { if (S.busy) return; const n = S.notes, f = S.files; scene('lecture'); S.notes = n; S.files = f; return; }
