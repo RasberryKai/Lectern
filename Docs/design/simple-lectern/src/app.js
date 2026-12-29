@@ -153,8 +153,8 @@ function moduleView() {
   <div><div><h2>What Lectern knows</h2><p>${!c ? 'Only your slides so far. You can tell it more about the exam and your cards.' : end ? 'Three weeks to go. Add what you’ve heard about the exam since.' : `${c} ${c === 1 ? 'note' : 'notes'} about your exam and how you learn.`}</p></div><button type="button" class="btn" data-do="${c && !end ? 'brief' : 'tell'}">${c && !end ? 'Open' : 'Tell Lectern'}</button></div></div></section>
   <div class="cols2"><section class="files"><div class="sh1"><h2>Lectures</h2><span class="q">2 of 12 done${nc ? ` · ${nc} cards to review` : ''}</span><button type="button" class="btn" data-do="add" ${S.reading || S.files.length > 3 ? 'disabled' : ''}>Add files</button></div>
   <div class="slots" aria-label="Lecture slots">${slots.map((k, i) => `<span class="${k}">${String(i + 1).padStart(2, '0')}</span>`).join('')}</div>
-  <div class="panel ltab"><div class="lr eyebrow"><span>Lecture</span><span>Slides</span><span>Cards</span><span>Progress</span><span></span></div>${row('01', 'Accounting principles', 24, '18 cards', 2)}${row('02', 'Recording transactions', 31, '28 cards', 2)}${row('03', 'Inventory valuation', 16, nc ? nc + ' to review' : 'No cards yet', nc ? 1 : 0, nc ? 'review' : 'lecture')}${row('04', 'Adjusting entries', 27, 'No cards yet', 0)}${ex.map((f, i) => row('0' + (5 + i), f.n, f.p || 12, 'No cards yet', 0)).join('')}${S.reading && S.ry === 'lecture' ? `<div class="lr"><span><b>0${5 + ex.length}</b>${S.reading}</span><span class="q">${LEC_F().p}</span><span class="q">No cards yet</span><span class="track"><i></i></span><span class="q rdg">Reading</span></div>` : ''}<div class="dropr">Drop any file here, Lectern sorts it</div></div></section>
-  <section class="files"><div class="sh1"><h2>Other files</h2></div><p class="q sm">Nothing to go through here. Lectern uses these for your topics and practice.</p><div class="oth">${S.reading && S.ry !== 'lecture' ? `<div class="mr"><span class="pdf">PDF</span><span class="n"><b>${S.reading}</b><span class="track"><i></i></span></span></div>` : ''}${S.files.map((f, i) => f.y === 'lecture' ? '' : `<div class="mr"><span class="pdf">PDF</span><span class="n"><b>${f.n}</b><span class="q">${{ 'Exam 2024': '6 questions', 'Exercise sheet 1': '9 tasks' }[f.n] || '12 pages'}</span></span><span class="ty"><button type="button" class="btn s" id="ty${i}" data-menu="${i}" aria-expanded="${S.menu === i}" aria-label="Type of ${f.n}: ${TYPES[f.y][0]}">${TYPES[f.y][0]}${R.down}</button>${S.menu === i ? `<div class="menu">${Object.entries(TYPES).map(([k, [a, d]]) => `<button type="button" data-type="${i} ${k}" class="${k === f.y ? 'on' : ''}"><b>${a}</b><span>${d}</span></button>`).join('')}</div>` : ''}</span></div>`).join('')}</div></section></div></div>`, S.ask && chat());
+  <div class="panel ltab"><div class="lr eyebrow"><span>Lecture</span><span>Slides</span><span>Cards</span><span>Progress</span><span></span></div>${row('01', 'Accounting principles', 24, '18 cards', 2)}${row('02', 'Recording transactions', 31, '28 cards', 2)}${row('03', 'Inventory valuation', 16, nc ? nc + ' to review' : 'No cards yet', nc ? 1 : 0, nc ? 'review' : 'lecture')}${row('04', 'Adjusting entries', 27, 'No cards yet', 0)}${ex.map((f, i) => row('0' + (5 + i), f.n, f.p || 12, 'No cards yet', 0)).join('')}${S.reading ? `<div class="lr"><span>${S.reading}</span><span></span><span></span><span class="track"><i></i></span><span class="q rdg">Reading</span></div>` : '<div class="dropr">Drop any file here, Lectern sorts it</div>'}</div></section>
+  <section class="files"><div class="sh1"><h2>Other files</h2></div><p class="q sm">Nothing to go through here. Lectern uses these for your topics and practice.</p><div class="oth">${S.files.map((f, i) => f.y === 'lecture' ? '' : `<div class="mr"><span class="pdf">PDF</span><span class="n"><b>${f.n}</b><span class="q">${{ 'Exam 2024': '6 questions', 'Exercise sheet 1': '9 tasks' }[f.n] || '12 pages'}</span></span><span class="ty"><button type="button" class="btn s" id="ty${i}" data-menu="${i}" aria-expanded="${S.menu === i}" aria-label="Type of ${f.n}: ${TYPES[f.y][0]}">${TYPES[f.y][0]}${R.down}</button>${S.menu === i ? `<div class="menu">${Object.entries(TYPES).map(([k, [a, d]]) => `<button type="button" data-type="${i} ${k}" class="${k === f.y ? 'on' : ''}"><b>${a}</b><span>${d}</span></button>`).join('')}</div>` : ''}</span></div>`).join('')}</div></section></div></div>`, S.ask && chat());
 }
 
 // ==== topic map
@@ -276,7 +276,7 @@ function recapView() {
 const COLS = ['Topics', 'What Lectern knows', 'Cards', 'Practice'];
 // [action, [today x4], [then x4]]; '' = nothing happens
 const MX = [
-  ['You add a lecture', ['New topics', '', 'When you make them', 'Tasks for its topics'], ['New topics', '', 'When you make them', 'Tasks for its topics']],
+  ['You add a lecture', ['New topics', '', 'When you make them', 'Tasks for its topics'], ['New topics', 'Exam tips, if it has any', 'When you make them', 'Tasks for its topics']],
   ['You add an old exam', ['Marks what came up', '', '', 'Style of new tasks'], ['Marks what came up', 'How the exam works', 'Follow the exam', 'Questions like in the exam, what came up first']],
   ['You add a summary', ['Clearer explanations', '', '', ''], ['Clearer explanations', 'Exam tips, if it has any', '', '']],
   ['You tell it something', ['', 'Module instructions', 'Not when you use Ask AI', 'All tasks'], ['What never comes up drops out', 'Remembers it', 'All cards, also edits', 'All tasks']],
@@ -325,9 +325,9 @@ const wait = (ms, id = run) => new Promise(r => setTimeout(() => id === run && r
 const snap = () => ({ before: S.notes.map(n => ({ ...n })), files: S.files.map(f => ({ ...f })) });
 const LEC_F = () => ({ n: 'Depreciation', y: 'lecture', p: 22 });
 const READ = {
-  exam: [['Reading 6 questions', '6 questions read', 'brief'], ['Comparing with your topics', '6 of 10 topics came up', 'topics'], ['Checking what Lectern knows', '2 new notes', 'notes']],
-  back: [['Reading 12 pages', '12 pages read', 'brief'], ['Comparing with your topics', '4 topics explained better', 'topics'], ['Checking what Lectern knows', 'Nothing new', 'notes']],
-  lecture: [['Reading 22 slides', '22 slides read', 'slides'], ['Updating your topics', '1 new topic', 'topics']]
+  exam: [['Reading 8 pages', 'Old exam with 6 questions', 'brief'], ['Comparing with your topics', '6 of 10 topics came up', 'topics'], ['Checking what Lectern knows', '2 new notes', 'notes']],
+  back: [['Reading 12 pages', 'Summary, used as background', 'brief'], ['Comparing with your topics', '4 topics explained better', 'topics'], ['Checking what Lectern knows', 'Nothing new', 'notes']],
+  lecture: [['Reading 22 pages', 'Lecture about depreciation', 'slides'], ['Comparing with your topics', '1 new topic', 'topics'], ['Checking what Lectern knows', 'Nothing new', 'notes']]
 };
 async function readFile(f, st, id) {
   S.ask = true; S.reading = f.n; S.ry = f.y; S.busy = true; const m = { k: 'run', file: f.n, st, at: 0 }; S.log.push(m); show();
@@ -349,7 +349,7 @@ async function addFile(y) {
 }
 async function toLecture(f) {
   const id = run, b = snap(), i = S.files.indexOf(f); b.files[i].y = f.was; delete f.was; S.files.splice(i, 1);
-  await readFile(f, [['Reading 12 pages', '12 pages read', 'slides'], ['Updating your topics', 'No new topics', 'topics']], id);
+  await readFile(f, [['Reading 12 pages', '12 pages read', 'slides'], ['Comparing with your topics', 'No new topics', 'topics'], ['Checking what Lectern knows', 'Nothing new', 'notes']], id);
   S.files.unshift(f); S.log.push({ k: 'done', f: f.n, y: 'lecture', l: [['Type', 'Lecture. You can go through it now.'], ['Updated', '4 topics. No new ones.']], ...b }); show();
 }
 const RULES = `You are the sidebar of a study app. The student is on the page "What Lectern knows": short notes the app follows when it writes flashcards, answers questions and builds practice tasks. Decide what the student's message is.

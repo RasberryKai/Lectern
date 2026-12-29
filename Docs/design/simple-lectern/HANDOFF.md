@@ -33,8 +33,12 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 - Lectern never overwrites what the student said. If a source contradicts it, the sidebar asks, with the options as buttons.
 - A correction always changes the card first. It becomes a note at once if it is worded for every card, or when the same wish comes on a second, different card. Wrong facts and single-card wishes never do. `RULES2` in `src/app.js` is a starting point for the prompt.
 - **Add a note** opens an empty note with the cursor in it at the bottom of the list, right above the button. Return finishes it. Notes you write there stay below the others, which are newest first. Only one empty note at a time, and it disappears if left empty.
-- **Adding any file** keeps you on the module page and opens Ask AI with the reading block. It shows the steps one after the other: reading the file, comparing with your topics (only if a topic map exists), checking what Lectern knows. A finished step shows its result. "Nothing new" is a valid result.
-- **Adding a lecture** when a topic map exists works the same with two steps, reading and updating your topics. It never opens the lecture by itself; the receipt has **Open lecture**. Without a topic map the lecture opens right away, as today, and the map starts in the background. Changing a file's type to Lecture also reads it again.
+- **Adding any file** keeps you on the module page and opens Ask AI with the reading block. Until step 1 is done Lectern doesn't know what the file is, so every file starts with the same three steps, and its row waits at the end of the lecture list, then moves to its place.
+  1. "Reading 8 pages". The page count comes from the PDF, without AI. Result: type and content, such as "Old exam with 6 questions".
+  2. "Comparing with your topics", only if a topic map exists. Result: "6 of 10 topics came up".
+  3. "Checking what Lectern knows". Result: "2 new notes" or "Nothing new".
+  A step gets its tick and result only when its AI answer is there, never by a timer. Before that, show nothing the app can't know. If two steps share one AI call, make them one step.
+- **A lecture** never opens by itself when a topic map exists; the receipt has **Open lecture**. Without a topic map it opens as soon as step 1 says it is a lecture, and the map starts in the background. Changing a file's type to Lecture also reads it again.
 - **One block for everything that gets noted**, whoever caused it: title "Noted", each note with its source below, one Undo. After a file the same note rows sit in the file's receipt. More than 6 notes: show 4 and "and 5 more".
 - The notes list uses the full width of the page.
 - Undoing an upload also removes its open question.
@@ -45,7 +49,7 @@ Store everything in one schema upgrade and back up the library first. Hide exist
 - Corrections in Practice ("not like my exam") come later, not in this build.
 
 ## Animations (`src/shared.css`, `src/real.css`)
-- Reading block, 2.4 s per loop, changes with the step: file `.art3.ab` (`wr`), lecture `.art3.sd` (`wr`, `sdn`), topics `.art3.tps` (`scn`, `hit`, 0.4 s apart), notes `.art3.nts` (`scn`, `nw`). `Noting this down` uses the file one.
+- Reading block, 2.4 s per loop, changes with the step: upright pages `.art3.ab` (`wr`), landscape pages `.art3.sd` (`wr`, `sdn`), topics `.art3.tps` (`scn`, `hit`, 0.4 s apart), notes `.art3.nts` (`scn`, `nw`). `Noting this down` uses the upright one.
 - `Writing your cards`: the app's `GenerationAnimation`, 3.2 s. Thinking: the app's `DrawingLogoMark`, 2.2 s. Reuse both, don't rebuild them.
 - New notes land in the list: `.nt.land`, `land`, 0.3 s ease-out, starts at 0.7 s, 0.26 s between notes.
 - Something gets noted: `.rcp[data-fresh]`, `land`, 0.3 s ease-out.
