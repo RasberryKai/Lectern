@@ -236,6 +236,17 @@ struct ChatWorkHintTests {
         #expect(ChatWorkHint.current(retry)?.chips == [])
     }
 
+    @Test func lectureSearchUsesTheLensAndKeepsItsSourceLabel() {
+        var progress = pending()
+        progress.apply(.stage("Sending"))
+        progress.apply(.activity(.searchingSources))
+        let hint = ChatWorkHint.current(progress, sourceLabel: "Accounting")
+        #expect(hint?.doing == "Searching Accounting")
+        #expect(hint?.glyph == .sourceSearch)
+        progress.apply(.activity(.readingSources))
+        #expect(ChatWorkHint.current(progress)?.glyph == .slides)
+    }
+
     private func pending(jobID: UUID = UUID()) -> JobProgress {
         JobProgress(moduleID: UUID(), lectureID: UUID(), jobID: jobID, stage: "Queued", streamedText: "")
     }

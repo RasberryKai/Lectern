@@ -7,6 +7,7 @@ public struct ClaudeCLIProvider: AIProvider {
     public let backend: AIBackend = .claudeCLI
 
     private let executableURL: URL
+    var sourceMCPExecutableURL: URL?
     private let defaultModel: String
     private let timeout: TimeInterval
     private let maximumOutputBytes = 16 * 1_024 * 1_024
@@ -89,7 +90,7 @@ public struct ClaudeCLIProvider: AIProvider {
 
         let arguments = try Self.arguments(for: request,
                                            model: request.model.isEmpty ? defaultModel : request.model,
-                                           pdfURL: pdfURL)
+                                           pdfURL: pdfURL, sourceMCPExecutableURL: sourceMCPExecutableURL)
         let scopedMCP = request.hasSourceTools || request.mapLookup != nil
         onEvent(.stage("Starting Claude"))
         if let snapshot = request.chatSnapshot {
@@ -104,7 +105,7 @@ public struct ClaudeCLIProvider: AIProvider {
         }
         let preview = ChatPreviewEmitter(onEvent: onEvent)
         let tracker = request.chatSnapshot.map { ChatCLIReadTracker(context: ChatProviderContext(request: request, snapshot: $0), onEvent: onEvent, allowsWebSearch: request.allowsWebSearch) }
-        let sourceTracker = scopedMCP ? ChatSourceProgressTracker(onEvent: onEvent) : nil
+        let sourceTracker = scopedMCP ? ChatSourceProgressTracker(lookup: request.mapLookup, onEvent: onEvent) : nil
         let invocation = CLIInvocation(executableURL: executableURL,
                                        arguments: arguments,
                                        workingDirectory: inputDirectory,
@@ -114,7 +115,7 @@ public struct ClaudeCLIProvider: AIProvider {
                                        errorLimit: maximumErrorBytes,
                                        timeout: timeout,
                                        enablingScopedMCP: scopedMCP,
-                                       onText: { text in if request.chatSnapshot == nil { onEvent(.text(text)) } else { preview.append(text) } },
+                                       onText: { text in if request.chatSnapshot == nil && request.mapLookup?.overview == nil { onEvent(.text(text)) } else { preview.append(text) } },
                                        onLine: { line in
                                            tracker?.receive(line)
                                            sourceTracker?.receive(line)

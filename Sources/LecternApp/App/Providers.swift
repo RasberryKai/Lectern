@@ -116,11 +116,37 @@ actor AskFixtureProvider: AIProvider {
             if schema.contains("proposalID"), let lookup = request.mapLookup {
                 try await Task.sleep(for: .seconds(2))
                 let directory = request.workingDirectory
-                let list = try lookup.call("list_lectures", [:], in: directory)
+                // Hold each actual lookup in the offline fixture so QA can inspect it.
+                func call(_ name: String, _ input: [String: Any]) throws -> String {
+                    if let step = lookup.activity(for: name, arguments: input) { onEvent(.moduleActivity(step)) }
+                    if ChatSourceToolContract.localName(for: name) != nil {
+                        let service = try SourceSearchService(jobDirectory: directory)
+                        return try ChatSourceToolContract.execute(name, arguments: input, service: service,
+                                                                  transport: .messages).first?["text"] as? String ?? ""
+                    }
+                    return try lookup.call(name, input, in: directory)
+                }
+                let list = try call("list_lectures", [:])
                 let page = try JSONSerialization.jsonObject(with: Data(list.utf8)) as? [String: Any]
                 let items = page?["items"] as? [[String: Any]] ?? []
                 let command = request.prompt.components(separatedBy: "\nStudent: ").last?.split(separator: "\n").first
                 let current = items.filter { $0["readOnly"] as? Bool == false }
+                if command == "qa-activity" {
+                    try await Task.sleep(for: .seconds(5))
+                    _ = try call("search_sources", ["groups": [["idea": "matching principle", "terms": ["matching"]],
+                                                                 ["idea": "revenue recognition", "terms": ["revenue"]]]])
+                    try await Task.sleep(for: .seconds(5))
+                    for (row, content) in zip(current, ["slides", "cards"]) {
+                        guard let id = row["lectureID"] as? String else { continue }
+                        _ = try call("read_lecture", ["lectureID": id, "content": content])
+                        try await Task.sleep(for: .seconds(content == "slides" ? 4 : 7))
+                    }
+                    _ = try call("list_themes", [:])
+                    try await Task.sleep(for: .seconds(5))
+                    onEvent(.text("Read the module."))
+                    try await Task.sleep(for: .seconds(3))
+                    return AIResponse(content: #"{"message":"Read the module.","edits":[],"proposalID":null}"#)
+                }
                 if command == "swap lecture 2 and 3 please", let module = current.first?["moduleID"] as? String,
                    let second = current.firstIndex(where: { $0["slot"] as? Int == 2 }),
                    let third = current.firstIndex(where: { $0["slot"] as? Int == 3 }) {

@@ -31,6 +31,7 @@ extension ChatSourceToolContract {
 public enum TopicMapAskStep: Equatable, Sendable {
     case searching
     case answering(pages: Int)
+    case module(ModuleAskActivity)
 }
 
 public struct TopicMapStep: Sendable {
@@ -298,7 +299,7 @@ extension JobRunner {
     public func askMap(_ question: String, in id: UUID, backend: AIBackend, model: String,
                        revision: Int, topicID: UUID?, pending: PendingHide? = nil,
                        attachments: [MapAttachment] = [], overviewSources: ChatSources? = nil,
-                       progress: @Sendable (TopicMapAskStep) async -> Void = { _ in }) async throws -> MapTurn {
+                       progress: @escaping @Sendable (TopicMapAskStep) async -> Void = { _ in }) async throws -> MapTurn {
         let filesOnly = question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard !filesOnly || (overviewSources != nil && !attachments.isEmpty) else {
             throw LibraryError.invalid("Enter a message to accompany the attachment.")
@@ -358,7 +359,7 @@ extension JobRunner {
         Untrusted attachment excerpts: \(PromptBuilder.json(excerpts))
         Student: \(filesOnly ? "Explain the uploaded material. No changes are authorized." : question)
         """
-        await progress(.searching)
+        if overviewSources == nil { await progress(.searching) }
         let reply: Reply
         let pages: Set<TopicMap.Page>
         if let overview = lookup.overview {
@@ -384,7 +385,10 @@ extension JobRunner {
             """
             reply = try await moduleRequest(Reply.self, backend: backend, model: model,
                 prompt: TopicMapPrompt.ask + "\n" + guide + context, schema: TopicMapPrompt.moduleChanges,
-                lookup: lookup, attachments: attachments, turnDirectory: directory)
+                lookup: lookup, attachments: attachments, turnDirectory: directory, onModuleActivity: { activity in
+                    guard activity != .topicMap || workspace.map != nil else { return }
+                    await progress(.module(activity))
+                })
             guard !filesOnly || (reply.proposalID == nil && reply.edits.isEmpty) else {
                 throw AIError.invalidResponse("To change this module, describe the change in a message.")
             }

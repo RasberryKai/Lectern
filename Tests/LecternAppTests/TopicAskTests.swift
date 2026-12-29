@@ -32,6 +32,11 @@ private actor MapProvider: AIProvider {
                 throw AIError.transport("Offline")
             }
         }
+        if request.prompt.contains("Student: wait activity"), let lookup = request.mapLookup,
+           let step = lookup.activity(for: "list_lectures", arguments: [:]) {
+            onEvent(.moduleActivity(step))
+            _ = try lookup.call("list_lectures", [:], in: request.workingDirectory)
+        }
         if request.prompt.contains("Student: wait") { try await Task.sleep(for: .seconds(60)) }
         if request.prompt.contains("Student: fail") { throw AIError.configuration("Sign in first.") }
         if request.outputSchemaOverride?.contains(#""edits""#) == true {
@@ -86,6 +91,30 @@ struct TopicAskTests {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while controller.working || controller.generating, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         try #require(!controller.working && !controller.generating)
+    }
+
+    @Test func overviewStopClearsActivityBeforeNextQuestion() async throws {
+        let f = try await Fixture()
+        defer { f.remove() }
+        let controller = f.controller
+        let panel = TopicAskPanel(controller: controller, map: controller.workspace.conversation, topicID: nil, overview: true)
+        controller.ask(f.app, "wait activity", overview: true)
+        #expect(panel.hint?.doing == "Thinking about your question")
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while controller.moduleActivity.current == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(panel.hint?.doing == "Reading your module overview")
+        controller.stopAsking()
+        #expect(panel.hint?.doing == "Stopping")
+        try await settle(controller)
+        #expect(controller.askFailure?.stopped == true)
+        #expect(panel.hint == nil && controller.moduleActivity.current == nil)
+        controller.dismissAskFailure()
+        controller.ask(f.app, "Explain revenue", overview: true)
+        #expect(panel.hint?.doing == "Thinking about your question")
+        try await settle(controller)
+        #expect(panel.hint == nil && controller.askFailure == nil)
     }
 
     @Test func overviewRemovalRequiresCurrentModuleClosedLectureAndExactConfirmation() async throws {

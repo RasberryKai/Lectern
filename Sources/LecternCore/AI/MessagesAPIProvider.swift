@@ -216,6 +216,7 @@ public struct MessagesAPIProvider: AIProvider {
                 try Task.checkCancellation()
                 guard let id = tool["id"] as? String, let name = tool["name"] as? String,
                       let input = tool["input"] as? [String: Any] else { throw AIError.invalidResponse("Malformed chat tool call.") }
+                if let step = request.mapLookup?.activity(for: name, arguments: input) { onEvent(.moduleActivity(step)) }
                 var content: [[String: Any]]
                 var isToolError = false
                 if let lookup = request.mapLookup, ChatSourceToolContract.localName(for: name) == nil {

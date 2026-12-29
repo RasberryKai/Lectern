@@ -109,6 +109,27 @@ struct ModuleAskTests {
         }
     }
 
+    @Test func activityIsScopedAndDoesNotExposeToolPayloads() async throws {
+        let f = try await ModuleAskFixture()
+        defer { f.clean() }
+        var lookup = MapLookup(TopicMap(), module: f.module.id)
+        #expect(lookup.activity(for: "list_topics", arguments: [:]) == nil)
+        lookup.overview = try await f.lookup()
+        let inputs = ["lectureID": f.linked.id.uuidString, "content": "both"]
+        #expect(lookup.activity(for: "read_lecture", arguments: inputs) == nil)
+        #expect(lookup.activity(for: "read_source", arguments: ["refs": ["L999 S1", "L1 X4"]]) == nil)
+        #expect(lookup.activity(for: "search_sources", arguments: ["groups": []]) == nil)
+        lookup.overview = try await f.lookup(ChatSources(lectureIDs: [f.linked.id]))
+        #expect(lookup.activity(for: "read_lecture", arguments: inputs) == .reading(lectures: [1], slides: true, cards: true))
+        #expect(lookup.activity(for: "read_source", arguments: ["refs": ["LA L1 C1"]]) == .reading(lectures: [1], slides: false, cards: true))
+        #expect(lookup.activity(for: "list_topics", arguments: [:]) == .topicMap)
+        let module = try await f.store.loadModule(moduleID: f.module.id)
+        #expect(lookup.activity(for: "list_lectures", arguments: [:]) == .overview(imported: 1, planned: module.plannedLectureCount))
+        for name in ["propose_lecture_order", "propose_module_change", "propose_lecture_change", "propose_unhide"] {
+            #expect(lookup.activity(for: name, arguments: ["name": "private"]) == nil)
+        }
+    }
+
     @Test func overviewPagesAreBoundedAndStable() async throws {
         let f = try await ModuleAskFixture()
         defer { f.clean() }
