@@ -92,7 +92,7 @@ The question prompt and its tool `ask_question` exist already. Use them as they 
 - `Writing your cards`: the app's `GenerationAnimation`, 3.2 s. Thinking: the app's `DrawingLogoMark`, 2.2 s. Reuse both, don't rebuild them.
 - New notes land in the list: `.nt.land`, `land`, 0.3 s ease-out, starts at 0.7 s, 0.26 s between notes.
 - Moving the instructions: `.mva.go` in `src/move.css`, 3.6 s, repeats, 0.55 s between lines (`mvo` leaves the page, `mvi` and `mvu` write the note).
-- The AI asks: `.qst[data-fresh]`, `qup`, slides up 16 px and fades in, 0.28 s. In SwiftUI use the `.snappy(duration: 0.28)` the composer already uses; opacity only with Reduce Motion.
+- The AI asks: already built, reuse it (`AnimAsk` is for reference).
 - The three hints after the move: `.tip` in `src/move.css`, `land`, 0.3 s ease-out.
 - Something gets noted: `.rcp[data-fresh]`, `land`, 0.3 s ease-out.
 - Reading bar: `.track i`, `sl`, 1.3 s, back and forth. Ticks: background 0.15 s.
