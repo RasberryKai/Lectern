@@ -40,7 +40,8 @@ struct ModuleNotesView: View {
                                                        first: index == 0, save: { text in
                                         try await model.editNote(moduleID: moduleID, id: note.id, text: text)
                                     })
-                                    .modifier(ModuleNoteLanding(active: freshNoteIDs.contains(note.id), index: index))
+                                    .modifier(ModuleNoteLanding(active: freshNoteIDs.contains(note.id),
+                                        index: notes.prefix(index).count { freshNoteIDs.contains($0.id) }))
                                 }
                             }
                             if adding {
