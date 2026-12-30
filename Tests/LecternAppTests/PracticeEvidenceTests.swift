@@ -154,7 +154,7 @@ private actor DelayedGrade: AIProvider {
         let refs = (1...4).map { ["part": $0, "sufficientContext": true, "workedAnswer": "Subtract twelve."] as [String: Any] }
         await provider.release(1, with: String(decoding: try JSONSerialization.data(withJSONObject: ["parts": refs]), as: UTF8.self))
         var checks = [Task<Void, Never>]()
-        var replies = [String]()
+        var replies = [String: String]()
         for i in 0..<3 {
             let item = try #require(session.current)
             session.answers = [.text(work)]
@@ -162,15 +162,22 @@ private actor DelayedGrade: AIProvider {
                                       backend: .claudeCLI, model: "opus", template: PracticePrompt.grading.standard)?.value
             checks.append(try #require(session.grading))
             #expect(session.primaryAction(for: item) == nil)
-            replies.append(try diagnosis(session))
+            let rubric = try #require(session.review?.rows.first?.id)
+            replies[rubric] = try diagnosis(session)
             session.selectPart(i + 1)
         }
         session.answers = [.text("Draft on D")]
         for i in 0..<3 {
             try await provider.waitFor(i + 2)
-            await provider.release(i + 2, with: replies[i])
-            await checks[i].value
+            // Reference preparation wakes all three tasks. Their order of arrival
+            // at the provider is independent of the order of visits.
+            let prompt = await provider.requests[i + 1].prompt
+            let rubric = try #require(replies.keys.first { prompt.contains($0) })
+            let reply = try #require(replies.removeValue(forKey: rubric))
+            await provider.release(i + 2, with: reply)
         }
+        for check in checks { await check.value }
+        #expect(replies.isEmpty)
         #expect(session.current?.index == 3 && session.responses.isEmpty)
         session.selectPart(0)
         let stale = try #require(session.current)
