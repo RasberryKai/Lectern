@@ -318,6 +318,37 @@ actor AskFixtureProvider: AIProvider {
                 return AIResponse(content: String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
             }
             #endif
+            #if LECTERN_QA
+            if schema.contains(#""required":["notes"]"#),
+               let text = request.prompt.components(separatedBy: "Original: ").last?.components(separatedBy: "\n").first,
+               let original = try? JSONDecoder().decode(String.self, from: Data(text.utf8)) {
+                try await Task.sleep(for: .seconds(2))
+                let rows = original.split(whereSeparator: \.isNewline).map(String.init)
+                return AIResponse(content: String(decoding: try JSONEncoder().encode(["notes": rows]), as: UTF8.self))
+            }
+            if schema.contains(#""required":["notes","guidance","conflict"]"#) {
+                try await Task.sleep(for: .seconds(2))
+                var findings: [String: Any] = [
+                    "notes": ["The exam is half multiple choice, half calculations.", "Calculations start with a short case and one table of numbers."],
+                    "guidance": "New questions look like the ones in this exam.", "conflict": NSNull()
+                ]
+                if let line = request.prompt.components(separatedBy: "Current note IDs and provenance (data):\n").last?.components(separatedBy: "\n").first,
+                   let records = try? JSONDecoder().decode([[String: String]].self, from: Data(line.utf8)),
+                   let id = records.first(where: { $0["text"]?.contains("Never LIFO") == true })?["id"] {
+                    findings["conflict"] = [
+                        "noteID": id, "question": "This exam has a LIFO task. Can it come up this year?",
+                        "options": [["label": "No", "detail": "Your professor said never"], ["label": "Yes", "detail": "Like in this exam"]]
+                    ] as [String: Any]
+                }
+                return AIResponse(content: String(decoding: try JSONSerialization.data(withJSONObject: findings), as: UTF8.self))
+            }
+            if schema.contains(#""required":["text","reply"]"#), request.prompt.contains("Resolve the conflict for this exact note") {
+                guard request.prompt.contains(#"Answer: "Yes""#) else {
+                    return AIResponse(content: #"{"text":null,"reply":"I kept your note as it was."}"#)
+                }
+                return AIResponse(content: #"{"text":"LIFO can come up in the exam.","reply":"I updated the note."}"#)
+            }
+            #endif
             if motionFixture {
                 if schema.contains(#""skills""#) {
                     try await Task.sleep(for: .seconds(5))
