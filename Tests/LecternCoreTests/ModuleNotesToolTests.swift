@@ -55,4 +55,20 @@ struct ModuleNotesToolTests {
         #expect(context.contains("new cards and edits"))
         #expect(ChatSourceToolContract.questionInstructions.contains("contradicts an existing module note"))
     }
+    @Test func oneTurnCreditsOnlySourcesTheStudentActuallyNamed() async throws {
+        let f = try await ModuleAskFixture()
+        defer { f.clean() }
+        try ModuleNotesTool.prepare(f.module, in: f.root)
+        _ = try ModuleNotesTool.call(["edits": [
+            ["text": "No LIFO", "attribution": "Lea"],
+            ["text": "Short answers", "attribution": "Unknown"]
+        ]], in: f.root)
+        let staged = try ModuleNotesTool.edits(in: f.root, moduleID: f.module.id)
+        let result = try await f.store.saveModuleAnswer(f.module.id, revision: 0,
+            question: "Lea says no LIFO. I like short answers.", answer: "Noted", sources: .init(), noteEdits: staged)
+        let receipt = try #require(result.conversation.noteReceipts?["1"])
+        #expect(receipt.notes.map(\.source) == ["Lea", "You"])
+        try await f.store.undoNotes(moduleID: f.module.id, receipt: receipt)
+        #expect(try await f.store.loadModule(moduleID: f.module.id).activeNotes.isEmpty)
+    }
 }

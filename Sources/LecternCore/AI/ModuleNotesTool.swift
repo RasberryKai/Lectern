@@ -13,6 +13,7 @@ package enum ModuleNotesTool {
                 "edits": ["type": "array", "minItems": 1, "maxItems": 40, "items": [
                     "type": "object", "additionalProperties": false, "required": ["text"], "properties": [
                         "id": ["type": "string", "description": "Existing note UUID for changing/removing. Omit to add."],
+                        "attribution": ["type": "string", "description": "A person or source named verbatim in this message, only when explicitly quoted or credited. Omit for the student."],
                         "text": ["type": ["string", "null"], "description": "Complete note text, or null to remove an existing note."]
                     ]
                 ]]
@@ -20,7 +21,7 @@ package enum ModuleNotesTool {
         ]]
     }
     private struct Scope: Codable { let moduleID: UUID; let notes: [ModuleNote] }
-    private struct Edit: Codable { let id: UUID?; let text: String? }
+    private typealias Edit = ModuleNoteEdit
     private static func scopeURL(_ directory: URL) -> URL { directory.appendingPathComponent("module-notes.json") }
     private static func editsURL(_ directory: URL) -> URL { directory.appendingPathComponent("module-note-edits.json") }
     static func prepare(_ module: Module, in directory: URL) throws {
@@ -35,7 +36,7 @@ package enum ModuleNotesTool {
         guard Set(arguments.keys) == ["edits"], let rows = arguments["edits"] as? [[String: Any]], (1...40).contains(rows.count) else { throw invalid }
         let ids = Set(scope.notes.map(\.id))
         let changes = try rows.map { row -> Edit in
-            guard Set(row.keys).isSubset(of: ["id", "text"]), row["text"] != nil else { throw invalid }
+            guard Set(row.keys).isSubset(of: ["id", "text", "attribution"]), row["text"] != nil else { throw invalid }
             let id: UUID?
             if let raw = row["id"] { guard let string = raw as? String, let value = UUID(uuidString: string), ids.contains(value) else { throw invalid }; id = value }
             else { id = nil }
@@ -43,7 +44,11 @@ package enum ModuleNotesTool {
             guard let text = row["text"] as? String else { throw invalid }
             let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty, clean.count <= 10_000 else { throw invalid }
-            return Edit(id: id, text: clean)
+            let name = row["attribution"] as? String
+            if row["attribution"] != nil {
+                guard let name, (1...80).contains(name.count), !name.contains(where: \.isNewline) else { throw invalid }
+            }
+            return Edit(id: id, text: clean, attribution: name)
         }
         var pending = (try? JSONDecoder().decode([Edit].self, from: Data(contentsOf: editsURL(directory)))) ?? []
         guard pending.count + changes.count <= 40 else { throw AIError.limit("At most 40 note edits per answer.") }
@@ -67,6 +72,6 @@ package enum ModuleNotesTool {
         guard enabled(in: directory), FileManager.default.fileExists(atPath: editsURL(directory).path) else { return [] }
         let scope = try JSONDecoder().decode(Scope.self, from: Data(contentsOf: scopeURL(directory)))
         guard scope.moduleID == moduleID else { throw LectureError.staleSnapshot }
-        return try JSONDecoder().decode([Edit].self, from: Data(contentsOf: editsURL(directory))).map { ModuleNoteEdit(id: $0.id, text: $0.text) }
+        return try JSONDecoder().decode([Edit].self, from: Data(contentsOf: editsURL(directory)))
     }
 }
