@@ -605,7 +605,9 @@ import SwiftUI
                 switch result {
                 case .answer(let value): if value.revision >= workspace.revision { workspace = value }
                 case .proposal(let proposal): mapProposal = proposal
-                case .module(let proposal): moduleProposal = proposal
+                case .module(let proposal):
+                    if proposal.noteReceipt != nil { workspace = try await app.store.workspace(moduleID) }
+                    moduleProposal = proposal
                 case .clarify(let hide): pendingHide = hide
                 }
             } catch {

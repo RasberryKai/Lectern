@@ -443,6 +443,7 @@ extension JobRunner {
                 schema = AIOutputSchema.chatDistillation
             }
 
+            prompt += try await store.loadModule(moduleID: input.moduleID).studyContext(rules: store.loadRules())
             let distilModel = Self.distillationModel(input.backend, requested: input.model)
             var request = AIRequest(jobID: distilID, kind: .distil, model: distilModel, prompt: prompt, pdf: nil, workingDirectory: directory)
             request.systemPrompt = PromptBuilder.systemPrompt(for: .distil)

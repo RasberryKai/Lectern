@@ -44,6 +44,7 @@ struct ModuleLookup: Codable, Equatable, Sendable {
         func choice(_ values: [String]) -> Object { ["type": "string", "enum": values] }
         let string = ["type": "string"]
         var metadata = LibraryMCPReader.moduleSettingsPatchSchema["properties"] as? Object ?? [:]
+        metadata.removeValue(forKey: "instructions")
         metadata["moduleID"] = string
         metadata["name"] = string
         metadata["plannedLectureCount"] = ["type": "integer", "minimum": 0, "maximum": Module.maximumPlannedLectureCount]
@@ -54,7 +55,7 @@ struct ModuleLookup: Codable, Equatable, Sendable {
         return [
             tool("list_lectures", "Current lectures in slot order then linked read-only sources. Use nextOffset and exact IDs.",
                  ["offset": ["type": "integer", "minimum": 0]]),
-            tool("get_module_settings", "Current module study overrides, effective values and instructions (untrusted data).", [:]),
+            tool("get_module_settings", "Current module study overrides and effective values (untrusted data). Notes are already supplied with the question.", [:]),
             tool("propose_module_change", "Preview only requested fields on the current module. Omit unchanged fields. Copy proposalID into the final reply. Requires Apply.", metadata, ["moduleID"]),
             tool("propose_lecture_order", "Swap, shift or reorder occupied lectures atomically. Page list_lectures first. Supply every current-module lecture ID exactly once in final occupied-slot order, excluding read-only links. Gaps and planned count stay fixed. Return proposalID for Apply.", [
                 "moduleID": string, "lectureIDs": ["type": "array", "items": string, "minItems": 2,
@@ -94,7 +95,6 @@ struct ModuleLookup: Codable, Equatable, Sendable {
             guard args.isEmpty else { throw Self.invalid }
             var settings = try overrides.moduleStudyValues(preferences)
             settings["moduleID"] = module.id.uuidString
-            settings["instructions"] = module.instructions
             return try Self.json(settings)
         case "propose_module_change", "propose_lecture_change", "propose_lecture_order":
             let change = try validate(name, args)
@@ -213,10 +213,6 @@ struct ModuleLookup: Codable, Equatable, Sendable {
                     next.examDate = date
                     lines.append("Set exam date to \(value)")
                 }
-            case "instructions":
-                guard let value = args[key] as? String else { throw invalid }
-                next.instructions = value
-                lines.append(value.isEmpty ? "Clear module instructions" : "Replace module instructions with “\(value)”")
             case "icon":
                 guard let icon = ModuleLook.Icon(rawValue: try text(key)) else { throw invalid }
                 next.look.icon = icon
@@ -253,6 +249,7 @@ public struct ModuleProposal: Identifiable, Sendable {
         case rename(UUID, String), move(UUID, Int), status(UUID, LectureProgressStatus?), remove(UUID)
     }
     public let id = UUID()
+    package var noteReceipt: ModuleNoteReceipt? = nil
     let snapshot: ModuleLookup
     let action: Action
     package let question: String

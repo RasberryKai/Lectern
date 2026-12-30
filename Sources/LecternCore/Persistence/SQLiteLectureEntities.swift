@@ -192,7 +192,7 @@ extension LibrarySQLite {
                     }
                 }
             }
-            if version != 4 {
+            if version != 4 && version != 5 {
                 if version == 1 { try db.execute(entitySchema) }
                 if version != 3 { try db.execute(contentSchema) }
                 for module in try db.moduleIDs() {

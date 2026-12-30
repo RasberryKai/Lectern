@@ -109,6 +109,7 @@ public struct ModuleWorkspace: Codable, Equatable, Sendable {
             next.messages = chat.messages
             next.savedChats = chat.earlierChats + next.earlierChats
             next.chatUpdatedAt = chat.chatUpdatedAt
+            next.noteReceipts = chat.noteReceipts
             next.linkedSources = chat.linkedSources
             next.questionPrompt = chat.questionPrompt
             next.submittedAnswer = chat.submittedAnswer

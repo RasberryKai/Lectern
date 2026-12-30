@@ -81,22 +81,23 @@ struct LibraryMCPModuleSettingsTests {
             "spreadReviewDates": true, "queueOrder": "mixed", "newCardOrder": "shuffleWithinLecture",
             "spaceRelatedCards": false, "stop": ["minutes": 30]
         ]
-        let response = try f.patch(["instructions": "new", "studyOverrides": values], revision: revision)
+        #expect(throws: LibraryError.self) { try f.patch(["instructions": "new", "studyOverrides": values], revision: revision) }
+        let response = try f.patch(["studyOverrides": values], revision: revision)
         #expect(response["instructionsContentType"] as? String == "user_data")
-        #expect(response["instructions"] as? String == "new")
+        #expect(response["instructions"] as? String == "private text")
         #expect(try response["revision"] as? String == f.revision())
         let overrides = try #require(response["studyOverrides"] as? [String: Any])
         #expect(overrides.count == 12)
         #expect(overrides["desiredRetention"] as? Int == 91)
         #expect(NSDictionary(dictionary: overrides).isEqual(to: try #require(response["effectiveStudy"] as? [String: Any])))
         let module = try await f.store.loadModule(moduleID: f.id)
-        #expect(module.name == "Biology" && module.instructions == "new")
-        #expect(throws: LibraryError.self) { try f.patch(["instructions": "stale"], revision: revision) }
+        #expect(module.name == "Biology" && module.instructions == "private text")
+        #expect(throws: LibraryError.self) { try f.patch(["studyOverrides": ["newCardLimit": 1]], revision: revision) }
         let current = try f.revision()
         var preferences = StudyPreferences()
         preferences.defaults.newCardLimit = 77
         try await f.store.saveStudyPreferences(preferences)
-        #expect(throws: LibraryError.self) { try f.patch(["instructions": "stale"], revision: current) }
+        #expect(throws: LibraryError.self) { try f.patch(["studyOverrides": ["newCardLimit": 1]], revision: current) }
         let reset = try f.patch(["studyOverrides": ["newCardLimit": NSNull()]], revision: f.revision())
         #expect((reset["effectiveStudy"] as? [String: Any])?["newCardLimit"] as? Int == 77)
         let stored = try await f.store.studyOverrides(moduleID: f.id)
@@ -110,11 +111,11 @@ struct LibraryMCPModuleSettingsTests {
         let id = f.id
         let revision = try f.revision()
         let committed = try await withThrowingTaskGroup(of: String?.self) { group in
-            for value in ["first", "second"] {
+            for value in ["8", "9"] {
                 group.addTask {
                     do {
                         _ = try LibraryMCPReader(root: root).patchModuleSettings(
-                            moduleID: id, expectedRevision: revision, patch: ["instructions": value])
+                            moduleID: id, expectedRevision: revision, patch: ["studyOverrides": ["newCardLimit": Int(value)!]])
                         return value
                     } catch LibraryError.invalid(let message) where message.contains("settings changed") {
                         return nil
@@ -128,7 +129,7 @@ struct LibraryMCPModuleSettingsTests {
             return winners
         }
         #expect(committed.count == 1)
-        #expect(try await f.store.loadModule(moduleID: id).instructions == committed.first)
+        #expect(try await f.store.studyOverrides(moduleID: id).newCardLimit == committed.first.flatMap(Int.init))
     }
 
     @Test func rejectsInvalidPatchesAtomically() async throws {

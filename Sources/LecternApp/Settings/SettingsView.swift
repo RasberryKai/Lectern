@@ -444,7 +444,7 @@ private struct RulesTab: View {
                     .font(Theme.caption.monospaced()).foregroundStyle(Theme.faint)
                 Spacer()
             }
-            Text("Sent with every Generate, revision and lecture chat that can add cards. Module instructions come after these, and slide notes win over both.")
+            Text("Sent with every AI action. Module notes come after these, and slide notes win over both.")
                 .font(Theme.small).foregroundStyle(Theme.quiet)
             TextEditor(text: rulesBinding)
                 .font(.system(size: 13, design: .monospaced))

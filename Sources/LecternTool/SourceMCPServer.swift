@@ -55,8 +55,14 @@ struct SourceMCPServer {
             return [:]
         case "tools/list":
             let scoped = lookup?.scopedTools ?? (chat ? [ChatSourceToolContract.questionTool] : [])
-            return ["tools": scoped + (service == nil ? [] : ChatSourceToolContract.mcpTools)]
+            return ["tools": scoped + (service == nil ? [] : ChatSourceToolContract.mcpTools) + (ModuleNotesTool.enabled(in: jobDirectory) ? [ModuleNotesTool.tool] : [])]
         case "tools/call":
+            if let name = params["name"] as? String, ModuleNotesTool.matches(name), ModuleNotesTool.enabled(in: jobDirectory) {
+                do {
+                    let text = try ModuleNotesTool.call(params["arguments"] as? [String: Any] ?? [:], in: jobDirectory)
+                    return ["content": [["type": "text", "text": text]], "isError": false]
+                } catch { return toolError(error.localizedDescription) }
+            }
             if chat || lookup != nil, params["name"] as? String == ChatSourceToolContract.questionName {
                 do {
                     _ = try ChatQuestion(arguments: params["arguments"] as? [String: Any] ?? [:])

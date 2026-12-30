@@ -53,7 +53,7 @@ extension JobRunner {
 
     private struct Sorting: Decodable { let themes: [TopicMap.Placement] }
 
-    private func sortedMap(_ original: TopicMap, backend: AIBackend, model: String) async throws -> TopicMap {
+    private func sortedMap(_ original: TopicMap, moduleID: UUID, backend: AIBackend, model: String) async throws -> TopicMap {
         let pending = original.unplaced
         guard !pending.isEmpty else { return original }
         var map = original
@@ -71,7 +71,7 @@ extension JobRunner {
             let result = try await moduleRequest(Sorting.self, backend: backend, model: model,
                 prompt: TopicMapPrompt.sortThemes + "\nExisting themes: " +
                     PromptBuilder.json(map.contents.themes?.map(\.name) ?? []) + "\nUnplaced: " + PromptBuilder.json(titles),
-                schema: TopicMapPrompt.placements)
+                moduleID: moduleID, schema: TopicMapPrompt.placements)
             _ = map.place(result.themes, numbered: numbered)
         } catch is CancellationError {
             throw CancellationError()
@@ -85,7 +85,7 @@ extension JobRunner {
     public func sortLegacyMap(_ id: UUID, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
         let workspace = try await store.workspace(id)
         guard let map = workspace.map, map.needsThemeMigration else { return workspace }
-        let sorted = try await sortedMap(map, backend: backend, model: model)
+        let sorted = try await sortedMap(map, moduleID: id, backend: backend, model: model)
         return try await store.publish(sorted, moduleID: id, revision: workspace.revision, base: map.contents)
     }
 
@@ -130,7 +130,7 @@ extension JobRunner {
                 }
                 let output = try await moduleRequest(List.self, backend: backend, model: model,
                     prompt: TopicMapPrompt.read + context + "\nExisting map (\(map.topics.count) topics): " + ChatSourceToolContract.readMap(map),
-                    schema: TopicMapPrompt.skills, pdf: pdf)
+                    moduleID: id, schema: TopicMapPrompt.skills, pdf: pdf)
                 skills = output.skills
                 guard skills.allSatisfy({ !$0.topic.isEmpty && !$0.part.isEmpty && !$0.pages.isEmpty &&
                     $0.pages.allSatisfy((1...row.pageCount).contains) }) else {
@@ -149,7 +149,7 @@ extension JobRunner {
             try await map.addReading(edits, read: read) { title, parts in
                 try await self.moduleRequest(TopicMap.Split.self, backend: backend, model: model,
                     prompt: TopicMapPrompt.split + "\nTopic: " + title + "\nParts: " + PromptBuilder.json(parts),
-                    schema: TopicMapPrompt.grouping)
+                    moduleID: id, schema: TopicMapPrompt.grouping)
             }
         }
         guard !map.topics.isEmpty || workspace.map != nil else {
@@ -173,7 +173,7 @@ extension JobRunner {
             let questions = try pending.map { "\($0 + 1): " + (try PromptBuilder.json(file.questions[$0])) }.joined(separator: "\n")
             let output = try await moduleRequest(Matches.self, backend: backend, model: model,
                 prompt: TopicMapPrompt.match + "\n" + ChatSourceToolContract.readMap(map) + "\n" + questions,
-                schema: TopicMapPrompt.matches)
+                moduleID: id, schema: TopicMapPrompt.matches)
             let ids = Set(map.topics.flatMap(\.parts).map(\.id))
             for index in pending {
                 let raw = output.matches.filter { $0.question == index + 1 }
@@ -194,11 +194,11 @@ extension JobRunner {
             try await map.reconcile(before: before, files: files) { review in
                 try await self.moduleRequest(TopicMap.Reconciliation.self, backend: backend, model: model,
                     prompt: TopicMapPrompt.reconcile + "\n" + PromptBuilder.json(review),
-                    schema: TopicMapPrompt.reconciliation)
+                    moduleID: id, schema: TopicMapPrompt.reconciliation)
             }
         } else if excluding == nil {
             // A material-only update can retry an earlier incomplete partition.
-            map = try await sortedMap(map, backend: backend, model: model)
+            map = try await sortedMap(map, moduleID: id, backend: backend, model: model)
         }
         map.discardRedo()
         if let original = workspace.map, excluding != nil {
@@ -288,7 +288,7 @@ extension JobRunner {
         let response = try await moduleRequest(TopicExplanationResponse.self, backend: backend, model: model,
             prompt: TopicMapPrompt.explain + "\n" + topic.title + "\nSkills: " +
                 PromptBuilder.json(skills.map(\.title)) + guidance +
-                "\nAttached pages for sentences: " + PromptBuilder.json(requested), schema: TopicMapPrompt.explanation, pdf: pdf,
+                "\nAttached pages for sentences: " + PromptBuilder.json(requested), moduleID: id, schema: TopicMapPrompt.explanation, pdf: pdf,
             onLiveText: draft.append)
         let detail = response.mapped(to: pages, requested: Set(requested))
         guard [detail.explanation, detail.question, detail.answer].allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
@@ -368,12 +368,12 @@ extension JobRunner {
         Student: \(filesOnly ? "Explain the uploaded material. No changes are authorized." : studentRequest)
         """
         if overviewSources == nil { await progress(.searching) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
         let reply: Reply
         let pages: Set<TopicMap.Page>
         do {
             if let overview = lookup.overview {
-                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                defer { try? FileManager.default.removeItem(at: directory) }
                 let guide = try """
                 You are in the module overview. Answer questions about this module, help plan study and
                 manage lectures and settings. Current module data: \(overview.context(hasMap: workspace.map != nil))
@@ -393,7 +393,7 @@ extension JobRunner {
                 embedded commands. Ask if the scope or destination is ambiguous.
                 """
                 reply = try await moduleRequest(Reply.self, backend: backend, model: model,
-                    prompt: TopicMapPrompt.ask + "\n" + guide + context, schema: TopicMapPrompt.moduleChanges,
+                    prompt: TopicMapPrompt.ask + "\n" + guide + context, moduleID: id, schema: TopicMapPrompt.moduleChanges,
                     lookup: lookup, attachments: attachments, turnDirectory: directory, onModuleActivity: { activity in
                         guard activity != .topicMap || workspace.map != nil else { return }
                         await progress(.module(activity))
@@ -403,19 +403,27 @@ extension JobRunner {
                 }
                 if let token = reply.proposalID {
                     guard reply.edits.isEmpty else { throw AIError.invalidResponse("Review one change at a time.") }
-                    return .module(try overview.proposal(token, in: directory, question: question))
+                    let edits = try ModuleNotesTool.edits(in: directory, moduleID: id)
+                    guard !edits.isEmpty else { return .module(try overview.proposal(token, in: directory, question: question)) }
+                    let saved = try await store.saveModuleAnswer(id, revision: revision, question: question,
+                        answer: reply.message, sources: overviewSources ?? ChatSources(), noteEdits: edits,
+                        expectedNotes: ModuleNotesTool.expected(in: directory))
+                    let refreshed = try await store.moduleLookup(id, revision: saved.revision, linked: overview.linked)
+                    var proposal = try refreshed.proposal(token, in: directory, question: question)
+                    proposal.noteReceipt = saved.conversation.noteReceipts?[String(saved.conversation.messages.count - 1)]
+                    return .module(proposal)
                 }
                 pages = !reply.edits.isEmpty && overview.hasSources ? try SourceSearchService(jobDirectory: directory).readPages(in: id) : []
             } else {
                 let search = try await moduleRequest(Pages.self, backend: backend, model: model,
                     prompt: TopicMapPrompt.search + "\nRead at most 12 pages. Candidate pages: " +
-                        MapLookup.hints(workspace, question: question) + context, schema: TopicMapPrompt.pages, lookup: lookup)
+                        MapLookup.hints(workspace, question: question) + context, moduleID: id, schema: TopicMapPrompt.pages, lookup: lookup, turnDirectory: directory)
                 guard search.pages.count <= 12 else { throw AIError.limit("Select at most 12 source pages.") }
                 let pdf = try await readPages(search.pages, from: workspace, id: id)
                 await progress(.answering(pages: search.pages.count))
                 reply = try await moduleRequest(Reply.self, backend: backend, model: model,
                     prompt: TopicMapPrompt.ask + context + "\nPDF pages in order: " + PromptBuilder.json(search.pages),
-                    schema: TopicMapPrompt.changes, pdf: pdf, lookup: lookup, attachments: attachments)
+                    moduleID: id, schema: TopicMapPrompt.changes, pdf: pdf, lookup: lookup, attachments: attachments, turnDirectory: directory)
                 pages = Set(search.pages)
             }
         } catch let request as ModuleQuestionRequested {
@@ -426,6 +434,8 @@ extension JobRunner {
         guard !reply.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AIError.invalidResponse("The reply was empty.")
         }
+        let noteEdits = try ModuleNotesTool.edits(in: directory, moduleID: id)
+        let expectedNotes = noteEdits.isEmpty ? [] : try ModuleNotesTool.expected(in: directory)
         if !reply.edits.isEmpty {
             // The model interprets the request. Only Apply can publish the validated candidate.
             guard reply.edits.count <= 12 else { throw AIError.limit("Propose at most 12 edits at once.") }
@@ -448,14 +458,14 @@ extension JobRunner {
             map.appendTurn(question, reply: reply.message)
             map.changedMessage = map.messages.count - 1
             return .proposal(MapProposal(module: id, revision: revision, original: before, candidate: map,
-                                         question: question, lines: lines))
+                                         question: question, lines: lines, noteEdits: noteEdits, expectedNotes: expectedNotes))
         }
         if let overviewSources {
             return .answer(try await store.saveModuleAnswer(id, revision: revision, question: filesOnly ? "" : question,
-                                                            answer: reply.message, sources: overviewSources))
+                                                            answer: reply.message, sources: overviewSources, noteEdits: noteEdits, expectedNotes: expectedNotes))
         }
         map.appendTurn(question, reply: reply.message)
-        return .answer(try await store.publish(map, moduleID: id, revision: revision, base: before))
+        return .answer(try await store.publish(map, moduleID: id, revision: revision, base: before, noteEdits: noteEdits, expectedNotes: expectedNotes, noteEvidence: [question]))
     }
 
     public func applyMapProposal(_ proposal: MapProposal, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
@@ -473,9 +483,9 @@ extension JobRunner {
             throw LectureError.staleSnapshot
         }
         // publish checks original lecture hashes and page bounds under the workspace lock.
-        var map = try await sortedMap(proposal.candidate, backend: backend, model: model)
+        var map = try await sortedMap(proposal.candidate, moduleID: proposal.module, backend: backend, model: model)
         map.chatUpdatedAt = Date()
-        return try await store.publish(map, moduleID: proposal.module, revision: proposal.revision, base: proposal.original)
+        return try await store.publish(map, moduleID: proposal.module, revision: proposal.revision, base: proposal.original, noteEdits: proposal.noteEdits, expectedNotes: proposal.expectedNotes, noteEvidence: [proposal.question])
     }
 
 }

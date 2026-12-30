@@ -152,7 +152,7 @@ public struct MessagesAPIProvider: AIProvider {
             ChatSourceToolContract.reportPastedTextIfPresent(in: snapshot, onEvent: onEvent)
         }
         let sourceService = request.hasSourceTools ? try SourceSearchService(jobDirectory: request.workingDirectory) : nil
-        let scopedTools = request.mapLookup?.scopedTools ?? (context == nil ? [] : [ChatSourceToolContract.questionTool])
+        let scopedTools = (request.mapLookup?.scopedTools ?? (context == nil ? [] : [ChatSourceToolContract.questionTool])) + (request.noteModuleID == nil ? [] : [ModuleNotesTool.tool])
         let sidebarTools: [[String: Any]] = scopedTools.map { tool in
             var result = tool
             result["input_schema"] = result.removeValue(forKey: "inputSchema")
@@ -223,6 +223,17 @@ public struct MessagesAPIProvider: AIProvider {
                 try Task.checkCancellation()
                 guard let id = tool["id"] as? String, let name = tool["name"] as? String,
                       let input = tool["input"] as? [String: Any] else { throw AIError.invalidResponse("Malformed chat tool call.") }
+                if request.noteModuleID != nil, ModuleNotesTool.matches(name) {
+                    onEvent(.stage("Noting this down"))
+                    onEvent(.moduleActivity(.noting))
+                    do {
+                        let text = try ModuleNotesTool.call(input, in: request.workingDirectory)
+                        results.append(["type": "tool_result", "tool_use_id": id, "content": text])
+                    } catch {
+                        results.append(["type": "tool_result", "tool_use_id": id, "content": error.localizedDescription, "is_error": true])
+                    }
+                    continue
+                }
                 if let step = request.mapLookup?.activity(for: name, arguments: input) { onEvent(.moduleActivity(step)) }
                 var content: [[String: Any]]
                 var isToolError = false

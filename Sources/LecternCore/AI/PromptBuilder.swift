@@ -45,12 +45,12 @@ public enum PromptBuilder {
         }.map { Point(text: $0.text, pages: $0.pages.filter(pageSet.contains), kind: $0.kind?.rawValue) }
         var parts = [
             "TASK: \(kind.rawValue)",
-            "MODULE INSTRUCTIONS:\n\(try json(module.instructions))",
+            "MODULE INSTRUCTIONS:\n\(try json(module.aiNotes))",
             "\(kind == .generate || kind == .revise ? "INCLUDED LEARNING POINTS (explanations from the student's chat that worked where the slide didn't; write cards for these from the explanation, not the slide's wording, without duplicating covered cards. misconception: a contrast card that tests the trap. ownWords: keep the student's phrasing.)" : "INCLUDED LEARNING POINTS"):\n\(try json(points))",
             "SLIDE NOTES (highest content precedence):\n\(try json(notes))",
             "SOURCE CONTEXT: lecture \(try json(lecture.name)); original source slides \(try json(pages.sorted())). Read input.pdf, if supplied. It contains source labels and the same slide notes, and may include notes continuation pages."
         ]
-        if kind == .generate || kind == .revise {
+        if !rules.isEmpty || kind == .generate || kind == .revise {
             parts.insert("GLOBAL CARD RULES (lowest content precedence):\n\(rules)", at: 1)
         }
         if kind == .distil {

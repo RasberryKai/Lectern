@@ -47,7 +47,7 @@ public actor LibraryStore {
         let db: LibrarySQLite
         do {
             db = try LibrarySQLite(url: LibraryLayout.database(in: rootURL), access: .readWrite)
-        } catch LibraryError.unsupportedSchema(let version) where version == 3 || version == 4 {
+        } catch LibraryError.unsupportedSchema(let version) where (3...5).contains(version) {
             // The exclusive library lock covers the backup and the complete transactional upgrade.
             try LibraryUpgradeBackup.save(root: rootURL)
             try LibrarySQLite.upgradeStagedDatabase(in: rootURL)
@@ -152,6 +152,8 @@ public actor LibraryStore {
         // settings operation, so a cached pre-import Module cannot erase a newer plan.
         updated.plannedLectureCount = current.plannedLectureCount
         updated.look = current.look
+        updated.knowledge = current.knowledge
+        if current.knowledge.moved { updated.instructions = current.instructions }
         updated.examDate = current.examDate
         updated.slotStatusOverrides = current.slotStatusOverrides
         // Reordering imported lectures reuses their occupied positions, preserving gaps.
@@ -182,6 +184,7 @@ public actor LibraryStore {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw LibraryError.invalid("Give the module a name.") }
         if let instructions {
+            guard !module.knowledge.moved || instructions == module.instructions else { throw LectureError.staleSnapshot }
             if let expectedInstructions, module.instructions != expectedInstructions {
                 throw LibraryError.invalid("Module instructions changed in another window. Reopen settings to edit the latest version.")
             }
@@ -244,7 +247,11 @@ public actor LibraryStore {
     } }
     public func appendModuleInstruction(moduleID: UUID, text: String) throws { try locked {
         var module = try moduleUnlocked(moduleID); try requireEditable(module)
-        module.instructions += (module.instructions.isEmpty ? "" : "\n") + text
+        if module.knowledge.moved {
+            _ = try module.knowledge.change([.init(text: text)], source: "You", evidence: [], manual: true)
+        } else {
+            module.instructions += (module.instructions.isEmpty ? "" : "\n") + text
+        }
         try saveModule(module)
     } }
     public func lectures(in moduleID: UUID, includingArchived: Bool = false) throws -> [Lecture] { try locked {

@@ -281,6 +281,8 @@ struct AskPanel: View {
                     Banner(.bad, title: "Couldn’t save the answer", message: progress?.warning ?? "")
                 } else if model.isStoppingChat {
                     ChatWorkingIndicator(doing: "Stopping", done: nil)
+                } else if progress?.activity.last == .noting {
+                    NotingBlock()
                 } else if job.runsCardCreation {
                     CardRunBlock(model: model, job: job)
                 } else if let hint = model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: job.id)) {

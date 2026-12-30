@@ -79,6 +79,7 @@ public enum JobActivity: Equatable, Sendable {
     case waitingForProvider
     case thinking
     case writing
+    case noting
     case loading(ContextRef)
     case reading(ContextRef)
     case provided(ContextRef)
@@ -96,6 +97,7 @@ public enum JobActivity: Equatable, Sendable {
         switch stage {
         case "Sending", "Starting Claude", "Starting Codex": self = .waitingForProvider
         case "Writing": self = .writing
+        case "Noting this down": self = .noting
         case "Reading uploaded images…": self = .images
         case "Read pasted text": self = .pastedText
         case "Searching sources…": self = .searchingSources
@@ -335,7 +337,7 @@ public actor JobRunner {
         pages = Array(Set(pages)).sorted()
         guard pages.count <= 100 else { throw AIError.limit("v1 supports up to 100 slides per call. Reduce the selected context.") }
         guard pages.allSatisfy({ $0 > 0 && $0 <= initial.pageCount }) else { throw AIError.configuration("Repair invalid source slide links before sending this request.") }
-        let rules = kind == .generate || kind == .revise ? try await store.loadRules() : ""
+        let rules = try await store.loadRules()
         let references = kind == .generate
             ? try await store.selectedReferences(supportingSources, excludingLectureID: lectureID) : []
         var supportingFiles = supportingFiles

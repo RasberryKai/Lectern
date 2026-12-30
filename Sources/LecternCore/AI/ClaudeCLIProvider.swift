@@ -301,7 +301,7 @@ public struct ClaudeCLIProvider: AIProvider {
             if let lookup = request.mapLookup {
                 let config = try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory, mode: "mcp-map")
                 arguments += ["--strict-mcp-config", "--mcp-config", config, "--max-turns", lookup.hasSources ? "32" : "16"]
-                let tools = lookup.scopedTools + (lookup.hasSources ? ChatSourceToolContract.mcpTools : [])
+                let tools = lookup.scopedTools + (lookup.hasSources ? ChatSourceToolContract.mcpTools : []) + (request.noteModuleID == nil ? [] : [ModuleNotesTool.tool])
                 for name in tools.compactMap({ $0["name"] as? String }) {
                     arguments += ["--allowedTools", "mcp__lectern__" + name]
                 }
@@ -310,6 +310,7 @@ public struct ClaudeCLIProvider: AIProvider {
                 let config = try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory, mode: mode)
                 arguments += ["--strict-mcp-config", "--mcp-config", config, "--max-turns", "32"]
                 if request.supportsQuestions { arguments += ["--allowedTools", "mcp__lectern__ask_question"] }
+                if request.noteModuleID != nil { arguments += ["--allowedTools", "mcp__lectern__" + ModuleNotesTool.name] }
                 if request.hasSourceTools {
                     for name in ChatSourceToolContract.mcpTools.compactMap({ $0["name"] as? String }) {
                         arguments += ["--allowedTools", "mcp__lectern__" + name]

@@ -60,7 +60,12 @@ struct ChatMessageView: View {
                                       sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []),
                                       streaming: streaming, onRevealCompleted: onRevealCompleted)
             }
-            if !streaming { savedDetails }
+            if !streaming {
+                savedDetails
+                if let receipt = message.noteReceipt {
+                    KnowledgeReceipt(app: model.app, moduleID: model.ref.moduleID, receipt: receipt)
+                }
+            }
         }.frame(maxWidth: .infinity, alignment: .leading).onHover { hovering = $0 }
     }
 

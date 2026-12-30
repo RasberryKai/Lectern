@@ -95,8 +95,8 @@ struct TopicAskPanel: View {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if showsEmptyIntro {
                         if overview {
-                            ChatEmptyState(eyebrow: moduleName, title: "Ask about this module",
-                                           line: "Explore lectures, flashcards and topics, or ask to change your module settings.")
+                            ChatEmptyState(eyebrow: "Module · " + moduleName, title: "Tell or ask anything",
+                                           line: "Heard something new about the exam? Just write it here.")
                         } else {
                             ChatEmptyState(eyebrow: "Topic map · \(Format.count(map.lectureCount, "lecture"))",
                                            title: "Ask about your topics",
@@ -109,6 +109,10 @@ struct TopicAskPanel: View {
                             if map.skippedAnswers?.contains(index) == true { SkippedChatQuestion() }
                             else { bubble(map.messages[index], at: index) }
                         } else if !map.messages[index].isEmpty && (pendingQuestion == nil || index != map.messages.count - 1) {
+                            if let receipt = map.noteReceipts?[String(index)] {
+                                KnowledgeReceipt(app: app, moduleID: controller.moduleID, receipt: receipt,
+                                    open: overview ? { app.notesModuleID = controller.moduleID } : nil)
+                            }
                             answer(index)
                         }
                     }
@@ -122,7 +126,7 @@ struct TopicAskPanel: View {
                         else { bubble(submitted.message, at: map.messages.count) }
                     }
                     if let proposal = controller.moduleProposal {
-                        proposalMessage(proposal.question)
+                        if proposal.noteReceipt == nil { proposalMessage(proposal.question) }
                         moduleCard(proposal).id(proposal.id)
                     }
                     if let message = controller.moduleChangeError {
@@ -144,7 +148,8 @@ struct TopicAskPanel: View {
                             }
                         }
                     }
-                    if let hint { ChatWorkingIndicator(hint, module: overview) }
+                    if controller.moduleActivity.current == .noting { NotingBlock() }
+                    else if let hint { ChatWorkingIndicator(hint, module: overview) }
                     if let failure = controller.askFailure { banner(failure) }
                     if !showsEmptyIntro { Color.clear.frame(height: 1).id("chat-end") }
                 }.padding(18)
@@ -376,7 +381,7 @@ struct TopicAskPanel: View {
                 }
             } input: {
                 ChatComposerInput(text: $controller.askDraft,
-                                  placeholder: controller.asking == nil ? (overview ? "@ adds files and sources" : "Ask about topics · @ adds files") : "Ask a follow-up",
+                                  placeholder: controller.asking == nil ? (overview ? "Tell or ask anything · @ adds files and sources" : "Ask about topics · @ adds files") : "Ask a follow-up",
                                   sourceRange: sourceRange?.highlight, editable: preview == nil, focus: $focus,
                                   onSend: send, onMenuKey: menuKey, onImages: attach, onPastedTextAttachment: pasteText)
             } action: {

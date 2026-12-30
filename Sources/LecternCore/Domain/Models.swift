@@ -6,6 +6,7 @@ public struct Module: Codable, Equatable, Identifiable, Sendable {
     public var name: String
     public var look: ModuleLook
     public var instructions: String
+    var knowledge = ModuleKnowledge()
     public var lectureIDs: [UUID]
     /// One-based positions for imported lectures; gaps remain empty planned slots.
     public var lectureSlots: [UUID: Int] = [:]
@@ -20,13 +21,14 @@ public struct Module: Codable, Equatable, Identifiable, Sendable {
         self.id = id; self.name = name; self.instructions = instructions; self.lectureIDs = lectureIDs
         self.plannedLectureCount = plannedLectureCount ?? lectureIDs.count; self.examDate = examDate; self.archivedAt = archivedAt
     }
-    private enum CodingKeys: String, CodingKey { case id, name, look, instructions, lectureIDs, lectureSlots, plannedLectureCount, slotStatusOverrides, examDate, archivedAt }
+    private enum CodingKeys: String, CodingKey { case id, name, look, instructions, knowledge, lectureIDs, lectureSlots, plannedLectureCount, slotStatusOverrides, examDate, archivedAt }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(UUID.self, forKey: .id)
         name = try values.decode(String.self, forKey: .name)
         look = try values.decodeIfPresent(ModuleLook.self, forKey: .look) ?? ModuleLook(name: name)
         instructions = try values.decode(String.self, forKey: .instructions)
+        knowledge = try values.decodeIfPresent(ModuleKnowledge.self, forKey: .knowledge) ?? ModuleKnowledge()
         lectureIDs = try values.decode([UUID].self, forKey: .lectureIDs)
         lectureSlots = try values.decodeIfPresent([UUID: Int].self, forKey: .lectureSlots) ?? [:]
         plannedLectureCount = try values.decodeIfPresent(Int.self, forKey: .plannedLectureCount) ?? lectureIDs.count
@@ -299,10 +301,11 @@ public struct ChatWebReceipt: Codable, Equatable, Sendable {
 }
 
 public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
-    private enum CodingKeys: String, CodingKey { case id, role, text, questionPrompt, skippedQuestion, citedPages, at, editJobID, attachments, sourceLectures, sourceReceipt, studyFocusLabel, webReceipt, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
+    private enum CodingKeys: String, CodingKey { case id, role, text, noteReceipt, questionPrompt, skippedQuestion, citedPages, at, editJobID, attachments, sourceLectures, sourceReceipt, studyFocusLabel, webReceipt, context, read, quiz, stopped, searchedLecture, pendingEdits, conflictingCardIDs, createdCardIDs, deletionRequests, clicked, suggestion }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id); role = try c.decode(MessageRole.self, forKey: .role); text = try c.decode(String.self, forKey: .text)
+        noteReceipt = try c.decodeIfPresent(ModuleNoteReceipt.self, forKey: .noteReceipt)
         questionPrompt = try c.decodeIfPresent(ChatQuestion.self, forKey: .questionPrompt)
         skippedQuestion = try c.decodeIfPresent(Bool.self, forKey: .skippedQuestion)
         citedPages = try c.decodeIfPresent([Int].self, forKey: .citedPages) ?? []; at = try c.decode(Date.self, forKey: .at); editJobID = try c.decodeIfPresent(UUID.self, forKey: .editJobID)
@@ -321,6 +324,7 @@ public struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var id: UUID
+    public var noteReceipt: ModuleNoteReceipt? = nil
     public var questionPrompt: ChatQuestion?
     public var skippedQuestion: Bool?
     public var role: MessageRole

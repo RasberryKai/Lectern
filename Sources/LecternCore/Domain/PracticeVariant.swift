@@ -94,7 +94,7 @@ package struct VariantScope: Sendable {
     package var skillName: String { title }
 
     package static func preferenceID(_ module: Module) -> String {
-        PromptBuilder.hash(module.instructions + "\n" + String(describing: module.examDate))
+        PromptBuilder.hash(module.aiNotes + "\n" + String(describing: module.examDate))
     }
 
     package init?(module: Module, workspace: ModuleWorkspace, catalog: PracticeCatalog, topicID: UUID, skillID: UUID,

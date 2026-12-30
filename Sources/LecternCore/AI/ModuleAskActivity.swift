@@ -8,6 +8,7 @@ public enum ModuleAskActivity: Equatable, Sendable {
     case reading(lectures: [Int], slides: Bool, cards: Bool)
     case topicMap
     case writing
+    case noting
 }
 
 extension MapLookup {

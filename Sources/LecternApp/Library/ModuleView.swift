@@ -14,6 +14,18 @@ struct ModuleView: View {
     }
     @State private var lectureToRemove: Removal?
     @State private var asking = false
+    @AppStorage("knowledge.moveHintsShown") private var hintsShown = false
+    @State private var hintStep = 0
+    @State private var freshNoteIDs = Set<UUID>()
+    private var showingNotes: Bool { model.notesModuleID == moduleID }
+    private func openNotes() {
+        model.notesModuleID = moduleID
+        asking = true
+    }
+    private func advanceHint() {
+        if hintStep < 3 { hintStep += 1 }
+        else { hintsShown = true; hintStep = 0 }
+    }
     @State private var availableWidth: CGFloat = 0
     @AppStorage("v2.module.right") private var sidebarWidth = 360.0
     private var maximum: CGFloat { max(300, min(680, availableWidth - 560)) }
@@ -52,7 +64,16 @@ struct ModuleView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            overview
+            if showingNotes {
+                ModuleNotesView(moduleID: moduleID, messageDraft: controller.askDraft, freshNoteIDs: freshNoteIDs,
+                                onBack: { model.notesModuleID = nil; hintStep = 0 }, onAsk: { asking.toggle() })
+                    .overlay(alignment: .topLeading) {
+                        if hintStep == 1 || hintStep == 2 {
+                            ModuleMoveHint(step: hintStep - 1, onNext: advanceHint)
+                                .padding(.top, hintStep == 1 ? 155 : 225).padding(.leading, 48)
+                        }
+                    }
+            } else { overview }
             if asking && !archived {
                 PaneDivider(side: .right, width: sidebar, maximum: maximum, defaultWidth: 360) {
                     sidebarWidth = max(300, $0)
@@ -64,11 +85,29 @@ struct ModuleView: View {
                 TopicAskPanel(controller: controller, map: controller.workspace.conversation, topicID: nil,
                               overview: true, requestRemoval: requestRemoval)
                     .frame(width: sidebar)
+                    .overlay(alignment: .bottom) {
+                        if hintStep == 3 {
+                            ModuleMoveHint(step: 2, onNext: advanceHint).padding(.bottom, 110)
+                        }
+                    }
                     .ignoresSafeArea(.container, edges: .top)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
-        .task { controller.sync(model, rows: allLectures) }
+        .task {
+            controller.sync(model, rows: allLectures)
+            if showingNotes { asking = true }
+        }
+        .onChange(of: model.notesModuleID) { _, id in if id == moduleID { asking = true } }
+        .onChange(of: module?.activeNotes.map(\.id)) { old, new in
+            freshNoteIDs = Set(new ?? []).subtracting(old ?? [])
+        }
+        .sheet(isPresented: Binding(get: { module?.needsInstructionMove == true }, set: { _ in })) {
+            ModuleInstructionMoveSheet(moduleID: moduleID, instructions: module?.instructions ?? "") {
+                openNotes()
+                if !hintsShown { hintStep = 1 }
+            }.interactiveDismissDisabled()
+        }
     }
 
     private func requestRemoval(_ proposal: ModuleProposal) {
@@ -87,7 +126,12 @@ struct ModuleView: View {
                     VStack(spacing: 0) {
                         header
                         Divider()
-                        TopicMapLine(controller: controller, count: lectures.filter { $0.pageCount > 0 }.count)
+                        let links = narrow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                        links {
+                            TopicMapLine(controller: controller, count: lectures.filter { $0.pageCount > 0 }.count)
+                            Divider()
+                            knowledgeLink
+                        }
                     }.panel(padding: 0).clipShape(RoundedRectangle(cornerRadius: Radius.l))
                     let columns = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
                                          : AnyLayout(HStackLayout(alignment: .top, spacing: 24))
@@ -96,10 +140,6 @@ struct ModuleView: View {
                             HStack {
                                 Text("Lectures").font(Theme.heading(20)).fixedSize()
                                 Spacer()
-                                if !archived {
-                                    if !asking && controller.asking != nil { ProgressView().controlSize(.small) }
-                                    ModuleAskButton(asking: $asking)
-                                }
                             }
                             if !slots.isEmpty { numberedSlots }
                             table
@@ -136,10 +176,24 @@ struct ModuleView: View {
     @ViewBuilder private var header: some View {
         if let module {
             ModuleHeader(name: module.name, exam: Format.examLine(module.examDate, now: model.studyNow),
-                         look: module.look, pace: compact ? nil : progress?.cardMakingPaceCaption(now: model.studyNow), compact: compact) {
+                         look: module.look, pace: compact ? nil : progress?.cardMakingPaceCaption(now: model.studyNow), compact: compact, asking: archived ? nil : $asking) {
                 model.settingsModuleID = moduleID
             }
         }
+    }
+
+    private var knowledgeLink: some View {
+        let count = module?.activeNotes.count ?? 0
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("What Lectern knows").font(Theme.heading(20))
+                Text(count == 0 ? "Only your slides so far. You can tell it more about the exam and your cards."
+                     : "\(Format.count(count, "note")) about your exam and how you learn.")
+                    .font(Theme.body).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Button(count == 0 && !archived ? "Tell Lectern" : "Open", action: openNotes)
+                .buttonStyle(SecondaryButtonStyle())
+        }.padding(.horizontal, 28).padding(.vertical, 20)
     }
 
     private var numberedSlots: some View {
