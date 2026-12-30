@@ -50,6 +50,7 @@ struct ModuleWorkProgress {
         case .topicMap:
             hint.glyph = .topicMap
             hint.detail = Self.mapDetail(map)
+        case .noting: break
         case .writing:
             hint.glyph = .writing
         }
@@ -71,6 +72,7 @@ private extension ModuleAskActivity {
         case .reading(_, let slides, let cards):
             slides && cards ? "your lectures and flashcards" : slides ? "your lectures" : "your flashcards"
         case .topicMap: "your topic map"
+        case .noting: "your message"
         case .writing: "the answer"
         }
     }
@@ -78,6 +80,7 @@ private extension ModuleAskActivity {
     var doing: String {
         switch self {
         case .searching: "Searching " + object
+        case .noting: "Noting this down"
         case .writing: "Writing " + object
         default: "Reading " + object
         }

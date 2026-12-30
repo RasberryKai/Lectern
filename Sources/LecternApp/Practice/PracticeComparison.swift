@@ -78,10 +78,10 @@ import Observation
                     results[item.key] = .answer(reference)
                 } else if indices.count > 1 {
                     let answers = try await runner.workedParts(stem: question.stem, prompts: prompts, first: item.index,
-                        table: question.table, backend: backend, model: model, pages: pages)
+                        table: question.table, backend: backend, model: model, pages: pages, moduleID: context.module)
                     for key in keys { results[key] = answers[key.part].map(State.answer) ?? .missingContext }
                 } else {
-                    let answer = try await runner.workedAnswer(for: question, backend: backend, model: model, pages: pages)
+                    let answer = try await runner.workedAnswer(for: question, backend: backend, model: model, pages: pages, moduleID: context.module)
                     results[item.key] = answer.map(State.answer) ?? .missingContext
                 }
             } catch {

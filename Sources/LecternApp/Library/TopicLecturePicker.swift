@@ -35,7 +35,7 @@ struct TopicLecturePicker: View {
                 Theme.dialogScrim.ignoresSafeArea()
                 TopicPickerPanel(availableHeight: proxy.size.height, rowCount: rows.count) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(map == nil ? "Generate topic map" : "Choose lectures").font(Theme.heading(26))
+                        Text("Choose lectures").font(Theme.heading(26))
                         Text("Untick what won’t be in your exam. New lectures go in automatically.")
                             .font(Theme.selectionLabel).foregroundStyle(Theme.quiet).frame(minHeight: 20)
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -50,7 +50,7 @@ struct TopicLecturePicker: View {
                             .font(Theme.body).frame(maxWidth: .infinity, alignment: .leading)
                         Button("Cancel") { app.choosingTopicLectures = nil }
                             .buttonStyle(SecondaryButtonStyle(size: .lg)).keyboardShortcut(.cancelAction)
-                        Button(map == nil ? "Generate from \(Format.count(count, "lecture"))" : "Update topic map") {
+                        Button("Update topic map") {
                             app.choosingTopicLectures = nil
                             controller.choose(app, excluding: excluded)
                         }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)

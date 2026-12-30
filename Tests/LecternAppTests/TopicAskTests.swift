@@ -191,11 +191,11 @@ struct TopicAskTests {
         controller.askFiles = [file]
         controller.ask(app, "", overview: true)
         try await settle(controller)
-        #expect(controller.askFailure != nil && controller.mapProposal == nil && controller.moduleProposal == nil)
+        #expect(controller.askFailure != nil && controller.moduleProposal == nil)
         #expect(controller.workspace.conversation.messages.count == 2 && controller.askFiles.count == 1)
     }
 
-    @Test func overviewUsesBackgroundControllerAndMapApproval() async throws {
+    @Test func overviewUsesBackgroundControllerAndImmediateMapChanges() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
         let (app, controller) = (fixture.app, fixture.controller)
@@ -220,10 +220,7 @@ struct TopicAskTests {
         }
         controller.ask(app, "Rename Price to Pricing", overview: true)
         try await settle(controller)
-        let proposal = try #require(controller.mapProposal)
-        #expect(try await app.store.workspace(id).map?.topics.first?.parts.first?.title == "Price")
-        controller.applyProposal(app, id: proposal.id)
-        try await settle(controller)
+        #expect(controller.askFailure == nil)
         #expect(try await app.store.workspace(id).map?.topics.first?.parts.first?.title == "Pricing")
         controller.acknowledge(app, undo: true)
         try await settle(controller)
@@ -347,9 +344,7 @@ struct TopicAskTests {
         let panel = TopicAskPanel(controller: controller, map: visible, topicID: nil)
         #expect(panel.hint?.detail == "20 topics in 2 themes")
         try await settle(controller)
-        try #require(controller.mapProposal != nil)
-        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
-        try await settle(controller)
+        #expect(controller.askFailure == nil)
         #expect(panel.hint == nil)
         let moved = try #require(controller.workspace.map)
         #expect(moved.changes.map(\.title) == ["Theme renamed", "Topic moved to Applications"])
@@ -421,33 +416,27 @@ struct TopicAskTests {
         controller.ask(app, command, topicID: selection)
         selection = other.id
         try await settle(controller)
-        let proposal = try #require(controller.mapProposal)
-        #expect(proposal.lines == ["Hide “\(label)” in “\(topic.title)”"])
-        #expect(try await app.store.workspace(id) == original)
-        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
-        try await settle(controller)
+        #expect(controller.askFailure == nil)
         let changed = try #require(controller.workspace.map)
         #expect(changed.topics[0] == other)
         #expect(changed.topics[1].parts[2].hidden && changed.topics[1].parts[2].id == topic.parts[2].id)
         controller.acknowledge(app, undo: true)
         try await settle(controller)
         #expect(controller.workspace.map?.topics == original.map?.topics)
-        await #expect(throws: LectureError.self) {
-            _ = try await app.runner.applyMapProposal(proposal, backend: .claudeCLI, model: "test")
-        }
-
         controller.ask(app, "Hide the skill", topicID: topic.id)
         try await settle(controller)
         try #require(controller.pendingHide != nil)
         controller.ask(app, label, topicID: selection)
         try await settle(controller)
-        #expect(controller.mapProposal == nil && controller.askFailure?.message.contains("topic or map changed") == true)
+        #expect(controller.askFailure?.message.contains("topic or map changed") == true)
         controller.ask(app, "Hide the skill", topicID: topic.id)
         try await settle(controller)
         controller.ask(app, label, topicID: topic.id)
         try await settle(controller)
-        #expect(controller.mapProposal?.lines == proposal.lines)
-        controller.cancelProposal(try #require(controller.mapProposal?.id))
+        #expect(controller.askFailure == nil)
+        #expect(controller.workspace.map?.topics[1].parts[2].hidden == true)
+        controller.acknowledge(app, undo: true)
+        try await settle(controller)
         #expect(controller.workspace.map?.topics == original.map?.topics)
     }
 
@@ -485,7 +474,7 @@ struct TopicAskTests {
         #expect(try await store.workspace(id) == snapshot)
     }
 
-    @Test func sendingWhileProposalPendingRetiresOnlyThatProposal() async throws {
+    @Test func laterQuestionKeepsAppliedChangesAndExistingDraft() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
         let (app, controller) = (fixture.app, fixture.controller)
@@ -493,32 +482,28 @@ struct TopicAskTests {
         let command = "Please remove the third skill from this topic"
         controller.ask(app, command, topicID: original.id)
         try await settle(controller)
-        let first = try #require(controller.mapProposal)
-        controller.askDraft = "What should I review?"
-        let text = controller.askDraft
-        controller.askDraft = ""
-        controller.ask(app, text, topicID: original.id)
-        #expect(controller.asking == text && controller.mapProposal == nil)
+        #expect(controller.workspace.map?.topics.first?.parts[2].hidden == true)
+        controller.ask(app, "What should I review?", topicID: original.id)
+        #expect(controller.asking == "What should I review?")
         try await settle(controller)
-        #expect(controller.workspace.map?.messages.first == text)
-        #expect(controller.mapProposal == nil && controller.askFailure == nil)
-        #expect(controller.cancelledTurns[0] == [command])
-        #expect(controller.workspace.map?.topics.first == original)
+        #expect(controller.askFailure == nil)
+        #expect(controller.workspace.map?.messages == [command, "Hidden “Allocation” in “Revenue”.", "What should I review?", "**Revenue** comes first."])
+        #expect(controller.cancelledTurns.isEmpty)
+        #expect(controller.workspace.map?.topics.first?.parts[2].hidden == true)
+        controller.askDraft = "Keep typing"
         controller.ask(app, "Hide the second skill", topicID: original.id)
         try await settle(controller)
-        let second = try #require(controller.mapProposal)
-        controller.applyProposal(app, id: first.id)
-        controller.cancelProposal(first.id)
-        #expect(controller.mapProposal?.id == second.id && !controller.working)
-        controller.askDraft = "Keep typing"
-        controller.cancelProposal(second.id)
-        #expect(controller.askDraft == "Keep typing" && controller.mapProposal == nil)
-        #expect(try await app.store.workspace(controller.moduleID).map?.topics.first == original)
+        #expect(controller.askDraft == "Keep typing")
+        #expect(controller.workspace.map?.topics.first?.parts[1].hidden == true)
+        controller.acknowledge(app, undo: true)
+        try await settle(controller)
+        #expect(controller.workspace.map?.topics.first?.parts[1].hidden == false)
+        #expect(controller.workspace.map?.topics.first?.parts[2].hidden == true)
     }
 
     @Test(arguments: ["Please cut out the simplify definite integral for signed area skill",
                       "Diese Fähigkeit brauche ich nicht mehr, bitte ausblenden."])
-    func naturalLanguageProposalRequiresApply(question: String) async throws {
+    func naturalLanguageChangeAppliesAndSupportsUndo(question: String) async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
         let (app, controller) = (fixture.app, fixture.controller)
@@ -535,15 +520,7 @@ struct TopicAskTests {
         }
         controller.ask(app, question, topicID: topic.id)
         try await settle(controller)
-        let proposal = try #require(controller.mapProposal)
-        #expect(proposal.lines == ["Hide “\(label)” in “Integration”"])
-        #expect(try await app.store.workspace(id) == original)
-        controller.cancelProposal(proposal.id)
-        #expect(try await app.store.workspace(id) == original)
-        controller.ask(app, question, topicID: topic.id)
-        try await settle(controller)
-        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
-        try await settle(controller)
+        #expect(controller.askFailure == nil)
         let changed = try #require(controller.workspace.map?.topics.first)
         #expect(changed.id == topic.id && changed.parts[0].id == topic.parts[0].id && changed.parts[0].hidden)
         controller.acknowledge(app, undo: true)
@@ -572,7 +549,7 @@ struct TopicAskTests {
             for provider in fixture.providers { await provider.answer(clarification) }
             controller.ask(app, "Move one of these skills to Apply differentiation rules", topicID: source.id)
             try await settle(controller)
-            #expect(controller.mapProposal == nil && controller.workspace.map?.messages.last == clarification)
+            #expect(controller.workspace.map?.messages.last == clarification)
         }
         for provider in fixture.providers {
             await provider.propose(#"[{"action":"move","topic":"Lines","part":"Calculate a line slope","value":"Apply differentiation rules","sources":[]}]"#)
@@ -580,8 +557,7 @@ struct TopicAskTests {
         let question = followUp ? "The first one" : "Please also go ahead and move the calculate a line ... skill to apply differentiation rules please"
         controller.ask(app, question, topicID: source.id)
         try await settle(controller)
-        let proposal = try #require(controller.mapProposal)
-        #expect(proposal.lines == ["Move “Calculate a line slope” in “Lines” → “Apply differentiation rules”"])
+        #expect(controller.askFailure == nil)
         for provider in fixture.providers {
             if let prompt = await provider.lastPrompt {
                 #expect(prompt.contains("Student: " + question) && prompt.contains(source.id.uuidString))
@@ -589,9 +565,6 @@ struct TopicAskTests {
                 if followUp { #expect(prompt.contains(clarification)) }
             }
         }
-        #expect(try await app.store.workspace(id).map?.topics == original.map?.topics)
-        controller.applyProposal(app, id: proposal.id)
-        try await settle(controller)
         let updated = try #require(try await app.store.workspace(id).map)
         #expect(updated.topics[0].parts.map(\.id) == [source.parts[0].id])
         #expect(updated.topics[1].id == target.id)
@@ -602,7 +575,7 @@ struct TopicAskTests {
         #expect(controller.workspace.map?.topics == original.map?.topics)
     }
 
-    @Test func restoreSkillRequiresApplyAndSupportsUndo() async throws {
+    @Test func restoreSkillAppliesAndSupportsUndo() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
         let (app, controller) = (fixture.app, fixture.controller)
@@ -615,21 +588,12 @@ struct TopicAskTests {
         controller.workspace = original
         controller.ask(app, "Which items are hidden?", topicID: topic.id)
         try await settle(controller)
-        #expect(controller.mapProposal == nil && controller.workspace.map?.topics == original.map?.topics)
+        #expect(controller.workspace.map?.topics == original.map?.topics)
         let args = ["kind":"skill", "topicID":topic.id.uuidString, "skillID":topic.parts[0].id.uuidString]
         for provider in fixture.providers { await provider.restore(args) }
         controller.ask(app, "Bring back Price", topicID: topic.id)
         try await settle(controller)
-        let preview = try #require(controller.mapProposal)
-        #expect(preview.lines == ["Unhide “Price” in “Revenue”"])
-        #expect(try await app.store.workspace(id).map?.topics == original.map?.topics)
-        controller.cancelProposal(preview.id)
-        #expect(try await app.store.workspace(id).map?.topics == original.map?.topics)
-        controller.ask(app, "Bring back Price", topicID: topic.id)
-        try await settle(controller)
-        let second = try #require(controller.mapProposal)
-        controller.applyProposal(app, id: second.id)
-        try await settle(controller)
+        #expect(controller.askFailure == nil)
         let current = try #require(try await app.store.workspace(id).map)
         var expected = topic
         expected.parts[0].hidden = false
@@ -639,9 +603,6 @@ struct TopicAskTests {
         controller.acknowledge(app, undo: true)
         try await settle(controller)
         #expect(controller.workspace.map?.topics == original.map?.topics)
-        await #expect(throws: LectureError.self) {
-            _ = try await app.runner.applyMapProposal(second, backend: .claudeCLI, model: "test")
-        }
     }
 
     @Test func dormantThemeRestoresOriginalOrderAcrossThreshold() async throws {
@@ -662,8 +623,6 @@ struct TopicAskTests {
         for provider in fixture.providers { await provider.propose("[" + edits.joined(separator: ",") + "]") }
         controller.ask(app, "Hide the first four topics", topicID: topics[5].id)
         try await settle(controller)
-        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
-        try await settle(controller)
         let store = LibraryStore(rootURL: fixture.root.appendingPathComponent("Library"))
         let snapshot = try await store.workspace(id)
         let hidden = try #require(snapshot.map)
@@ -680,11 +639,8 @@ struct TopicAskTests {
             for provider in fixture.providers { await provider.restore(args) }
             controller.ask(app, "Bring back \(topics[index].title)", topicID: topics[5].id)
             try await settle(controller)
-            let preview = try #require(controller.mapProposal)
-            #expect(preview.lines == ["Unhide “\(topics[index].title)”"])
-            #expect(try await store.workspace(id).map?.topics[index].hidden == true)
-            controller.applyProposal(app, id: preview.id)
-            try await settle(controller)
+            #expect(controller.askFailure == nil)
+            #expect(try await store.workspace(id).map?.topics[index].hidden == false)
             let reopened = try await store.workspace(id)
             let saved = try #require(reopened.map)
             #expect(PracticeCatalog(reopened).members(.theme(groups[0].id)).map(\.id) == saved.themes.first?.topicIDs)
@@ -718,9 +674,27 @@ struct TopicAskTests {
             for provider in fixture.providers { await provider.propose(edits) }
             controller.ask(app, "Please cut out this skill", topicID: topic.id)
             try await settle(controller)
-            #expect(controller.mapProposal == nil && controller.askFailure != nil)
+            #expect(controller.askFailure != nil)
             #expect(try await app.store.workspace(controller.moduleID) == original)
         }
+    }
+
+    @Test func runnerProposalCannotBeAppliedTwice() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.remove() }
+        let (app, controller) = (fixture.app, fixture.controller)
+        let topic = try #require(controller.workspace.map?.topics.first)
+        let turn = try await app.runner.askMap("Hide the third skill", in: controller.moduleID,
+            backend: app.settings.backend, model: app.settings.selectedModel,
+            revision: controller.workspace.revision, topicID: topic.id)
+        guard case .proposal(let proposal) = turn else { Issue.record("Expected a validated runner proposal"); return }
+        #expect(try await app.store.workspace(controller.moduleID) == controller.workspace)
+        let applied = try await app.runner.applyMapProposal(proposal, backend: app.settings.backend, model: app.settings.selectedModel)
+        #expect(applied.map?.topics.first?.parts[2].hidden == true)
+        await #expect(throws: LectureError.self) {
+            _ = try await app.runner.applyMapProposal(proposal, backend: app.settings.backend, model: app.settings.selectedModel)
+        }
+        #expect(try await app.store.workspace(controller.moduleID) == applied)
     }
 
     @Test func changedLectureRejectsConfirmedAddition() async throws {
@@ -734,9 +708,9 @@ struct TopicAskTests {
         for provider in fixture.providers {
             await provider.propose(#"[{"action":"add","topic":"Revenue","part":"Discount","value":"","sources":[{"lectureID":"\#(lecture)","page":1}]}]"#)
         }
-        controller.ask(app, "A separate skill on discounts would help", topicID: topic.id)
-        try await settle(controller)
-        let proposal = try #require(controller.mapProposal)
+        let turn = try await app.runner.askMap("A separate skill on discounts would help", in: id,
+            backend: app.settings.backend, model: app.settings.selectedModel, revision: original.revision, topicID: topic.id)
+        guard case .proposal(let proposal) = turn else { Issue.record("Expected a validated runner proposal"); return }
         let url = app.store.sourceURL(moduleID: id, lectureID: lecture)
         try Data("changed fixture".utf8).write(to: url, options: .atomic)
         await #expect(throws: LectureError.self) {
@@ -762,11 +736,10 @@ struct TopicAskTests {
         }
         controller.ask(app, "Summarize my notes", topicID: topic.id)
         try await settle(controller)
-        // Even if the mock follows an injected instruction, its output is only a preview.
-        let proposal = try #require(controller.mapProposal)
+        // A source's injected request cannot become an automatic map mutation.
+        #expect(controller.askFailure != nil)
         #expect(controller.workspace.files.isEmpty && controller.workspace.map?.topics.first == topic)
-        controller.cancelProposal(proposal.id)
-        #expect(controller.askFiles.isEmpty)
+        #expect(controller.askFiles.count == 1)
         #expect(controller.workspace.map?.topics.first == topic)
         let stored = try await app.store.workspace(controller.moduleID)
         #expect(stored.files.isEmpty && stored.map?.messages.isEmpty == true)
@@ -780,9 +753,7 @@ struct TopicAskTests {
         controller.ask(app, "hide the price")
         #expect(controller.asking == "hide the price")
         try await settle(controller)
-        try #require(controller.mapProposal != nil)
-        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
-        try await settle(controller)
+        #expect(controller.askFailure == nil)
         #expect(controller.askFailure == nil)
         #expect(controller.workspace.map?.messages == ["hide the price", "**Revenue** comes first."])
         #expect(controller.workspace.map?.topics.first?.parts.first?.hidden == true)
@@ -828,21 +799,22 @@ struct TopicAskTests {
         #expect(controller.workspace.revision == latest.revision)
         #expect(!controller.canRetry(failure) && failure.message.contains("topic map changed"))
         controller.retryAsk(app, failure: failure)
-        #expect(!controller.working && controller.mapProposal == nil)
+        #expect(!controller.working)
         controller.askDraft = "Unrelated draft"
         controller.reviewAsk(failure)
         #expect(controller.askDraft == "Unrelated draft" && controller.askFailure != nil)
         controller.askDraft = ""
         controller.reviewAsk(failure)
         #expect(controller.askDraft == text && controller.askFiles.map(\.id) == [file.id])
-        #expect(!controller.working && controller.askFailure == nil && controller.mapProposal == nil)
+        #expect(!controller.working && controller.askFailure == nil)
         #expect(try await app.store.workspace(controller.moduleID) == latest)
         controller.ask(app, controller.askDraft, topicID: other.id)
         try await settle(controller)
-        let proposal = try #require(controller.mapProposal)
-        #expect(proposal.lines.first?.contains(other.title) == true)
+        #expect(controller.askFailure == nil)
         #expect(controller.sentFiles[0]?.first?.id == file.id)
-        #expect(try await app.store.workspace(controller.moduleID) == latest)
+        let applied = try await app.store.workspace(controller.moduleID)
+        #expect(applied.map?.topics.first?.parts[2].hidden == false)
+        #expect(applied.map?.topics.last?.id == other.id && applied.map?.topics.last?.parts[2].hidden == true)
     }
 
     @Test(arguments: [false, true])
@@ -911,9 +883,7 @@ struct TopicAskTests {
         let (app, controller) = (fixture.app, fixture.controller)
         controller.ask(app, "hide the price")
         try await settle(controller)
-        try #require(controller.mapProposal != nil)
-        controller.applyProposal(app, id: try #require(controller.mapProposal?.id))
-        try await settle(controller)
+        #expect(controller.askFailure == nil)
         controller.acknowledge(app, undo: true)
         try await settle(controller)
         #expect(controller.workspace.map?.canRedo == true)
@@ -1021,12 +991,12 @@ struct TopicAskTests {
         #expect(controller.askFailure?.stopped == true)
 
         // This window is never ordered on screen. Submit through the editor that handled
-        // Stop, then verify that showing a proposal doesn't unmount or displace it.
+        // Stop, then verify that an applied change doesn't unmount or displace it.
         controller.dismissAskFailure()
         controller.askDraft = "Please remove the third skill from this topic"
         try press(Key.returnKey, "\r")
         try await settle(controller)
-        let proposal = try #require(controller.mapProposal)
+        #expect(controller.workspace.map?.topics.first?.parts[2].hidden == true)
         for width: CGFloat in [320, 480] {
             window.setContentSize(NSSize(width: width, height: 580))
             try await Task.sleep(for: .milliseconds(60))
@@ -1037,10 +1007,9 @@ struct TopicAskTests {
         }
         controller.askDraft = "What should I review?"
         try press(Key.returnKey, "\r")
-        #expect(controller.asking == "What should I review?" && controller.mapProposal == nil)
+        #expect(controller.asking == "What should I review?")
         try await settle(controller)
-        controller.applyProposal(app, id: proposal.id)
-        #expect(!controller.working && controller.workspace.map?.topics == map.topics)
+        #expect(!controller.working && controller.workspace.map?.topics.first?.parts[2].hidden == true)
     }
 
     @Test func readingPagesReplacesMapAndRetryFinishesImmediately() async throws {

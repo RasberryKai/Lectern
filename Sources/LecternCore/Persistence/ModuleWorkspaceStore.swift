@@ -3,6 +3,10 @@ import PDFKit
 
 extension LibrarySQLite {
     static let workspaceSchema = """
+        CREATE TABLE IF NOT EXISTS module_knowledge (
+            module_id TEXT PRIMARY KEY REFERENCES modules(id) ON DELETE CASCADE,
+            payload BLOB NOT NULL
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS module_workspace (
             module_id TEXT PRIMARY KEY REFERENCES modules(id) ON DELETE CASCADE,
             appearance BLOB NOT NULL,
@@ -283,7 +287,7 @@ extension LibraryStore {
 
     /// `base` is the map the change started from.
     func publish(_ map: TopicMap, moduleID: UUID, revision: Int, base: TopicMap.Contents? = nil,
-                 excluding: Set<UUID>? = nil) throws -> ModuleWorkspace {
+                 excluding: Set<UUID>? = nil, noteEdits: [ModuleNoteEdit] = [], expectedNotes: [ModuleNote] = [], noteEvidence: [String] = []) throws -> ModuleWorkspace {
         try Task.checkCancellation()
         return try changeWorkspace(moduleID, expected: revision) { value, _ in
             let module = try moduleUnlocked(moduleID)
@@ -301,6 +305,9 @@ extension LibraryStore {
             }
             try Task.checkCancellation()
             var map = map
+            if let receipt = try applyTurnNotesUnlocked(moduleID: moduleID, edits: noteEdits, expected: expectedNotes, evidence: noteEvidence) {
+                map.noteReceipts = (map.noteReceipts ?? [:]).merging([String(map.messages.count - 1): receipt]) { _, new in new }
+            }
             if base != nil, let latest = value.map { map.refreshDetails(from: latest) }
             value.deleted = nil
             value.installMap(map)

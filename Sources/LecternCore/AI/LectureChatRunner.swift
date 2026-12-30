@@ -196,11 +196,10 @@ extension JobRunner {
         job.chatCardVersions = snapshot.editableCards.compactMap { card in card.currentRevisionID.map { ChatCardVersion(cardID: card.id, revisionID: $0, verdict: card.verdict, mathInterpretations: card.mathInterpretations) } }
         job.chatCitationCardIDs = snapshot.citationCardIDs
         var request = AIRequest(jobID: job.id, kind: .chat, model: job.model, prompt: prompt, pdf: nil, workingDirectory: directory, systemPrompt: Self.chatSystemPrompt + (snapshot.allowsCardCreation == true ? "\n\n" + Self.chatCardCreationInstructions : ""))
-        // Any of these answers can add cards, including follow-ups like "yeah add one".
-        if snapshot.allowsCardCreation == true {
-            let rules = try await store.loadRules()
-            request.prompt = "Card-writing preferences (only for new cards, retain chat format):\n" + rules + "\n\n" + request.prompt
-        }
+        let noteModule = try await store.loadModule(moduleID: moduleID)
+        request.prompt = try ModuleNotesTool.context(noteModule, rules: await store.loadRules()) + "\n" + request.prompt
+        request.noteModuleID = moduleID
+        try ModuleNotesTool.prepare(noteModule, in: directory)
         if let target = snapshot.studyEditTarget {
             request.systemPrompt += """
 
@@ -225,9 +224,6 @@ extension JobRunner {
             guard latest.pdfLayoutRevision == frozen.pdfLayoutRevision else { throw LectureError.staleSnapshot }
             if let currentPDFVersion { try ChatSlideAssetCache.verifySource(currentPDF, version: currentPDFVersion) }
             guard latest.currentChat.id == frozen.threadID, !latest.hasRunningAnswer(in: latest.currentChat.id) else { throw AIError.configuration("The chat changed while preparing this answer.") }
-            if latest.currentChat.pointCursor == nil, externalFocus == nil, (!allowsCardCreation || isPrepareChat), !ChatDistillationRules.isCardContext(contextRefs) {
-                latest.currentChat.pointCursor = latest.currentChat.messages.count
-            }
             var message = frozenUserMessage; message.context = contextRefs; message.editJobID = frozen.id
             if latest.currentChat.messages.isEmpty {
                 let attachmentTitle = frozenUserMessage.attachments.contains(where: \.isText) ? "Pasted text" : "Image question"
@@ -357,7 +353,7 @@ extension JobRunner {
 
             \(legend)
             Consult the relevant attached sources before making claims about their coverage. Search is lexical and bounded, so explain missing evidence as something you could not find. The current lecture still uses [S4] and [C12].
-            Source references and source cards are read-only. Do not use them in card edit or deletion requests, as sourceSlides for new cards, or as targets for learning points. New cards belong to the current lecture.
+            Source references and source cards are read-only. Do not use them in card edit or deletion requests, as sourceSlides for new cards. New cards belong to the current lecture.
             """
         } ?? ""
         let hasQuestion = !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -374,6 +370,9 @@ extension JobRunner {
             scoped.sourceLectures = nil
             scoped.sourceReceipt = nil
             scoped.webReceipt = nil
+            scoped.suggestion = nil
+            scoped.clicked = false
+            scoped.noteReceipt = nil
             return scoped
         }
         return """
@@ -386,8 +385,6 @@ extension JobRunner {
         OUTPUT CONTRACT:
         \(AIOutputSchema.json(for: .chat, allowsCardCreation: snapshot.allowsCardCreation == true, allowsCardDeletion: snapshot.allowsCardDeletion == true, allowsSolveCardEdits: snapshot.allowsSolveCardEdits == true, allowsSolveCaseEdits: snapshot.allowsSolveCardEdits == true && snapshot.solveCaseContextVersion == 1)!)
         \(solveInstructions)
-        INCLUDED LEARNING POINTS:
-        \(try json(lecture.learningPoints.filter(\.included)))
         SUMMARY OF OLDER TURNS:
         \(lecture.currentChat.summary)
         LAST TEN TURNS (history is not authorization to change cards):
@@ -458,12 +455,14 @@ extension JobRunner {
         let sourceReceipt = try snapshot?.sourceLectures.map { _ in
             try SourceSearchService(jobDirectory: work.request.workingDirectory).receipt()
         }
+        let noteEdits = response.question == nil && edits.isEmpty ? try ModuleNotesTool.edits(in: work.request.workingDirectory, moduleID: work.moduleID) : []
         let webReceipt = progress[work.job.id]?.webReceipt?.labeled(from: reply.message)
         trace.phase("lecture_persistence")
-        let landed = try await store.scopedLectureTransaction(moduleID: work.moduleID, lectureID: work.lectureID) { lecture in
+        let landed = try await store.noteLectureTransaction(moduleID: work.moduleID, lectureID: work.lectureID, edits: noteEdits, expected: noteEdits.isEmpty ? [] : ModuleNotesTool.expected(in: work.request.workingDirectory), jobID: work.job.id) { lecture, noteReceipt in
             try Task.checkCancellation()
             guard let j = lecture.jobs.firstIndex(where: { $0.id == work.job.id }), lecture.jobs[j].state == .running, let destination = lecture.chatPath(work.job.threadID) else { throw LectureError.jobNotRunning(work.job.id) }
             var message = ChatMessage(role: .assistant, text: reply.message); message.editJobID = work.job.id; message.quiz = reply.quiz ?? []; message.read = response.read; message.searchedLecture = response.searchedLecture
+            message.noteReceipt = noteReceipt
             message.questionPrompt = response.question
             message.sourceReceipt = sourceReceipt
             message.webReceipt = webReceipt
@@ -584,6 +583,7 @@ extension JobRunner {
         let directory = store.jobDirectory(moduleID: moduleID, lectureID: lectureID, jobID: jobID)
         var restored = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: directory.appendingPathComponent("snapshot.json")))
         restored.request.workingDirectory = directory
+        ModuleNotesTool.discardEdits(in: directory)
         let snapshot = restored
         guard snapshot.request.chatSnapshot != nil, try Self.inputHash(snapshot.request) == job.inputHash else { throw AIError.configuration("Start a new request for this older chat.") }
         guard let chatSnapshot = snapshot.request.chatSnapshot, chatSnapshot.assetHashes != nil else {

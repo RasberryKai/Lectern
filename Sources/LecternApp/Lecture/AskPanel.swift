@@ -17,7 +17,6 @@ struct AskPanel: View {
     @State private var explicitlyPinnedStudyCards: Set<UUID> = []
     @State private var mentionNavigation = ChatMentionNavigation<ChatMention.ID>()
     @State private var dismissedMentionDraft: String?
-    @State private var learningPointsExpanded = false
     @State private var links = ChatComposerSources()
     @State private var followsTranscript = true
 
@@ -157,8 +156,6 @@ struct AskPanel: View {
                                                     openAttachment(attachment, isDraft: false)
                                                 })
                                     .id(row.id)
-                                let ended = model.pointsEnding(at: message.id)
-                                if !ended.isEmpty { ConceptEndLine(points: ended) }
                                 if let review = waitingFlashcard, review.questionID == message.id {
                                     flashcard(review)
                                 } else if let receipt = model.askFlashcardReceipts[message.id] {
@@ -281,6 +278,8 @@ struct AskPanel: View {
                     Banner(.bad, title: "Couldn’t save the answer", message: progress?.warning ?? "")
                 } else if model.isStoppingChat {
                     ChatWorkingIndicator(doing: "Stopping", done: nil)
+                } else if progress?.activity.last == .noting {
+                    NotingBlock()
                 } else if job.runsCardCreation {
                     CardRunBlock(model: model, job: job)
                 } else if let hint = model.chatWorkingHint(progress, sourceLabel: workingSourceLabel(for: job.id)) {
@@ -321,15 +320,7 @@ struct AskPanel: View {
                 sourceChip(suggestion, suggested: true)
                     .accessibilityHint("Suggested from your message")
             }
-            VStack(spacing: 0) {
-                if waitingFlashcard == nil && !model.newChatLearningPoints.isEmpty {
-                    LearningPointDrawer(model: model, expanded: $learningPointsExpanded)
-                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                        .zIndex(0)
-                }
-                composerBox(maximumChipHeight: maximumChipHeight).zIndex(1)
-            }
-            .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: model.newChatLearningPoints.map(\.id))
+            composerBox(maximumChipHeight: maximumChipHeight)
             links.warning(parsedSourceRange) { openSourcePicker(preferSuggestion: true) }
             attachmentError
             if model.pendingNewChat != nil { newChatError }
@@ -597,28 +588,6 @@ struct ChatTranscriptRow: Identifiable {
         var message = ChatMessage(id: jobID, role: .assistant, text: markdown)
         message.editJobID = jobID
         return Self(message: message, isStreaming: true)
-    }
-}
-
-/// Marks where a discussion ended and what it left for the cards.
-struct ConceptEndLine: View {
-    let points: [LearningPoint]
-    var body: some View {
-        HStack(spacing: 8) {
-            Rectangle().fill(Theme.border).frame(height: 1)
-            HStack(spacing: 4) {
-                Text(verdict).fontWeight(.semibold).foregroundStyle(Theme.good)
-                Text("· \(Format.count(points.count, "card draft"))").foregroundStyle(Theme.faint)
-            }.font(.system(size: 10.5)).fixedSize()
-            Rectangle().fill(Theme.border).frame(height: 1)
-        }
-        .accessibilityElement(children: .combine)
-    }
-    private var verdict: String {
-        if points.contains(where: { $0.kind == .misconception }) { return "Misconception cleared up" }
-        if points.contains(where: { $0.kind == .ownWords }) { return "In your words" }
-        let tries = (points.compactMap(\.difficulty).max() ?? 0) + 1
-        return tries > 1 ? "Clicked after \(tries) tries" : "Clicked"
     }
 }
 

@@ -130,7 +130,7 @@ struct GenerationComposerTests {
         #expect(reopened.visibleCards.map(\.front) == ["A", "B", "C", "D", "E"])
     }
 
-    @Test func generateButtonSendsPendingDraftsAndOtherLectureContextWithoutSavedCurrentCards() async throws {
+    @Test func generateButtonExcludesLegacyLearningPointsAndPreservesTheirStoredData() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-generation-composer-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -161,7 +161,7 @@ struct GenerationComposerTests {
         let referenceCard = Card(sourcePages: [], front: "OTHER_LECTURE_FRONT", back: "OTHER_LECTURE_BACK", verdict: .good)
         let reference = Lecture(moduleID: module.id, name: "Supporting lecture", pageCount: 0, cards: [referenceCard])
         _ = try await store.createLecture(reference, slot: 2)
-        let provider = FakeAIProvider(responses: [AIResponse(content: #"{"cards":[],"skipped":[]}"#)])
+        let provider = FakeAIProvider(responses: [AIResponse(content: #"{"cards":[{"front":"GENERATED_FRONT","back":"GENERATED_BACK","sourceSlides":[1]}],"skipped":[]}"#)])
         let app = AppModel(store: store, fixtureProviders: [provider])
         let session = LectureSession(lecture: stored, store: store, runner: app.runner)
         let ref = LectureRef(moduleID: module.id, lectureID: stored.id)
@@ -185,12 +185,10 @@ struct GenerationComposerTests {
         let requestPDF = try #require(request.pdf)
         #expect(PDFDocument(data: requestPDF)?.pageCount == 1)
         for excluded in [linkedCard.front, linkedCard.back, linkedCard.id.uuidString,
-                         otherCurrentCard.front, otherCurrentCard.back, "SAVED_DRAFT_FRONT", "SAVED_DRAFT_BACK"] {
+                         otherCurrentCard.front, otherCurrentCard.back, "SAVED_DRAFT_FRONT", "SAVED_DRAFT_BACK",
+                         "INDEPENDENT_LEARNING_POINT", "Pending clarification", "PENDING_DRAFT_FRONT", "PENDING_DRAFT_BACK"] {
             #expect(!request.prompt.contains(excluded))
         }
-        #expect(request.prompt.contains("INDEPENDENT_LEARNING_POINT"))
-        #expect(request.prompt.contains("PENDING_DRAFT_FRONT"))
-        #expect(request.prompt.contains("PENDING_DRAFT_BACK"))
         #expect(!request.prompt.contains(referenceCard.front))
         #expect(!request.prompt.contains(referenceCard.back))
         let lookup = try SourceSearchService(jobDirectory: request.workingDirectory)
@@ -210,9 +208,11 @@ struct GenerationComposerTests {
         #expect(saved.currentChat.messages.last?.createdCardIDs == [generated.id])
         #expect(saved.currentChat.draftUsesTickedSlides == nil)
         #expect(generated.creationRunID == job.id)
-        #expect(generated.front == "PENDING_DRAFT_FRONT")
+        #expect(generated.front == "GENERATED_FRONT")
+        #expect(generated.back == "GENERATED_BACK")
         #expect(generated.sourcePages == [1])
-        #expect(generated.learningPointID == pendingPoint.id)
+        #expect(generated.learningPointID == nil)
+        #expect(saved.learningPoints == stored.learningPoints)
         #expect(saved.learningPoints.first?.cardIDs == [linkedCard.id])
     }
 }

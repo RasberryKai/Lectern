@@ -180,7 +180,7 @@ struct ModuleAskTests {
         let settings = try snapshot.call("get_module_settings", [:], in: f.root)
         #expect(settings.contains("effectiveStudy"))
         let change = try preview(snapshot, ["name": "Money", "plannedLectureCount": 8,
-            "examDate": "2027-05-23", "instructions": "Keep it short", "icon": "sigma",
+            "examDate": "2027-05-23", "icon": "sigma",
             "picture": "binder", "colour": "rose", "studyOverrides": ["newCardLimit": 15, "desiredRetention": 87]], in: f.root)
         #expect(try await f.store.loadModule(moduleID: f.module.id).name == "Economics")
         let saved = try await f.store.applyModuleProposal(change)
@@ -188,7 +188,11 @@ struct ModuleAskTests {
         #expect(module.name == "Money" && module.plannedLectureCount == 8)
         #expect(module.examDate == (try ExamDate(year: 2027, month: 5, day: 23)))
         #expect(module.look.icon == .sigma && module.look.picture == .binder && module.look.colour == .rose)
-        #expect(module.instructions == "Keep it short")
+        #expect(module.instructions.isEmpty)
+        #expect(!settings.contains("instructions"))
+        #expect(throws: AIError.self) {
+            try snapshot.call("propose_module_change", ["moduleID": f.module.id.uuidString, "instructions": "Keep it short"], in: f.root)
+        }
         let study = try await f.store.studyOverrides(moduleID: module.id)
         #expect(study.newCardLimit == 15 && study.desiredRetention == 87)
         #expect(saved.map == nil && saved.conversation.messages.count == 2)

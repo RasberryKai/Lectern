@@ -9,12 +9,14 @@ struct TopicAskPanel: View {
     let topicID: UUID?
     var overview = false
     var requestRemoval: ((ModuleProposal) -> Void)?
+    var advanceMoveHint: (() -> Void)?
     @State private var links = ChatComposerSources()
     @State private var navigation = ChatMentionNavigation<ChatMention.ID>()
     private var moduleName: String { app.module(controller.moduleID)?.name ?? "Module" }
     @State private var preview: ChatAttachmentPreviewSelection?
     @State private var dismissedMentionDraft: String?
     @State private var followsTranscript = true
+    @State private var examHintIndex: Int?
     @State private var hoveredAnswer: Int?
     @FocusState private var focus: EditorField?
 
@@ -51,6 +53,11 @@ struct TopicAskPanel: View {
                             .padding(.horizontal, 12)
                     }
                 }
+                if let advanceMoveHint {
+                    ModuleMoveHint(step: 2, width: nil, pointerBelow: true, onNext: advanceMoveHint)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12).padding(.bottom, 4)
+                }
                 ChatQuestionSlot(prompt: pendingQuestion, working: controller.asking != nil, focus: $focus,
                                  enabled: !busy, submit: { answer in
                     controller.ask(app, answer.message, topicID: topicID, overview: overview, answer: answer)
@@ -68,6 +75,19 @@ struct TopicAskPanel: View {
                 }
             }
         }
+        .task(id: onNotesPage) {
+            guard onNotesPage else { examHintIndex = nil; return }
+            do {
+                if try await app.store.claimExamHint(moduleID: controller.moduleID), !Task.isCancelled {
+                    examHintIndex = map.messages.count
+                }
+            } catch { app.errorMessage = error.localizedDescription }
+        }
+        .onKeyPress(".", phases: .down) { key in
+            guard key.modifiers == .command, let task = controller.fileTask else { return .ignored }
+            task.cancel()
+            return .handled
+        }
         .onChange(of: controller.askDraft) { _, draft in
             links.draftChanged(draft)
             if draft != dismissedMentionDraft { dismissedMentionDraft = nil }
@@ -84,8 +104,28 @@ struct TopicAskPanel: View {
         })
     }
 
+    private var onNotesPage: Bool { overview && app.notesModuleID == controller.moduleID }
+    private var externalReceipt: ModuleNoteReceipt? {
+        guard onNotesPage, let module = app.module(controller.moduleID), let receipt = module.externalReceipt,
+              !module.didUndo(receipt) else { return nil }
+        return receipt
+    }
+
+    private var examHint: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Three weeks to go. If you’ve heard any of this by now, just write it here:")
+            ForEach(["What you can bring", "Whether wrong ticks cost points", "What your professor stressed at the end"], id: \.self) { prompt in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("•").foregroundStyle(Theme.quiet)
+                    Text(prompt)
+                }
+            }
+        }.font(Theme.body).foregroundStyle(Theme.ink).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var showsEmptyIntro: Bool {
-        map.messages.isEmpty && question == nil && controller.mapProposal == nil &&
+        examHintIndex == nil && externalReceipt == nil &&
+        controller.readingFile == nil && map.messages.isEmpty && question == nil &&
             controller.pendingHide == nil && controller.cancelledTurns.isEmpty && controller.moduleProposal == nil && controller.moduleChangeError == nil
     }
 
@@ -95,44 +135,53 @@ struct TopicAskPanel: View {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if showsEmptyIntro {
                         if overview {
-                            ChatEmptyState(eyebrow: moduleName, title: "Ask about this module",
-                                           line: "Explore lectures, flashcards and topics, or ask to change your module settings.")
+                            ChatEmptyState(eyebrow: "Module · " + moduleName, title: "Tell or ask anything",
+                                           line: "Heard something new about the exam? Just write it here.")
                         } else {
                             ChatEmptyState(eyebrow: "Topic map · \(Format.count(map.lectureCount, "lecture"))",
                                            title: "Ask about your topics",
                                            line: "Ask what to focus on, or tell it what to change on the map.")
                         }
                     }
+                    if let externalReceipt {
+                        KnowledgeReceipt(app: app, moduleID: controller.moduleID, receipt: externalReceipt)
+                    }
                     ForEach(map.messages.indices, id: \.self) { index in
-                        if index.isMultiple(of: 2) {
+                        if onNotesPage && examHintIndex == index { examHint }
+                        if let receipt = map.fileReceipts?[String(index)] {
+                            FileReadingReceipt(controller: controller, receipt: receipt)
+                        } else if index.isMultiple(of: 2) && map.fileReceipts?[String(index + 1)] != nil {
+                            EmptyView()
+                        } else if index.isMultiple(of: 2) {
                             cancelled(at: index)
                             if map.skippedAnswers?.contains(index) == true { SkippedChatQuestion() }
                             else { bubble(map.messages[index], at: index) }
                         } else if !map.messages[index].isEmpty && (pendingQuestion == nil || index != map.messages.count - 1) {
+                            if let receipt = map.noteReceipts?[String(index)] {
+                                KnowledgeReceipt(app: app, moduleID: controller.moduleID, receipt: receipt,
+                                    open: overview && app.notesModuleID != controller.moduleID ? { app.notesModuleID = controller.moduleID } : nil)
+                            }
                             answer(index)
                         }
                     }
+                    if onNotesPage && examHintIndex == map.messages.count { examHint }
                     cancelled(at: map.messages.count)
                     if let question {
                         if let answer = controller.answering ?? controller.askFailure?.answer, answer.text == nil { SkippedChatQuestion() }
                         else { bubble(question, at: map.messages.count) }
-                    } else if let submitted = map.submittedAnswer, controller.mapProposal == nil,
+                    } else if let submitted = map.submittedAnswer,
                               controller.moduleProposal == nil, controller.cancelledTurns[map.messages.count] == nil {
                         if submitted.text == nil { SkippedChatQuestion() }
                         else { bubble(submitted.message, at: map.messages.count) }
                     }
                     if let proposal = controller.moduleProposal {
-                        proposalMessage(proposal.question)
+                        if proposal.noteReceipt == nil { proposalMessage(proposal.question) }
                         moduleCard(proposal).id(proposal.id)
                     }
                     if let message = controller.moduleChangeError {
                         Banner(.bad, title: "Check the module", message: message) {
                             Button("Dismiss") { controller.moduleChangeError = nil }.buttonStyle(QuietButtonStyle(size: .sm))
                         }
-                    }
-                    if let proposal = controller.mapProposal {
-                        proposalMessage(proposal.question)
-                        proposalCard(proposal).id(proposal.id)
                     }
                     if let pending = controller.pendingHide {
                         bubble(pending.question, at: map.messages.count)
@@ -144,7 +193,9 @@ struct TopicAskPanel: View {
                             }
                         }
                     }
-                    if let hint { ChatWorkingIndicator(hint, module: overview) }
+                    if let state = controller.readingFile { FileReadingBlock(state: state) }
+                    else if controller.moduleActivity.current == .noting { NotingBlock() }
+                    else if let hint { ChatWorkingIndicator(hint, module: overview) }
                     if let failure = controller.askFailure { banner(failure) }
                     if !showsEmptyIntro { Color.clear.frame(height: 1).id("chat-end") }
                 }.padding(18)
@@ -187,22 +238,6 @@ struct TopicAskPanel: View {
                 }
                 Button("Cancel") { controller.cancelModuleChange(proposal.id) }.buttonStyle(QuietButtonStyle(size: .sm))
             }.disabled(busy)
-        }
-    }
-
-    private func proposalCard(_ proposal: MapProposal) -> some View {
-        ChatChangeCard {
-            ChatChangeHeader { Text(proposal.lines.count == 1 ? "Change the topic map?" : "Apply these changes?") }
-            ForEach(proposal.lines.indices, id: \.self) { index in
-                ChatChangeDivider()
-                Text(proposal.lines[index]).font(Theme.body).fixedSize(horizontal: false, vertical: true).chatChangeSection()
-            }
-            ChatChangeButtons {
-                Button("Apply") { controller.applyProposal(app, id: proposal.id) }
-                    .buttonStyle(PrimaryButtonStyle()).disabled(busy)
-                Button("Cancel") { controller.cancelProposal(proposal.id) }
-                    .buttonStyle(QuietButtonStyle(size: .sm))
-            }
         }
     }
 
@@ -376,11 +411,13 @@ struct TopicAskPanel: View {
                 }
             } input: {
                 ChatComposerInput(text: $controller.askDraft,
-                                  placeholder: controller.asking == nil ? (overview ? "@ adds files and sources" : "Ask about topics · @ adds files") : "Ask a follow-up",
+                                  placeholder: controller.asking == nil ? (overview ? "Tell or ask anything · @ adds files and sources" : "Ask about topics · @ adds files") : "Ask a follow-up",
                                   sourceRange: sourceRange?.highlight, editable: preview == nil, focus: $focus,
                                   onSend: send, onMenuKey: menuKey, onImages: attach, onPastedTextAttachment: pasteText)
             } action: {
-                if controller.asking != nil {
+                if let task = controller.fileTask {
+                    ChatComposerAction(icon: "stop.fill", label: "Stop reading", disabled: false, action: { task.cancel() })
+                } else if controller.asking != nil {
                     ChatComposerAction(icon: "stop.fill", label: controller.stoppingAsk ? "Stopping…" : "Stop answer",
                                        disabled: controller.stoppingAsk, action: controller.stopAsking)
                 } else {
@@ -398,6 +435,7 @@ struct TopicAskPanel: View {
                 Text(error).font(Theme.caption).foregroundStyle(Theme.bad).frame(maxWidth: .infinity, alignment: .leading)
             }
         }.padding(.horizontal, 12).padding(.bottom, 12).padding(.top, 8)
+
     }
 
     private func menuKey(_ key: UInt16) -> Bool {
@@ -421,7 +459,7 @@ struct TopicAskPanel: View {
 
     private func newChat() {
         focus = .ask
-        guard !busy, !links.presented, !map.messages.isEmpty || controller.askFailure != nil || controller.pendingHide != nil || controller.mapProposal != nil || controller.moduleProposal != nil || !controller.sources.isEmpty || !controller.askFiles.isEmpty || !controller.cancelledTurns.isEmpty else { return }
+        guard !busy, !links.presented, !map.messages.isEmpty || controller.askFailure != nil || controller.pendingHide != nil || controller.moduleProposal != nil || !controller.sources.isEmpty || !controller.askFiles.isEmpty || !controller.cancelledTurns.isEmpty else { return }
         controller.newChat(app)
     }
 

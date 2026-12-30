@@ -15,6 +15,7 @@ public struct AIRequest: Codable, Equatable, Sendable {
     public var prompt: String
     public var systemPrompt: String
     public var chatSnapshot: ChatSnapshot? = nil
+    var noteModuleID: UUID? = nil
     public var pdf: Data?
     public var workingDirectory: URL
     /// Background operations can use a more specific contract than the job kind's default.

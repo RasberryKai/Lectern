@@ -113,7 +113,7 @@ private extension LibrarySQLite {
     }
 }
 
-private extension TopicMap {
+extension TopicMap {
     func withoutDeletedLecture(_ id: UUID) -> TopicMap {
         let currentAffected = readings[id] != nil || contents.topics.contains { topic in
             topic.parts.contains { part in part.sources.contains { $0.lectureID == id } }

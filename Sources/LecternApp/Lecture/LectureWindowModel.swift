@@ -110,7 +110,6 @@ final class LectureWindowModel {
     var enlargedPage: Int? = nil
     var sourceIndex = 0
     var dismissedJobIDs: Set<UUID> = []
-    var proposeResult: String? = nil
     let isStudyChat: Bool
     var studySolveContext: String? = nil
     var studyChatStarted: ((UUID) -> Void)?
@@ -777,10 +776,10 @@ final class LectureWindowModel {
         }
     }
 
-    /// The running Ask/Distil job on a thread, if any, for streaming display.
+    /// The running answer on a thread, if any, for streaming display.
     func runningConversationJob(page: Int) -> Job? {
         guard let thread = thread(page: page) else { return nil }
-        return runningJobs.first { $0.threadID == thread.id && ($0.kind == .ask || $0.kind == .chat || $0.kind == .distil) }
+        return runningJobs.first { $0.threadID == thread.id && ($0.kind == .ask || $0.kind == .chat) }
     }
 
     func undoChatEdits(jobID: UUID) async {
@@ -798,35 +797,6 @@ final class LectureWindowModel {
             app.backgroundChats.undo(jobID, in: ref)
         }
         syncEditor()
-        app.scheduleReload()
-    }
-
-    func updateLearningPoint(page: Int, pointID: UUID, text: String? = nil, included: Bool? = nil) async {
-        guard !readOnly, let threadID = thread(page: page)?.id else { return }
-        // Change only this point inside a store mutation, so an answer landing meanwhile survives.
-        await run {
-            _ = try await app.store.updateLecture(moduleID: ref.moduleID, lectureID: ref.lectureID) { lecture in
-                guard let t = lecture.threads.firstIndex(where: { $0.id == threadID }),
-                      let p = lecture.threads[t].learningPoints.firstIndex(where: { $0.id == pointID }) else { return }
-                if let text { lecture.threads[t].learningPoints[p].text = text }
-                if let included { lecture.threads[t].learningPoints[p].included = included }
-            }
-            try await session.refresh()
-        }
-    }
-
-    func proposeUpdates(page: Int) async {
-        guard !readOnly else { return }
-        await run {
-            try await flushAllThrowing()
-            let result = try await app.runner.proposeUpdates(moduleID: ref.moduleID, lectureID: ref.lectureID, page: page, backend: backend, model: model)
-            try await session.refresh()
-            var parts: [String] = []
-            if !result.jobIDs.isEmpty { parts.append("Revising \(Format.count(result.jobIDs.count, "card")).") }
-            if !result.skippedCardIDs.isEmpty { parts.append("\(Format.count(result.skippedCardIDs.count, "card")) skipped: a proposal or revision is already pending.") }
-            if !result.failures.isEmpty { parts.append("\(result.failures.count) could not start: \(result.failures.values.first ?? "")") }
-            proposeResult = parts.isEmpty ? "No cards on this slide to update." : parts.joined(separator: " ")
-        }
         app.scheduleReload()
     }
 

@@ -295,7 +295,7 @@ struct LibraryMCPProcessTests {
         let catalog = try await request("tools/list")
         let tools = try #require(catalog["tools"] as? [[String: Any]])
         #expect(Set(tools.compactMap { $0["name"] as? String }) == [
-            "app_info", "get_study_overview", "get_module_settings", "update_module_settings",
+            "app_info", "get_study_overview", "get_module_notes", "add_module_notes", "get_module_settings", "update_module_settings",
             "get_custom_study_settings", "update_custom_study_settings",
             "get_topic_map", "get_topic_theme", "get_topic",
             "list_modules", "get_module", "search_module", "read_lecture", "lecture_pdfs"
@@ -462,14 +462,18 @@ struct LibraryMCPProcessTests {
             let replaced = try await patch(revision, change)
             #expect(replaced["isError"] as? Bool == true)
             token = try #require(reread["readToken"] as? String)
-            let edit = try payload(await patch(revision, ["instructions": "Practice with simple examples.",
-                                                         "studyOverrides": ["newCardLimit": 8]]))
+            let instructionWrite = try await patch(revision, ["instructions": "Practice with simple examples.",
+                                                              "studyOverrides": ["newCardLimit": 8]])
+            #expect(instructionWrite["isError"] as? Bool == true)
+            let afterDenied = try payload(await tool("get_module_settings", moduleArgs))
+            token = try #require(afterDenied["readToken"] as? String)
+            let edit = try payload(await patch(revision, ["studyOverrides": ["newCardLimit": 8]]))
             #expect((edit["studyOverrides"] as? [String: Any])?["newCardLimit"] as? Int == 8)
-            #expect(edit["instructions"] as? String == "Practice with simple examples.")
+            #expect(edit["instructions"] as? String == "SYNTHETIC MODULE INSTRUCTIONS")
             let stale = try await patch(revision, ["studyOverrides": ["newCardLimit": 9]])
             #expect(stale["isError"] as? Bool == true)
             let saved = try await store.loadModule(moduleID: module.id)
-            #expect(saved.instructions == "Practice with simple examples.")
+            #expect(saved.instructions == "SYNTHETIC MODULE INSTRUCTIONS")
             #expect(saved.plannedLectureCount == 3)
             #expect(saved.examDate == (try ExamDate(year: 2027, month: 2, day: 12)))
             let currentRevision = try #require(edit["revision"] as? String)
@@ -574,6 +578,13 @@ struct LibraryMCPProcessTests {
             let reply = try await call(name, args)
             return try #require(reply["structuredContent"] as? [String: Any])
         }
+        try await save(map)
+        // Established groups retain their visible members even below the
+        // creation threshold. Test a genuinely flat map separately.
+        let filtered = try await read("get_topic_theme", ["theme_id": themeID.uuidString])
+        #expect(filtered["topic_count"] as? Int == 1)
+        #expect((filtered["topics"] as? [[String: Any]])?.first?["topic_id"] as? String == topicID.uuidString)
+        map.contents.themes = nil
         try await save(map)
         let flat = try await read("get_topic_map")
         #expect(flat["has_themes"] as? Bool == false)

@@ -79,6 +79,7 @@ public enum JobActivity: Equatable, Sendable {
     case waitingForProvider
     case thinking
     case writing
+    case noting
     case loading(ContextRef)
     case reading(ContextRef)
     case provided(ContextRef)
@@ -96,6 +97,7 @@ public enum JobActivity: Equatable, Sendable {
         switch stage {
         case "Sending", "Starting Claude", "Starting Codex": self = .waitingForProvider
         case "Writing": self = .writing
+        case "Noting this down": self = .noting
         case "Reading uploaded images…": self = .images
         case "Read pasted text": self = .pastedText
         case "Searching sources…": self = .searchingSources
@@ -158,7 +160,7 @@ public actor JobRunner {
     var progress: [UUID: JobProgress] = [:]
     private var subscribers: [UUID: AsyncStream<JobProgress>.Continuation] = [:]
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
-    /// Background chat distillations run one at a time per chat, so two triggers never save the same point twice.
+    /// Background chat distillations run one at a time per module so repeated wishes can span chats.
     var distilChains: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
 
     public init(store: LibraryStore, providers: [any AIProvider], pdfExporter: any PDFSnapshotExporting = PDFExporter(),
@@ -335,7 +337,7 @@ public actor JobRunner {
         pages = Array(Set(pages)).sorted()
         guard pages.count <= 100 else { throw AIError.limit("v1 supports up to 100 slides per call. Reduce the selected context.") }
         guard pages.allSatisfy({ $0 > 0 && $0 <= initial.pageCount }) else { throw AIError.configuration("Repair invalid source slide links before sending this request.") }
-        let rules = kind == .generate || kind == .revise ? try await store.loadRules() : ""
+        let rules = try await store.loadRules()
         let references = kind == .generate
             ? try await store.selectedReferences(supportingSources, excludingLectureID: lectureID) : []
         var supportingFiles = supportingFiles
@@ -399,7 +401,7 @@ public actor JobRunner {
             pdf = try Data(contentsOf: destination)
         }
         try Task.checkCancellation()
-        let pointIDs = (initial.learningPoints + initial.threads.flatMap(\.learningPoints)).filter { $0.included && $0.pages.contains(where: pages.contains) }.map(\.id)
+        let pointIDs: [UUID] = []
         var request = AIRequest(jobID: job.id, kind: kind, model: resolvedModel, prompt: prompt, pdf: pdf, workingDirectory: directory)
         let images = kind == .generate ? try supportingFiles.compactMap { try $0.freezeImage(in: directory) } : []
         if !images.isEmpty { request.generationImages = images }
@@ -547,12 +549,9 @@ public actor JobRunner {
         }
     }
     private func run(_ work: Work) async {
-        var autoDistilAnchor: Int?
         var chatSucceeded = false
-        var executionTrace: AIInteractionTrace?
         do {
             try await AIDiagnostics.withTrace(request: work.request, backend: work.job.backend) { trace in
-                executionTrace = trace
                 do {
                     trace.record("job_execution_started", ["jobKind": work.job.kind.rawValue])
                     trace.phase("provider_execution")
@@ -585,7 +584,7 @@ public actor JobRunner {
                         try await landLectureChat(work, response: response, trace: trace)
                         chatSucceeded = response.question == nil
                     } else {
-                        autoDistilAnchor = try await land(work, response: response, trace: trace)
+                        _ = try await land(work, response: response, trace: trace)
                     }
                     trace.record("job_landed", ["state": JobState.succeeded.rawValue])
                     emit(moduleID: work.moduleID, lectureID: work.lectureID, jobID: work.job.id, event: .stage("Succeeded"))
@@ -644,15 +643,6 @@ public actor JobRunner {
         if chatSucceeded, !Task.isCancelled, let chatID = work.job.threadID {
             enqueueChatDistillation(ChatDistillationRequest(moduleID: work.moduleID, lectureID: work.lectureID, chatID: chatID,
                 backend: work.job.backend, model: work.job.model, trigger: .answer(jobID: work.job.id)))
-        }
-        if let anchor = autoDistilAnchor {
-            do { _ = try await distil(moduleID: work.moduleID, lectureID: work.lectureID, anchorPage: anchor, backend: work.job.backend, model: work.job.model) }
-            catch {
-                executionTrace?.record("automatic_distil_enqueue_failed", ["error": error.localizedDescription])
-                let logPath = executionTrace.flatMap(diagnosticLogPath)
-                let suffix = logPath.map { "\nAI diagnostics: \($0)" } ?? ""
-                emit(moduleID: work.moduleID, lectureID: work.lectureID, jobID: work.job.id, event: .stage("Succeeded"), warning: "Answer saved; learning-point extraction could not start: \(error.localizedDescription)\(suffix)")
-            }
         }
         schedule()
     }

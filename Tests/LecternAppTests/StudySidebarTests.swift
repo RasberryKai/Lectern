@@ -28,7 +28,7 @@ private actor DelayedStudyProvider: AIProvider {
     }
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
-        guard request.kind == .chat else { return AIResponse(content: #"{"learningPoints":[],"summary":""}"#) }
+        guard request.kind == .chat else { return AIResponse(content: #"{"summary":"","scope":"none","wish":"","earlierID":null}"#) }
         requests.append(request)
         onEvent(.text("One partial reply"))
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))

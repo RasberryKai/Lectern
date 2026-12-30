@@ -33,6 +33,8 @@ import SwiftUI
     var total = 0
     var generating = false
     var working = false
+    var readingFile: FileReadingState?
+    var fileTask: Task<Void, Never>?
     /// Keep imports attached to their module when the student navigates away.
     struct PracticeBatch {
         let items: [PracticeImportItem]
@@ -77,7 +79,6 @@ import SwiftUI
     }
     private var questionDrafts: [UUID: QuestionDraft] = [:]
     var askFiles: [MapAttachment] = []
-    private(set) var mapProposal: MapProposal?
     private(set) var moduleProposal: ModuleProposal?
     var draftSources: ChatSources?
     var sources: ChatSources { draftSources ?? workspace.conversation.linkedSources ?? ChatSources() }
@@ -110,14 +111,6 @@ import SwiftUI
     }
     private(set) var cancelledTurns: [Int: [String]] = [:]
     private(set) var sentFiles: [Int: [MapAttachment]] = [:]
-
-    func cancelProposal(_ id: UUID) {
-        guard let proposal = mapProposal, proposal.id == id else { return }
-        let index = workspace.conversation.messages.count
-        cancelledTurns[index, default: []].append(proposal.question)
-        sentFiles[index] = nil
-        mapProposal = nil
-    }
 
     private func rememberAttachments(_ files: [MapAttachment]) {
         let index = workspace.conversation.messages.count
@@ -162,7 +155,6 @@ import SwiftUI
         sentFiles = [:]
         askFiles = []
         askFileError = nil
-        mapProposal = nil
         moduleProposal = nil
         moduleChangeError = nil
         draftSources = nil
@@ -170,13 +162,6 @@ import SwiftUI
         pendingHide = nil
     }
 
-    func applyProposal(_ app: AppModel, id: UUID) {
-        guard let proposal = mapProposal, proposal.id == id, !working, !generating else { return }
-        mapProposal = nil
-        update(app) {
-            try await app.runner.applyMapProposal(proposal, backend: app.settings.backend, model: app.settings.selectedModel)
-        }
-    }
     private(set) var asking: String?
     private(set) var askStep = TopicMapAskStep.searching
     private(set) var moduleActivity = ModuleWorkProgress()
@@ -196,7 +181,11 @@ import SwiftUI
         Task {
             guard let value = try? await app.store.workspace(moduleID), value.revision >= workspace.revision else { return }
             workspace = value
-            if app.topicRecoveryComplete && workspace.map != nil { generate(app) }
+            guard fileTask == nil, app.topicRecoveryComplete else { return }
+            if workspace.map != nil { generate(app) }
+            else if app.selection == .module(moduleID) && !workspace.canRestoreMap && rows.contains(where: { !$0.isArchived && $0.pageCount > 0 }) {
+                generate(app, selection: workspace.excluded)
+            }
         }
     }
 
@@ -558,7 +547,6 @@ import SwiftUI
         guard chat.pendingQuestion?.id == answer?.questionID || (answer != nil && answer == chat.submittedAnswer) else { return }
         guard !working && !generating && !importingAskFiles else { return }
         // Sending a new message supersedes the preview. A late click must never resolve a newer card.
-        if let proposal = mapProposal { cancelProposal(proposal.id) }
         if let proposal = moduleProposal { cancelModuleChange(proposal.id) }
         moduleChangeError = nil
         let linked = overview ? (answer == nil ? sources : chat.linkedSources ?? ChatSources()) : nil
@@ -604,8 +592,11 @@ import SwiftUI
                 }
                 switch result {
                 case .answer(let value): if value.revision >= workspace.revision { workspace = value }
-                case .proposal(let proposal): mapProposal = proposal
-                case .module(let proposal): moduleProposal = proposal
+                case .proposal(let proposal):
+                    workspace = try await app.runner.applyMapProposal(proposal, backend: app.settings.backend, model: app.settings.selectedModel)
+                case .module(let proposal):
+                    if proposal.noteReceipt != nil { workspace = try await app.store.workspace(moduleID) }
+                    moduleProposal = proposal
                 case .clarify(let hide): pendingHide = hide
                 }
             } catch {
@@ -689,36 +680,32 @@ struct TopicMapLine: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: TopicController
     let count: Int
-
+    private var topics: [TopicMap.Topic] { controller.workspace.map?.topics.filter { !$0.hidden } ?? [] }
+    private var summary: PracticeProgress.Summary {
+        PracticeProgress(workspace: controller.workspace, linked: controller.catalog).summary(topics.map(\.id))
+    }
     private var subtitle: String {
         if controller.generating {
-            guard let scan = controller.scan else { return "Updating the topic map. You can keep working." }
-            let topics = Format.count(scan.topics, "topic")
-            if scan.sorting != nil { return "Merging duplicates and sorting \(topics) into themes. You can keep working." }
-            let found = controller.done > 0 || scan.topics > 0 ? " \(topics) so far." : ""
-            return "Reading \(controller.reading).\(found) You can keep working."
+            if controller.scan?.sorting != nil { return "Sorting your topics into themes." }
+            return controller.reading.isEmpty ? "Updating your topic map." : "Reading \(controller.reading)."
         }
-        if let map = controller.workspace.map {
-            let source = map.lectureCount < count ? "\(map.lectureCount) of \(Format.count(count, "lecture"))" : Format.count(map.lectureCount, "lecture")
-            return "\(Format.count(map.topics.filter { !$0.hidden }.count, "topic")) from \(source)."
+        guard controller.workspace.map != nil else {
+            return count == 0 ? "Starts when you add your first lecture." : "Lectern is building your topic map from your lectures."
         }
-        if count == 0 { return "Add your lecture PDFs below first. Then Lectern can generate the topic map from them." }
-        return "Lectern reads your \(Format.count(count, "lecture")) and lists everything you need to be able to do, topic by topic."
+        let progress = "\(summary.solid) of \(summary.total) topics solid."
+        let evidence = controller.workspace.map?.evidence ?? []
+        let exams = controller.workspace.files.filter { $0.kind == .exam }
+        let ranked = exams.map { file -> (PracticeFile, Int) in
+            let skills = Set(evidence.filter { $0.fileID == file.id }.compactMap(\.partID))
+            return (file, topics.filter { $0.visibleSkills.contains { skills.contains($0.id) } }.count)
+        }.sorted { $0.1 > $1.1 }
+        guard let (exam, tested) = ranked.first, tested > 0 else { return progress }
+        return progress + " \(tested) came up in \(exam.name)."
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if let scan = controller.scan {
-                TopicMapViewer(scan: scan, store: app.store)
-                    .task(id: scan.finished) {
-                        guard let end = scan.finished else { return }
-                        if !reduceMotion {
-                            try? await Task.sleep(for: .seconds(max(0, 0.9 + end.timeIntervalSinceNow)))
-                        }
-                        if !Task.isCancelled { controller.dismissScan(end) }
-                    }
-            }
-            VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .top, spacing: 20) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("Topic map").font(Theme.heading(20))
                 if controller.workspace.canRestoreMap && !controller.generating {
                     HStack(spacing: 8) {
@@ -726,30 +713,32 @@ struct TopicMapLine: View {
                         Button("Undo") { controller.restore(app) }.buttonStyle(LinkButtonStyle()).disabled(controller.working)
                     }
                 } else {
-                    Text(subtitle).font(Theme.body).monospacedDigit().lineSpacing(4).foregroundStyle(Theme.quiet)
+                    Text(subtitle).font(.system(size: 13.5)).monospacedDigit().foregroundStyle(Theme.quiet)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if controller.generating {
+                    Text("\(controller.done) of \(controller.total) lectures read").font(Theme.small).foregroundStyle(Theme.quiet)
+                    ProgressBar(value: Double(controller.done), total: Double(controller.total), tone: .ai).frame(maxWidth: 240).padding(.top, 8)
+                } else if controller.workspace.map != nil {
+                    PracticeBar(summary: summary).frame(maxWidth: 240).padding(.top, 8)
                 }
                 if let error = controller.error {
                     Text(error).font(Theme.small).foregroundStyle(Theme.bad)
-                    if controller.workspace.map != nil {
-                        Button("Try again") { controller.generate(app) }.buttonStyle(LinkButtonStyle())
-                    }
+                    Button("Try again") { controller.generate(app) }.buttonStyle(LinkButtonStyle())
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if controller.generating {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("\(controller.done) of \(controller.total) lectures read").font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
-                    ProgressBar(value: Double(controller.done), total: Double(controller.total), tone: .ai)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: controller.done)
-                }.frame(width: 260).padding(.horizontal, 32)
                 Button("Stop") { controller.stop() }.buttonStyle(SecondaryButtonStyle())
             } else if controller.workspace.map != nil {
-                Button("Open topic map") { app.topicModuleID = controller.moduleID }.buttonStyle(PrimaryButtonStyle(size: .lg))
-            } else if count > 0 {
-                Button("Generate topic map") { app.choosingTopicLectures = controller.moduleID }
-                    .buttonStyle(PrimaryButtonStyle(size: .lg)).disabled(controller.working)
+                Button("Open") { app.topicModuleID = controller.moduleID }.buttonStyle(SecondaryButtonStyle())
             }
-        }.padding(.horizontal, 28).padding(.vertical, 8).frame(minHeight: 100)
+        }.padding(.horizontal, 28).padding(.vertical, 20)
             .disabled(app.isArchived(controller.moduleID))
+            .task(id: controller.scan?.finished) {
+                guard let end = controller.scan?.finished else { return }
+                if !reduceMotion { try? await Task.sleep(for: .seconds(max(0, 0.9 + end.timeIntervalSinceNow))) }
+                if !Task.isCancelled { controller.dismissScan(end) }
+            }
     }
 }
 

@@ -55,7 +55,7 @@ struct PracticeScreen: View {
                 } else {
                     ScrollView {
                         PracticeSummary(session: session, progress: PracticeProgress(workspace: controller.workspace, linked: controller.catalog),
-                                        more: restart.map { action in { action(session.scope) } }, close: close)
+                                        controller: controller, more: restart.map { action in { action(session.scope) } }, close: close)
                             .frame(maxWidth: 760).padding(.horizontal, 28).padding(.top, 38).padding(.bottom, 24)
                             .frame(maxWidth: .infinity)
                     }

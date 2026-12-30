@@ -85,10 +85,14 @@ extension LibraryStore {
         try overrides.applying(to: preferences.defaults).validated()
         let allLectures = try lectures()
         let deck = StudyDeck(module: module, lectures: allLectures.filter { !$0.isArchived },
-                             memory: Self.studyMemory(in: allLectures, journal: journal.state),
+                             memory: try practiceMemory(module.id, Self.studyMemory(in: allLectures, journal: journal.state)),
                              overrides: overrides, introducedToday: count,
                              seenSolveCases: journal.state.seenSolveCases ?? [:])
         return (deck, count)
+    }
+
+    private func practiceMemory(_ moduleID: UUID, _ memory: [UUID: StudyMemoryState]) throws -> [UUID: StudyMemoryState] {
+        try sqlite?.workspace(moduleID).practice?.returningCards(memory) ?? memory
     }
 
     private func studyLectures(in module: Module, versions: [LibraryRowCache.FileVersion?],
@@ -118,7 +122,7 @@ extension LibraryStore {
             let today = StudyCatalog.studyDay(at: now, timeZone: timeZone)
             let lectures = try lectureListUnlocked(in: module)
             let deck = StudyDeck(module: module, lectures: lectures,
-                                 memory: Self.studyMemory(in: lectures, journal: journal.state), overrides: overrides,
+                                 memory: try practiceMemory(moduleID, Self.studyMemory(in: lectures, journal: journal.state)), overrides: overrides,
                                  introducedToday: journal.state.introductions[today, default: 0])
             return try deck.askFlashcard(lectureID: lectureID, sourcePage: sourcePage, now: now, timeZone: timeZone) {
                 try studyIntroductionBlockedReason(moduleID: moduleID, today: today, introducedHere: deck.introducedToday,
@@ -244,10 +248,11 @@ extension LibraryStore {
                 throw LibraryError.invalid("This card no longer contains the solve exercise.")
             }
             let previous = journal.state.memory(for: entry.id, studyScheduleID: entry.card.studyScheduleID)
-            guard previous == entry.memory else {
+            let effective = try previous.flatMap { try practiceMemory(entry.moduleID, [entry.id: $0])[entry.id] }
+            guard effective == entry.memory else {
                 throw LibraryError.invalid("This card's schedule changed. Restart the session to use its latest schedule.")
             }
-            guard permitEarly || previous.map({ $0.due <= now }) != false else {
+            guard permitEarly || effective.map({ $0.due <= now }) != false else {
                 throw LibraryError.invalid("This card is not yet due.")
             }
             guard now.timeIntervalSinceReferenceDate.isFinite, answeringTime.isFinite, answeringTime >= 0,

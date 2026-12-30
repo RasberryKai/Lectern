@@ -216,6 +216,8 @@ public struct MapProposal: Sendable, Identifiable {
     let candidate: TopicMap
     public let question: String
     public let lines: [String]
+    var noteEdits: [ModuleNoteEdit] = []
+    var expectedNotes: [ModuleNote] = []
 }
 
 public enum MapTurn: Sendable {

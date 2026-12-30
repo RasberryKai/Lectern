@@ -267,7 +267,7 @@ private actor ActivityFixtureProvider: AIProvider {
     var attemptCount: Int { attempts.count }
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
-        guard request.kind == .chat else { return AIResponse(content: #"{"learningPoints":[]}"#) }
+        guard request.kind == .chat else { return AIResponse(content: #"{"summary":"","scope":"none","wish":"","earlierID":null}"#) }
         let (events, continuation) = AsyncStream<AIEvent>.makeStream()
         attempts.append(continuation)
         for await event in events { onEvent(event) }

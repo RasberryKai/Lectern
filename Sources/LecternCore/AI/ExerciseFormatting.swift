@@ -199,7 +199,7 @@ extension JobRunner {
             \(batch.draft)
             """
             await progress(workspace, n + 1, batches.count)
-            let report = try await moduleRequest(Report.self, backend: backend, model: model, prompt: prompt, schema: schema,
+            let report = try await moduleRequest(Report.self, backend: backend, model: model, prompt: prompt, moduleID: moduleID, schema: schema,
                                                  pdf: attachment.pdf)
             guard report.checks.map(\.number) == batch.indices.map({ $0 + 1 }) else {
                 throw AIError.invalidResponse("Incomplete or reordered review. The indexed questions are safe.")

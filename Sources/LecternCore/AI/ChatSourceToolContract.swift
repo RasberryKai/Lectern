@@ -252,6 +252,10 @@ final class ChatSourceProgressTracker: @unchecked Sendable {
               let blocks = message["content"] as? [[String: Any]] else { return }
         for block in blocks where block["type"] as? String == "tool_use" {
             guard let name = block["name"] as? String else { continue }
+            if ModuleNotesTool.matches(name) {
+                onEvent(.stage("Noting this down"))
+                onEvent(.moduleActivity(.noting))
+            }
             if let input = block["input"] as? [String: Any], let activity = lookup?.activity(for: name, arguments: input) {
                 onEvent(.moduleActivity(activity))
             }

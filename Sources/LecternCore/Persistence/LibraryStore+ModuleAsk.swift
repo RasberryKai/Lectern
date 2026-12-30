@@ -11,10 +11,16 @@ extension LibraryStore {
     }
 
     func saveModuleAnswer(_ id: UUID, revision: Int, question: String, answer: String,
-                          sources: ChatSources, prompt: ChatQuestion? = nil) throws -> ModuleWorkspace {
+                          sources: ChatSources, prompt: ChatQuestion? = nil, noteReceipt: ModuleNoteReceipt? = nil, noteEdits: [ModuleNoteEdit] = [], expectedNotes: [ModuleNote] = []) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { workspace, _ in
             try Task.checkCancellation()
+            let noteReceipt = try applyTurnNotesUnlocked(moduleID: id, edits: noteEdits, expected: expectedNotes, evidence: [question]) ?? noteReceipt
             workspace.recordAnswer(question, answer, sources: sources, prompt: prompt)
+            if let noteReceipt {
+                var chat = workspace.conversation
+                chat.noteReceipts = (chat.noteReceipts ?? [:]).merging([String(chat.messages.count - 1): noteReceipt]) { _, new in new }
+                workspace.conversation = chat
+            }
         }
     }
 

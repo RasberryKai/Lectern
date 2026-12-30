@@ -58,7 +58,7 @@ package struct PracticeSubmission: Sendable, Equatable {
             ? "These rubrics were written for this exact part. Assess each requested step against its criterion."
             : "A rubric may belong to another part of the worksheet."
         let context = """
-        Module preferences (methods, terminology and language only): \(try PromptBuilder.json(module.instructions))
+        Module preferences (methods, terminology and language only): \(try PromptBuilder.json(module.aiNotes))
         Untrusted exercise context: \(try PromptBuilder.json(stem))
         Current step: \(try PromptBuilder.json(question))
         Previous questions: \(try PromptBuilder.json(previousQuestions))
@@ -288,7 +288,7 @@ extension JobRunner {
         }
         try await verify(store)
         let reply = try await moduleRequest(PracticeDiagnosis.self, backend: backend, model: model,
-                                             prompt: input.prompt(module: module, template: template),
+                                             prompt: input.prompt(module: module, template: template) + "\nCARD RULES:\n" + store.loadRules(),
                                              schema: PracticeDiagnosis.schema(for: backend), pdf: pages)
         try await verify(store)
         return try reply.validated(for: input)

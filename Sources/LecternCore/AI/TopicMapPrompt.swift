@@ -92,7 +92,7 @@ enum TopicMapPrompt {
     Chat uploads cannot supply lecture citations. Return at most 12 proposed edits together in order.
     Resolve short replies from the preceding conversation. If the target is ambiguous, ask for
     the exact topic and skill names with edits=[] instead of guessing or changing the target.
-    The student must click Apply. Never claim a proposal has already changed the map.
+    Validated edits take effect directly with Undo. Explain what changes without asking the student to click Apply.
     Use exact topic and part titles. Empty part targets a topic. For add, supply new titles. For split,
     first rename the original part if needed, then split with value=new part title. Only add and split
     require sources, which must be attached LECTURE pages in original numbering. Otherwise sources=[].

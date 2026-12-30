@@ -145,10 +145,17 @@ struct PracticeRunList: View {
 }
 
 struct PracticeSummary: View {
+    @Environment(AppModel.self) private var app
     let session: PracticeSession
     let progress: PracticeProgress
+    let controller: TopicController
     let more: (() -> Void)?
     let close: () -> Void
+    @State private var loadingReturns = false
+    @State private var returnError: String?
+    @State private var changingReturns = Set<UUID>()
+
+    private var returns: [PracticeReturn] { controller.workspace.practice?.returns(for: session.id) ?? [] }
 
     var body: some View {
         let run = PracticeRun(session: session)
@@ -176,6 +183,7 @@ struct PracticeSummary: View {
                 }
             }
             PracticeRunList(run: run)
+            if !returns.isEmpty || loadingReturns || returnError != nil { comesBack }
             HStack(spacing: 8) {
                 Spacer()
                 if let more { Button("Practice more", action: more).buttonStyle(SecondaryButtonStyle(size: .lg)) }
@@ -184,5 +192,88 @@ struct PracticeSummary: View {
                 }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)
             }
         }.padding(.horizontal, 34).padding(.top, 30).padding(.bottom, 24).panel(padding: 0)
+            .task(id: session.id) { await loadReturns() }
+    }
+
+    private var comesBack: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Comes back").font(Theme.heading(16))
+            ForEach(Array(returns.enumerated()), id: \.element.id) { index, item in
+                returnRow(item).padding(.vertical, 14)
+                    .overlay(alignment: .top) { if index > 0 { Divider() } }
+            }
+            if loadingReturns {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking what comes back").font(Theme.small).foregroundStyle(Theme.quiet)
+                }.padding(.vertical, 10)
+            }
+            if let returnError {
+                Text(returnError).font(Theme.small).foregroundStyle(Theme.bad)
+                Button("Try again") { Task { await loadReturns() } }.buttonStyle(LinkButtonStyle(size: .sm)).disabled(loadingReturns)
+            }
+        }.padding(.top, 20).overlay(alignment: .top) { Divider() }
+    }
+
+    private func returnRow(_ item: PracticeReturn) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 20) {
+                returnText(item).frame(maxWidth: .infinity, alignment: .leading)
+                returnAction(item).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                returnText(item)
+                returnAction(item)
+            }
+        }
+    }
+
+    private func returnText(_ item: PracticeReturn) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(item.title).font(.system(size: 14, weight: .medium))
+                .foregroundStyle(item.skipped ? Theme.faint : Theme.ink)
+                .strikethrough(item.skipped)
+            Text(item.reason).font(Theme.body).foregroundStyle(item.skipped ? Theme.faint : Theme.quiet)
+                .strikethrough(item.skipped)
+        }.fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func returnAction(_ item: PracticeReturn) -> some View {
+        HStack(spacing: 12) {
+            if !item.skipped {
+                Text(item.cardID == nil ? "New question, next practice" : "Card, today")
+                    .font(.system(size: 14)).foregroundStyle(Theme.ink)
+            }
+            Button(item.skipped ? "Undo" : "Skip it") { toggleReturn(item) }
+                .buttonStyle(LinkButtonStyle(color: Theme.quiet))
+                .disabled(changingReturns.contains(item.id))
+        }
+    }
+
+    private func loadReturns() async {
+        guard !loadingReturns else { return }
+        loadingReturns = true; returnError = nil
+        defer { loadingReturns = false }
+        do {
+            let workspace = try await app.runner.practiceRecap(moduleID: controller.moduleID, sessionID: session.id,
+                tasks: session.tasks, backend: app.settings.backend, model: app.settings.selectedModel)
+            if workspace.revision >= controller.workspace.revision { controller.workspace = workspace }
+            await app.refreshStudy()
+        } catch {
+            if !Task.isCancelled { returnError = error.localizedDescription }
+        }
+    }
+
+    private func toggleReturn(_ item: PracticeReturn) {
+        guard changingReturns.insert(item.id).inserted else { return }
+        Task {
+            defer { changingReturns.remove(item.id) }
+            do {
+                let workspace = try await app.store.skipPracticeReturn(moduleID: controller.moduleID, id: item.id, skipped: !item.skipped)
+                if workspace.revision >= controller.workspace.revision { controller.workspace = workspace }
+                returnError = nil
+                await app.refreshStudy()
+            } catch { returnError = error.localizedDescription }
+        }
     }
 }

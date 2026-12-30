@@ -16,6 +16,14 @@ extension LibrarySQLite {
             module.archivedAt.map { .real($0.timeIntervalSinceReferenceDate) } ?? .null
         ])
         try saveLook(module.look, id: module.id)
+        try saveKnowledge(module)
+    }
+
+    func saveKnowledge(_ module: Module) throws {
+        try execute("""
+            INSERT INTO module_knowledge(module_id,payload) VALUES (?,?)
+            ON CONFLICT(module_id) DO UPDATE SET payload=excluded.payload
+            """, [.text(module.id.uuidString), .blob(try JSONEncoder().encode(module.knowledge))])
     }
 
     func saveModuleOrder(_ module: Module) throws {
@@ -48,6 +56,9 @@ extension LibrarySQLite {
         if let look = try rows("SELECT appearance FROM module_workspace WHERE module_id=?", binding, map: {
             try JSONDecoder().decode(ModuleLook.self, from: $0.data(0))
         }).first { module.look = look }
+        if let knowledge = try rows("SELECT payload FROM module_knowledge WHERE module_id=?", binding, map: {
+            try JSONDecoder().decode(ModuleKnowledge.self, from: $0.data(0))
+        }).first { module.knowledge = knowledge }
         let order = try rows("SELECT lecture_id, slot FROM lecture_order WHERE module_id = ? ORDER BY ordinal", binding) {
             (try $0.id(0), $0.isNull(1) ? nil : $0.int(1))
         }

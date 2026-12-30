@@ -61,7 +61,9 @@ package struct ModulePractice: Sendable {
         }
         guard scheduling == .spaced else {
             let done = catalog.completion(for: record).finished
-            unseen = candidates.filter { !done.contains($0.id) }
+            let returning = record?.nextSkills ?? []
+            let fresh = candidates.filter { !done.contains($0.id) }
+            unseen = fresh.filter { returning.contains($0.skill) } + fresh.filter { !returning.contains($0.skill) }
             repeatOrder = []
             reviews = []
             return

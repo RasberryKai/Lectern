@@ -105,6 +105,8 @@ final class AppModel {
         didSet { UserDefaults.standard.set(adhdModeActivity.rawValue, forKey: "lectern.adhdModeActivity") }
     }
     var showNewModule = false
+    var pendingPracticeTopicID: UUID?
+    var notesModuleID: UUID?
     var settingsModuleID: UUID? = nil
     var topicModuleID: UUID?
     var choosingTopicLectures: UUID?
@@ -706,13 +708,6 @@ final class AppModel {
             }
         }
         try await store.exportModule(moduleID: moduleID, contents: contents, to: url)
-    }
-
-    func saveInstructions(moduleID: UUID, instructions: String) async throws {
-        var module = try await store.loadModule(moduleID: moduleID)
-        module.instructions = instructions
-        try await store.updateModule(module)
-        try await reloadNow()
     }
 
     /// One PDF imports straight away. Two or more open the import sheet, which merges them into one lecture.

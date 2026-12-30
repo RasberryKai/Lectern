@@ -386,6 +386,7 @@ extension ChatWorkHint {
         func name(_ ref: ContextRef) -> String { sourceName(ref, cardNumbers: cardNumbers) }
         switch step {
         case .waitingForProvider: return "Contacting your AI provider"
+        case .noting: return "Noting this down"
         case .thinking: return "Thinking about your question"
         case .writing: return "Writing the answer"
         case .loading(let ref):
