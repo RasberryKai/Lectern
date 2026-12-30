@@ -78,99 +78,76 @@ struct TopicMapScreen: View {
         // Worked out once per update. Large maps have hundreds of parts.
         let topics = topics, extra = extra
         let topic = topics.first { $0.id == selected } ?? topics.first
-        HStack(spacing: 0) {
-            VStack(spacing: 16) {
-                HStack(alignment: .bottom, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 10) {
-                            Button { app.topicModuleID = nil } label: { Image(systemName: "chevron.left").frame(width: 8) }
-                                .buttonStyle(SecondaryButtonStyle(size: .sm)).accessibilityLabel("Back to the module")
-                            if let module = app.module(controller.moduleID) {
-                                ModuleTile(look: module.look)
-                                Text(module.name).eyebrow()
-                            }
+        ModulePage(moduleID: controller.moduleID, title: "Topic map", onBack: { app.topicModuleID = nil },
+                   asking: $asking, sidebarWidth: $sidebarWidth, screenWidth: screenWidth) {
+            Button { options.toggle() } label: {
+                Image(systemName: "ellipsis").frame(width: 10, height: ButtonSize.md.height)
+            }.buttonStyle(SecondaryButtonStyle())
+                .contentShape(Rectangle())
+                .accessibilityLabel("Topic map options")
+                .anchorPreference(key: TopicOptionsAnchor.self, value: .bounds) { $0 }
+        } content: {
+            if opening, let fileID = controller.formatting, let file = files.first(where: { $0.id == fileID }) {
+                HStack(spacing: 12) {
+                    ProgressView().controlSize(.small)
+                    Text("\(controller.checkLabel) · \(file.name)").font(Theme.body).lineLimit(1)
+                    Button("Use indexed text") { controller.stopPractice() }.buttonStyle(SecondaryButtonStyle())
+                }
+            }
+            if let error = controller.error { ErrorBanner(message: error) }
+            HStack(alignment: .top, spacing: 20) {
+                TopicIndex(topics: topics, groups: map.themes, progress: progress,
+                           targets: practiceTargets, practice: practiceAction, practiceController: app.isArchived(controller.moduleID) ? nil : controller,
+                           names: Dictionary(uniqueKeysWithValues: app.lectureRows(in: controller.moduleID).map { ($0.id, $0.name) }),
+                           current: unmatched && !extra.isEmpty ? nil : topic?.id, extra: extra.count, open: $openTheme) { id in
+                    rememberedPages = [:]
+                    preparation?.cancel()
+                    if opening { controller.stopPractice() }
+                    selected = id
+                    unmatched = id == nil
+                    hidden = false
+                    openQuestion = nil
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if controller.generating && !controller.reading.isEmpty {
+                            InlineNotice(title: "Reading \(controller.reading)…", message: "You can keep working.") {}
+                                .padding(.bottom, 24)
+                        } else if let notice = map.notice {
+                            updateNotice(notice, topic: topic)
                         }
-                        Text("Topic map").modifier(Theme.display)
-                    }
-                    Spacer()
-                    Button { options.toggle() } label: {
-                        Image(systemName: "ellipsis").frame(width: 10, height: ButtonSize.md.height)
-                    }.buttonStyle(SecondaryButtonStyle())
-                        .contentShape(Rectangle())
-                        .accessibilityLabel("Topic map options")
-                        .anchorPreference(key: TopicOptionsAnchor.self, value: .bounds) { $0 }
-                    ModuleAskButton(asking: $asking)
-                }
-                if opening, let fileID = controller.formatting, let file = files.first(where: { $0.id == fileID }) {
-                    HStack(spacing: 12) {
-                        ProgressView().controlSize(.small)
-                        Text("\(controller.checkLabel) · \(file.name)").font(Theme.body).lineLimit(1)
-                        Button("Use indexed text") { controller.stopPractice() }.buttonStyle(SecondaryButtonStyle())
-                    }
-                }
-                if let error = controller.error { ErrorBanner(message: error) }
-                HStack(alignment: .top, spacing: 20) {
-                    TopicIndex(topics: topics, groups: map.themes, progress: progress,
-                               targets: practiceTargets, practice: practiceAction, practiceController: app.isArchived(controller.moduleID) ? nil : controller,
-                               names: Dictionary(uniqueKeysWithValues: app.lectureRows(in: controller.moduleID).map { ($0.id, $0.name) }),
-                               current: unmatched && !extra.isEmpty ? nil : topic?.id, extra: extra.count, open: $openTheme) { id in
-                        rememberedPages = [:]
-                        preparation?.cancel()
-                        if opening { controller.stopPractice() }
-                        selected = id
-                        unmatched = id == nil
-                        hidden = false
-                        openQuestion = nil
-                    }
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            if controller.generating && !controller.reading.isEmpty {
-                                InlineNotice(title: "Reading \(controller.reading)…", message: "You can keep working.") {}
-                                    .padding(.bottom, 24)
-                            } else if let notice = map.notice {
-                                updateNotice(notice, topic: topic)
-                            }
-                            if unmatched && !extra.isEmpty {
-                                Text("Asked, but not in your lectures").font(Theme.heading(26)).padding(.bottom, 20)
-                                ForEach(extra.indices, id: \.self) { index in
-                                    let item = extra[index]
-                                    if let source = file(item), source.questions.indices.contains(item.question - 1) {
-                                        let question = source.questions[item.question - 1]
-                                        let open = openQuestion == index
-                                        line(question.text, type: question.type, open: open) { openQuestion = open ? nil : index }
-                                        if open {
-                                            sources("Practice material") { practiceSource(source, question: item.question) }.padding(.bottom, 18)
-                                        }
+                        if unmatched && !extra.isEmpty {
+                            Text("Asked, but not in your lectures").font(Theme.heading(26)).padding(.bottom, 20)
+                            ForEach(extra.indices, id: \.self) { index in
+                                let item = extra[index]
+                                if let source = file(item), source.questions.indices.contains(item.question - 1) {
+                                    let question = source.questions[item.question - 1]
+                                    let open = openQuestion == index
+                                    line(question.text, type: question.type, open: open) { openQuestion = open ? nil : index }
+                                    if open {
+                                        sources("Practice material") { practiceSource(source, question: item.question) }.padding(.bottom, 18)
                                     }
                                 }
-                            } else if let topic {
-                                ViewThatFits(in: .horizontal) {
-                                    HStack(alignment: .top, spacing: 16) {
-                                        Text(topic.title).font(Theme.heading(26))
-                                            .frame(minWidth: 200, idealWidth: 240, maxWidth: .infinity, alignment: .leading)
-                                        controls(topic.id, progress).fixedSize()
-                                    }
-                                    VStack(alignment: .leading, spacing: 12) {
-                                        Text(topic.title).font(Theme.heading(26))
-                                        controls(topic.id, progress)
-                                    }
-                                }.padding(.bottom, 20)
-                                topicPage(topic, progress: progress).id(topic.id)
                             }
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 40).padding(.top, 34).padding(.bottom, 44)
-                    }.id(unmatched ? nil : topic?.id).frame(maxWidth: .infinity, maxHeight: .infinity).panel(padding: 0)
-                }
-            }.padding(.horizontal, 44).padding(.vertical, 30)
-            if asking {
-                // Leaves the topic list and an open topic readable in the smallest window.
-                let maximum = max(300, min(680, screenWidth - 740))
-                let width = min(sidebarWidth, maximum)
-                PaneDivider(side: .right, width: width, maximum: maximum, defaultWidth: 360) {
-                    sidebarWidth = max(300, $0)
-                } focusChanged: { _ in
-                } collapse: { asking = false }
-                TopicAskPanel(controller: controller, map: map, topicID: unmatched && !extra.isEmpty ? nil : topic?.id).frame(width: width)
+                        } else if let topic {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(alignment: .top, spacing: 16) {
+                                    Text(topic.title).font(Theme.heading(26))
+                                        .frame(minWidth: 200, idealWidth: 240, maxWidth: .infinity, alignment: .leading)
+                                    controls(topic.id, progress).fixedSize()
+                                }
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Text(topic.title).font(Theme.heading(26))
+                                    controls(topic.id, progress)
+                                }
+                            }.padding(.bottom, 20)
+                            topicPage(topic, progress: progress).id(topic.id)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 40).padding(.top, 34).padding(.bottom, 44)
+                }.id(unmatched ? nil : topic?.id).frame(maxWidth: .infinity, maxHeight: .infinity).panel(padding: 0)
             }
+        } sidebar: {
+            TopicAskPanel(controller: controller, map: map, topicID: unmatched && !extra.isEmpty ? nil : topic?.id)
         }
         .onAppear {
             if let id = app.pendingPracticeTopicID, map.topics.contains(where: { $0.id == id }) {

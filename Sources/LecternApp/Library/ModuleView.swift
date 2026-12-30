@@ -15,7 +15,7 @@ struct ModuleView: View {
     @State private var lectureToRemove: Removal?
     @State private var asking = false
     @State private var askingAboutNotes = false
-    private var activeAsk: Binding<Bool> { showingNotes ? $askingAboutNotes : $asking }
+    @AppStorage("v2.knowledge.right") private var notesSidebarWidth = 360.0
     @AppStorage("knowledge.moveHintsShown") private var hintsShown = false
     @State private var hintStep = 0
     @State private var freshNoteIDs = Set<UUID>()
@@ -80,35 +80,39 @@ struct ModuleView: View {
         }
     }
 
-    private var content: some View {
-        HStack(spacing: 0) {
-            if showingNotes { notesPage } else { overview }
-            if activeAsk.wrappedValue && !archived { askSidebar }
+    @ViewBuilder private var content: some View {
+        if showingNotes {
+            let step: Int? = (hintStep == 1 || hintStep == 2) ? hintStep - 1 : nil
+            ModulePage(moduleID: moduleID, title: "What Lectern knows", onBack: {
+                askingAboutNotes = false
+                hintStep = 0
+                model.notesModuleID = nil
+            }, asking: $askingAboutNotes, sidebarWidth: $notesSidebarWidth, screenWidth: availableWidth) {
+                EmptyView()
+            } content: {
+                ModuleNotesView(moduleID: moduleID, messageDraft: controller.askDraft, freshNoteIDs: freshNoteIDs,
+                                hintStep: step, onAdvanceHint: advanceHint)
+            } sidebar: {
+                askPanel
+            }
+        } else {
+            HStack(spacing: 0) {
+                overview
+                if asking && !archived {
+                    PaneDivider(side: .right, width: sidebar, maximum: maximum, defaultWidth: 360) {
+                        sidebarWidth = max(300, $0)
+                    } focusChanged: { _ in } collapse: { asking = false }
+                        .ignoresSafeArea(.container, edges: .top)
+                    askPanel.frame(width: sidebar).ignoresSafeArea(.container, edges: .top)
+                }
+            }
         }
     }
 
-    private var notesPage: some View {
-        let step: Int? = (hintStep == 1 || hintStep == 2) ? hintStep - 1 : nil
-        return ModuleNotesView(moduleID: moduleID, messageDraft: controller.askDraft, freshNoteIDs: freshNoteIDs,
-                               hintStep: step, onAdvanceHint: { advanceHint() },
-                               onBack: {
-                                   askingAboutNotes = false
-                                   hintStep = 0
-                                   model.notesModuleID = nil
-                               }, asking: $askingAboutNotes)
-    }
-
-    private var askSidebar: some View {
+    private var askPanel: some View {
         let hintAction: (() -> Void)? = hintStep == 3 ? { advanceHint() } : nil
-        return HStack(spacing: 0) {
-            PaneDivider(side: .right, width: sidebar, maximum: maximum, defaultWidth: 360) {
-                sidebarWidth = max(300, $0)
-            } focusChanged: { _ in } collapse: { activeAsk.wrappedValue = false }
-                .ignoresSafeArea(.container, edges: .top)
-            TopicAskPanel(controller: controller, map: controller.workspace.conversation, topicID: nil,
-                          overview: true, requestRemoval: { requestRemoval($0) }, advanceMoveHint: hintAction)
-                .frame(width: sidebar).ignoresSafeArea(.container, edges: .top)
-        }
+        return TopicAskPanel(controller: controller, map: controller.workspace.conversation, topicID: nil,
+                             overview: true, requestRemoval: { requestRemoval($0) }, advanceMoveHint: hintAction)
     }
 
     private func updateFreshNotes(old: [ModuleNote]?, new: [ModuleNote]?) {

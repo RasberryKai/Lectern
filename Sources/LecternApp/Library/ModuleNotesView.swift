@@ -10,8 +10,9 @@ struct ModuleNotesView: View {
     var freshNoteIDs: Set<UUID> = []
     var hintStep: Int? = nil
     var onAdvanceHint: () -> Void = {}
-    var onBack: () -> Void
-    @Binding var asking: Bool
+    @State private var selection: UUID?
+    @State private var query = ""
+    @FocusState private var searching: Bool
     @State private var adding = false
     @State private var draft = ""
     @State private var saving = false
@@ -25,12 +26,17 @@ struct ModuleNotesView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    header
+            HStack(alignment: .top, spacing: 20) {
+                index(proxy).frame(width: 310)
+                ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text("About your exam and how you learn. Every card, answer and practice question follows all of it.")
-                            .font(.system(size: 15)).foregroundStyle(Theme.quiet)
+                        if !notes.isEmpty {
+                            Text("Notes").font(Theme.heading(26))
+                        }
+                        if let hintStep, panelWidth < 720 {
+                            ModuleMoveHint(step: hintStep, width: min(296, max(240, panelWidth)),
+                                           pointerBelow: true, onNext: onAdvanceHint)
+                        }
                         VStack(alignment: .leading, spacing: 0) {
                             if notes.isEmpty && !adding {
                                 ModuleGoodToTell(messageDraft: messageDraft)
@@ -40,6 +46,8 @@ struct ModuleNotesView: View {
                                                        first: index == 0, save: { text in
                                         try await model.editNote(moduleID: moduleID, id: note.id, text: text)
                                     })
+                                    .background(selection == note.id ? Theme.inset : .clear)
+                                    .id(note.id.uuidString)
                                     .modifier(ModuleNoteLanding(active: freshNoteIDs.contains(note.id),
                                         index: notes.prefix(index).count { freshNoteIDs.contains($0.id) }))
                                 }
@@ -61,9 +69,9 @@ struct ModuleNotesView: View {
                             }
                             if !archived {
                                 Button("Add a note") {
+                                    selection = nil
                                     adding = true
                                     draftFocused = true
-                                    withAnimation { proxy.scrollTo("new-note", anchor: .bottom) }
                                 }
                                 .buttonStyle(QuietButtonStyle(color: Theme.accentText))
                                 .padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading)
@@ -73,50 +81,64 @@ struct ModuleNotesView: View {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
                         .overlay(alignment: .topLeading) {
-                            if let hintStep {
-                                ModuleMoveHint(step: hintStep, width: panelWidth < 720 ? min(296, max(240, panelWidth)) : 296,
-                                               pointerBelow: panelWidth < 720, onNext: onAdvanceHint)
-                                    .alignmentGuide(.top) { [panelWidth] in panelWidth < 720 ? $0[.bottom] + 12 : $0[.top] }
-                                    .offset(x: panelWidth < 720 ? 0 : 400, y: panelWidth < 720 ? 0 : hintStep == 0 ? 14 : 88)
+                            if let hintStep, panelWidth >= 720 {
+                                ModuleMoveHint(step: hintStep, onNext: onAdvanceHint)
+                                    .offset(x: 400, y: hintStep == 0 ? 14 : 88)
                             }
-                        }
-                        if notes.isEmpty {
-                            HStack(spacing: 20) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("Already told Claude all this?").font(Theme.body.weight(.semibold))
-                                    Text("Copy a message that tells Claude to pass it on through the Lectern tools.")
-                                        .font(Theme.body).foregroundStyle(Theme.quiet)
-                                }
-                                Spacer(minLength: 0)
-                                Button(copied ? "Copied" : "Copy for Claude", action: copyForClaude)
-                                    .buttonStyle(SecondaryButtonStyle())
-                            }.padding(.top, 16).overlay(alignment: .top) { Divider() }
                         }
                         if let error { ErrorBanner(message: error) }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 40).padding(.top, 34).padding(.bottom, 44)
                 }
-                .padding(32).frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).panel(padding: 0)
+                .onChange(of: draftFocused) { _, focused in if !focused && adding { finishAdding() } }
+                .task(id: adding) {
+                    if adding {
+                        draftFocused = true
+                        proxy.scrollTo("new-note", anchor: .bottom)
+                    }
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Theme.surface.ignoresSafeArea(edges: .top))
-            .onChange(of: draftFocused) { _, focused in if !focused && adding { finishAdding() } }
-            .task(id: adding) { if adding { draftFocused = true } }
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .bottom, spacing: 20) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    Button(action: onBack) { Image(systemName: "chevron.left").frame(width: 20) }
-                        .buttonStyle(SecondaryButtonStyle(size: .sm)).accessibilityLabel("Back to the module")
-                    Text(model.module(moduleID)?.name ?? "Module").eyebrow()
-                }
-                Text("What Lectern knows").font(Theme.heading(40)).tracking(-1.2)
+    private func index(_ proxy: ScrollViewProxy) -> some View {
+        let matches = notes.filter { query.isEmpty || $0.text.localizedStandardContains(query) || $0.source.localizedStandardContains(query) }
+        return VStack(alignment: .leading, spacing: 0) {
+            if !notes.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.quiet)
+                    TextField("Find a note or source", text: $query)
+                        .textFieldStyle(.plain).font(Theme.selectionLabel).focused($searching)
+                }.lecternField(height: 34, focus: $searching, accentFocus: true)
+                    .padding([.top, .horizontal], 1).padding(.bottom, 12)
             }
-            Spacer(minLength: 0)
-            ModuleAskButton(asking: $asking).disabled(archived)
-        }.foregroundStyle(Theme.ink)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("About your exam and how you learn. Every card, answer and practice question follows all of it.")
+                        .font(Theme.selectionLabel).foregroundStyle(Theme.quiet)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.bottom, 12)
+                    if notes.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Already told Claude all this?").font(Theme.body.weight(.semibold))
+                            Text("Copy a message that tells Claude to pass it on through the Lectern tools.")
+                                .font(Theme.body).foregroundStyle(Theme.quiet)
+                            Button(copied ? "Copied" : "Copy for Claude", action: copyForClaude)
+                                .buttonStyle(SecondaryButtonStyle())
+                        }.padding(.horizontal, 12).padding(.top, 12)
+                    } else if matches.isEmpty {
+                        Text("Nothing found.").font(Theme.selectionLabel).foregroundStyle(Theme.quiet).padding(.horizontal, 12)
+                    }
+                    ForEach(matches) { note in
+                        ModuleIndexLink(title: note.text, subtitle: note.source, current: selection == note.id) {
+                            selection = note.id
+                            proxy.scrollTo(note.id.uuidString, anchor: .top)
+                        }.lineLimit(2)
+                    }
+                }.padding(1)
+            }
+        }
     }
 
     private func finishAdding() {

@@ -89,7 +89,7 @@ struct TopicIndex: View {
                     }
                     if extra > 0 && words.isEmpty {
                         heading("Asked, but not in your lectures").padding(.top, 16)
-                        TopicLink(title: Format.count(extra, "question"), current: current == nil) { choose(nil) }
+                        ModuleIndexLink(title: Format.count(extra, "question"), current: current == nil) { choose(nil) }
                     }
                 }.padding(1)
             }
@@ -115,7 +115,7 @@ struct TopicIndex: View {
     }
 
     private func row(_ hit: Hit, group: UUID? = nil) -> some View {
-        TopicLink(title: hit.topic.title, subtitle: hit.subtitle, current: hit.id == current,
+        ModuleIndexLink(title: hit.topic.title, subtitle: hit.subtitle, current: hit.id == current,
                   level: progress.levels[hit.id]) {
             if let group { open = group }
             choose(hit.id)
@@ -153,7 +153,7 @@ private struct ThemeHeading: View {
     }
 }
 
-private struct TopicLink: View {
+struct ModuleIndexLink: View {
     let title: String
     var subtitle: String?
     let current: Bool
