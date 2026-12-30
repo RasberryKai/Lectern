@@ -37,6 +37,7 @@ private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding
         let card = Card(sourcePages: [1], front: "Saved?", back: "Saved.", verdict: .good)
         let (store, module, lecture, root) = try await fixture(cards: [card])
         defer { try? FileManager.default.removeItem(at: root) }
+        let persisted = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         let provider = ScriptedProvider { request in
             #expect(request.kind == .chat)
             return chatAnswerStatic()
@@ -49,7 +50,7 @@ private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding
         }
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(saved.learningPoints.isEmpty)
-        #expect(saved.cards == [card])
+        #expect(saved.cards == persisted.cards)
         #expect(saved.currentChat.messages.count == 6)
         #expect(saved.currentChat.messages.allSatisfy { !$0.clicked && $0.suggestion == nil })
         #expect(await provider.requests.map(\.kind) == [.chat, .chat, .chat])

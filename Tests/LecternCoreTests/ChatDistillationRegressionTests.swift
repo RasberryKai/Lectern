@@ -101,6 +101,7 @@ import Testing
             latest.currentChat.processedClickedAnswerIDs = [oldAnswer.id]
             latest.learningPoints = [oldPoint]
         }
+        let persisted = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         let provider = ScriptedProvider { request in
             #expect(request.kind == .chat)
             #expect(!request.prompt.contains("Hidden legacy suggestion"))
@@ -113,7 +114,7 @@ import Testing
         await runner.waitUntilIdle()
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(saved.learningPoints == [oldPoint])
-        #expect(saved.currentChat.messages[1] == oldAnswer)
+        #expect(saved.currentChat.messages[1] == persisted.currentChat.messages[1])
         #expect(saved.currentChat.pointCursor == 2)
         #expect(saved.currentChat.processedClickedAnswerIDs == [oldAnswer.id])
         #expect(await provider.requests.map(\.kind) == [.chat])

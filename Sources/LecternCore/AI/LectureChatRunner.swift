@@ -197,7 +197,7 @@ extension JobRunner {
         job.chatCitationCardIDs = snapshot.citationCardIDs
         var request = AIRequest(jobID: job.id, kind: .chat, model: job.model, prompt: prompt, pdf: nil, workingDirectory: directory, systemPrompt: Self.chatSystemPrompt + (snapshot.allowsCardCreation == true ? "\n\n" + Self.chatCardCreationInstructions : ""))
         let noteModule = try await store.loadModule(moduleID: moduleID)
-        request.prompt += try ModuleNotesTool.context(noteModule, rules: await store.loadRules())
+        request.prompt = try ModuleNotesTool.context(noteModule, rules: await store.loadRules()) + "\n" + request.prompt
         request.noteModuleID = moduleID
         try ModuleNotesTool.prepare(noteModule, in: directory)
         if let target = snapshot.studyEditTarget {
@@ -370,6 +370,9 @@ extension JobRunner {
             scoped.sourceLectures = nil
             scoped.sourceReceipt = nil
             scoped.webReceipt = nil
+            scoped.suggestion = nil
+            scoped.clicked = false
+            scoped.noteReceipt = nil
             return scoped
         }
         return """

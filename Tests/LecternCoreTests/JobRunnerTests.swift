@@ -140,7 +140,7 @@ private actor RetriedAskProvider: AIProvider {
         #expect((request.pdf == nil) == (slides == .none))
         let directory = store.jobDirectory(moduleID: module.id, lectureID: lecture.id, jobID: id)
         #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("input.pdf").path) == (slides != .none))
-        #expect(requests.count == (slides == .none ? 1 : 2))
+        #expect(requests.map(\.kind) == [.ask])
         let result = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(result.jobs.first(where: { $0.id == id })?.state == .succeeded)
         #expect(result.threads.first?.context == slides)

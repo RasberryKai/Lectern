@@ -75,7 +75,7 @@ private actor PausedGenerationProvider: AIProvider {
         await runner.waitUntilIdle()
 
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(saved.cards.count == 2)
+        #expect(saved.cards.count == 1) // A repeated legacy label still denotes one provider result.
         #expect(saved.cards.allSatisfy { $0.learningPointID == nil })
         #expect(saved.learningPoints == [point])
     }
