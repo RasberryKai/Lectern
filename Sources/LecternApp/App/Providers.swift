@@ -131,13 +131,13 @@ actor AskFixtureProvider: AIProvider {
             if schema.contains("\"noteIDs\""), let line = request.prompt.components(separatedBy: "\nNotes: ").last?.split(separator: "\n").first {
                 // Scripted, offline answers for the knowledge page's rewrite and retry states.
                 try await Task.sleep(for: .seconds(2))
-                nonisolated struct Input: Decodable { let id: UUID; let write: Bool; let text: String }
+                nonisolated struct Input: Decodable { let id: Int; let write: Bool; let text: String }
                 let notes = try JSONDecoder().decode([Input].self, from: Data(line.utf8)).filter(\.write)
                 guard notes.count == 1, let note = notes.first, note.text == "Allow 25 minutes per case." else {
                     throw AIError.transport("No scripted note for this QA fixture.")
                 }
                 return AIResponse(content: #"""
-                {"sentences":[{"paragraph":0,"before":"Allow ","highlight":"25 minutes per case","after":".","noteIDs":["\#(note.id)"]}]}
+                {"sentences":[{"paragraph":0,"before":"Allow ","highlight":"25 minutes per case","after":".","noteIDs":[\#(note.id)]}]}
                 """#)
             }
             if schema.contains("proposalID"), let lookup = request.mapLookup {

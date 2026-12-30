@@ -36,12 +36,12 @@ extension KnowledgeProseTests {
         let a = try await store.createModule(name: "Cases")
         let b = try await store.createModule(name: "Accounting")
         let empty = try await store.createModule(name: "Empty")
-        let edit = try #require(try await store.changeNotes(moduleID: a.id, edits: [.init(text: "Short cases.")],
-                                                           source: "Exam", evidence: []))
+        try await store.changeNotes(moduleID: a.id, edits: [.init(text: "Short cases.")],
+                                    source: "Exam", evidence: [])
         try await store.changeNotes(moduleID: b.id, edits: [.init(text: "Use euros.")], source: "Exam", evidence: [])
         let provider = FakeAIProvider(responses: [.init(content: """
             {"sentences":[{"before":"","highlight":"Short cases","after":".","paragraph":0,
-            "noteIDs":["\(edit.notes[0].id)"]}]}
+            "noteIDs":[1]}]}
             """)])
         let app = AppModel(store: store, fixtureProviders: [provider])
         try await app.reloadNow()
