@@ -22,6 +22,7 @@ package struct FileReceipt: Identifiable, Equatable, Codable, Sendable {
         package var guidance: String?
         var convertedFrom: PracticeFile?
         var originalLecture: UUID?
+        package var wasConverted: Bool { convertedFrom != nil || originalLecture != nil }
     }
     package var id = UUID()
     package var items: [Item] = []
