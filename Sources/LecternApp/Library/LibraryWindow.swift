@@ -5,6 +5,11 @@ struct LibraryWindow: View {
     static let sidebarWidth: CGFloat = 212
     @Environment(AppModel.self) private var model
 
+    private var showingModuleNotes: Bool {
+        guard case .ready = model.phase, case .module(let id) = model.selection else { return false }
+        return model.notesModuleID == id
+    }
+
     var body: some View {
         @Bindable var model = model
         Group {
@@ -32,14 +37,15 @@ struct LibraryWindow: View {
                 InterludeView { model.selection = .overview }
             } else {
                 HStack(spacing: 0) {
-                    Sidebar()
-                        .disabled(model.phase == .loading)
-                        .frame(width: Self.sidebarWidth)
-                        .background(Theme.sidebar.ignoresSafeArea(edges: .top))
-                    Rectangle().fill(Theme.border).frame(width: 1).ignoresSafeArea(edges: .top)
+                    if !showingModuleNotes {
+                        Sidebar()
+                            .disabled(model.phase == .loading)
+                            .frame(width: Self.sidebarWidth)
+                            .background(Theme.sidebar.ignoresSafeArea(edges: .top))
+                        Rectangle().fill(Theme.border).frame(width: 1).ignoresSafeArea(edges: .top)
+                    }
                     detail
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-
                         .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
                 }
             }

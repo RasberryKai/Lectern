@@ -105,7 +105,7 @@ struct ModuleMoveHint: View {
             HStack {
                 Text("\(index + 1) of 3").font(Theme.small).opacity(0.65)
                 Spacer()
-                Button(index == 2 ? "Got it" : "Next", action: onNext)
+                Button(["Next", "Show Ask AI", "Got it"][index], action: onNext)
                     .buttonStyle(SecondaryButtonStyle(foreground: Theme.ink, stroke: Theme.surface, fill: Theme.surface, size: .compact))
             }.padding(.top, 7)
         }

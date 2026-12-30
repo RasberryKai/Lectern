@@ -14,15 +14,17 @@ struct ModuleView: View {
     }
     @State private var lectureToRemove: Removal?
     @State private var asking = false
+    @State private var askingAboutNotes = false
+    private var activeAsk: Binding<Bool> { showingNotes ? $askingAboutNotes : $asking }
     @AppStorage("knowledge.moveHintsShown") private var hintsShown = false
     @State private var hintStep = 0
     @State private var freshNoteIDs = Set<UUID>()
     private var showingNotes: Bool { model.notesModuleID == moduleID }
     private func openNotes() {
         model.notesModuleID = moduleID
-        asking = true
     }
     private func advanceHint() {
+        if hintStep == 2 { askingAboutNotes = true }
         if hintStep < 3 { hintStep += 1 }
         else { hintsShown = true; hintStep = 0 }
     }
@@ -68,9 +70,7 @@ struct ModuleView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
         .task {
             controller.sync(model, rows: allLectures, force: controller.workspace.map == nil)
-            if showingNotes { asking = true }
         }
-        .onChange(of: model.notesModuleID) { _, id in if id == moduleID { asking = true } }
         .onChange(of: module?.activeNotes) { old, new in updateFreshNotes(old: old, new: new) }
         .sheet(isPresented: Binding(get: { module?.needsInstructionMove == true }, set: { _ in })) {
             ModuleInstructionMoveSheet(moduleID: moduleID, instructions: module?.instructions ?? "") {
@@ -83,7 +83,7 @@ struct ModuleView: View {
     private var content: some View {
         HStack(spacing: 0) {
             if showingNotes { notesPage } else { overview }
-            if asking && !archived { askSidebar }
+            if activeAsk.wrappedValue && !archived { askSidebar }
         }
     }
 
@@ -91,7 +91,11 @@ struct ModuleView: View {
         let step: Int? = (hintStep == 1 || hintStep == 2) ? hintStep - 1 : nil
         return ModuleNotesView(moduleID: moduleID, messageDraft: controller.askDraft, freshNoteIDs: freshNoteIDs,
                                hintStep: step, onAdvanceHint: { advanceHint() },
-                               onBack: { model.notesModuleID = nil; hintStep = 0 }, onAsk: { asking.toggle() })
+                               onBack: {
+                                   askingAboutNotes = false
+                                   hintStep = 0
+                                   model.notesModuleID = nil
+                               }, asking: $askingAboutNotes)
     }
 
     private var askSidebar: some View {
@@ -99,7 +103,7 @@ struct ModuleView: View {
         return HStack(spacing: 0) {
             PaneDivider(side: .right, width: sidebar, maximum: maximum, defaultWidth: 360) {
                 sidebarWidth = max(300, $0)
-            } focusChanged: { _ in } collapse: { asking = false }
+            } focusChanged: { _ in } collapse: { activeAsk.wrappedValue = false }
                 .ignoresSafeArea(.container, edges: .top)
             TopicAskPanel(controller: controller, map: controller.workspace.conversation, topicID: nil,
                           overview: true, requestRemoval: { requestRemoval($0) }, advanceMoveHint: hintAction)

@@ -11,7 +11,7 @@ struct ModuleNotesView: View {
     var hintStep: Int? = nil
     var onAdvanceHint: () -> Void = {}
     var onBack: () -> Void
-    var onAsk: () -> Void
+    @Binding var asking: Bool
     @State private var adding = false
     @State private var draft = ""
     @State private var saving = false
@@ -70,7 +70,7 @@ struct ModuleNotesView: View {
                                 .overlay(alignment: .top) { Divider() }
                                 .disabled(saving)
                             }
-                        }.panel(padding: 24)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
                         .overlay(alignment: .topLeading) {
                             if let hintStep {
@@ -90,14 +90,15 @@ struct ModuleNotesView: View {
                                 Spacer(minLength: 0)
                                 Button(copied ? "Copied" : "Copy for Claude", action: copyForClaude)
                                     .buttonStyle(SecondaryButtonStyle())
-                            }.panel(padding: 20)
+                            }.padding(.top, 16).overlay(alignment: .top) { Divider() }
                         }
                         if let error { ErrorBanner(message: error) }
                     }
                 }
                 .padding(32).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(Theme.canvasGrid)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Theme.surface.ignoresSafeArea(edges: .top))
             .onChange(of: draftFocused) { _, focused in if !focused && adding { finishAdding() } }
             .task(id: adding) { if adding { draftFocused = true } }
         }
@@ -114,13 +115,7 @@ struct ModuleNotesView: View {
                 Text("What Lectern knows").font(Theme.heading(40)).tracking(-1.2)
             }
             Spacer(minLength: 0)
-            Button(action: onAsk) {
-                HStack(spacing: 7) {
-                    LogoMark().stroke(Theme.ai, lineWidth: 1.2).frame(width: 14, height: 14)
-                    Text("Ask AI")
-                    ShortcutKey(text: "⌘⇧A")
-                }
-            }.buttonStyle(SecondaryButtonStyle(foreground: Theme.aiStrong)).disabled(archived)
+            ModuleAskButton(asking: $asking).disabled(archived)
         }.foregroundStyle(Theme.ink)
     }
 
