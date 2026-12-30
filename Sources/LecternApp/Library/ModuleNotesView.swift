@@ -10,7 +10,6 @@ struct ModuleNotesView: View {
     var freshNoteIDs: Set<UUID> = []
     var hintStep: Int? = nil
     var onAdvanceHint: () -> Void = {}
-    @State private var selection: UUID?
     @State private var query = ""
     @FocusState private var searching: Bool
     @State private var adding = false
@@ -24,14 +23,24 @@ struct ModuleNotesView: View {
     private var notes: [ModuleNote] { model.module(moduleID)?.activeNotes ?? [] }
     private var archived: Bool { model.module(moduleID)?.isArchived ?? false }
 
+    static func matchingNotes(_ notes: [ModuleNote], query: String) -> [ModuleNote] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return notes }
+        return notes.filter { $0.text.localizedStandardContains(term) || $0.source.localizedStandardContains(term) }
+    }
+
     var body: some View {
-        ScrollViewReader { proxy in
-            HStack(alignment: .top, spacing: 20) {
-                index(proxy).frame(width: 310)
+        let notes = notes
+        let matches = Self.matchingNotes(notes, query: query)
+        VStack(spacing: 12) {
+            if !notes.isEmpty { searchField }
+            ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if !notes.isEmpty {
-                            Text("Notes").font(Theme.heading(26))
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !notes.isEmpty { Text("Notes").font(Theme.heading(26)) }
+                            Text("About your exam and how you learn. Every card, answer and practice question follows all of it.")
+                                .font(Theme.selectionLabel).foregroundStyle(Theme.quiet)
                         }
                         if let hintStep, panelWidth < 720 {
                             ModuleMoveHint(step: hintStep, width: min(296, max(240, panelWidth)),
@@ -40,16 +49,17 @@ struct ModuleNotesView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             if notes.isEmpty && !adding {
                                 ModuleGoodToTell(messageDraft: messageDraft)
+                            } else if !notes.isEmpty && matches.isEmpty {
+                                Text("No matching notes.").font(Theme.body).foregroundStyle(Theme.quiet)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
                             } else {
-                                ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
+                                ForEach(Array(matches.enumerated()), id: \.element.id) { index, note in
                                     ModuleEditableNote(note: note, fresh: freshNoteIDs.contains(note.id), disabled: archived,
                                                        first: index == 0, save: { text in
                                         try await model.editNote(moduleID: moduleID, id: note.id, text: text)
                                     })
-                                    .background(selection == note.id ? Theme.inset : .clear)
-                                    .id(note.id.uuidString)
                                     .modifier(ModuleNoteLanding(active: freshNoteIDs.contains(note.id),
-                                        index: notes.prefix(index).count { freshNoteIDs.contains($0.id) }))
+                                        index: matches.prefix(index).count { freshNoteIDs.contains($0.id) }))
                                 }
                             }
                             if adding {
@@ -69,7 +79,7 @@ struct ModuleNotesView: View {
                             }
                             if !archived {
                                 Button("Add a note") {
-                                    selection = nil
+                                    query = ""
                                     adding = true
                                     draftFocused = true
                                 }
@@ -86,12 +96,18 @@ struct ModuleNotesView: View {
                                     .offset(x: 400, y: hintStep == 0 ? 14 : 88)
                             }
                         }
+                        if notes.isEmpty { copyPrompt }
                         if let error { ErrorBanner(message: error) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 40).padding(.top, 34).padding(.bottom, 44)
+                    .id("notes-top")
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).panel(padding: 0)
+                .onChange(of: query) { _, _ in
+                    if !adding { proxy.scrollTo("notes-top", anchor: .top) }
+                }
+                .onChange(of: notes.isEmpty) { _, empty in if empty { query = "" } }
                 .onChange(of: draftFocused) { _, focused in if !focused && adding { finishAdding() } }
                 .task(id: adding) {
                     if adding {
@@ -103,42 +119,30 @@ struct ModuleNotesView: View {
         }
     }
 
-    private func index(_ proxy: ScrollViewProxy) -> some View {
-        let matches = notes.filter { query.isEmpty || $0.text.localizedStandardContains(query) || $0.source.localizedStandardContains(query) }
-        return VStack(alignment: .leading, spacing: 0) {
-            if !notes.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.quiet)
-                    TextField("Find a note or source", text: $query)
-                        .textFieldStyle(.plain).font(Theme.selectionLabel).focused($searching)
-                }.lecternField(height: 34, focus: $searching, accentFocus: true)
-                    .padding([.top, .horizontal], 1).padding(.bottom, 12)
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.quiet)
+            TextField("Find a note or source", text: $query)
+                .textFieldStyle(.plain).font(Theme.selectionLabel).focused($searching)
+            if !query.isEmpty {
+                Button { query = ""; searching = true } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(QuietButtonStyle(color: Theme.quiet, size: .sm))
+                    .accessibilityLabel("Clear search")
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("About your exam and how you learn. Every card, answer and practice question follows all of it.")
-                        .font(Theme.selectionLabel).foregroundStyle(Theme.quiet)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.bottom, 12)
-                    if notes.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Already told Claude all this?").font(Theme.body.weight(.semibold))
-                            Text("Copy a message that tells Claude to pass it on through the Lectern tools.")
-                                .font(Theme.body).foregroundStyle(Theme.quiet)
-                            Button(copied ? "Copied" : "Copy for Claude", action: copyForClaude)
-                                .buttonStyle(SecondaryButtonStyle())
-                        }.padding(.horizontal, 12).padding(.top, 12)
-                    } else if matches.isEmpty {
-                        Text("Nothing found.").font(Theme.selectionLabel).foregroundStyle(Theme.quiet).padding(.horizontal, 12)
-                    }
-                    ForEach(matches) { note in
-                        ModuleIndexLink(title: note.text, subtitle: note.source, current: selection == note.id) {
-                            selection = note.id
-                            proxy.scrollTo(note.id.uuidString, anchor: .top)
-                        }.lineLimit(2)
-                    }
-                }.padding(1)
+        }.lecternField(height: 34, focus: $searching, accentFocus: true)
+    }
+
+    private var copyPrompt: some View {
+        HStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Already told Claude all this?").font(Theme.body.weight(.semibold))
+                Text("Copy a message that tells Claude to pass it on through the Lectern tools.")
+                    .font(Theme.body).foregroundStyle(Theme.quiet)
             }
-        }
+            Spacer(minLength: 0)
+            Button(copied ? "Copied" : "Copy for Claude", action: copyForClaude)
+                .buttonStyle(SecondaryButtonStyle())
+        }.padding(.top, 16).overlay(alignment: .top) { Divider() }
     }
 
     private func finishAdding() {
