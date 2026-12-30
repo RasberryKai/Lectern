@@ -387,7 +387,7 @@ public actor LibraryStore {
         }
     }
     public func createLecture(_ lecture: Lecture, sourceURL: URL? = nil, slot: Int? = nil) throws -> Lecture { try locked { try createLectureUnlocked(lecture, sourceURL: sourceURL, slot: slot) } }
-    private func createLectureUnlocked(_ lecture: Lecture, sourceURL: URL?, slot: Int? = nil) throws -> Lecture {
+    func createLectureUnlocked(_ lecture: Lecture, sourceURL: URL?, slot: Int? = nil) throws -> Lecture {
         var lecture = lecture
         try validate(lecture)
         var module = try moduleUnlocked(lecture.moduleID)

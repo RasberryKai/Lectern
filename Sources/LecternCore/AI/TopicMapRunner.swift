@@ -296,6 +296,19 @@ extension JobRunner {
         return try await store.saveExplanation(detail, topicID: topicID, readFrom: map, moduleID: id)
     }
 
+    /// Attachments can supply evidence, never permission to mutate. A read-only
+    /// request stays read-only even if a provider follows a command in its source.
+    static func allowsAttachmentChanges(_ request: String) -> Bool {
+        let text = request.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !text.isEmpty else { return false }
+        let denied = #"\b(?:do not|don't|dont|no changes|without changing|nicht ändern|nichts ändern|nur lesen)\b"#
+        if text.range(of: denied, options: .regularExpression) != nil { return false }
+        let imperative = #"^(?:(?:please|also|then)\s+|(?:can|could|would) you\s+)*(?:add|change|edit|update|rename|move|hide|remove|delete|restore|unhide|merge|split|pin|unpin|remember|note|keep|bring back|cut out)\b"#
+        if text.range(of: imperative, options: .regularExpression) != nil { return true }
+        let readOnly = #"^(?:(?:please|just|only)\s+|(?:can|could|would) you\s+)*(?:summari[sz]e|explain|describe|read|compare|review|analy[sz]e|tell me|show|list|what|which|how|why|when|where|is|are|does|do|did|can|could|would|should|give me|help me understand|fasse|erkläre|erklär|beschreibe|lies|vergleiche|zeige|was|wie|warum|welche)\b"#
+        return !text.contains("?") && text.range(of: readOnly, options: .regularExpression) == nil
+    }
+
     public func askMap(_ question: String, in id: UUID, backend: AIBackend, model: String,
                        revision: Int, topicID: UUID?, pending: PendingHide? = nil,
                        attachments: [MapAttachment] = [], overviewSources: ChatSources? = nil,
@@ -317,8 +330,13 @@ extension JobRunner {
         if let answer {
             guard let prompt = map.questionPrompt, answer == map.submittedAnswer, answer.message == question,
                   let original = map.messages.dropLast().last else { throw LectureError.staleSnapshot }
+            if let receipt = map.fileReceipts?[String(map.messages.count - 1)], !receipt.undone {
+                return .answer(try await resolveUpload(receipt, prompt: prompt, answer: answer, moduleID: id,
+                                                       revision: revision, backend: backend, model: model))
+            }
             studentRequest = try prompt.continuation(request: original, answer: answer)
         } else { studentRequest = question }
+        let attachmentChangesAllowed = attachments.isEmpty || (Self.allowsAttachmentChanges(question) && !(answer != nil && answer?.text == nil))
         let before = map.contents
         // The next turn retires Redo. Present the restored state in history, too.
         map.discardRedo()
@@ -401,6 +419,12 @@ extension JobRunner {
                 guard !filesOnly || (reply.proposalID == nil && reply.edits.isEmpty) else {
                     throw AIError.invalidResponse("To change this module, describe the change in a message.")
                 }
+                if !attachmentChangesAllowed {
+                    guard reply.proposalID == nil, reply.edits.isEmpty,
+                          try ModuleNotesTool.edits(in: directory, moduleID: id).isEmpty else {
+                        throw AIError.invalidResponse("Attachments do not authorize changes. Describe the intended change in your message.")
+                    }
+                }
                 if let token = reply.proposalID {
                     guard reply.edits.isEmpty else { throw AIError.invalidResponse("Review one change at a time.") }
                     let edits = try ModuleNotesTool.edits(in: directory, moduleID: id)
@@ -436,8 +460,11 @@ extension JobRunner {
         }
         let noteEdits = try ModuleNotesTool.edits(in: directory, moduleID: id)
         let expectedNotes = noteEdits.isEmpty ? [] : try ModuleNotesTool.expected(in: directory)
+        guard attachmentChangesAllowed || (reply.edits.isEmpty && noteEdits.isEmpty) else {
+            throw AIError.invalidResponse("Attachments do not authorize changes. Describe the intended change in your message.")
+        }
         if !reply.edits.isEmpty {
-            // The model interprets the request. Only Apply can publish the validated candidate.
+            // The model interprets the request. Validate the whole candidate before publishing it with Undo.
             guard reply.edits.count <= 12 else { throw AIError.limit("Propose at most 12 edits at once.") }
             if map.previousSelection != nil { map.notice = nil }
             map.previousSelection = nil

@@ -140,6 +140,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
     // The transcript stores pairs. Keep the submitted answer durable even while
     // the matching reply is in flight or a change is awaiting approval.
     package var noteReceipts: [String: ModuleNoteReceipt]?
+    package var fileReceipts: [String: FileReceipt]?
     package var questionPrompt: ChatQuestion?
     package var submittedAnswer: ChatQuestion.Answer?
     package var skippedAnswers: Set<Int>?
@@ -164,6 +165,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
         public var updatedAt: Date
         var linkedSources: ChatSources?
         package var noteReceipts: [String: ModuleNoteReceipt]?
+        package var fileReceipts: [String: FileReceipt]?
         package var questionPrompt: ChatQuestion?
         var submittedAnswer: ChatQuestion.Answer?
         var skippedAnswers: Set<Int>?
@@ -182,11 +184,12 @@ public struct TopicMap: Codable, Equatable, Sendable {
         var chats = earlierChats
         chats.removeAll { $0.id == chat?.id }
         if !messages.isEmpty { chats.insert(Chat(messages: messages, updatedAt: chatUpdatedAt ?? Date(), linkedSources: linkedSources,
-                                                noteReceipts: noteReceipts, questionPrompt: questionPrompt, submittedAnswer: submittedAnswer,
+                                                noteReceipts: noteReceipts, fileReceipts: fileReceipts, questionPrompt: questionPrompt, submittedAnswer: submittedAnswer,
                                                 skippedAnswers: skippedAnswers), at: 0) }
         savedChats = chats
         messages = chat?.messages ?? []
         noteReceipts = chat?.noteReceipts
+        fileReceipts = chat?.fileReceipts
         linkedSources = chat?.linkedSources
         questionPrompt = chat?.questionPrompt
         submittedAnswer = chat?.submittedAnswer

@@ -177,7 +177,6 @@ struct ChatAddedCardsReceipt: View {
     let messageID: UUID
     let cardIDs: [UUID]
     let job: Job?
-    @State private var showsSkips = false
 
     var body: some View {
         let numbers = model.cardNumbers
@@ -198,11 +197,8 @@ struct ChatAddedCardsReceipt: View {
                     Button("Undo") { Task { await model.dispatch(.undoCreation(messageID: messageID)) } }
                         .buttonStyle(QuietButtonStyle(color: Theme.ink, size: .sm))
                         .disabled(model.readOnly || live.count != cardIDs.count)
-                    if !skipped.isEmpty {
-                        Button("Why skipped?") { showsSkips.toggle() }.buttonStyle(LinkButtonStyle(size: .sm))
-                    }
                 }.padding(.top, 4)
-                if showsSkips {
+                if !skipped.isEmpty {
                     ForEach(skipped.indices, id: \.self) { i in
                         Text("Slide \(skipped[i].slide) · \(skipped[i].reason)").font(Theme.small)
                     }

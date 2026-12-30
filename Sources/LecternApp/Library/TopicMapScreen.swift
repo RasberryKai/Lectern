@@ -172,6 +172,13 @@ struct TopicMapScreen: View {
                 TopicAskPanel(controller: controller, map: map, topicID: unmatched && !extra.isEmpty ? nil : topic?.id).frame(width: width)
             }
         }
+        .onAppear {
+            if let id = app.pendingPracticeTopicID, map.topics.contains(where: { $0.id == id }) {
+                app.pendingPracticeTopicID = nil
+                selected = id
+                practiceLinked(.topic(id))
+            }
+        }
         .task(id: map.needsThemeMigration && !busy) {
             if map.needsThemeMigration && !busy && !attemptedMigration {
                 attemptedMigration = true

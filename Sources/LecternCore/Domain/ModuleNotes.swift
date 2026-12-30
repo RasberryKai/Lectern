@@ -72,7 +72,7 @@ struct ModuleKnowledge: Codable, Equatable, Sendable {
     mutating func undo(_ receipt: ModuleNoteReceipt) throws {
         guard !undone.contains(receipt.id) else { return }
         for note in receipt.notes {
-            guard let i = notes.firstIndex(where: { $0.id == note.id && $0.change == receipt.id })
+            guard let i = notes.firstIndex(where: { $0.id == note.id && $0.change == note.change })
             else { throw LibraryError.invalid("This note changed again. Review it in What Lectern knows.") }
             dismissed.insert(Self.key(note.text))
             if let old = receipt.previous.first(where: { $0.id == note.id }) { notes[i] = old }

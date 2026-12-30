@@ -8,6 +8,8 @@ struct ModuleNotesView: View {
     let moduleID: UUID
     var messageDraft: String = ""
     var freshNoteIDs: Set<UUID> = []
+    var hintStep: Int? = nil
+    var onAdvanceHint: () -> Void = {}
     var onBack: () -> Void
     var onAsk: () -> Void
     @State private var adding = false
@@ -15,6 +17,7 @@ struct ModuleNotesView: View {
     @State private var saving = false
     @State private var error: String?
     @State private var copied = false
+    @State private var panelWidth: CGFloat = 0
     @FocusState private var draftFocused: Bool
 
     private var notes: [ModuleNote] { model.module(moduleID)?.activeNotes ?? [] }
@@ -67,6 +70,15 @@ struct ModuleNotesView: View {
                                 .disabled(saving)
                             }
                         }.panel(padding: 24)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
+                        .overlay(alignment: .topLeading) {
+                            if let hintStep {
+                                ModuleMoveHint(step: hintStep, width: panelWidth < 720 ? min(296, max(240, panelWidth)) : 296,
+                                               pointerBelow: panelWidth < 720, onNext: onAdvanceHint)
+                                    .alignmentGuide(.top) { [panelWidth] in panelWidth < 720 ? $0[.bottom] + 12 : $0[.top] }
+                                    .offset(x: panelWidth < 720 ? 0 : 400, y: panelWidth < 720 ? 0 : hintStep == 0 ? 14 : 88)
+                            }
+                        }
                         if notes.isEmpty {
                             HStack(spacing: 20) {
                                 VStack(alignment: .leading, spacing: 3) {

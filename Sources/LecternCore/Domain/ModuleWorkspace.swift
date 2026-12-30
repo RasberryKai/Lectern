@@ -89,6 +89,15 @@ public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
 public struct ModuleWorkspace: Codable, Equatable, Sendable {
     public internal(set) var revision = 0
     public internal(set) var files: [PracticeFile] = []
+    struct FileConversion: Codable, Equatable, Sendable {
+        var lectureID: UUID
+        var originalFile: PracticeFile
+        var originalPosition: Int
+        var originalSlot: Int?
+    }
+    var fileConversions: [UUID: FileConversion]?
+    // Upload Undo retains indexes and PDF blobs for recovery; fresh imports use new IDs.
+    var undoneUploadFiles: [UUID: PracticeFile]?
     public internal(set) var map: TopicMap?
     // Share the Ask AI transcript with the map without making an empty map appear generated.
     var unmappedChat: TopicMap?
@@ -110,6 +119,7 @@ public struct ModuleWorkspace: Codable, Equatable, Sendable {
             next.savedChats = chat.earlierChats + next.earlierChats
             next.chatUpdatedAt = chat.chatUpdatedAt
             next.noteReceipts = chat.noteReceipts
+            next.fileReceipts = chat.fileReceipts
             next.linkedSources = chat.linkedSources
             next.questionPrompt = chat.questionPrompt
             next.submittedAnswer = chat.submittedAnswer

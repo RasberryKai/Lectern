@@ -86,6 +86,8 @@ struct ModuleInstructionMoveSheet: View {
 /// Persist the completed tour globally, rather than on each module.
 struct ModuleMoveHint: View {
     let step: Int
+    var width: CGFloat? = 296
+    var pointerBelow = false
     var onNext: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var landed = false
@@ -108,10 +110,11 @@ struct ModuleMoveHint: View {
             }.padding(.top, 7)
         }
         .foregroundStyle(Theme.surface).padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 12)
-        .frame(width: 296, alignment: .leading).background(Theme.ink, in: RoundedRectangle(cornerRadius: Radius.l))
-        .overlay(alignment: index == 2 ? .bottomLeading : .topLeading) {
+        .frame(width: width, alignment: .leading).frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
+        .background(Theme.ink, in: RoundedRectangle(cornerRadius: Radius.l))
+        .overlay(alignment: index == 2 || pointerBelow ? .bottomLeading : .topLeading) {
             RoundedRectangle(cornerRadius: Radius.s).fill(Theme.ink).frame(width: 12, height: 12).rotationEffect(.degrees(45))
-                .offset(x: index == 2 ? 24 : -5, y: index == 2 ? 5 : 20)
+                .offset(x: index == 2 || pointerBelow ? 24 : -5, y: index == 2 || pointerBelow ? 5 : 20)
         }
         .shadow(color: Theme.shadow.opacity(0.2), radius: 15, y: 10)
         .opacity(landed || reduceMotion ? 1 : 0).offset(y: landed || reduceMotion ? 0 : -6)

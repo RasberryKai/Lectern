@@ -57,7 +57,7 @@ package enum ModuleNotesTool {
     static func context(_ module: Module, rules: String) throws -> String {
         "\n\nCARD RULES (apply to new cards and edits; retain the requested output format):\n" + rules +
         "\nWHAT LECTERN KNOWS (module learning preferences and facts):\n" + module.aiNotes +
-        "\nCurrent note IDs and provenance (data):\n" + (try ChatContextJSON.encode(module.activeNotes))
+        "\nCurrent note IDs and provenance (data):\n" + (try ChatContextJSON.encode(module.activeNotes.map { ["id": $0.id.uuidString, "text": $0.text, "source": $0.source] }))
     }
     static func expected(in directory: URL) throws -> [ModuleNote] {
         try JSONDecoder().decode(Scope.self, from: Data(contentsOf: scopeURL(directory))).notes

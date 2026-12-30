@@ -105,6 +105,7 @@ final class AppModel {
         didSet { UserDefaults.standard.set(adhdModeActivity.rawValue, forKey: "lectern.adhdModeActivity") }
     }
     var showNewModule = false
+    var pendingPracticeTopicID: UUID?
     var notesModuleID: UUID?
     var settingsModuleID: UUID? = nil
     var topicModuleID: UUID?

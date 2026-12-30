@@ -85,7 +85,7 @@ struct PracticeBatchTests {
         #expect(a.practiceBatch?.skipped == 4 && a.practiceBatch?.saved == 0)
         #expect(box.rows.map(\.name) == names)
         #expect(box.rows.prefix(4).compactMap(\.file) == prefix)
-        #expect(box.rows.filter { $0.started != nil }.map(\.name) == [names[4]])
+        #expect(box.rows.filter { $0.reading }.map(\.name) == [names[4]])
         await provider.allow(12)
         for _ in 0..<1000 where a.working { try await Task.sleep(for: .milliseconds(5)) }
         #expect(a.workspace.files.count == 11 && a.practiceError == nil)
@@ -129,8 +129,8 @@ struct PracticeBatchTests {
             for _ in 0..<1000 where await provider.calls < index + 2 { try await Task.sleep(for: .milliseconds(5)) }
             let rows = box.rows
             #expect(rows.map(\.id) == ids)
-            #expect(rows.filter { $0.started != nil }.map(\.id) == [ids[index]])
-            #expect(rows.prefix(index).allSatisfy { $0.file != nil && $0.detail == "Exercises, 0 tasks · Practice ready" })
+            #expect(rows.filter { $0.reading }.map(\.id) == [ids[index]])
+            #expect(rows.prefix(index).allSatisfy { $0.file != nil && $0.detail == "0 tasks" })
             #expect(rows[index + 1].detail == "Queued")
             let preview = PracticePDFWindow(controller: controller, selection: existing)
             #expect(preview.neighbor(-1) == (index == 0 ? nil : ids[index - 1]))
