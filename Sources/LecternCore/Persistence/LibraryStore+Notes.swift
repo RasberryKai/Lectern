@@ -55,3 +55,19 @@ extension JobRunner {
         try await store.moveInstructions(moduleID: module.id, original: module.instructions, notes: split.notes)
     }
 }
+
+extension LibraryStore {
+    /// Eligible only while the notes sidebar is on screen. Comparing and
+    /// claiming the date under the same lock also handles multiple windows.
+    package func claimExamHint(moduleID: UUID, now: Date = Date(), timeZone: TimeZone = .current) throws -> Bool {
+        try locked {
+            var module = try moduleUnlocked(moduleID)
+            guard !module.isArchived, !module.needsInstructionMove,
+                  let date = module.examDate, module.knowledge.examHintDate != date,
+                  (1...21).contains(date.daysRemaining(from: now, timeZone: timeZone)) else { return false }
+            module.knowledge.examHintDate = date
+            if let sqlite { try sqlite.saveKnowledge(module) } else { try saveModule(module) }
+            return true
+        }
+    }
+}

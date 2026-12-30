@@ -34,7 +34,6 @@ struct ModuleView: View {
 
     private var lectures: [LectureRowSummary] { allLectures.filter { !$0.isArchived } }
     private var archivedLectures: [LectureRowSummary] { allLectures.filter(\.isArchived) }
-    @State private var showAll = false
     /// Number of files hovering over the lecture list, 0 when nothing is dragged over it.
     @State private var dropCount = 0
     /// The lecture under the cursor while dropping: the files are added to it instead of becoming a new lecture.
@@ -68,7 +67,7 @@ struct ModuleView: View {
         content
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
         .task {
-            controller.sync(model, rows: allLectures)
+            controller.sync(model, rows: allLectures, force: controller.workspace.map == nil)
             if showingNotes { asking = true }
         }
         .onChange(of: model.notesModuleID) { _, id in if id == moduleID { asking = true } }
@@ -131,7 +130,7 @@ struct ModuleView: View {
                         header
                         if !archived { Divider(); nextStep }
                         Divider()
-                        let links = narrow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                        let links = AnyLayout(HStackLayout(spacing: 0))
                         links {
                             TopicMapLine(controller: controller, count: lectures.filter { $0.pageCount > 0 }.count)
                             Divider()
@@ -396,11 +395,9 @@ struct ModuleView: View {
     // MARK: Table
 
     private var table: some View {
-        let allSlots = slots
-        let lastOccupied = allSlots.last { $0.lectureID != nil || $0.statusOverride != nil }?.id.index ?? 0
-        // A new module shows only the drop row. The numbered slots above still open any planned lecture.
-        let empty = lastOccupied == 0
-        let visibleCount = empty ? 0 : showAll ? allSlots.count : min(allSlots.count, lastOccupied + 2)
+        // Empty planned positions remain available through the numbered slots.
+        // Reveal drop targets during a drag without reserving idle table rows.
+        let visible = slots.filter { $0.lectureID != nil || $0.statusOverride != nil || dropCount > 0 }
         return LazyVStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text("Lecture").frame(maxWidth: .infinity, alignment: .leading)
@@ -414,7 +411,7 @@ struct ModuleView: View {
             .eyebrow()
             .padding(.horizontal, 20).padding(.vertical, 12)
             Divider().overlay(Theme.border)
-            ForEach(allSlots.prefix(visibleCount)) { slot in
+            ForEach(visible) { slot in
                 if let lectureID = slot.lectureID, let lecture = lectures.first(where: { $0.id == lectureID }) {
                     LectureRow(slotNumber: slot.id.index, lecture: lecture, compact: compact,
                                progress: progress?.lectures.first { $0.lectureID == lecture.id }, archived: archived,
@@ -439,13 +436,6 @@ struct ModuleView: View {
             }
             if dropCount > 0 && dropLectureID == nil && dropSlot == nil {
                 dropTarget
-            } else if !empty && visibleCount < allSlots.count || showAll && lastOccupied + 2 < allSlots.count {
-                HStack {
-                    Text(showAll ? "All planned lectures" : "\(String(format: "%02d", visibleCount + 1)) to \(allSlots.count) planned · drop PDFs anywhere on the list")
-                        .font(Theme.small).foregroundStyle(Theme.quiet)
-                    Spacer()
-                    Button(showAll ? "Show fewer" : "Show all") { showAll.toggle() }.buttonStyle(LinkButtonStyle())
-                }.padding(.horizontal, 20).padding(.vertical, 12)
             }
             if !archived {
                 HStack {

@@ -16,6 +16,7 @@ struct TopicAskPanel: View {
     @State private var preview: ChatAttachmentPreviewSelection?
     @State private var dismissedMentionDraft: String?
     @State private var followsTranscript = true
+    @State private var examHintIndex: Int?
     @State private var hoveredAnswer: Int?
     @FocusState private var focus: EditorField?
 
@@ -52,6 +53,11 @@ struct TopicAskPanel: View {
                             .padding(.horizontal, 12)
                     }
                 }
+                if let advanceMoveHint {
+                    ModuleMoveHint(step: 2, width: nil, pointerBelow: true, onNext: advanceMoveHint)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12).padding(.bottom, 4)
+                }
                 ChatQuestionSlot(prompt: pendingQuestion, working: controller.asking != nil, focus: $focus,
                                  enabled: !busy, submit: { answer in
                     controller.ask(app, answer.message, topicID: topicID, overview: overview, answer: answer)
@@ -68,6 +74,14 @@ struct TopicAskPanel: View {
                     } : nil).id(preview.attachment.id)
                 }
             }
+        }
+        .task(id: onNotesPage) {
+            guard onNotesPage else { examHintIndex = nil; return }
+            do {
+                if try await app.store.claimExamHint(moduleID: controller.moduleID), !Task.isCancelled {
+                    examHintIndex = map.messages.count
+                }
+            } catch { app.errorMessage = error.localizedDescription }
         }
         .onKeyPress(".", phases: .down) { key in
             guard key.modifiers == .command, let task = controller.fileTask else { return .ignored }
@@ -90,7 +104,27 @@ struct TopicAskPanel: View {
         })
     }
 
+    private var onNotesPage: Bool { overview && app.notesModuleID == controller.moduleID }
+    private var externalReceipt: ModuleNoteReceipt? {
+        guard onNotesPage, let module = app.module(controller.moduleID), let receipt = module.externalReceipt,
+              !module.didUndo(receipt) else { return nil }
+        return receipt
+    }
+
+    private var examHint: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Three weeks to go. If you’ve heard any of this by now, just write it here:")
+            ForEach(["What you can bring", "Whether wrong ticks cost points", "What your professor stressed at the end"], id: \.self) { prompt in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("•").foregroundStyle(Theme.quiet)
+                    Text(prompt)
+                }
+            }
+        }.font(Theme.body).foregroundStyle(Theme.ink).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var showsEmptyIntro: Bool {
+        examHintIndex == nil && externalReceipt == nil &&
         controller.readingFile == nil && map.messages.isEmpty && question == nil &&
             controller.pendingHide == nil && controller.cancelledTurns.isEmpty && controller.moduleProposal == nil && controller.moduleChangeError == nil
     }
@@ -109,7 +143,11 @@ struct TopicAskPanel: View {
                                            line: "Ask what to focus on, or tell it what to change on the map.")
                         }
                     }
+                    if let externalReceipt {
+                        KnowledgeReceipt(app: app, moduleID: controller.moduleID, receipt: externalReceipt)
+                    }
                     ForEach(map.messages.indices, id: \.self) { index in
+                        if onNotesPage && examHintIndex == index { examHint }
                         if let receipt = map.fileReceipts?[String(index)] {
                             FileReadingReceipt(controller: controller, receipt: receipt)
                         } else if index.isMultiple(of: 2) && map.fileReceipts?[String(index + 1)] != nil {
@@ -126,6 +164,7 @@ struct TopicAskPanel: View {
                             answer(index)
                         }
                     }
+                    if onNotesPage && examHintIndex == map.messages.count { examHint }
                     cancelled(at: map.messages.count)
                     if let question {
                         if let answer = controller.answering ?? controller.askFailure?.answer, answer.text == nil { SkippedChatQuestion() }
@@ -396,13 +435,7 @@ struct TopicAskPanel: View {
                 Text(error).font(Theme.caption).foregroundStyle(Theme.bad).frame(maxWidth: .infinity, alignment: .leading)
             }
         }.padding(.horizontal, 12).padding(.bottom, 12).padding(.top, 8)
-        .overlay(alignment: .top) {
-            if let advanceMoveHint {
-                ModuleMoveHint(step: 2, width: nil, pointerBelow: true, onNext: advanceMoveHint)
-                    .padding(.horizontal, 12)
-                    .alignmentGuide(.top) { $0[.bottom] + 12 }
-            }
-        }
+
     }
 
     private func menuKey(_ key: UInt16) -> Bool {

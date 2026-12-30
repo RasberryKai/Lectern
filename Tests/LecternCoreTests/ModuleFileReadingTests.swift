@@ -65,4 +65,32 @@ struct ModuleFileReadingTests {
         #expect(undone.files.isEmpty)
         #expect(try await f.store.loadModule(moduleID: f.module.id).activeNotes.isEmpty)
     }
+
+    @Test func firstLectureStartsMapAndClassifiesBeforeItsReading() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root.appendingPathComponent("Library"))
+        try await store.initializeEmptyLibrary()
+        let module = try await store.createModule(name: "Accounting")
+        let url = try pdf(root, name: "Revenue", count: 3)
+        let provider = FakeAIProvider(responses: [
+            .init(content: #"{"kind":"Lecture","questions":[],"notes":[]}"#),
+            .init(content: #"{"skills":[{"topic":"Revenue","part":"Price","pages":[1]},{"topic":"Revenue","part":"Timing","pages":[2]}]}"#),
+            .init(content: #"{"topics":[],"parts":[]}"#),
+            .init(content: #"{"notes":[],"guidance":"Study price."}"#)
+        ])
+        let runner = JobRunner(store: store, providers: [provider])
+        let result = try await runner.readModuleFiles([.upload(url, slot: nil)], moduleID: module.id,
+                                                     backend: .claudeCLI, model: "opus") { state, current in
+            #expect(!state.hasMap)
+            #expect(state.pages == 3)
+            #expect(state.comparison == nil)
+            #expect((state.lectureID != nil) == (state.classification != nil))
+            #expect(current.files.isEmpty)
+            #expect(current.map == nil)
+        }
+        #expect(result.map?.topics.first?.title == "Revenue")
+        #expect(result.conversation.fileReceipts?["1"]?.items.first?.lecture == true)
+        #expect(try await store.loadModule(moduleID: module.id).lectureIDs.count == 1)
+    }
 }

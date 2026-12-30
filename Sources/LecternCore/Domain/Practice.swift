@@ -121,6 +121,7 @@ package enum PracticeScheduling: Sendable {
 }
 
 public struct PracticeRecord: Codable, Equatable, Sendable {
+    var followUps: [PracticeReturn]?
     public var tasks: [PracticeTask] = []
     public private(set) var attempts: [PracticeAttempt] = []
 
@@ -315,7 +316,9 @@ extension LibraryStore {
 extension PracticeRecord {
     package static func priority(_ ids: [UUID], record: PracticeRecord?, now: Date = Date()) -> [UUID] {
         let history = record?.skillHistory ?? [:]
+        let returning = record?.nextSkills ?? []
         func rank(_ id: UUID) -> (Int, Int, Date) {
+            if returning.contains(id) { return (-1, 0, .distantPast) }
             guard let item = history[id] else { return (1, 0, .distantPast) }
             if let due = item.reviewDate() {
                 return (due <= now ? 0 : 2, item.wins, due)
