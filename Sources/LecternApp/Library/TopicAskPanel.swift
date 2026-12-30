@@ -10,6 +10,7 @@ struct TopicAskPanel: View {
     var overview = false
     var requestRemoval: ((ModuleProposal) -> Void)?
     var advanceMoveHint: (() -> Void)?
+    var focusRequest = 0
     @State private var links = ChatComposerSources()
     @State private var navigation = ChatMentionNavigation<ChatMention.ID>()
     private var moduleName: String { app.module(controller.moduleID)?.name ?? "Module" }
@@ -93,7 +94,7 @@ struct TopicAskPanel: View {
             if draft != dismissedMentionDraft { dismissedMentionDraft = nil }
         }
         .onChange(of: mentionQuery) { _, query in navigation.reset(unlessQueryIs: query) }
-        .task { if pendingQuestion == nil { focus = .ask } }
+        .task(id: focusRequest) { if pendingQuestion == nil { focus = .ask } }
         .task(id: needsCatalog) {
             if needsCatalog { await links.load(app.store) { controller.askFileError = $0 } }
         }

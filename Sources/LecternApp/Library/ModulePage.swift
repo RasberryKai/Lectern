@@ -10,13 +10,14 @@ struct ModulePage<Tools: View, Content: View, Sidebar: View>: View {
     @Binding var asking: Bool
     @Binding var sidebarWidth: Double
     let screenWidth: CGFloat
+    var spacing: CGFloat = 16
     @ViewBuilder var tools: () -> Tools
     @ViewBuilder var content: () -> Content
     @ViewBuilder var sidebar: () -> Sidebar
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(spacing: 16) {
+            VStack(spacing: spacing) {
                 HStack(alignment: .bottom, spacing: 10) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 10) {

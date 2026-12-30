@@ -2,10 +2,11 @@ import LecternCore
 import SwiftUI
 
 extension AppModel {
-    func editNote(moduleID: UUID, id: UUID?, text: String?) async throws {
-        try await store.changeNotes(moduleID: moduleID, edits: [.init(id: id, text: text)],
-                                    source: "You", evidence: [], manual: true)
+    func editNote(moduleID: UUID, note: ModuleNote, text: String?) async throws -> ModuleNoteReceipt? {
+        let receipt = try await store.changeNotes(moduleID: moduleID, edits: [.init(id: note.id, text: text)],
+                                    source: "You", evidence: [], expected: [note], manual: true)
         try await reloadNow()
+        return receipt
     }
 
     func moveInstructions(moduleID: UUID, asOne: Bool) async throws {

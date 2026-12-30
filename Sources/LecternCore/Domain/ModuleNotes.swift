@@ -1,5 +1,9 @@
 import Foundation
 
+extension Notification.Name {
+    package static let moduleNotesChanged = Notification.Name("com.lectern.moduleNotesChanged")
+}
+
 public struct ModuleNote: Codable, Equatable, Identifiable, Sendable {
     public var id = UUID()
     public var text: String
@@ -31,6 +35,8 @@ public struct ModuleNoteReceipt: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct ModuleKnowledge: Codable, Equatable, Sendable {
+    var text: [KnowledgeSentence]?
+    var previousText: [UUID: [Displaced]]?
     var moved = false
     var notes: [ModuleNote] = []
     var dismissed: Set<String> = []
@@ -80,7 +86,11 @@ struct ModuleKnowledge: Codable, Equatable, Sendable {
                 changed.append(note)
             } else { throw LibraryError.invalid("Choose a note to remove.") }
         }
-        return changed.isEmpty ? nil : ModuleNoteReceipt(id: batch, notes: changed, source: source, previous: before)
+        guard !changed.isEmpty else { return nil }
+        let receipt = ModuleNoteReceipt(id: batch, notes: changed, source: source, previous: before)
+        recordTextChange(receipt)
+        NotificationCenter.default.post(name: .moduleNotesChanged, object: nil)
+        return receipt
     }
 
     mutating func undo(_ receipt: ModuleNoteReceipt) throws {
@@ -92,11 +102,14 @@ struct ModuleKnowledge: Codable, Equatable, Sendable {
             if let old = receipt.previous.first(where: { $0.id == note.id }) { notes[i] = old }
             else { notes[i].removed = true }
         }
+        restoreText(receipt)
+        NotificationCenter.default.post(name: .moduleNotesChanged, object: nil)
         undone.insert(receipt.id)
     }
 }
 
 extension Module {
+    package var noteUndoCount: Int { knowledge.undone.count }
     public var activeNotes: [ModuleNote] { knowledge.notes.filter { !$0.removed } }
     public var needsInstructionMove: Bool { !isArchived && !knowledge.moved && !instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     public var aiNotes: String {

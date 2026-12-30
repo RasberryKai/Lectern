@@ -2,134 +2,169 @@ import AppKit
 import LecternCore
 import SwiftUI
 
-/// The flat module memory, shared by every AI entry point. Ordering belongs to Module.activeNotes.
 struct ModuleNotesView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduce
     let moduleID: UUID
-    var messageDraft: String = ""
-    var freshNoteIDs: Set<UUID> = []
-    var hintStep: Int? = nil
-    var onAdvanceHint: () -> Void = {}
-    @State private var query = ""
-    @FocusState private var searching: Bool
-    @State private var adding = false
-    @State private var draft = ""
-    @State private var saving = false
-    @State private var error: String?
-    @State private var copied = false
-    @State private var panelWidth: CGFloat = 0
-    @FocusState private var draftFocused: Bool
+    let messageDraft: String
+    let freshNoteIDs: Set<UUID>
+    let hintStep: Int?
+    let onAdvanceHint: () -> Void
+    let narrow: Bool
+    let edit: () -> Void
 
-    private var notes: [ModuleNote] { model.module(moduleID)?.activeNotes ?? [] }
-    private var archived: Bool { model.module(moduleID)?.isArchived ?? false }
-
-    static func matchingNotes(_ notes: [ModuleNote], query: String) -> [ModuleNote] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return notes }
-        return notes.filter { $0.text.localizedStandardContains(term) || $0.source.localizedStandardContains(term) }
+    @State private var selected: UUID?
+    private struct Undo {
+        let receipt: ModuleNoteReceipt
+        let snapshot: [ModuleNote]
     }
+    @State private var undo: Undo?
+    @State private var removing: UUID?
+    @State private var copied = false
+
+    private var module: Module? { model.module(moduleID) }
+    private var failed: Bool { model.knowledgeWriter.failed.contains(moduleID) }
 
     var body: some View {
-        let notes = notes
-        let matches = Self.matchingNotes(notes, query: query)
-        VStack(spacing: 12) {
-            if !notes.isEmpty { searchField }
-            ScrollViewReader { proxy in
+        if let module {
+            let notes = module.activeNotes
+            let text = module.knowledgeText
+            let metrics = KnowledgeMetrics(many: notes.count >= 13, narrow: narrow)
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Every card, answer and practice question in this module follows this.")
+                    .font(.system(size: 15)).foregroundStyle(Theme.quiet)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if !notes.isEmpty { Text("Notes").font(Theme.heading(26)) }
-                            Text("About your exam and how you learn. Every card, answer and practice question follows all of it.")
-                                .font(Theme.selectionLabel).foregroundStyle(Theme.quiet)
-                        }
-                        if let hintStep, panelWidth < 720 {
-                            ModuleMoveHint(step: hintStep, width: min(296, max(240, panelWidth)),
-                                           pointerBelow: true, onNext: onAdvanceHint)
-                        }
-                        VStack(alignment: .leading, spacing: 0) {
-                            if notes.isEmpty && !adding {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if notes.isEmpty {
+                            VStack(alignment: .leading, spacing: 16) {
                                 ModuleGoodToTell(messageDraft: messageDraft)
-                            } else if !notes.isEmpty && matches.isEmpty {
-                                Text("No matching notes.").font(Theme.body).foregroundStyle(Theme.quiet)
-                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
-                            } else {
-                                ForEach(Array(matches.enumerated()), id: \.element.id) { index, note in
-                                    ModuleEditableNote(note: note, fresh: freshNoteIDs.contains(note.id), disabled: archived,
-                                                       first: index == 0, save: { text in
-                                        try await model.editNote(moduleID: moduleID, id: note.id, text: text)
-                                    })
-                                    .modifier(ModuleNoteLanding(active: freshNoteIDs.contains(note.id),
-                                        index: matches.prefix(index).count { freshNoteIDs.contains($0.id) }))
+                                copyPrompt
+                            }.padding(.horizontal, metrics.inset).padding(.vertical, 30)
+                        } else if !text.hasPreviousText && failed {
+                            plainNotes(module, metrics: metrics)
+                        } else {
+                            Group {
+                                if !text.hasPreviousText {
+                                    KnowledgeSkeleton(gap: metrics.gap)
+                                } else {
+                                    KnowledgeProse(text: text, metrics: metrics, failed: failed,
+                                        fresh: freshNoteIDs, selected: selected, removing: removing, toggle: toggle)
+                                        .id(module.noteUndoCount)
                                 }
-                            }
-                            if adding {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    HStack(alignment: .top, spacing: 12) {
-                                        TextField("Write a note", text: $draft, axis: .vertical)
-                                            .textFieldStyle(.plain).font(.system(size: 15)).lineSpacing(4)
-                                            .foregroundStyle(Theme.ink).focused($draftFocused)
-                                            .onSubmit { finishAdding() }
-                                            .onKeyPress(.return) { finishAdding(); return .handled }
-                                        Button { adding = false; draft = "" } label: { Image(systemName: "xmark").frame(width: 28, height: 24) }
-                                            .buttonStyle(QuietButtonStyle(color: Theme.faint, size: .sm)).accessibilityLabel("Remove empty note")
-                                    }
-                                    Text("You").font(.system(size: 12.5)).foregroundStyle(Theme.quiet)
-                                }
-                                .padding(.vertical, 10).overlay(alignment: .top) { Divider() }.id("new-note")
-                            }
-                            if !archived {
-                                Button("Add a note") {
-                                    query = ""
-                                    adding = true
-                                    draftFocused = true
-                                }
-                                .buttonStyle(QuietButtonStyle(color: Theme.accentText))
-                                .padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading)
-                                .overlay(alignment: .top) { Divider() }
-                                .disabled(saving)
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
-                        .overlay(alignment: .topLeading) {
-                            if let hintStep, panelWidth >= 720 {
-                                ModuleMoveHint(step: hintStep, onNext: onAdvanceHint)
-                                    .offset(x: 400, y: hintStep == 0 ? 14 : 88)
-                            }
+                            }.padding(.horizontal, metrics.inset)
+                                .padding(.top, metrics.many ? 28 : 34).padding(.bottom, metrics.many ? 24 : 30)
+                                .frame(maxWidth: metrics.many ? 1090 : 1010, alignment: .leading)
                         }
-                        if notes.isEmpty { copyPrompt }
-                        if let error { ErrorBanner(message: error) }
+                        if !module.isArchived {
+                            Rectangle().fill(Theme.border).frame(height: 1)
+                            footer(metrics)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 40).padding(.top, 34).padding(.bottom, 44)
-                    .id("notes-top")
+                    .panel(padding: 0)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity).panel(padding: 0)
-                .onChange(of: query) { _, _ in
-                    if !adding { proxy.scrollTo("notes-top", anchor: .top) }
-                }
-                .onChange(of: notes.isEmpty) { _, empty in if empty { query = "" } }
-                .onChange(of: draftFocused) { _, focused in if !focused && adding { finishAdding() } }
-                .task(id: adding) {
-                    if adding {
-                        draftFocused = true
-                        proxy.scrollTo("new-note", anchor: .bottom)
+                .scrollBounceBehavior(.basedOnSize)
+                .overlayPreferenceValue(KnowledgeAnchors.self) { anchors in
+                    GeometryReader { proxy in
+                        overlay(module, text: text, anchors: anchors, proxy: proxy)
                     }
                 }
+            }
+            .onChange(of: notes) { _, latest in
+                selected = nil
+                if undo?.snapshot != latest { undo = nil }
+            }
+            .task(id: model.topicRecoveryComplete) {
+                if model.topicRecoveryComplete { model.knowledgeWriter.open(module, app: model) }
             }
         }
     }
 
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Theme.quiet)
-            TextField("Find a note or source", text: $query)
-                .textFieldStyle(.plain).font(Theme.selectionLabel).focused($searching)
-            if !query.isEmpty {
-                Button { query = ""; searching = true } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(QuietButtonStyle(color: Theme.quiet, size: .sm))
-                    .accessibilityLabel("Clear search")
+    @ViewBuilder private func overlay(_ module: Module, text: KnowledgeText,
+                                      anchors: [UUID: Anchor<CGRect>], proxy: GeometryProxy) -> some View {
+        if let selected, let location = anchors[selected],
+           let sentence = text.sentences.first(where: { $0.id == selected }) {
+            let current = Dictionary(uniqueKeysWithValues: module.activeNotes.map { ($0.id, $0) })
+            let notes = sentence.noteIDs.compactMap { current[$0] }
+            let anchor = proxy[location]
+            if anchor.intersects(CGRect(origin: .zero, size: proxy.size)) {
+                KnowledgePopover(notes: notes, archived: module.isArchived, anchor: anchor,
+                                  viewport: proxy.size, close: close) { note, value in
+                    if value == nil && notes.count == 1 && !reduce {
+                        withAnimation(.easeOut(duration: 0.2)) { removing = selected }
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
+                    defer { removing = nil }
+                    let receipt = try await model.editNote(moduleID: moduleID, note: note, text: value)
+                    close()
+                    if let receipt, let latest = self.module?.activeNotes {
+                        withAnimation(reduce ? nil : .easeOut(duration: 0.24)) {
+                            undo = Undo(receipt: receipt, snapshot: latest)
+                        }
+                    }
+                }
+                .id(selected)
+                .transition(reduce ? .identity : .asymmetric(insertion: .opacity.combined(with: .offset(y: -6))
+                    .combined(with: .scale(scale: 0.97, anchor: UnitPoint(x: 36.0 / 460, y: 0))),
+                    removal: .opacity.combined(with: .offset(y: -4))))
             }
-        }.lecternField(height: 34, focus: $searching, accentFocus: true)
+        } else if let hintStep, text.hasPreviousText, let first = text.sentences.first, let location = anchors[first.id] {
+            let anchor = proxy[location]
+            ModuleMoveHint(step: hintStep, onNext: onAdvanceHint)
+                .offset(x: max(0, min(anchor.minX - 14, proxy.size.width - 296)), y: anchor.maxY + 10)
+        }
+    }
+
+    private func toggle(_ id: UUID) {
+        if selected == id { close() }
+        else { withAnimation(reduce ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.2)) { selected = id } }
+    }
+
+    private func close() {
+        withAnimation(reduce ? nil : .easeIn(duration: 0.12)) { selected = nil }
+    }
+
+    private func footer(_ metrics: KnowledgeMetrics) -> some View {
+        HStack(spacing: 14) {
+            Button("Edit") { close(); edit() }.buttonStyle(SecondaryButtonStyle(size: .sm))
+            Spacer(minLength: 0)
+            if let undo {
+                HStack(spacing: 10) {
+                    Text(undo.receipt.notes.first?.removed == true ? "Note removed." : "Note changed.")
+                        .font(.system(size: 13)).foregroundStyle(Theme.quiet)
+                    Button("Undo") {
+                        Task {
+                            do { try await model.undoNotes(moduleID: moduleID, receipt: undo.receipt); self.undo = nil }
+                            catch { model.errorMessage = error.localizedDescription }
+                        }
+                    }.buttonStyle(QuietButtonStyle(color: Theme.ink, size: .sm))
+                }.transition(reduce ? .identity : .opacity.combined(with: .offset(y: 7)))
+            }
+        }.frame(minHeight: 30).padding(.horizontal, metrics.inset).padding(.vertical, 12)
+    }
+
+    private func plainNotes(_ module: Module, metrics: KnowledgeMetrics) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                Text("\(Text("Couldn’t write the summary.").fontWeight(.semibold).foregroundStyle(Theme.ink)) These are your notes as they are.")
+                    .font(.system(size: 14)).foregroundStyle(Theme.quiet)
+                Spacer(minLength: 0)
+                Button("Try again") { close(); model.knowledgeWriter.update(module, app: model) }
+                    .buttonStyle(SecondaryButtonStyle(size: .sm))
+            }.padding(.horizontal, 44).padding(.vertical, 13)
+            Rectangle().fill(Theme.border).frame(height: 1)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(module.activeNotes) { note in
+                    if note.id != module.activeNotes.first?.id { Divider() }
+                    Button { toggle(note.id) } label: {
+                        Text(verbatim: note.text).font(.system(size: 15)).lineSpacing(4).foregroundStyle(Theme.ink)
+                            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                            .padding(.vertical, 9).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .anchorPreference(key: KnowledgeAnchors.self, value: .bounds) { [note.id: $0] }
+                }
+            }.padding(.horizontal, metrics.inset).padding(.vertical, 14)
+        }
     }
 
     private var copyPrompt: some View {
@@ -145,20 +180,6 @@ struct ModuleNotesView: View {
         }.padding(.top, 16).overlay(alignment: .top) { Divider() }
     }
 
-    private func finishAdding() {
-        guard adding, !saving else { return }
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { adding = false; draft = ""; return }
-        saving = true
-        Task {
-            do {
-                try await model.editNote(moduleID: moduleID, id: nil, text: text)
-                adding = false; draft = ""; draftFocused = false; error = nil
-            } catch { self.error = error.localizedDescription }
-            saving = false
-        }
-    }
-
     private func copyForClaude() {
         let name = model.module(moduleID)?.name ?? "my module"
         let message = """
@@ -170,73 +191,6 @@ struct ModuleNotesView: View {
         """
         NSPasteboard.general.clearContents()
         copied = NSPasteboard.general.setString(message, forType: .string)
-    }
-}
-
-private struct ModuleEditableNote: View {
-    let note: ModuleNote
-    let fresh: Bool
-    let disabled: Bool
-    let first: Bool
-    let save: (String?) async throws -> Void
-    @State private var text = ""
-    @State private var evidenceExpanded = false
-    @State private var saving = false
-    @State private var error: String?
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(alignment: .top, spacing: 12) {
-                TextField("Write a note", text: $text, axis: .vertical)
-                    .textFieldStyle(.plain).font(.system(size: 15)).lineSpacing(4)
-                    .foregroundStyle(Theme.ink).focused($focused).disabled(disabled)
-                    .onSubmit { focused = false; persist(text) }
-                    .onKeyPress(.return) { focused = false; persist(text); return .handled }
-                if !disabled {
-                    Button { persist(nil) } label: { Image(systemName: "xmark").font(.system(size: 12)).frame(width: 28, height: 24) }
-                        .buttonStyle(QuietButtonStyle(color: Theme.faint, size: .sm))
-                        .accessibilityLabel("Remove note").disabled(saving)
-                }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if fresh { Circle().fill(Theme.ai).frame(width: 6, height: 6) }
-                if note.visibleEvidence.isEmpty {
-                    Text(note.sourceLabel).font(.system(size: 12.5)).foregroundStyle(fresh ? Theme.ai : Theme.quiet)
-                } else {
-                    Button { evidenceExpanded.toggle() } label: {
-                        Text(note.sourceLabel).font(.system(size: 12.5)).multilineTextAlignment(.leading)
-                    }
-                    .buttonStyle(LinkButtonStyle(color: fresh ? Theme.ai : Theme.quiet, size: .sm))
-                    .accessibilityValue(evidenceExpanded ? "Expanded" : "Collapsed")
-                }
-            }
-            if evidenceExpanded {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(note.visibleEvidence.enumerated()), id: \.offset) { _, item in
-                        Text("• \(item)").font(.system(size: 12.5)).foregroundStyle(Theme.ink)
-                    }
-                }.padding(.leading, 18).padding(.top, 4)
-            }
-            if let error { Text(error).font(Theme.small).foregroundStyle(Theme.bad) }
-        }
-        .padding(.vertical, first ? 0 : 10).padding(.bottom, first ? 10 : 0)
-        .overlay(alignment: .top) { if !first { Divider().overlay(focused ? Theme.ink : Theme.border) } }
-        .onAppear { text = note.text }
-        .onChange(of: note.text) { _, value in if !focused { text = value } }
-        .onChange(of: focused) { _, value in if !value && text != note.text { persist(text) } }
-    }
-
-    private func persist(_ value: String?) {
-        guard !saving else { return }
-        let cleaned = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned == note.text { return }
-        saving = true
-        Task {
-            do { try await save(cleaned?.isEmpty == true ? nil : cleaned); error = nil }
-            catch { self.error = error.localizedDescription }
-            saving = false
-        }
     }
 }
 
@@ -322,25 +276,34 @@ struct ModuleNotesReceipt: View {
     private var visibleNotes: [ModuleNote] { Array(receipt.notes.prefix(receipt.notes.count > 6 ? 4 : 6)) }
 }
 
-struct ModuleNoteLanding: ViewModifier {
-    let active: Bool
-    let index: Int
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var landed = false
-    func body(content: Content) -> some View {
-        content.opacity(!active || landed || reduceMotion ? 1 : 0).offset(y: !active || landed || reduceMotion ? 0 : -6)
-            .onAppear { land() }.onChange(of: active) { _, _ in land() }
-    }
-    private func land() {
-        guard active else { landed = false; return }
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3).delay(0.7 + Double(index) * 0.26)) { landed = true }
-    }
-}
-
-private extension ModuleNote {
+extension ModuleNote {
     var visibleEvidence: [String] { evidence.filter { !$0.hasPrefix("Before: ") } }
     var sourceLabel: String {
         guard let before = evidence.first(where: { $0.hasPrefix("Before: ") }) else { return source }
         return source + ", before: " + before.dropFirst("Before: ".count)
+    }
+}
+
+private struct KnowledgeSkeleton: View {
+    let gap: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var pulse = false
+    private let lengths: [[CGFloat]] = [[0.96, 0.88, 0.41], [0.92, 0.97, 0.63], [0.94, 0.38]]
+    var body: some View {
+        VStack(alignment: .leading, spacing: gap) {
+            ForEach(lengths, id: \.self) { lines in
+                VStack(alignment: .leading, spacing: 11) {
+                    ForEach(lines, id: \.self) { length in
+                        GeometryReader { proxy in
+                            RoundedRectangle(cornerRadius: Radius.s).fill(Theme.borderStrong)
+                                .frame(width: proxy.size.width * length)
+                        }.frame(height: 15)
+                    }
+                }.padding(.vertical, 11)
+            }
+        }
+        .opacity(reduce ? 0.6 : pulse ? 1 : 0.25)
+        .onAppear { if !reduce { withAnimation(.easeInOut(duration: 1).repeatForever()) { pulse = true } } }
+        .accessibilityElement(children: .ignore).accessibilityLabel("Writing the summary")
     }
 }

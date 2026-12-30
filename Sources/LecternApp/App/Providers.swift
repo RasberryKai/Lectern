@@ -128,6 +128,18 @@ actor AskFixtureProvider: AIProvider {
         #endif
         if let schema = request.outputSchemaOverride {
             #if LECTERN_QA
+            if schema.contains("\"noteIDs\""), let line = request.prompt.components(separatedBy: "\nNotes: ").last?.split(separator: "\n").first {
+                // Scripted, offline answers for the knowledge page's rewrite and retry states.
+                try await Task.sleep(for: .seconds(2))
+                nonisolated struct Input: Decodable { let id: UUID; let write: Bool; let text: String }
+                let notes = try JSONDecoder().decode([Input].self, from: Data(line.utf8)).filter(\.write)
+                guard notes.count == 1, let note = notes.first, note.text == "Allow 25 minutes per case." else {
+                    throw AIError.transport("No scripted note for this QA fixture.")
+                }
+                return AIResponse(content: #"""
+                {"sentences":[{"paragraph":0,"before":"Allow ","highlight":"25 minutes per case","after":".","noteIDs":["\#(note.id)"]}]}
+                """#)
+            }
             if schema.contains("proposalID"), let lookup = request.mapLookup {
                 try await Task.sleep(for: .seconds(2))
                 let directory = request.workingDirectory
@@ -146,6 +158,10 @@ actor AskFixtureProvider: AIProvider {
                 let items = page?["items"] as? [[String: Any]] ?? []
                 let command = request.prompt.components(separatedBy: "\nStudent: ").last?.split(separator: "\n").first
                 let current = items.filter { $0["readOnly"] as? Bool == false }
+                if command == "qa-note" {
+                    _ = try ModuleNotesTool.call(["edits": [["text": "Allow 25 minutes per case."]]], in: directory)
+                    return AIResponse(content: #"{"message":"Noted.","edits":[],"proposalID":null}"#)
+                }
                 if command == "qa-activity" {
                     try await Task.sleep(for: .seconds(5))
                     _ = try call("search_sources", ["groups": [["idea": "matching principle", "terms": ["matching"]],

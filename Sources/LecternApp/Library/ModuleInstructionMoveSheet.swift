@@ -93,8 +93,8 @@ struct ModuleMoveHint: View {
     @State private var landed = false
     private let titles = ["Your instructions are notes now", "It keeps learning", "Just tell it"]
     private let details = [
-        "Click a note to change it. The × removes it.",
-        "Files you add and cards you correct can add notes. Below each note you see where it comes from.",
+        "Click a highlighted phrase to see the full note, change it or remove it.",
+        "Files you add and cards you correct can add notes. Each note says where it comes from.",
         "Heard something new, or want something changed? Write it here."
     ]
     private var index: Int { min(2, max(0, step)) }
@@ -114,7 +114,7 @@ struct ModuleMoveHint: View {
         .background(Theme.ink, in: RoundedRectangle(cornerRadius: Radius.l))
         .overlay(alignment: index == 2 || pointerBelow ? .bottomLeading : .topLeading) {
             RoundedRectangle(cornerRadius: Radius.s).fill(Theme.ink).frame(width: 12, height: 12).rotationEffect(.degrees(45))
-                .offset(x: index == 2 || pointerBelow ? 24 : -5, y: index == 2 || pointerBelow ? 5 : 20)
+                .offset(x: index == 2 || pointerBelow ? 24 : 26, y: index == 2 || pointerBelow ? 5 : -5)
         }
         .shadow(color: Theme.shadow.opacity(0.2), radius: 15, y: 10)
         .opacity(landed || reduceMotion ? 1 : 0).offset(y: landed || reduceMotion ? 0 : -6)

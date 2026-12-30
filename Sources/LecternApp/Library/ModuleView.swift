@@ -15,6 +15,7 @@ struct ModuleView: View {
     @State private var lectureToRemove: Removal?
     @State private var asking = false
     @State private var askingAboutNotes = false
+    @State private var notesFocus = 0
     @AppStorage("v2.knowledge.right") private var notesSidebarWidth = 360.0
     @AppStorage("knowledge.moveHintsShown") private var hintsShown = false
     @State private var hintStep = 0
@@ -71,7 +72,12 @@ struct ModuleView: View {
         .task {
             controller.sync(model, rows: allLectures, force: controller.workspace.map == nil)
         }
-        .onChange(of: module?.activeNotes) { old, new in updateFreshNotes(old: old, new: new) }
+        .onChange(of: module) { old, new in
+            if old?.noteUndoCount != new?.noteUndoCount { freshNoteIDs = [] }
+            else if old?.activeNotes != new?.activeNotes {
+                updateFreshNotes(old: old?.activeNotes, new: new?.activeNotes)
+            }
+        }
         .sheet(isPresented: Binding(get: { module?.needsInstructionMove == true }, set: { _ in })) {
             ModuleInstructionMoveSheet(moduleID: moduleID, instructions: module?.instructions ?? "") {
                 openNotes()
@@ -87,11 +93,14 @@ struct ModuleView: View {
                 askingAboutNotes = false
                 hintStep = 0
                 model.notesModuleID = nil
-            }, asking: $askingAboutNotes, sidebarWidth: $notesSidebarWidth, screenWidth: availableWidth) {
+            }, asking: $askingAboutNotes, sidebarWidth: $notesSidebarWidth, screenWidth: availableWidth, spacing: 18) {
                 EmptyView()
             } content: {
                 ModuleNotesView(moduleID: moduleID, messageDraft: controller.askDraft, freshNoteIDs: freshNoteIDs,
-                                hintStep: step, onAdvanceHint: advanceHint)
+                                hintStep: step, onAdvanceHint: advanceHint, narrow: askingAboutNotes) {
+                    askingAboutNotes = true
+                    notesFocus += 1
+                }.id(moduleID)
             } sidebar: {
                 askPanel
             }
@@ -112,7 +121,7 @@ struct ModuleView: View {
     private var askPanel: some View {
         let hintAction: (() -> Void)? = hintStep == 3 ? { advanceHint() } : nil
         return TopicAskPanel(controller: controller, map: controller.workspace.conversation, topicID: nil,
-                             overview: true, requestRemoval: { requestRemoval($0) }, advanceMoveHint: hintAction)
+                             overview: true, requestRemoval: { requestRemoval($0) }, advanceMoveHint: hintAction, focusRequest: notesFocus)
     }
 
     private func updateFreshNotes(old: [ModuleNote]?, new: [ModuleNote]?) {

@@ -39,7 +39,7 @@ extension LibraryMCPReader {
             throw LibraryError.unavailable("Adding notes requires an existing SQLite library. Open Lectern to upgrade the library.")
         }
         let db = try LibrarySQLite(url: database, access: .readWrite)
-        return try db.transaction {
+        let result = try db.transaction {
             var module = try db.module(moduleID)
             guard !module.isArchived else { throw Self.notesUnavailable }
             for id in module.lectureIDs {
@@ -84,6 +84,13 @@ extension LibraryMCPReader {
             response["undo"] = "The student can undo this whole batch in Lectern's Ask AI sidebar."
             return response
         }
+        // The MCP helper runs outside the app. Signal only after commit, without
+        // transmitting note contents, IDs or library paths.
+        if (result["added"] as? Int ?? 0) > 0 {
+            DistributedNotificationCenter.default().postNotificationName(.moduleNotesChanged,
+                object: PromptBuilder.hash(root.resolvingSymlinksInPath().path), userInfo: nil, deliverImmediately: true)
+        }
+        return result
     }
 
     private struct NoteInput { let text, source: String; let evidence: [String] }

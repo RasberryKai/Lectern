@@ -106,6 +106,7 @@ final class AppModel {
     }
     var showNewModule = false
     var pendingPracticeTopicID: UUID?
+    let knowledgeWriter = KnowledgeWriter()
     var notesModuleID: UUID?
     var settingsModuleID: UUID? = nil
     var topicModuleID: UUID?
@@ -348,6 +349,13 @@ final class AppModel {
 
     private func observeEnvironment() {
         let center = NotificationCenter.default
+        observers.append(DistributedNotificationCenter.default().addObserver(
+            forName: .moduleNotesChanged, object: PromptBuilder.hash(store.rootURL.resolvingSymlinksInPath().path),
+            queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.scheduleReload() } })
+        observers.append(center.addObserver(forName: .moduleNotesChanged, object: nil, queue: nil) { [weak self] _ in
+            Task { @MainActor in self?.scheduleReload() }
+        })
         let names: [Notification.Name] = [NSApplication.didBecomeActiveNotification, .NSCalendarDayChanged, .NSSystemTimeZoneDidChange]
         for name in names {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -381,7 +389,15 @@ final class AppModel {
         guard revision == libraryReloadRevision, !Task.isCancelled else { return }
         let list = snapshot.modules
         if dashboard != snapshot.dashboard { dashboard = snapshot.dashboard }
-        if modules != list { modules = list }
+        if modules != list {
+            let previous = Dictionary(uniqueKeysWithValues: modules.map { ($0.id, $0) })
+            modules = list
+            if phase == .ready {
+                for module in list where previous[module.id]?.activeNotes != module.activeNotes {
+                    knowledgeWriter.update(module, app: self)
+                }
+            }
+        }
         if lectureRowsByModule != snapshot.rowsByModule {
             lectureRowsByModule = snapshot.rowsByModule
             for module in list where !module.isArchived {
