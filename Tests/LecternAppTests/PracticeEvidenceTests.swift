@@ -173,7 +173,8 @@ private actor DelayedGrade: AIProvider {
             // at the provider is independent of the order of visits.
             let prompt = await provider.requests[i + 1].prompt
             let rubric = try #require(replies.keys.first { prompt.contains($0) })
-            let reply = try #require(replies.removeValue(forKey: rubric))
+            let matched = replies.removeValue(forKey: rubric)
+            let reply = try #require(matched)
             await provider.release(i + 2, with: reply)
         }
         for check in checks { await check.value }
