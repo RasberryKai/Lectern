@@ -105,6 +105,10 @@ struct TopicAskPanel: View {
         })
     }
 
+    static func isNoteAcknowledgement(_ reply: String) -> Bool {
+        reply.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased() == "noted"
+    }
+
     private var onNotesPage: Bool { overview && app.notesModuleID == controller.moduleID }
     private var externalReceipt: ModuleNoteReceipt? {
         guard onNotesPage, let module = app.module(controller.moduleID), let receipt = module.externalReceipt,
@@ -162,7 +166,10 @@ struct TopicAskPanel: View {
                                 KnowledgeReceipt(app: app, moduleID: controller.moduleID, receipt: receipt,
                                     open: overview && app.notesModuleID != controller.moduleID ? { app.notesModuleID = controller.moduleID } : nil)
                             }
-                            answer(index)
+                            // The receipt already says “Noted”. Keep substantive replies.
+                            if map.noteReceipts?[String(index)] == nil || !Self.isNoteAcknowledgement(map.messages[index]) {
+                                answer(index)
+                            }
                         }
                     }
                     if onNotesPage && examHintIndex == map.messages.count { examHint }

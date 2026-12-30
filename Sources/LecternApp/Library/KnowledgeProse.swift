@@ -106,7 +106,9 @@ struct KnowledgeProse: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered: UUID?
-    @FocusState private var focused: UUID?
+    @FocusState private var nativeFocus: UUID?
+    @State private var keyboardFocus: UUID?
+    private var focused: UUID? { keyboardFocus ?? nativeFocus }
     @State private var width: CGFloat = 0
     @State private var layout = KnowledgeTypeset([], width: 0, metrics: .init(many: false, narrow: false))
     @State private var arriving = Set<UUID>()
@@ -140,24 +142,33 @@ struct KnowledgeProse: View {
         .onChange(of: text) { old, new in
             arriving = Set(new.sentences.filter { !old.pending.isDisjoint(with: $0.noteIDs) && !new.pending.contains($0.id) }.map(\.id))
             hovered = nil
+            keyboardFocus = nil
             typeset()
         }
         .background(KeyMonitor { event, editing in
             // macOS normally skips buttons when full keyboard access is off.
             // Keep native traversal for other controls and text editors.
-            guard isEnabled, !editing, selected == nil, !NSApp.isFullKeyboardAccessEnabled,
-                  event.keyCode == Key.tab else { return false }
+            guard isEnabled, !editing, selected == nil else { return false }
             let modifiers = Key.modifiers(event)
-            guard modifiers.isEmpty || modifiers == .shift else { return false }
+            if let id = keyboardFocus, modifiers.isEmpty {
+                if Key.isReturn(event) || event.keyCode == Key.space {
+                    if !event.isARepeat { toggle(id) }
+                    return true
+                }
+                if event.keyCode == Key.escape { keyboardFocus = nil; nativeFocus = nil; return true }
+            }
+            guard event.keyCode == Key.tab, modifiers.isEmpty || modifiers == .shift else { return false }
             let ids = layout.clauses.map(\.id).filter { failed || !text.pending.contains($0) }
             let back = modifiers == .shift
             let current = focused.flatMap { ids.firstIndex(of: $0) } ?? (back ? ids.count : -1)
             let next = current + (back ? -1 : 1)
-            guard ids.indices.contains(next) else { focused = nil; return false }
-            focused = ids[next]
+            guard ids.indices.contains(next) else { keyboardFocus = nil; nativeFocus = nil; return false }
+            keyboardFocus = ids[next]
+            nativeFocus = ids[next]
             return true
         })
-        .onDisappear { hovered = nil }
+        .onChange(of: metrics.narrow) { keyboardFocus = nil }
+        .onDisappear { hovered = nil; keyboardFocus = nil }
     }
 
     private func typeset() {
@@ -169,6 +180,7 @@ struct KnowledgeProse: View {
         let id = clause.id
         let shape = KnowledgeHitShape(lines: clause.lines.map { $0.offsetBy(dx: -bounds.minX, dy: -bounds.minY) })
         let button = Button {
+            keyboardFocus = nil
             toggle(id)
         } label: {
             Color.clear.frame(width: bounds.width, height: bounds.height)
@@ -177,7 +189,7 @@ struct KnowledgeProse: View {
         .buttonStyle(.plain)
         .contentShape(shape)
         .focusable(!writing, interactions: .activate)
-        .focused($focused, equals: id)
+        .focused($nativeFocus, equals: id)
         .focusEffectDisabled()
         .onKeyPress(keys: [.return, .space]) { _ in toggle(id); return .handled }
         .disabled(writing)

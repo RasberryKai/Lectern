@@ -159,6 +159,8 @@ actor AskFixtureProvider: AIProvider {
                 let command = request.prompt.components(separatedBy: "\nStudent: ").last?.split(separator: "\n").first
                 let current = items.filter { $0["readOnly"] as? Bool == false }
                 if command == "qa-note" {
+                    onEvent(.moduleActivity(.noting))
+                    try await Task.sleep(for: .seconds(2))
                     _ = try ModuleNotesTool.call(["edits": [["text": "Allow 25 minutes per case."]]], in: directory)
                     return AIResponse(content: #"{"message":"Noted.","edits":[],"proposalID":null}"#)
                 }

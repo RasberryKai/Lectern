@@ -70,3 +70,11 @@ extension KnowledgeProseTests {
         #expect(await provider.requests.count == 2)
     }
 }
+
+extension KnowledgeProseTests {
+    @Test func receiptOnlyReplacesTheRedundantAcknowledgement() {
+        #expect(TopicAskPanel.isNoteAcknowledgement(" Noted.\n"))
+        #expect(!TopicAskPanel.isNoteAcknowledgement("Noted. The exam is in June."))
+        #expect(!TopicAskPanel.isNoteAcknowledgement("Please review the new timing."))
+    }
+}
