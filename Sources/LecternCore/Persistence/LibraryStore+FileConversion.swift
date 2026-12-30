@@ -21,7 +21,7 @@ extension LibraryStore {
             if let conversion {
                 var restored = try readLecture(moduleID, conversion.lectureID)
                 guard restored.isArchived, restored.cards.isEmpty, !restored.jobs.contains(where: { $0.state == .running }),
-                      try LibraryLayout.assetHash(sourceURL(moduleID: moduleID, lectureID: restored.id)) == file.digest
+                      try LibraryLayout.assetHash(sourceURL(moduleID: moduleID, lectureID: restored.id)) == "sha256:" + file.digest
                 else { throw LibraryError.invalid("This lecture changed. Review it before changing its type again.") }
                 let slot = try conversionSlot(module, preferred: conversion.originalSlot)
                 restored.archivedAt = nil
