@@ -57,6 +57,30 @@ struct ModuleKnowledgeTests {
         #expect(prompt.contains("Edited by hand") && prompt.contains("Keep this.") && !prompt.contains(original))
     }
 
+    @Test func staleSplitPreservesInterveningInstructionsAndNotes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(rootURL: root)
+        try await store.initializeEmptyLibrary()
+        let original = try await store.createModule(name: "A", instructions: "First line")
+        let second = LibraryStore(rootURL: root)
+        try await second.appendModuleInstruction(moduleID: original.id, text: "Second line")
+        try await second.changeNotes(moduleID: original.id, edits: [.init(text: "Keep my note")],
+                                     source: "You", evidence: [], manual: true)
+
+        await #expect(throws: LectureError.self) {
+            try await store.moveInstructions(moduleID: original.id, original: original.instructions, notes: [original.instructions])
+        }
+        let latest = try await store.loadModule(moduleID: original.id)
+        #expect(latest.needsInstructionMove && latest.instructions == "First line\nSecond line")
+        #expect(latest.activeNotes.map(\.text) == ["Keep my note"])
+        try await store.moveInstructions(moduleID: latest.id, original: latest.instructions, notes: [latest.instructions])
+        let moved = try await LibraryStore(rootURL: root).loadModule(moduleID: original.id)
+        #expect(!moved.needsInstructionMove && moved.instructions == latest.instructions)
+        #expect(moved.activeNotes.map(\.text) == [latest.instructions, "Keep my note"])
+        #expect(moved.activeNotes.map(\.source) == ["Module instructions", "You"])
+    }
+
     @Test func undoIsAtomicAndSuppressesRelearning() async throws {
         let f = try await ModuleAskFixture()
         defer { f.clean() }
