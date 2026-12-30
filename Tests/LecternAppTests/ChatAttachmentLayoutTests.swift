@@ -120,6 +120,6 @@ private struct ChatReply: AIProvider {
     let backend = AIBackend.claudeCLI
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
-        AIResponse(content: request.kind == .chat ? "A synthetic answer." : #"{"learningPoints":[]}"#)
+        AIResponse(content: request.kind == .chat ? "A synthetic answer." : #"{"summary":"","scope":"none","wish":"","earlierID":null}"#)
     }
 }

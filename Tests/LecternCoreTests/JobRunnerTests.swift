@@ -298,7 +298,7 @@ private actor RetriedAskProvider: AIProvider {
         try await runner.retry(moduleID: module.id, lectureID: lecture.id, jobID: id); await runner.waitUntilIdle()
         #expect(await runner.currentProgress().first(where: { $0.jobID == id })?.streamedText == "new answer")
     }
-    @Test func proposeUpdatesSkipsExistingProposalsAndRecordsConsumedPoints() async throws {
+    @Test func proposeUpdatesSkipsExistingProposalsAndPreservesHiddenPoints() async throws {
         let (store, module, lecture, root) = try await setup(); defer { try? FileManager.default.removeItem(at: root) }
         let first = Card(sourcePages: [1], front: "First?", back: "One.")
         var second = Card(sourcePages: [1], front: "Second?", back: "Two.")
@@ -314,7 +314,7 @@ private actor RetriedAskProvider: AIProvider {
         await runner.waitUntilIdle()
         #expect(result.jobIDs.count == 1); #expect(result.skippedCardIDs == [second.id]); #expect(result.failures.isEmpty)
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(saved.threads[0].learningPoints[0].usedBy == result.jobIDs)
+        #expect(saved.threads[0].learningPoints[0].usedBy == point.usedBy)
         #expect(saved.cards[1].proposal == second.proposal)
     }
 
@@ -394,7 +394,7 @@ private actor RetriedAskProvider: AIProvider {
         saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(saved.jobs[1].state == .interrupted)
     }
-    @Test func askSharesThreadThenDistilsWithoutAutoCreatingCards() async throws {
+    @Test func legacyAskKeepsThreadWithoutExtractingLearningPoints() async throws {
         let (store, module, lecture, root) = try await setup(); defer { try? FileManager.default.removeItem(at: root) }
         let fake = FakeAIProvider(responses: [AIResponse(content: "It adds uncertainty [slide 1]."), AIResponse(content: #"{"learningPoints":[{"text":"Estimated variance adds uncertainty.","pages":[1]}]}"#)])
         let jobs = JobRunner(store: store, providers: [fake])
@@ -402,24 +402,19 @@ private actor RetriedAskProvider: AIProvider {
         await jobs.waitUntilIdle()
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(saved.cards.isEmpty); #expect(saved.threads.count == 1); #expect(saved.threads[0].messages.count == 2)
-        #expect(saved.threads[0].messages[1].citedPages == [1]); #expect(saved.threads[0].learningPoints.count == 1)
-        #expect(saved.jobs.count == 2); #expect(saved.jobs.allSatisfy { $0.state == .succeeded })
-        let extraction = try #require(saved.jobs.first { $0.kind == .distil })
-        #expect(extraction.model == "sonnet")
+        #expect(saved.threads[0].messages[1].citedPages == [1]); #expect(saved.threads[0].learningPoints.isEmpty)
+        #expect(saved.jobs.count == 1); #expect(saved.jobs.allSatisfy { $0.state == .succeeded })
         let requests = await fake.requests
-        #expect(requests.map(\.model) == ["opus", "sonnet"])
-        #expect(!requests[0].prompt.contains("GLOBAL CARD RULES"))
-        #expect(!requests[1].prompt.contains("GLOBAL CARD RULES"))
+        #expect(requests.map(\.model) == ["opus"])
+        #expect(requests[0].prompt.contains("GLOBAL CARD RULES"))
     }
-    @Test func cardAskExtractsPointsButRevisionDoesNotAndAPIDistilAlwaysUsesSonnet() async throws {
+    @Test func legacyCardAskAndRevisionDoNotScheduleExtraction() async throws {
         let (store, module, lecture, root) = try await setup(); defer { try? FileManager.default.removeItem(at: root) }
         let card = Card(sourcePages: [1], front: "Why?", back: "Because.")
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) { $0.cards = [card] }
         let fake = FakeAIProvider(responses: [
             AIResponse(content: "Explanation [slide 1]."),
-            AIResponse(content: #"{"learningPoints":[]}"#),
-            AIResponse(content: #"{"cards":[{"front":"Clearer?","back":"Yes.","sourceSlides":[1],"flag":null}],"rationale":"Clarified."}"#),
-            AIResponse(content: #"{"learningPoints":[]}"#)
+            AIResponse(content: #"{"cards":[{"front":"Clearer?","back":"Yes.","sourceSlides":[1],"flag":null}],"rationale":"Clarified."}"#)
         ], backend: .messagesAPI)
         let runner = JobRunner(store: store, providers: [fake])
         _ = try await runner.ask(moduleID: module.id, lectureID: lecture.id, anchorPage: 1,
@@ -429,15 +424,12 @@ private actor RetriedAskProvider: AIProvider {
             feedback: "Clarify", backend: .messagesAPI)
         await runner.waitUntilIdle()
         let requests = await fake.requests
-        #expect(requests.map(\.kind) == [.ask, .distil, .revise])
-        #expect(requests[1].model == "claude-sonnet-5-5")
+        #expect(requests.map(\.kind) == [.ask, .revise])
         #expect(requests[0].prompt.contains("CURRENT CARD"))
-        #expect(!requests[0].prompt.contains("GLOBAL CARD RULES"))
-        #expect(requests[2].prompt.contains("GLOBAL CARD RULES"))
-        _ = try await runner.distil(moduleID: module.id, lectureID: lecture.id, anchorPage: 1,
-            backend: .messagesAPI, model: "claude-opus-5-5")
-        await runner.waitUntilIdle()
-        #expect(await fake.requests.last?.model == "claude-sonnet-5-5")
+        #expect(requests.allSatisfy { $0.prompt.contains("GLOBAL CARD RULES") })
+        let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        #expect(saved.threads.flatMap(\.learningPoints).isEmpty)
+        #expect(saved.jobs.allSatisfy { $0.state == .succeeded })
     }
 
     @Test func revisionBasesProposalOnSnapshotAfterManualEdit() async throws {

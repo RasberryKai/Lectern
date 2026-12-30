@@ -206,19 +206,17 @@ struct ChatSourcesTests {
         #expect(unchanged.cards == sourceBefore.cards)
     }
 
-    @Test(arguments: ["L6 C3", "F8D4AC0D-63F0-4F34-B755-A5414706264E"])
-    func learningPointDraftRejectsOutsideCardTargets(target: String) {
-        let current = Lecture(moduleID: UUID(), name: "Open lecture", pageCount: 1)
-        var explanation = ChatMessage(role: .assistant, text: "A contract can change.")
-        explanation.clicked = true
-        let point = ChatDistillation.Point(text: "Contracts can change", pages: [1], kind: "understood",
-            evidence: [.init(messageID: explanation.id.uuidString, quote: explanation.text)],
-            front: "Can a contract change?", back: "Yes.", replacesCardID: target, endMessageID: explanation.id.uuidString)
-        let output = ChatDistillation(summary: "", closedThroughMessageID: explanation.id.uuidString, learningPoints: [point])
-        let result = JobRunner.validatedPoints(output, lecture: current, window: [explanation], readPages: [1],
-                                               closeAll: true, cursorEnd: 1, messages: [explanation])
-        #expect(result.added.isEmpty)
-        #expect(result.rejected == 1)
+    @Test func legacySuggestionCannotEditAnOutsideCard() throws {
+        var current = Lecture(moduleID: UUID(), name: "Open lecture", pageCount: 1)
+        var message = ChatMessage(role: .assistant, text: "Old suggestion")
+        message.suggestion = CardSuggestion(reason: "Old source", cardID: UUID(), baseRevisionID: UUID(),
+            front: "Outside card", back: "Must stay unchanged", sourcePages: [1])
+        current.currentChat.messages = [message]
+        let original = current
+        #expect(throws: (any Error).self) {
+            try LectureReducer.reduce(&current, action: .resolveCardSuggestion(chatID: current.currentChat.id, messageID: message.id, apply: true))
+        }
+        #expect(current == original)
     }
 
     private func cardWithNewID(_ card: Card) -> Card {

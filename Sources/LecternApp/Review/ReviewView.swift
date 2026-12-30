@@ -908,17 +908,6 @@ private struct ReviewSourceSection: View {
                     .padding(16).frame(width: 220)
                     .onDisappear { Task { await model.run { try await model.session.flushEdits() } } }
                 }
-            if let point = card.learningPointID.flatMap({ id in model.lecture.learningPoints.first { $0.id == id } }) {
-                if model.canShowChat(for: point) {
-                    Button { model.showChat(for: point) } label: {
-                        Label("From your chat", systemImage: "bubble.left.and.text.bubble.right")
-                    }
-                    .buttonStyle(LinkButtonStyle(color: Theme.ai))
-                    .help("Show where this explanation clicked")
-                } else {
-                    Text("From deleted chat").font(Theme.small).foregroundStyle(Theme.quiet)
-                }
-            }
         }
     }
 

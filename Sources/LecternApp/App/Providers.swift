@@ -389,7 +389,7 @@ actor AskFixtureProvider: AIProvider {
                 return AIResponse(content: #"{"pages":[]}"#)
             }
         }
-        if request.kind == .distil { return AIResponse(content: #"{"learningPoints":[]}"#) }
+        if request.kind == .distil { return AIResponse(content: #"{"summary":"","scope":"none","wish":"","earlierID":null}"#) }
         if request.kind == .generate {
             onEvent(.stage("Reading"))
             try await Task.sleep(for: .seconds(2))

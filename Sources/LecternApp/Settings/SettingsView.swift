@@ -502,16 +502,12 @@ private struct UsageTab: View {
     @State private var jobs: [Job] = []
     @State private var records: [AIUsageAttempt] = []
     @State private var loading = true
-    @State private var learningPointsOnly = false
     @State private var error: String?
 
     private var summary: AIUsageSummary {
-        AIUsageSummary.summarize(records: records, legacyJobs: jobs, learningPointsOnly: learningPointsOnly)
+        AIUsageSummary.summarize(records: records, legacyJobs: jobs)
     }
     private var apiCost: APICostSummary {
-        if learningPointsOnly {
-            return APIPricing.summarize([], records: records.filter { $0.context["feature"] == "learningPointsV2" })
-        }
         return APIPricing.summarize(jobs, records: records)
     }
 
@@ -523,7 +519,6 @@ private struct UsageTab: View {
                 HStack {
                     Text("AI usage").settingsHeading()
                     Spacer()
-                    SegmentedControl(options: [(false, "All AI"), (true, "Learning points v2")], selection: $learningPointsOnly)
                     Button("Refresh") { Task { await load() } }.buttonStyle(SecondaryButtonStyle()).disabled(loading)
                 }
                 if loading { ProgressView().controlSize(.small) }
@@ -543,11 +538,6 @@ private struct UsageTab: View {
                         row("Cache read tokens", totals.cacheReadTokens)
                         row("Cache write tokens", totals.cacheWriteTokens)
                         row("Unknown usage", totals.missingUsage)
-                        if learningPointsOnly {
-                            row("Learning points added", totals.pointsAdded)
-                            row("Learning points merged", totals.pointsMerged)
-                            row("Learning points rejected", totals.pointsRejected)
-                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).panel()
                     VStack(alignment: .leading, spacing: 12) {
@@ -557,7 +547,7 @@ private struct UsageTab: View {
                                 Text("Backend"); Text("Calls"); Text("Input"); Text("Output")
                             }.eyebrow()
                             ForEach(AIBackend.allCases, id: \.self) { backend in
-                                let value = AIUsageSummary.summarize(records: records, legacyJobs: jobs, learningPointsOnly: learningPointsOnly, backend: backend)
+                                let value = AIUsageSummary.summarize(records: records, legacyJobs: jobs, backend: backend)
                                 GridRow {
                                     Text(backendLabel(backend))
                                     Text(value.providerCalls.formatted())
@@ -569,21 +559,6 @@ private struct UsageTab: View {
                         .font(Theme.small).monospacedDigit()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).panel()
-                }
-                if learningPointsOnly {
-                    DisclosureGroup("What triggered the checks") {
-                        Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 6) {
-                            GridRow { Text("Trigger"); Text("Calls"); Text("Skipped") }
-                            ForEach(["answer", "clicked", "newChat", "switchChat", "idle", "chatEnded"], id: \.self) { trigger in
-                                let matching = records.filter { $0.context["feature"] == "learningPointsV2" && $0.context["trigger"] == trigger }
-                                GridRow {
-                                    Text(triggerLabel(trigger))
-                                    Text(matching.reduce(0) { $0 + $1.providerCalls }.formatted())
-                                    Text(matching.filter { $0.status == "skipped" }.count.formatted())
-                                }
-                            }
-                        }.padding(.top, 6).font(Theme.small)
-                    }.panel()
                 }
                 if cost.unpricedJobs > 0 {
                     Text("\(cost.unpricedJobs) API attempts have no price.").font(Theme.small).foregroundStyle(Theme.amber)
@@ -617,12 +592,6 @@ private struct UsageTab: View {
 
     private func backendLabel(_ backend: AIBackend) -> String {
         switch backend { case .claudeCLI: "Claude CLI"; case .codexCLI: "Codex CLI"; case .messagesAPI: "Messages API" }
-    }
-    private func triggerLabel(_ trigger: String) -> String {
-        switch trigger {
-        case "answer": "Answer"; case "clicked": "Clicked"; case "newChat": "New chat"
-        case "switchChat": "Switch chat"; case "idle": "Idle reopen"; default: "Chat ended"
-        }
     }
     private func load() async {
         loading = true; error = nil

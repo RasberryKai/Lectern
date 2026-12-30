@@ -32,107 +32,48 @@ private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding
         return (store, module, lecture, root)
     }
 
-    @Test func pointsWaitUntilTheStudentReactsAndKeepOnlyVerifiedOnes() async throws {
-        let (store, module, lecture, root) = try await fixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let provider = ScriptedProvider { request in
-            if request.kind == .chat { return chatAnswerStatic() }
-            let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-            let messages = saved.currentChat.messages
-            // First pass: one exchange only, the discussion is still open.
-            guard messages.count >= 4 else { return AIResponse(content: try encode(ChatDistillation(summary: "", closedThroughMessageID: nil, learningPoints: []))) }
-            let restatement = messages[2], confirmation = messages[3]
-            let good = ChatDistillation.Point(text: "Variance is the average squared distance from the mean.", pages: [1], kind: "ownWords",
-                evidence: [.init(messageID: restatement.id.uuidString, quote: "So the variance is the squared deviations on average")],
-                front: "What is variance?", back: "The average squared deviation from the mean.", endMessageID: confirmation.id.uuidString)
-            var invented = good; invented.text = "An invented insight"; invented.evidence = [.init(messageID: restatement.id.uuidString, quote: "I never said this")]
-            var long = good; long.text = Array(repeating: "word", count: 31).joined(separator: " ")
-            var otherSlide = good; otherSlide.text = "Unread slide"; otherSlide.pages = [2]
-            return AIResponse(content: try encode(ChatDistillation(summary: "", closedThroughMessageID: confirmation.id.uuidString, learningPoints: [good, invented, long, otherSlide])))
-        }
-        let runner = JobRunner(store: store, providers: [provider])
-        _ = try await runner.chat(moduleID: module.id, lectureID: lecture.id, question: "I don't get variance", contextRefs: [.slide(1)])
-        await runner.waitUntilIdle()
-        var saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(saved.learningPoints.isEmpty)
-        #expect(saved.currentChat.pointCursor == 0)
-
-        _ = try await runner.chat(moduleID: module.id, lectureID: lecture.id, question: "So the variance is the squared deviations on average?", contextRefs: [.slide(1)])
-        await runner.waitUntilIdle()
-        saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(saved.learningPoints.map(\.text) == ["Variance is the average squared distance from the mean."])
-        let point = try #require(saved.learningPoints.first)
-        #expect(point.kind == .ownWords); #expect(point.isPendingDraft); #expect(point.draft?.front == "What is variance?")
-        #expect(point.episodeEndMessageID == saved.currentChat.messages[3].id)
-        #expect(saved.currentChat.pointCursor == 4)
-        let prompt = try #require(await provider.requests.last?.prompt)
-        #expect(prompt.contains("Zero points is the default"))
-        #expect(await provider.requests.last?.outputSchemaOverride == AIOutputSchema.chatDistillation)
-    }
-
     @Test(arguments: [false, true])
-    func reviewChatNeverMakesPointsButSuggestsACardAfterTheExplanationLanded(preservesCardApproval: Bool) async throws {
-        let card = Card(sourcePages: [1], front: "When is payment in default?", back: "When it is late.", verdict: .good)
+    func ordinaryExchangesNeverExtractPointsOrSuggestCards(review: Bool) async throws {
+        let card = Card(sourcePages: [1], front: "Saved?", back: "Saved.", verdict: .good)
         let (store, module, lecture, root) = try await fixture(cards: [card])
         defer { try? FileManager.default.removeItem(at: root) }
         let provider = ScriptedProvider { request in
-            if request.kind == .chat { return AIResponse(content: #"{"message":"Due means owed now; default means late and the legal conditions are met.","edits":[],"newCards":[]}"#) }
-            #expect(request.outputSchemaOverride == AIOutputSchema.reviewDistillation)
-            #expect(request.prompt.contains("DISCUSSED CARDS"))
-            let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-            let current = try #require(saved.cards.first)
-            let suggestion = ReviewDistillation.Suggestion(reason: "The due/default difference made this click.", cardID: current.id.uuidString,
-                baseRevisionID: current.currentRevisionID?.uuidString, front: "What is the difference between due and in default?", back: "Due: owed now. Default: late, and the legal conditions are met.", sourceSlides: [1])
-            return AIResponse(content: try encode(ReviewDistillation(summary: "", suggestion: suggestion)))
+            #expect(request.kind == .chat)
+            return chatAnswerStatic()
         }
         let runner = JobRunner(store: store, providers: [provider])
-        // A single question can't show a reaction yet: no background pass.
-        _ = try await runner.chat(moduleID: module.id, lectureID: lecture.id, question: "What is payment default?", contextRefs: [.card(card.id), .slide(1)], allowsCardCreation: true)
-        await runner.waitUntilIdle()
-        #expect(await provider.requests.map(\.kind) == [.chat])
-        _ = try await runner.chat(moduleID: module.id, lectureID: lecture.id, question: "Okay so due is owed now and default is late, got it", contextRefs: [.card(card.id), .slide(1)], allowsCardCreation: true)
-        await runner.waitUntilIdle()
-        var saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
+        for question in ["What is variance?", "So it is an average squared deviation?", "That makes sense"] {
+            _ = try await runner.chat(moduleID: module.id, lectureID: lecture.id, question: question,
+                contextRefs: review ? [.card(card.id)] : [.slide(1)], allowsCardCreation: review)
+            await runner.waitUntilIdle()
+        }
+        let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(saved.learningPoints.isEmpty)
-        let message = try #require(saved.currentChat.messages.last)
-        let suggestion = try #require(message.suggestion)
-        #expect(suggestion.isEdit); #expect(suggestion.state == .pending)
-        #expect(saved.cards.first?.front == card.front)
-
-        try LectureReducer.reduce(&saved, action: .resolveCardSuggestion(chatID: saved.currentChat.id, messageID: message.id, apply: true,
-                                                                       preservesCardApproval: preservesCardApproval))
-        #expect(saved.cards.first?.front == "What is the difference between due and in default?")
-        #expect(saved.cards.first?.verdict == (preservesCardApproval ? .good : .unreviewed))
-        #expect(saved.currentChat.messages.last?.suggestion?.state == .applied)
-        #expect(throws: (any Error).self) { try LectureReducer.reduce(&saved, action: .resolveCardSuggestion(chatID: saved.currentChat.id, messageID: message.id, apply: true)) }
+        #expect(saved.cards == [card])
+        #expect(saved.currentChat.messages.count == 6)
+        #expect(saved.currentChat.messages.allSatisfy { !$0.clicked && $0.suggestion == nil })
+        #expect(await provider.requests.map(\.kind) == [.chat, .chat, .chat])
     }
 
-    @Test func clickingAnAnswerEndsItsDiscussion() async throws {
-        let (store, module, lecture, root) = try await fixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let provider = ScriptedProvider { request in
-            if request.kind == .chat { return chatAnswerStatic() }
-            let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-            let messages = saved.currentChat.messages
-            guard let answer = messages.last, answer.clicked else { return AIResponse(content: try encode(ChatDistillation(summary: "", learningPoints: []))) }
-            #expect(request.prompt.contains("marked answer \(answer.id.uuidString) as clicked"))
-            let point = ChatDistillation.Point(text: "Variance averages squared deviations.", pages: [1], kind: "understood",
-                evidence: [.init(messageID: answer.id.uuidString, quote: "average squared deviation")], front: "Q", back: "A", endMessageID: answer.id.uuidString)
-            return AIResponse(content: try encode(ChatDistillation(summary: "", closedThroughMessageID: answer.id.uuidString, learningPoints: [point])))
-        }
-        let runner = JobRunner(store: store, providers: [provider])
-        _ = try await runner.chat(moduleID: module.id, lectureID: lecture.id, question: "What is variance?", contextRefs: [.slide(1)])
-        await runner.waitUntilIdle()
-        let answer = try #require(try await store.loadLecture(moduleID: module.id, lectureID: lecture.id).currentChat.messages.last)
-        try await runner.setChatAnswerClicked(moduleID: module.id, lectureID: lecture.id, messageID: answer.id, clicked: true)
-        await runner.waitUntilIdle()
-        let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(saved.currentChat.messages.last?.clicked == true)
-        #expect(saved.learningPoints.map(\.text) == ["Variance averages squared deviations."])
+    @Test func legacyClickedSuggestionAndPointDataSurviveCodableRoundTrip() throws {
+        var lecture = Lecture(moduleID: UUID(), name: "Old library", pageCount: 1)
+        var message = ChatMessage(role: .assistant, text: "An old answer")
+        message.clicked = true
+        message.suggestion = CardSuggestion(reason: "Legacy reason", cardID: nil, baseRevisionID: nil,
+            front: "Legacy front", back: "Legacy back", sourcePages: [1])
+        lecture.currentChat.messages = [message]
+        lecture.currentChat.pointCursor = 1
+        lecture.currentChat.processedClickedAnswerIDs = [message.id]
+        lecture.learningPoints = [LearningPoint(text: "Old learning point", pages: [1])]
+        let reopened = try JSONDecoder().decode(Lecture.self, from: JSONEncoder().encode(lecture))
+        #expect(reopened == lecture)
+        #expect(reopened.currentChat.messages.first?.clicked == true)
+        #expect(reopened.currentChat.messages.first?.suggestion == message.suggestion)
+        #expect(reopened.learningPoints == lecture.learningPoints)
     }
 
     @Test(arguments: [false, true])
-    func draftsBecomeCardsAndGenerateKeepsThem(preservesCardApproval: Bool) throws {
+    func legacyDraftReducerRemainsRecoverableButNewPromptsIgnoreDrafts(preservesCardApproval: Bool) throws {
         let existing = Card(sourcePages: [1], front: "Old?", back: "Old.", verdict: .good, origin: .generated(jobID: UUID()), allowedSourcePages: [1])
         var lecture = Lecture(moduleID: UUID(), name: "L", pageCount: 2, cards: [existing])
         var add = LearningPoint(text: "New insight", pages: [1]); add.draft = LearningPointDraft(front: "New?", back: "New.")
@@ -151,11 +92,11 @@ private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding
 
         // Saved cards stay available in their sets. Only the waiting draft is sent.
         let drafts = PromptBuilder.chatCardDrafts(lecture: lecture, pages: [1, 2], includeReplacementDrafts: true)
-        #expect(drafts.map(\.point) == [waiting.id])
-        #expect(PromptBuilder.chatCardDrafts(lecture: lecture, pages: [1, 2], includeReplacementDrafts: false).map(\.point) == [waiting.id])
+        #expect(drafts.isEmpty)
+        #expect(PromptBuilder.chatCardDrafts(lecture: lecture, pages: [1, 2], includeReplacementDrafts: false).isEmpty)
         let prompt = try PromptBuilder.build(kind: .generate, rules: "", module: Module(name: "M"), lecture: lecture, pages: [1, 2], existingFronts: [], includeReplacementDrafts: true)
-        #expect(prompt.contains("CHAT CARD DRAFTS")); #expect(prompt.contains(waiting.id.uuidString))
-        #expect(prompt.contains("\"text\":\"New insight\""))
+        #expect(!prompt.contains("CHAT CARD DRAFTS")); #expect(!prompt.contains(waiting.id.uuidString))
+        #expect(!prompt.contains("New insight"))
         #expect(!prompt.contains("Better?"))
         #expect(!prompt.contains("New?"))
 
@@ -164,38 +105,27 @@ private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding
         #expect(PromptBuilder.chatCardDrafts(lecture: lecture, pages: [2], includeReplacementDrafts: true).isEmpty)
     }
 
-    @Test func generateLinksDraftCardsAndAddsAnyTheModelDropped() async throws {
+    @Test func generationDoesNotCreateFallbackCardsFromHiddenLegacyDrafts() async throws {
         let (store, module, lecture, root) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
-        var kept = LearningPoint(text: "Kept", pages: [1]); kept.draft = LearningPointDraft(front: "Kept?", back: "Kept.")
-        var dropped = LearningPoint(text: "Dropped by model", pages: [2]); dropped.draft = LearningPointDraft(front: "Dropped?", back: "Dropped.")
-        let points = [kept, dropped], keptID = kept.id
-        _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) { $0.learningPoints = points }
+        var point = LearningPoint(text: "Hidden legacy insight", pages: [1])
+        point.draft = LearningPointDraft(front: "Hidden draft?", back: "Hidden answer.")
+        let legacyPoint = point
+        _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) { $0.learningPoints = [legacyPoint] }
         let provider = ScriptedProvider { request in
-            #expect(request.prompt.contains("CHAT CARD DRAFTS"))
-            #expect(AIOutputSchema.json(for: .generate)?.contains("\"point\"") == true)
+            #expect(!request.prompt.contains("Hidden legacy insight"))
+            #expect(!request.prompt.contains("Hidden draft?"))
             return AIResponse(content: try encode(GeneratedCards(cards: [
-                WireCard(front: "Kept, tightened?", back: "Kept.", sourceSlides: [1], point: keptID.uuidString),
-                WireCard(front: "Slide card?", back: "Slide.", sourceSlides: [1])
-            ], skipped: [])))
+                WireCard(front: "A slide question?", back: "A slide answer.", sourceSlides: [1])
+            ])))
         }
         let runner = JobRunner(store: store, providers: [provider])
         _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, includeReplacementDrafts: true)
         await runner.waitUntilIdle()
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(saved.cards.count == 3)
-        let keptCard = try #require(saved.cards.first { $0.learningPointID == kept.id })
-        #expect(keptCard.front == "Kept, tightened?")
-        let droppedCard = try #require(saved.cards.first { $0.learningPointID == dropped.id })
-        #expect(droppedCard.front == "Dropped?"); #expect(droppedCard.sourcePages == [2])
-        #expect(saved.learningPoints.allSatisfy { !$0.isPendingDraft && ($0.cardIDs ?? []).count == 1 })
-    }
-
-    @Test func quotesMustAppearInTheMessage() {
-        #expect(ChatDistillationRules.quote("so the variance is", appearsIn: "So the **variance** is the squared deviations?"))
-        #expect(ChatDistillationRules.quote("I don't … get it", appearsIn: "I don't really get it"))
-        #expect(!ChatDistillationRules.quote("I understand it now", appearsIn: "I don't get it"))
-        #expect(!ChatDistillationRules.quote("a", appearsIn: "a"))
+        #expect(saved.cards.map(\.front) == ["A slide question?"])
+        #expect(saved.cards.allSatisfy { $0.learningPointID == nil })
+        #expect(saved.learningPoints == [legacyPoint])
     }
 }
 

@@ -60,7 +60,7 @@ private actor PausedGenerationProvider: AIProvider {
         return (store, module, lecture, root)
     }
 
-    @Test func duplicateExplicitPointIDProducesOnlyOneLinkedCard() async throws {
+    @Test func legacyPointLabelsDoNotLinkOrConsumeHiddenPoints() async throws {
         var point = LearningPoint(text: "Variance is a mean squared deviation.", pages: [1])
         point.draft = LearningPointDraft(front: "What is variance?", back: "The mean squared deviation.")
         let (store, module, lecture, root) = try await fixture(learningPoints: [point])
@@ -75,12 +75,12 @@ private actor PausedGenerationProvider: AIProvider {
         await runner.waitUntilIdle()
 
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(saved.cards.count == 1)
-        #expect(saved.cards[0].learningPointID == point.id)
-        #expect(saved.learningPoints[0].cardIDs == [saved.cards[0].id])
+        #expect(saved.cards.count == 2)
+        #expect(saved.cards.allSatisfy { $0.learningPointID == nil })
+        #expect(saved.learningPoints == [point])
     }
 
-    @Test func exactAndNormalizedNullLabelsDoNotDuplicateFallbackDraft() async throws {
+    @Test func duplicateGeneratedCardsRemainDeduplicatedWithoutLegacyFallback() async throws {
         var point = LearningPoint(text: "A tested concept.", pages: [1])
         point.draft = LearningPointDraft(front: "What is variance?", back: "Mean squared deviation.")
         let (store, module, lecture, root) = try await fixture(learningPoints: [point])
@@ -98,8 +98,8 @@ private actor PausedGenerationProvider: AIProvider {
 
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(saved.cards.count == 2)
-        #expect(saved.cards.filter { $0.learningPointID == point.id }.count == 1)
-        #expect(saved.cards.filter { $0.learningPointID == nil }.count == 1)
+        #expect(saved.cards.allSatisfy { $0.learningPointID == nil })
+        #expect(saved.learningPoints == [point])
     }
 
     @Test func splitDescendantsStayInTheirSetWithoutGuidingGeneration() async throws {
@@ -176,7 +176,7 @@ private actor PausedGenerationProvider: AIProvider {
 
         _ = try await runner.generate(moduleID: module.id, lectureID: lecture.id, includeReplacementDrafts: true)
         let request = await provider.nextRequest()
-        #expect(request.prompt.contains("Old draft?"))
+        #expect(!request.prompt.contains("Old draft?"))
         _ = try await store.updateLecture(moduleID: module.id, lectureID: lecture.id) { current in
             current.learningPoints[0].draft = LearningPointDraft(front: "New draft?", back: "New answer.")
         }
@@ -186,7 +186,8 @@ private actor PausedGenerationProvider: AIProvider {
         await runner.waitUntilIdle()
 
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-        #expect(saved.cards.isEmpty)
+        #expect(saved.cards.count == 1)
+        #expect(saved.cards.first?.learningPointID == nil)
         #expect(saved.learningPoints[0].draft?.front == "New draft?")
         #expect(saved.learningPoints[0].isPendingDraft)
         #expect(saved.learningPoints[0].cardIDs == nil)

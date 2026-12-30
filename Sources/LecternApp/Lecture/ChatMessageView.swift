@@ -63,7 +63,13 @@ struct ChatMessageView: View {
             if !streaming {
                 savedDetails
                 if let receipt = message.noteReceipt {
-                    KnowledgeReceipt(app: model.app, moduleID: model.ref.moduleID, receipt: receipt)
+                    let owner = receipt.ownerModuleID ?? model.ref.moduleID
+                    KnowledgeReceipt(app: model.app, moduleID: owner, receipt: receipt) {
+                        Task {
+                            await model.app.returnToLibrary(destination: .module(owner))
+                            if model.app.selection == .module(owner) { model.app.notesModuleID = owner }
+                        }
+                    }
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading).onHover { hovering = $0 }
@@ -111,19 +117,9 @@ struct ChatMessageView: View {
            job.chatEdits?.isEmpty == false || job.chatEditUndo?.isEmpty == false {
             ChatEditBlock(model: model, job: job, folded: hasLaterUserMessage)
         }
-        if let suggestion = message.suggestion { CardSuggestionBlock(model: model, message: message, suggestion: suggestion) }
         HStack(spacing: 14) {
             ChatMessageAction.copy(message.text)
                 .opacity(hovering ? 1 : 0).accessibilityHidden(!hovering)
-            if lectureChatJob?.state == .succeeded {
-                Button { Task { await model.toggleClicked(message) } } label: {
-                    Label("Clicked", systemImage: message.clicked ? "checkmark.circle.fill" : "checkmark.circle").font(.system(size: 10.5, weight: message.clicked ? .semibold : .regular))
-                }
-                .buttonStyle(.plain).foregroundStyle(message.clicked ? Theme.good : Theme.faint)
-                .help(message.clicked ? "Unmark this explanation" : "This explanation worked: use it for your cards")
-                .opacity(hovering || message.clicked ? 1 : 0).accessibilityHidden(!hovering && !message.clicked)
-                .disabled(model.readOnly)
-            }
             if message.createdCardIDs?.isEmpty != false,
                message.deletionRequests?.contains(where: { $0.state == .deleted }) != true,
                canRetryAnswer {

@@ -22,6 +22,7 @@ public struct ModuleNoteReceipt: Codable, Equatable, Identifiable, Sendable {
     public var notes: [ModuleNote]
     public var source: String
     var previous: [ModuleNote]
+    public var ownerModuleID: UUID?
 }
 
 struct ModuleKnowledge: Codable, Equatable, Sendable {
@@ -30,6 +31,7 @@ struct ModuleKnowledge: Codable, Equatable, Sendable {
     var dismissed: Set<String> = []
     var undone: Set<UUID> = []
     var externalReceipt: ModuleNoteReceipt?
+    var corrections: [CorrectionCue]?
     var examHintDate: ExamDate?
 
     static func key(_ text: String) -> String {

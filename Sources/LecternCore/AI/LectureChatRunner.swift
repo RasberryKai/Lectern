@@ -224,9 +224,6 @@ extension JobRunner {
             guard latest.pdfLayoutRevision == frozen.pdfLayoutRevision else { throw LectureError.staleSnapshot }
             if let currentPDFVersion { try ChatSlideAssetCache.verifySource(currentPDF, version: currentPDFVersion) }
             guard latest.currentChat.id == frozen.threadID, !latest.hasRunningAnswer(in: latest.currentChat.id) else { throw AIError.configuration("The chat changed while preparing this answer.") }
-            if latest.currentChat.pointCursor == nil, externalFocus == nil, (!allowsCardCreation || isPrepareChat), !ChatDistillationRules.isCardContext(contextRefs) {
-                latest.currentChat.pointCursor = latest.currentChat.messages.count
-            }
             var message = frozenUserMessage; message.context = contextRefs; message.editJobID = frozen.id
             if latest.currentChat.messages.isEmpty {
                 let attachmentTitle = frozenUserMessage.attachments.contains(where: \.isText) ? "Pasted text" : "Image question"
@@ -356,7 +353,7 @@ extension JobRunner {
 
             \(legend)
             Consult the relevant attached sources before making claims about their coverage. Search is lexical and bounded, so explain missing evidence as something you could not find. The current lecture still uses [S4] and [C12].
-            Source references and source cards are read-only. Do not use them in card edit or deletion requests, as sourceSlides for new cards, or as targets for learning points. New cards belong to the current lecture.
+            Source references and source cards are read-only. Do not use them in card edit or deletion requests, as sourceSlides for new cards. New cards belong to the current lecture.
             """
         } ?? ""
         let hasQuestion = !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -385,8 +382,6 @@ extension JobRunner {
         OUTPUT CONTRACT:
         \(AIOutputSchema.json(for: .chat, allowsCardCreation: snapshot.allowsCardCreation == true, allowsCardDeletion: snapshot.allowsCardDeletion == true, allowsSolveCardEdits: snapshot.allowsSolveCardEdits == true, allowsSolveCaseEdits: snapshot.allowsSolveCardEdits == true && snapshot.solveCaseContextVersion == 1)!)
         \(solveInstructions)
-        INCLUDED LEARNING POINTS:
-        \(try json(lecture.learningPoints.filter(\.included)))
         SUMMARY OF OLDER TURNS:
         \(lecture.currentChat.summary)
         LAST TEN TURNS (history is not authorization to change cards):
@@ -457,7 +452,7 @@ extension JobRunner {
         let sourceReceipt = try snapshot?.sourceLectures.map { _ in
             try SourceSearchService(jobDirectory: work.request.workingDirectory).receipt()
         }
-        let noteEdits = response.question == nil ? try ModuleNotesTool.edits(in: work.request.workingDirectory, moduleID: work.moduleID) : []
+        let noteEdits = response.question == nil && edits.isEmpty ? try ModuleNotesTool.edits(in: work.request.workingDirectory, moduleID: work.moduleID) : []
         let webReceipt = progress[work.job.id]?.webReceipt?.labeled(from: reply.message)
         trace.phase("lecture_persistence")
         let landed = try await store.noteLectureTransaction(moduleID: work.moduleID, lectureID: work.lectureID, edits: noteEdits, expected: noteEdits.isEmpty ? [] : ModuleNotesTool.expected(in: work.request.workingDirectory), jobID: work.job.id) { lecture, noteReceipt in
