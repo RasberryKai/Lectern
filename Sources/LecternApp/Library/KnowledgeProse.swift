@@ -278,7 +278,9 @@ private struct KnowledgeClause: View {
     }
 
     private func ink(for word: KnowledgeTypeset.Word) -> AnyShapeStyle {
-        guard writing else { return AnyShapeStyle(word.emphasized ? (blue ? Theme.ai : Theme.ink) : Theme.quiet) }
+        guard writing else {
+            return AnyShapeStyle(word.emphasized ? (blue ? Theme.ai : Theme.ink) : Theme.ink.opacity(0.87))
+        }
         guard !reduce else { return AnyShapeStyle(Theme.faint) }
         let width = max(1, clause.bounds.width)
         let relative = (word.position.x - clause.bounds.minX) / width
