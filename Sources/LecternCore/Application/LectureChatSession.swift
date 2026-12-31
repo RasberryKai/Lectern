@@ -2,9 +2,9 @@ import Foundation
 
 extension LectureSession {
     @discardableResult
-    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, isPrepareChat: Bool = false, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false, studyFocus: StudyChatFocus? = nil) async throws -> UUID {
+    public func chat(question: String, contextRefs: [ContextRef], attachments: [ChatAttachment] = [], sources: ChatSources? = nil, messageID: UUID = UUID(), expectedChatID: UUID? = nil, draftSubmission: ChatDraftSubmission? = nil, backend: AIBackend = .claudeCLI, model: String = "opus", allowsCardCreation: Bool = false, isPrepareChat: Bool = false, studyExerciseContext: String? = nil, preservesCardApproval: Bool = false, studyFocus: StudyChatFocus? = nil, answer: ChatQuestion.Answer? = nil) async throws -> UUID {
         try await flushEdits()
-        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, sources: sources, messageID: messageID, expectedChatID: expectedChatID, draftSubmission: draftSubmission, backend: backend, model: model, allowsCardCreation: allowsCardCreation, isPrepareChat: isPrepareChat, studyExerciseContext: studyExerciseContext, preservesCardApproval: preservesCardApproval, studyFocus: studyFocus)
+        let id = try await runner.chat(moduleID: lecture.moduleID, lectureID: lecture.id, question: question, contextRefs: contextRefs, attachments: attachments, sources: sources, messageID: messageID, expectedChatID: expectedChatID, draftSubmission: draftSubmission, backend: backend, model: model, allowsCardCreation: allowsCardCreation, isPrepareChat: isPrepareChat, studyExerciseContext: studyExerciseContext, preservesCardApproval: preservesCardApproval, studyFocus: studyFocus, answer: answer)
         try await refresh(); return id
     }
     public func setSlideDraft(_ text: String, enabled: Bool, chatID: UUID) async throws {
@@ -47,7 +47,6 @@ extension LectureSession {
     public func newChat(backend: AIBackend = .claudeCLI, model: String = "opus") async throws {
         let leaving = lecture.currentChat.id
         _ = try await commitNewChat(leavingChatID: leaving, nextChatID: UUID())
-        try? await runner.endChatDiscussions(moduleID: lecture.moduleID, lectureID: lecture.id, chatID: leaving, reason: .newChat, backend: backend, model: model)
     }
     /// Commits the outgoing draft and new identity together. Reusing the new ID is an idempotent retry.
     @discardableResult
@@ -74,24 +73,12 @@ extension LectureSession {
         }
     }
     public func openChat(id: UUID, backend: AIBackend = .claudeCLI, model: String = "opus") async throws {
-        let leaving = lecture.currentChat.id
         _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
             guard let index = latest.archivedChats.firstIndex(where: { $0.id == id }) else { return }
             let chat = latest.archivedChats.remove(at: index)
             if !latest.currentChat.messages.isEmpty || !latest.currentChat.draft.isEmpty || !latest.currentChat.draftAttachments.isEmpty || latest.currentChat.sources != nil { latest.archivedChats.insert(latest.currentChat, at: 0) }
             latest.currentChat = chat
         }; try await refresh()
-        if leaving != lecture.currentChat.id {
-            try? await runner.endChatDiscussions(moduleID: lecture.moduleID, lectureID: lecture.id, chatID: leaving, reason: .switchChat, backend: backend, model: model)
-        }
-    }
-    /// A chat left untouched for 15 minutes has ended its last discussion.
-    public func endIdleChatDiscussions(backend: AIBackend = .claudeCLI, model: String = "opus") async {
-        try? await runner.endChatDiscussions(moduleID: lecture.moduleID, lectureID: lecture.id, chatID: lecture.currentChat.id, idleFor: 15 * 60, reason: .idle, backend: backend, model: model)
-    }
-    public func setAnswerClicked(messageID: UUID, clicked: Bool, backend: AIBackend = .claudeCLI, model: String = "opus") async throws {
-        try await runner.setChatAnswerClicked(moduleID: lecture.moduleID, lectureID: lecture.id, messageID: messageID, clicked: clicked, backend: backend, model: model)
-        try await refresh()
     }
     public func deleteArchivedChat(id: UUID) async throws {
         _ = try await store.updateLecture(moduleID: lecture.moduleID, lectureID: lecture.id) { latest in
@@ -120,6 +107,7 @@ extension LectureSession {
         let owner = try await store.resolveStudyEdit(moduleID: lecture.moduleID, lectureID: lecture.id,
                                                      jobID: jobID, messageID: messageID, undo: undo)
         try await refresh()
+        if !undo { await learnAfterApproval(jobID) }
         return owner
     }
 
@@ -161,6 +149,16 @@ extension LectureSession {
             } else { latest.jobs[j].chatEditDisposition = .dismissed }
             latest.currentChat.messages[m].pendingEdits = []; latest.currentChat.messages[m].conflictingCardIDs = []
         }; try await refresh()
+        if apply, let job = lecture.currentChat.messages.first(where: { $0.id == messageID })?.editJobID {
+            await learnAfterApproval(job)
+        }
+    }
+
+    private func learnAfterApproval(_ id: UUID) async {
+        guard let job = lecture.jobs.first(where: { $0.id == id && $0.chatEditDisposition == .applied }),
+              let chatID = job.threadID else { return }
+        await runner.enqueueChatDistillation(.init(moduleID: lecture.moduleID, lectureID: lecture.id,
+            chatID: chatID, backend: job.backend, model: job.model, trigger: .answer(jobID: id)))
     }
     public func sendFeedback(cardID: UUID, feedback: String, backend: AIBackend = .claudeCLI, model: String = "opus") async throws -> UUID {
         try await revise(cardID: cardID, feedback: feedback, backend: backend, model: model)

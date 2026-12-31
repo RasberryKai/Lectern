@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Math-2-checked-dark</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&amp;family=STIX+Two+Text:ital,wght@0,400;0,500;1,400&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-pm.css">
+<style>body{margin:0}
+.part{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:var(--radius-8);border:1px solid transparent}
+.part.cur{background:var(--surface);border-color:var(--line2)}
+.fin{width:280px;height:46px;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);padding:0 14px;font-family:"STIX Two Text","Times New Roman",serif;font-size:21px;text-align:center;outline:none}
+.fin:focus{border-color:var(--ink)}
+.eq{display:flex;align-items:center;gap:14px;font-size:24px}
+.gcell{width:92px;height:40px;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:13.5px}
+.ld{height:3px;width:120px;border-radius:var(--radius-4);background:var(--line);overflow:hidden;position:relative}
+.ld i{position:absolute;inset:0 auto 0 0;width:40%;background:var(--pri);animation:ld 1.1s ease-in-out infinite}
+@keyframes ld{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}</style>
+</head>
+<body>
+<div class="w dark" style="width:1440px;height:900px">
+  <div class="tb" aria-hidden="true"><i></i><i></i><i></i></div>
+  <header class="hdr">
+    <a class="back" href="Topic-map-dark.html" aria-label="Back to topic map" title="Back to topic map"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></a>
+    <span style="flex:1;min-width:0;display:flex;align-items:baseline;gap:12px"><span class="hd" style="font-size:18px;letter-spacing:-0.5px">Practice</span><span class="q" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Sketch and analyse functions</span></span>
+    <span class="prog" aria-hidden="true"><i style="width:12.5%"></i></span>
+    <span style="font-variant-numeric:tabular-nums;width:52px">1 of 8</span>
+    <span style="flex:1;display:flex;justify-content:flex-end;gap:16px"><a class="lec-btn lec-btn--secondary lec-btn--md" href="Topic-map-dark.html">End session<span class="lec-key">Esc</span></a></span>
+  </header>
+  <div class="app">
+    <main class="lec-canvas" style="flex:1;min-width:0;padding:24px 32px;display:flex;justify-content:center">
+      <div class="lec-panel" style="width:100%;max-width:1060px;height:762px;display:flex;overflow:hidden;border-radius:var(--radius-12)">
+        <section style="width:390px;flex:none;background:var(--sunk);border-right:1px solid var(--line);padding:26px;display:flex;flex-direction:column;gap:14px">
+          <p class="lec-eyebrow" style="display:flex;align-items:center;gap:8px"><span class="tile" style="width:22px;height:22px;background:#23263D;color:#A9B0EA"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 19h18M6 21V3M6 15c2.5-7 4.5-8 6.5-4s4 5.5 8-2"></path></svg></span>Math 1 &amp; 2 · Sheet 2, task 6</p>
+          <h2 class="hd" style="font-size:24px">Sketch a rational function</h2>
+          <p style="font-size:13.5px" class="q">The function is defined for all real x.</p>
+          <div class="math" style="font-size:30px;display:flex;align-items:center;justify-content:center;padding:18px 0 22px">f(x) = 2 − <span class="frac"><span>4x</span><span>x² + 3</span></span></div>
+          <p class="lec-eyebrow">Parts</p>
+          <div style="display:flex;flex-direction:column;gap:4px">
+            
+              <div class="part cur">
+                <span class="ring" style="border-color:var(--ink)" aria-hidden="true"></span>
+                <span style="display:flex;flex-direction:column;flex:1"><b style="font-weight:600;font-size:13.5px">A · Derivatives</b><span class="q" style="font-size:13px">Find f′(x) and f″(x).</span></span>
+              </div>
+            
+              <div class="part">
+                <span class="ring" style="border-color:var(--line2)" aria-hidden="true"></span>
+                <span style="display:flex;flex-direction:column;flex:1"><b style="font-weight:600;font-size:13.5px">B · Extrema</b><span class="q" style="font-size:13px">Classify the stationary points.</span></span>
+              </div>
+            
+              <div class="part">
+                <span class="ring" style="border-color:var(--line2)" aria-hidden="true"></span>
+                <span style="display:flex;flex-direction:column;flex:1"><b style="font-weight:600;font-size:13.5px">C · Limits</b><span class="q" style="font-size:13px">Behaviour as x → ±∞.</span></span>
+              </div>
+            
+              <div class="part">
+                <span class="ring" style="border-color:var(--line2)" aria-hidden="true"></span>
+                <span style="display:flex;flex-direction:column;flex:1"><b style="font-weight:600;font-size:13.5px">D · Sketch</b><span class="q" style="font-size:13px">Draw the graph of f.</span></span>
+              </div>
+            
+          </div>
+          <span style="flex:1"></span>
+          <p class="q" style="font-size:12.5px">D needs the shape from B and the limit from C.</p>
+        </section>
+
+        <section style="flex:1;min-width:0;display:flex;flex-direction:column">
+          <div style="flex:1;min-height:0;padding:26px 34px 0;display:flex;flex-direction:column;gap:16px">
+            
+              <p class="lec-eyebrow">Part A · Derivatives</p>
+              <p style="font-size:20px;font-weight:600;letter-spacing:-.01em">Find f′(x) and f″(x).</p>
+              <div style="display:flex;flex-direction:column;gap:22px;padding:14px 0 4px">
+                <div class="eq"><span class="math" style="width:84px;text-align:right">f′(x) =</span><span class="frac" style="font-size:21px"><span style="border-bottom-width:1.5px;padding-bottom:8px"><input class="fin" aria-label="Numerator of f prime" value="4x^2 - 12" style="border-color:var(--solve-green);box-shadow:inset 0 0 0 1px var(--solve-green)"></span><span class="math" style="padding-top:8px">(x² + 3)²</span></span></div>
+                <div class="eq"><span class="math" style="width:84px;text-align:right">f″(x) =</span><span class="frac" style="font-size:21px"><span style="padding-bottom:8px"><input class="fin" aria-label="Numerator of f double prime" value="8x^3 - 8x^2 + 24x + 24" style="border-color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)"></span><span class="math" style="padding-top:8px">(x² + 3)³</span></span></div>
+              </div>
+              <p class="q" style="font-size:13px">Type x^2 or x². Any equivalent form counts.</p>
+              <div style="min-height:120px">
+                
+                  <div style="display:flex;flex-direction:column;gap:8px;border-left:3px solid var(--bad);padding:2px 0 2px 14px">
+                    <p class="lec-eyebrow" style="color:var(--bad)">First mistake · f″(x)</p>
+                    <p style="font-size:13.5px;line-height:1.55">(x² + 3)² differentiates to 2(x² + 3) · 2x. The · 2x is missing, and everything after it follows from that slip.</p>
+                    <p class="math" style="font-size:19px">f″(x) = <span class="frac"><span>8x (9 − x²)</span><span>(x² + 3)³</span></span></p>
+                  </div>
+                
+              </div>
+            
+            
+          </div>
+          <footer style="height:64px;flex:none;border-top:1px solid var(--line);padding:0 34px;display:flex;align-items:center;gap:14px">
+            
+            
+            
+              <button type="button" class="lec-btn lec-btn--quiet lec-btn--md">Revise<span class="lec-key">R</span></button>
+              <span style="flex:1"></span>
+              <div class="verdicts" role="radiogroup" aria-label="How did it go">
+                
+                  <button type="button" role="radio" aria-checked="false" class="lec-verdict " style="--lec-verdict:var(--good)"><span class="lec-verdict__dot"></span>Got it<span class="lec-key" aria-hidden="true">1</span></button>
+                
+                  <button type="button" role="radio" aria-checked="false" class="lec-verdict " style="--lec-verdict:var(--bad)"><span class="lec-verdict__dot"></span>Missed<span class="lec-key" aria-hidden="true">2</span></button>
+                
+                  <button type="button" role="radio" aria-checked="true" class="lec-verdict is-active" style="--lec-verdict:var(--amber)"><span class="lec-verdict__dot"></span>Partly<span class="lec-key" aria-hidden="true">3</span></button>
+                
+              </div>
+              <button type="button" class="lec-btn lec-btn--primary lec-btn--lg">Continue<span class="lec-key">↩</span></button>
+            
+          </footer>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

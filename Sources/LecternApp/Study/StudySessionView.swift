@@ -5,6 +5,7 @@ import SwiftUI
 struct StudySessionView: View {
     @Bindable var session: StudySessionModel
     @FocusState private var focus: EditorField?
+    @State private var choosingChat = false
     @State private var enlargedSource: StudySource?
     @State private var caseToRemove: UUID?
     @AppStorage("v2.study.right") private var sidebarWidth = 360.0
@@ -42,6 +43,7 @@ struct StudySessionView: View {
             }
         }
         .background(Theme.canvasGrid.ignoresSafeArea(edges: .top))
+        .modifier(WorkingChatsMenu(runs: session.hiddenChats, expanded: $choosingChat, open: openChat))
         .navigationTitle("Study")
         .navigationSubtitle(session.scopeLabel)
         .onChange(of: session.chatModel?.lecture.cards, initial: true) { _, _ in
@@ -71,7 +73,12 @@ struct StudySessionView: View {
         })
     }
 
+    private func openChat(_ run: BackgroundChats.Run) {
+        Task { await session.openBackgroundChat(run) }
+    }
+
     private var topBar: some View {
+        let runs = session.hiddenChats
         let progress = session.progress
         return StudySessionHeader(
             scopeLabel: session.scopeLabel,
@@ -86,6 +93,9 @@ struct StudySessionView: View {
             togglePane: {
                 if session.pane == nil { session.showSlide() }
                 else { closePane() }
+            }, working: runs.count, showWorking: {
+                if runs.count == 1, let run = runs.first { openChat(run) }
+                else { choosingChat.toggle() }
             }
         )
     }
@@ -146,6 +156,13 @@ struct StudySessionView: View {
         }
         // Outside the Solve card's clip so the glow can extend past its edge.
         .modifier(StudyStateGlow(state: state))
+        .overlay(alignment: .topTrailing) {
+            let owner = session.lectureRef(for: entry)
+            if session.app.backgroundChats.updated(entry.id, in: owner) {
+                AIUpdateDot().padding(14)
+                    .onDisappear { session.app.backgroundChats.seen(entry.id, in: owner) }
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(state.accessibilityLabel(isSolve: isSolve))
     }
@@ -563,7 +580,7 @@ struct StudySessionView: View {
         VStack(spacing: 0) {
             if let model {
                 if let error = session.chatError { ErrorBanner(message: error).padding(10) }
-                AskPanel(model: model, page: model.focusedPage ?? 0, cardID: model.selectedCardID, focus: $focus)
+                AskPanel(model: model, page: model.focusedPage ?? 0, cardID: model.selectedCardID, focus: $focus, closeStudyPane: closePane)
                     .onChange(of: model.enlargedPage) { _, page in
                         if let page {
                             if session.editDraft == nil {
@@ -670,6 +687,7 @@ struct StudySessionView: View {
 
     private func handleKey(_ event: NSEvent, editing: Bool) -> Bool {
         guard !session.app.showSettings else { return false }
+        if choosingChat, event.keyCode == Key.escape { choosingChat = false; return true }
         if session.pane == .ask, session.chatModel?.chatAttachmentPreview != nil { return false }
         let mods = Key.modifiers(event)
         let letter = Key.letter(event)

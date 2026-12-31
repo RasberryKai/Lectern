@@ -54,7 +54,7 @@ private struct PartialThenOfflineProvider: AIProvider {
     }
 
     @Test(arguments: 0..<8)
-    func learningPointsAreLimitedToSlideConversations(scenario: Int) async throws {
+    func allChatContextsOnlySummarizeLongHistory(scenario: Int) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-point-scope-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -84,45 +84,30 @@ private struct PartialThenOfflineProvider: AIProvider {
         default: refs = [] // Review with screen following disabled.
         }
         let allowsCardCreation = scenario == 5 || scenario == 6
-        let extractsPoints = scenario < 2
-        let runsDistillation = extractsPoints || needsSummary
+        let runsDistillation = needsSummary
         var answer = AIResponse(content: #"{"message":"Explanation [S1]","edits":[]}"#)
         answer.read = [.slide(1)]
-        // The distillation closes the discussion with a point that quotes the student; only slide conversations may keep it.
-        let reply = answer, lectureID = lecture.id
+        // Every context shares the same summary-only pass when older messages exist.
+        let reply = answer
         let provider = ScriptedProvider { request in
             if request.kind == .chat { return reply }
-            let saved = try await store.loadLecture(moduleID: module.id, lectureID: lectureID)
-            let messages = saved.currentChat.messages
-            let last = messages.last!
-            let point = ChatDistillation.Point(text: "A grounded insight", pages: [1], kind: "understood",
-                evidence: [.init(messageID: last.id.uuidString, quote: "Explanation")], front: "Q?", back: "A.", endMessageID: last.id.uuidString)
-            return AIResponse(content: String(decoding: try JSONEncoder().encode(ChatDistillation(summary: "Older discussion", closedThroughMessageID: last.id.uuidString, learningPoints: [point])), as: UTF8.self))
+            return AIResponse(content: #"{"summary":"Older discussion"}"#)
         }
         let runner = JobRunner(store: store, providers: [provider])
         let jobID = try await runner.chat(moduleID: module.id, lectureID: lecture.id, question: "Explain this",
             contextRefs: refs, allowsCardCreation: allowsCardCreation)
         await runner.waitUntilIdle()
-        if extractsPoints {
-            // An initial question is not evidence. A click provides the positive reaction.
-            let initial = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
-            #expect(initial.learningPoints.isEmpty)
-            #expect(await provider.requests.map(\.kind) == [.chat])
-            let answerID = try #require(initial.currentChat.messages.last(where: { $0.role == .assistant })?.id)
-            try await runner.setChatAnswerClicked(moduleID: module.id, lectureID: lecture.id, messageID: answerID, clicked: true)
-            await runner.waitUntilIdle()
-        }
         let saved = try await store.loadLecture(moduleID: module.id, lectureID: lecture.id)
         #expect(saved.jobs.first(where: { $0.id == jobID })?.state == .succeeded)
-        #expect(saved.learningPoints.map(\.text) == (extractsPoints ? ["A grounded insight"] : []))
-        #expect(saved.learningPoints.first?.draft?.front == (extractsPoints ? "Q?" : nil))
+        #expect(saved.learningPoints.isEmpty)
+        #expect(saved.currentChat.messages.allSatisfy { $0.suggestion == nil })
         let requests = await provider.requests
         #expect(requests.map(\.kind) == (runsDistillation ? [.chat, .distil] : [.chat]))
         #expect(saved.jobs.allSatisfy { $0.state == .succeeded })
         if needsSummary {
             #expect(saved.currentChat.summary == "Older discussion")
             #expect(saved.currentChat.summarizedMessageCount == 6)
-            #expect(requests.last?.prompt.contains("extraction is disabled") == true)
+            #expect(requests.last?.prompt.contains("Summarize older messages only") == true)
         }
     }
 
@@ -317,7 +302,7 @@ private struct PartialThenOfflineProvider: AIProvider {
     }
 
     @Test @MainActor func addsTwoCardsAndUndoesOnlyTheReceipt() async throws {
-        let (store, module, fixtureLecture, root) = try await fixture()
+        let (store, _, fixtureLecture, root) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let lecture = fixtureLecture
         let reply = ChatReply(message: "Two cards", newCards: [
@@ -369,7 +354,7 @@ private struct PartialThenOfflineProvider: AIProvider {
     }
 
     @Test @MainActor func bulkWaitsForApprovalAndConflictKeepsAnswer() async throws {
-        let (store, module, lecture, root) = try await fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let (store, _, lecture, root) = try await fixture(); defer { try? FileManager.default.removeItem(at: root) }
         let provider = FakeAIProvider(responses: [try response(lecture.cards, count: 4), AIResponse(content: "{\"learningPoints\":[]}")])
         let runner = JobRunner(store: store, providers: [provider]); let session = LectureSession(lecture: lecture, store: store, runner: runner)
         _ = try await session.chat(question: "Rewrite all", contextRefs: [.allCards]); await runner.waitUntilIdle(); try await session.refresh()
@@ -634,7 +619,7 @@ private struct PartialThenOfflineProvider: AIProvider {
     }
 
     @Test @MainActor func concurrentChangesBecomePendingAndForceApplyIsExplicit() async throws {
-        let (store, module, lecture, root) = try await fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let (store, _, lecture, root) = try await fixture(); defer { try? FileManager.default.removeItem(at: root) }
         let gate = V2Gate(try response(lecture.cards, count: 1)); let runner = JobRunner(store: store, providers: [gate]); let session = LectureSession(lecture: lecture, store: store, runner: runner)
         _ = try await session.chat(question: "Rewrite first", contextRefs: [.card(lecture.cards[0].id)])
         while !(await gate.started) { try await Task.sleep(for: .milliseconds(5)) }

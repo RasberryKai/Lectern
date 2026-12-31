@@ -65,8 +65,7 @@ public struct LibraryService: Sendable {
     public func makeModuleRule(moduleID: UUID, feedback: String) async throws {
         let text = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        // A transactional module operation avoids overwriting instructions from another window.
-        try await store.appendModuleInstruction(moduleID: moduleID, text: text)
+        try await store.changeNotes(moduleID: moduleID, edits: [.init(text: text)], source: "You", evidence: [], manual: true)
     }
     public func exportAnki(moduleID: UUID, lectureID: UUID? = nil, to url: URL, changedOnly: Bool = true) async throws -> AnkiExportResult {
         try store.assertExternalDestination(url)

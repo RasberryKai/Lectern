@@ -210,7 +210,7 @@ struct TopicPageWindow: View {
                     }
                 }
                 if !links.isEmpty {
-                    column("Practise it") {
+                    column("Asked in") {
                         VStack(alignment: .leading, spacing: 10) {
                             ForEach(links, id: \.source) { link in
                                 let file = item.sources[link.source]

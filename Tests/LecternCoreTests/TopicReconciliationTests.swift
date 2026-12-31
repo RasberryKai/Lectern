@@ -16,6 +16,61 @@ struct TopicReconciliationTests {
         return map
     }
 
+    @Test func manualSizeSurvivesAutomaticReadingAndReconciliation() async throws {
+        var map = TopicMap()
+        let page = fs4
+        let title = "Rules"
+        let parts = (1...8).map { TopicMap.Part(title: "Rule \($0)", sources: [page]) }
+        map.contents.topics = [.init(title: title, parts: parts),
+                               .init(title: "Extra", parts: [.init(title: "Another", sources: [page])])]
+        let file = PracticeFile(name: "Exam", kind: .exam, questions: [
+            .init(page: 1, text: "Use a rule", type: "Calculation")], pageCount: 1, digest: "test")
+        map.contents.evidence = [.init(fileID: file.id, question: 1, partID: parts[0].id)]
+        try map.apply([
+            .init(action: .add, topic: title, part: "Manual", value: "", sources: [page]),
+            .init(action: .split, topic: title, part: "Manual", value: "Split", sources: [page]),
+            .init(action: .merge, topic: "Extra", part: "", value: title, sources: [])
+        ], read: [page], automatic: false)
+        let saved = map.contents
+        #expect(saved.topics[0].parts.count == 11)
+        let read = fs5
+        func add(_ topic: String, _ part: String) -> TopicMap.Edit {
+            .init(action: .add, topic: topic, part: part, value: "", sources: [read])
+        }
+        try await map.addReading([add(title, "Rule 1"), add(title, "New"), add("Equivalent", "Similar")],
+                                 read: [read]) { _, _ in
+            Issue.record("Manual topic cannot be split automatically")
+            return .init(title: "Unexpected", indices: [1, 2, 3])
+        }
+        #expect(map.topics[0].parts.map(\.id) == saved.topics[0].parts.map(\.id))
+        #expect(map.topics[0].parts[0].sources == [page, read])
+        #expect(map.topics[1].parts.map(\.title) == ["New"])
+        let preserved = map.topics[0]
+        let review = try #require(TopicMap.Review(map, before: saved, files: [file]))
+        #expect(review.applying(.init(topics: [[1,2]], parts: [])) == nil)
+        try await map.reconcile(before: saved, files: [file]) { _ in
+            .init(topics: [[2,3]], parts: [[12,13]])
+        }
+        #expect(map.topics.count == 2 && map.topics.first == preserved)
+        #expect(map.evidence == saved.evidence)
+        try map.apply([add(title, "More")], read: [read], automatic: true)
+        #expect(map.topics.first == preserved)
+        #expect(map.topics.dropFirst().allSatisfy { $0.parts.count <= 8 })
+        try map.apply([.init(action: .rename, topic: title, part: "Another", value: "Updated", sources: [])],
+                      read: [], automatic: false)
+        #expect(map.topics.first?.parts.last?.title == "Updated")
+    }
+
+    @Test func automaticMergeCannotCreateNineSkills() throws {
+        var map = TopicMap()
+        map.contents.topics = [
+            .init(title: "Rules", parts: (1...8).map { .init(title: "Rule \($0)", sources: [fs4]) }),
+            .init(title: "Extra", parts: [.init(title: "Ninth", sources: [fs5])])
+        ]
+        let review = try #require(TopicMap.Review(map, before: .init(), files: []))
+        #expect(review.applying(.init(topics: [[1,2]], parts: [])) == nil)
+    }
+
     @Test func repeatedExampleKeepsExactSourcesExamLinksAndPublishedIDs() throws {
         var map = leases()
         let file = PracticeFile(name: "Exam", kind: .exam, questions: [

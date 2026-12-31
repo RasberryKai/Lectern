@@ -31,7 +31,7 @@ if [ "$#" -ne 0 ]; then
   if [ -n "$(git status --porcelain)" ]; then DIRTY=true; fi
   APP_DIR="$OUTPUT_DIR/$APP_NAME.app"
   [ ! -e "$APP_DIR" ] && [ ! -L "$APP_DIR" ] || exit 1
-  set -- --scratch-path "$OUTPUT_DIR/../swift-build"
+  set -- --scratch-path "$OUTPUT_DIR/../swift-build" -Xswiftc -DLECTERN_QA
 else
   OUTPUT_DIR="$ROOT_DIR/.build"
   set --

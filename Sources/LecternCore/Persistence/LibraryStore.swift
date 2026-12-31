@@ -47,7 +47,7 @@ public actor LibraryStore {
         let db: LibrarySQLite
         do {
             db = try LibrarySQLite(url: LibraryLayout.database(in: rootURL), access: .readWrite)
-        } catch LibraryError.unsupportedSchema(let version) where version == 3 || version == 4 {
+        } catch LibraryError.unsupportedSchema(let version) where (3...5).contains(version) {
             // The exclusive library lock covers the backup and the complete transactional upgrade.
             try LibraryUpgradeBackup.save(root: rootURL)
             try LibrarySQLite.upgradeStagedDatabase(in: rootURL)
@@ -152,21 +152,39 @@ public actor LibraryStore {
         // settings operation, so a cached pre-import Module cannot erase a newer plan.
         updated.plannedLectureCount = current.plannedLectureCount
         updated.look = current.look
+        updated.knowledge = current.knowledge
+        if current.knowledge.moved { updated.instructions = current.instructions }
         updated.examDate = current.examDate
         updated.slotStatusOverrides = current.slotStatusOverrides
         // Reordering imported lectures reuses their occupied positions, preserving gaps.
-        let positions = current.lectureSlots.values.sorted()
         let activeOrder = updated.lectureIDs.filter { current.lectureSlots[$0] != nil }
-        updated.lectureSlots = Dictionary(uniqueKeysWithValues: zip(activeOrder, positions))
+        updated.lectureSlots = try current.orderedSlots(for: activeOrder)
         try validateModule(updated)
         try saveModule(updated)
     } }
+    func reorderLecturesUnlocked(_ module: inout Module, order: [UUID]) throws {
+        let slots = try module.orderedSlots(for: order)
+        let indices = module.lectureIDs.indices.filter { slots[module.lectureIDs[$0]] != nil }
+        guard indices.count == order.count, slots != module.lectureSlots else { throw LectureError.staleSnapshot }
+        for (index, id) in zip(indices, order) { module.lectureIDs[index] = id }
+        module.lectureSlots = slots
+        try validateModule(module)
+        try saveModule(module)
+    }
+
     /// Module settings are saved together. A stale instruction draft must not erase rules from Review.
     @discardableResult public func updateModuleSettings(moduleID: UUID, name: String, plannedLectureCount: Int, examDate: ExamDate?, instructions: String? = nil, expectedInstructions: String? = nil, look: ModuleLook? = nil) throws -> Module { try locked {
         var module = try moduleUnlocked(moduleID); try requireEditable(module)
+        return try updateSettingsUnlocked(&module, name: name, plannedLectureCount: plannedLectureCount,
+            examDate: examDate, instructions: instructions, expectedInstructions: expectedInstructions, look: look)
+    } }
+
+    func updateSettingsUnlocked(_ module: inout Module, name: String, plannedLectureCount: Int, examDate: ExamDate?,
+                                instructions: String?, expectedInstructions: String?, look: ModuleLook?) throws -> Module {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw LibraryError.invalid("Give the module a name.") }
         if let instructions {
+            guard !module.knowledge.moved || instructions == module.instructions else { throw LectureError.staleSnapshot }
             if let expectedInstructions, module.instructions != expectedInstructions {
                 throw LibraryError.invalid("Module instructions changed in another window. Reopen settings to edit the latest version.")
             }
@@ -177,7 +195,7 @@ public actor LibraryStore {
         module.slotStatusOverrides = module.slotStatusOverrides.filter { $0.key <= plannedLectureCount }
         try validateModule(module, activeLectureCount: lectureListUnlocked(in: module).filter { !$0.isArchived }.count)
         try saveModule(module); return module
-    } }
+    }
     /// Changes a planned slot without creating a lecture or requiring a source PDF.
     public func setEmptySlotStatus(_ status: LectureProgressStatus?, slotID: LectureSlot.ID) throws { try locked {
         var module = try moduleUnlocked(slotID.moduleID); try requireEditable(module)
@@ -191,6 +209,10 @@ public actor LibraryStore {
     /// module metadata changes, atomically, so active sessions and jobs stay valid.
     @discardableResult public func moveLecture(moduleID: UUID, lectureID: UUID, toSlot slot: Int) throws -> Module { try locked {
         var module = try moduleUnlocked(moduleID); try requireEditable(module)
+        return try moveLectureUnlocked(&module, lectureID: lectureID, toSlot: slot)
+    } }
+
+    func moveLectureUnlocked(_ module: inout Module, lectureID: UUID, toSlot slot: Int) throws -> Module {
         guard module.lectureSlots[lectureID] != nil else {
             throw LibraryError.invalid("Restore this lecture before moving it.")
         }
@@ -211,7 +233,7 @@ public actor LibraryStore {
         try validateModule(module)
         try saveModule(module)
         return module
-    } }
+    }
     /// Archiving does not cancel or discard paid work. Wait/cancel and retry when idle.
     @discardableResult public func setModuleArchived(moduleID: UUID, archived: Bool, at: Date = Date()) throws -> Module { try locked {
         var module = try moduleUnlocked(moduleID)
@@ -225,7 +247,11 @@ public actor LibraryStore {
     } }
     public func appendModuleInstruction(moduleID: UUID, text: String) throws { try locked {
         var module = try moduleUnlocked(moduleID); try requireEditable(module)
-        module.instructions += (module.instructions.isEmpty ? "" : "\n") + text
+        if module.knowledge.moved {
+            _ = try module.knowledge.change([.init(text: text)], source: "You", evidence: [], manual: true)
+        } else {
+            module.instructions += (module.instructions.isEmpty ? "" : "\n") + text
+        }
         try saveModule(module)
     } }
     public func lectures(in moduleID: UUID, includingArchived: Bool = false) throws -> [Lecture] { try locked {
@@ -292,7 +318,7 @@ public actor LibraryStore {
         }
     }
 
-    private func transactionUnlocked<Result: Sendable>(moduleID: UUID, lectureID: UUID,
+    func transactionUnlocked<Result: Sendable>(moduleID: UUID, lectureID: UUID,
         _ mutation: @Sendable (inout Lecture) throws -> Result) throws -> (lecture: Lecture, result: Result) {
         var lecture = try readLecture(moduleID, lectureID)
         guard !lecture.isArchived else { throw LibraryError.invalid("Restore this lecture before editing it.") }
@@ -361,7 +387,7 @@ public actor LibraryStore {
         }
     }
     public func createLecture(_ lecture: Lecture, sourceURL: URL? = nil, slot: Int? = nil) throws -> Lecture { try locked { try createLectureUnlocked(lecture, sourceURL: sourceURL, slot: slot) } }
-    private func createLectureUnlocked(_ lecture: Lecture, sourceURL: URL?, slot: Int? = nil) throws -> Lecture {
+    func createLectureUnlocked(_ lecture: Lecture, sourceURL: URL?, slot: Int? = nil) throws -> Lecture {
         var lecture = lecture
         try validate(lecture)
         var module = try moduleUnlocked(lecture.moduleID)
@@ -660,6 +686,7 @@ public actor LibraryStore {
         return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]).filter { try $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true }
     }
     func lectureFiles(_ moduleID: UUID) throws -> [UUID] {
+        try recoverLectureRemovals(in: moduleID)
         if let sqlite { return try sqlite.lectureIDs(moduleID: moduleID) }
         return try directories(moduleDirectory(moduleID).appendingPathComponent("Lectures")).compactMap { directory in
             let url = directory.appendingPathComponent("lecture.json")
@@ -669,6 +696,7 @@ public actor LibraryStore {
         }
     }
     func readLecture(_ module: UUID, _ id: UUID) throws -> Lecture {
+        try recoverLectureRemoval(module, id)
         let directory = lectureDirectory(module, id)
         try finishPDFEdit(in: directory)
         let lecture: Lecture

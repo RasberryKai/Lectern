@@ -1,0 +1,230 @@
+/* Lectern components — web ports of Sources/LecternApp (SwiftUI). Every value reads a token from tokens.css. */
+.lec-btn, .lec-seg, .lec-key, .lec-panel, .lec-eyebrow, .lec-tag, .lec-steps, .lec-banner, .lec-field,
+.lec-srow, .lec-tabs, .lec-chip, .lec-q, .lec-verdict, .lec-pager, .lec-wordmark, .lec-canvas, .lec-cardrow, .lec-attach {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  box-sizing: border-box;
+}
+.lec-icon { display: inline-block; flex: none; vertical-align: middle; }
+.lec-btn:focus-visible, .lec-seg__item:focus-visible, .lec-srow:focus-visible, .lec-tabs__tab:focus-visible,
+.lec-chip__x:focus-visible, .lec-verdict:focus-visible, .lec-pager__step:focus-visible, .lec-banner__x:focus-visible,
+.lec-cardrow:focus-visible, .lec-attach__x:focus-visible {
+  outline: 2px solid var(--ai); outline-offset: 2px;
+}
+
+/* Brand */
+.lec-wordmark { display: inline-flex; align-items: center; color: var(--ink); }
+.lec-wordmark__name { font-family: var(--font-serif); font-weight: 600; line-height: 1; letter-spacing: 0; }
+.lec-logomark { display: inline-block; flex: none; }
+
+/* Button: primary / secondary / quiet / link, sizes sm 26 · md 30 · lg 38 */
+.lec-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box;
+  font-size: 13px; line-height: 16px; border: 0; margin: 0; cursor: pointer; white-space: nowrap;
+  border-radius: var(--radius-8); background: none; height: 30px; padding: 0 12px;
+}
+.lec-btn--sm { height: 26px; padding: 0 10px; font-size: 12px; }
+.lec-btn--lg { height: 38px; padding: 0 16px; font-size: 13.5px; }
+.lec-btn:disabled { cursor: default; }
+.lec-btn--primary { font-weight: 600; color: var(--on-accent); background: var(--accent); }
+.lec-btn--primary.lec-btn--md { padding: 0 14px; }
+.lec-btn--primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, transparent); }
+.lec-btn--primary:disabled { background: color-mix(in srgb, var(--accent) 40%, transparent); }
+.lec-btn--secondary { font-weight: 500; color: var(--ink); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.lec-btn--secondary:active:not(:disabled) { background: var(--inset); }
+.lec-btn--secondary:disabled { color: color-mix(in srgb, var(--ink) 45%, transparent); }
+.lec-btn--quiet { font-weight: 500; color: var(--quiet); padding-left: 2px; padding-right: 2px; }
+.lec-btn--link { font-weight: 500; color: var(--accent-text); padding-left: 0; padding-right: 0; border-radius: 2px;
+  text-decoration: underline; text-underline-offset: 2px; }
+.lec-btn--quiet:active:not(:disabled), .lec-btn--link:active:not(:disabled) { opacity: .7; }
+.lec-btn--quiet:disabled, .lec-btn--link:disabled { opacity: .4; }
+.lec-btn--tone-quiet { color: var(--quiet); }
+.lec-btn--tone-ink { color: var(--ink); }
+.lec-btn--tone-bad { color: var(--bad); }
+.lec-btn--icon { padding: 0 12px; }
+.lec-btn--icon .lec-icon { width: 14px; height: 16px; }
+
+/* SegmentedControl */
+.lec-seg {
+  display: inline-flex; width: max-content; align-items: stretch; background: var(--surface); border-radius: var(--radius-8);
+  box-shadow: inset 0 0 0 1px var(--border-strong); overflow: hidden;
+}
+.lec-seg--fill { display: flex; width: 100%; }
+.lec-seg--fill .lec-seg__item { flex: 1; padding-left: 0; padding-right: 0; }
+.lec-seg__item {
+  font: inherit; font-size: 13px; line-height: 16px; font-weight: 400; color: var(--ink);
+  background: transparent; border: 0; margin: 0; padding: 6px 13px; cursor: pointer; white-space: nowrap;
+}
+.lec-seg__item.is-active { font-weight: 600; color: var(--on-accent); background: var(--accent); }
+.lec-seg__div { width: 1px; background: var(--border); flex: none; }
+.lec-seg--sm .lec-seg__item { font-size: 12px; padding: 5px 10px; }
+
+/* ShortcutKey */
+.lec-key {
+  display: inline-block; font-family: var(--font-sans); font-size: 10.5px; line-height: 13px; font-weight: 500;
+  color: var(--quiet); padding: 1px 4px; border-radius: var(--radius-4); box-shadow: inset 0 0 0 1px var(--border-strong);
+  background: transparent; white-space: nowrap;
+}
+
+/* Panel, Eyebrow, CanvasGrid */
+.lec-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-12); color: var(--ink); }
+.lec-eyebrow { font-size: 10.5px; line-height: 13px; font-weight: 600; letter-spacing: .8px; text-transform: uppercase; color: var(--quiet); }
+.lec-canvas {
+  background-color: var(--canvas);
+  background-image:
+    linear-gradient(to right, var(--canvas-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--canvas-grid) 1px, transparent 1px);
+  background-size: 40px 40px;
+  color: var(--ink);
+}
+
+/* Tag: pill for status words, square for references */
+.lec-tag {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 8px; box-sizing: border-box; white-space: nowrap;
+  font-size: 11px; line-height: 14px; font-weight: 600; border-radius: var(--radius-full); color: var(--quiet); background: var(--inset);
+}
+.lec-tag--square { padding: 0 6px; border-radius: var(--radius-4); }
+.lec-tag--good { color: var(--good); background: var(--good-wash); }
+.lec-tag--ai { color: var(--ai-strong); background: var(--ai-wash); }
+.lec-tag--amber { color: var(--amber); background: var(--amber-wash); }
+.lec-tag--bad { color: var(--bad); background: var(--bad-wash); }
+.lec-tag--outline { background: transparent; border: 1px dashed var(--border-strong); }
+.lec-tag--on-accent { color: var(--on-accent); background: color-mix(in srgb, var(--on-accent) 18%, transparent); }
+
+/* StatusDot */
+.lec-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; }
+.lec-dot--good { background: var(--good); }
+.lec-dot--bad { background: var(--bad); }
+.lec-dot--waiting { box-shadow: inset 0 0 0 1.5px var(--faint); }
+
+/* ProgressBar */
+.lec-progress { display: block; height: 4px; border-radius: var(--radius-full); background: var(--border); overflow: hidden; min-width: 40px; }
+.lec-progress__fill { display: block; height: 100%; background: var(--accent-text); }
+.lec-progress--ai .lec-progress__fill { background: var(--ai); }
+
+/* LectureSteps */
+.lec-steps { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; line-height: 14px; white-space: nowrap; }
+.lec-steps__step { display: inline-flex; align-items: center; gap: 5px; }
+.lec-steps__rule { width: 8px; height: 1px; background: var(--border); }
+
+/* Banner: good / amber / bad / neutral; edge = full-width strip */
+.lec-banner { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-radius: var(--radius-8); box-sizing: border-box; width: 100%; }
+.lec-banner.has-title { padding: 12px; }
+.lec-banner__icon { margin-top: 1px; }
+.lec-banner__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.lec-banner__title { font-size: 13px; line-height: 16px; font-weight: 600; color: var(--ink); }
+.lec-banner__text { font-size: 12px; line-height: 15px; color: var(--ink); user-select: text; }
+.has-title .lec-banner__text { color: var(--quiet); }
+.lec-banner__actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.lec-banner__side { display: flex; gap: 10px; align-items: center; flex: none; }
+.lec-banner__x { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; margin: 0;
+  border: 0; background: transparent; color: var(--quiet); cursor: pointer; border-radius: var(--radius-4); }
+.lec-banner--bad { background: var(--bad-wash); } .lec-banner--bad .lec-banner__icon { color: var(--bad); }
+.lec-banner--good { background: var(--good-wash); } .lec-banner--good .lec-banner__icon { color: var(--good); }
+.lec-banner--amber { background: var(--amber-wash); } .lec-banner--amber .lec-banner__icon { color: var(--amber); }
+.lec-banner--neutral { background: var(--inset); } .lec-banner--neutral .lec-banner__icon { color: var(--quiet); }
+.lec-banner--edge { border-radius: 0; padding: 7px 12px; align-items: center; }
+
+/* TextField */
+.lec-field {
+  display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; box-sizing: border-box; width: 100%;
+  background: var(--surface); border-radius: var(--radius-8); box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--quiet);
+}
+.lec-field--lg { height: 44px; padding: 0 12px; }
+.lec-field:focus-within { box-shadow: inset 0 0 0 1px var(--ai), 0 0 0 3px color-mix(in srgb, var(--ai) 28%, transparent); }
+.lec-field__input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 0; margin: 0;
+  font: inherit; font-size: 13px; line-height: 16px; color: var(--ink); }
+.lec-field--lg .lec-field__input { font-size: 14px; }
+.lec-field__input::placeholder { color: var(--faint); }
+
+/* SidebarRow */
+.lec-srow {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; cursor: pointer;
+  font: inherit; font-size: 13px; line-height: 16px; color: var(--ink); background: transparent; border: 0; margin: 0;
+  padding: 8px 12px; border-radius: var(--radius-8); box-shadow: inset 0 0 0 1px transparent;
+}
+.lec-srow__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lec-srow__detail { margin-left: 8px; font-size: 12px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.lec-srow.is-muted { color: var(--quiet); }
+.lec-srow.is-selected {
+  color: var(--accent-text); background: var(--good-wash);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 25%, transparent);
+}
+.lec-srow.is-selected .lec-srow__title { font-weight: 600; }
+
+/* SidebarTabs (CardSidebarTabs) */
+.lec-tabs { display: flex; align-items: stretch; gap: 6px; }
+.lec-tabs__tab {
+  display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 12px; line-height: 15px; font-weight: 600;
+  color: var(--quiet); background: transparent; border: 0; margin: 0; padding: 8px 6px; cursor: pointer;
+  box-shadow: inset 0 -2px 0 transparent; white-space: nowrap;
+}
+.lec-tabs__tab.is-active { color: var(--ink); box-shadow: inset 0 -2px 0 var(--ink); }
+.lec-tabs__tab:disabled { opacity: .45; cursor: default; }
+
+/* ContextChip (ChatComposerChip) */
+.lec-chip {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 23px; font-size: 11.5px; line-height: 14px; font-weight: 500;
+  color: var(--ink); background: var(--inset); border-radius: var(--radius-4); box-shadow: inset 0 0 0 1px var(--border);
+  white-space: nowrap; max-width: 100%;
+}
+.lec-chip__label { padding: 0 7px; overflow: hidden; text-overflow: ellipsis; }
+.lec-chip--removable .lec-chip__label { padding-right: 0; }
+.lec-chip--source { color: var(--ai); background: var(--ai-wash); box-shadow: none; }
+.lec-chip__x {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 23px; padding: 0; margin: 0;
+  border: 0; background: transparent; color: var(--quiet); cursor: pointer; border-radius: var(--radius-4);
+}
+.lec-chip--source .lec-chip__x { color: var(--ai); }
+
+/* ChatQuestion */
+.lec-q { display: flex; justify-content: flex-end; padding-left: 28px; }
+.lec-q__col { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; max-width: 100%; }
+.lec-q__stamp { font-size: 10.5px; line-height: 13px; color: var(--faint); }
+.lec-q__bubble {
+  font-size: 13.5px; line-height: 1.55; color: var(--ink); background: var(--inset);
+  padding: 9px 12px; border-radius: var(--radius-12); white-space: pre-wrap; user-select: text;
+}
+
+/* VerdictButton */
+.lec-verdict {
+  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; line-height: 15px; font-weight: 500;
+  color: var(--quiet); background: transparent; border: 0; margin: 0; padding: 6px 8px; border-radius: var(--radius-8); cursor: pointer;
+}
+.lec-verdict__dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.lec-verdict--good { --lec-verdict: var(--good); }
+.lec-verdict--bad { --lec-verdict: var(--bad); }
+.lec-verdict .lec-verdict__dot { background: var(--lec-verdict); }
+.lec-verdict.is-active { font-weight: 600; color: var(--lec-verdict); background: color-mix(in srgb, var(--lec-verdict) 8%, transparent); }
+.lec-verdict:disabled { opacity: .45; cursor: default; }
+
+/* CardPager */
+.lec-pager { display: inline-flex; align-items: center; gap: 10px; }
+.lec-pager__step {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; margin: 0;
+  border: 0; background: transparent; color: var(--ink); cursor: pointer; border-radius: var(--radius-8);
+}
+.lec-pager__count { font-size: 12.5px; line-height: 15px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+
+/* CardListRow */
+.lec-cardrow {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; cursor: pointer; margin: 0; border: 0;
+  font: inherit; color: var(--ink); background: transparent; padding: 7px 8px; border-radius: var(--radius-8);
+}
+.lec-cardrow.is-selected { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--ai); }
+.lec-cardrow__num { min-width: 20px; font-size: 11px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.lec-cardrow__title { flex: 1; min-width: 0; font-size: 12.5px; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* AttachmentTile */
+.lec-attach {
+  position: relative; display: inline-flex; align-items: center; gap: 8px; width: 190px; padding: 6px; box-sizing: border-box;
+  background: var(--surface); border-radius: var(--radius-8); box-shadow: inset 0 0 0 1px var(--border); color: var(--ink);
+}
+.lec-attach__icon { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  background: var(--inset); border-radius: var(--radius-4); }
+.lec-attach__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lec-attach__name { font-size: 11.5px; line-height: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lec-attach__detail { font-size: 11px; line-height: 13px; color: var(--quiet); }
+.lec-attach__x { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; display: inline-flex; align-items: center;
+  justify-content: center; padding: 0; border: 0; border-radius: 50%; cursor: pointer; color: var(--ink);
+  background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }

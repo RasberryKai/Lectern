@@ -3,6 +3,10 @@ import PDFKit
 
 extension LibrarySQLite {
     static let workspaceSchema = """
+        CREATE TABLE IF NOT EXISTS module_knowledge (
+            module_id TEXT PRIMARY KEY REFERENCES modules(id) ON DELETE CASCADE,
+            payload BLOB NOT NULL
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS module_workspace (
             module_id TEXT PRIMARY KEY REFERENCES modules(id) ON DELETE CASCADE,
             appearance BLOB NOT NULL,
@@ -67,7 +71,7 @@ extension LibraryStore {
 
     public func setPracticeKind(_ kind: PracticeFile.Kind?, moduleID: UUID, fileID: UUID,
                                 expected: Int? = nil, notes: [PracticeFile.Note]? = nil,
-                                questions: [PracticeFile.Question]? = nil) throws -> ModuleWorkspace {
+                                questions: [PracticeFile.Question]? = nil, layouts: [Int: ExerciseLayout]? = nil) throws -> ModuleWorkspace {
         try changeWorkspace(moduleID, expected: expected) { value, db in
             try Task.checkCancellation()
             value.map?.discardRedo()
@@ -82,6 +86,7 @@ extension LibraryStore {
                     guard let restored = questions ?? file.savedQuestions else {
                         throw LibraryError.invalid("Read the questions before changing this file.")
                     }
+                    if questions != nil { file.layouts = layouts; file.review = nil }
                     file.questions = restored
                     file.savedQuestions = nil
                 }
@@ -146,7 +151,7 @@ extension LibraryStore {
     public func restoreMap(_ id: UUID, revision: Int) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { value, _ in
             guard let deleted = value.deleted, value.map == nil else { throw LectureError.staleSnapshot }
-            value.map = deleted.map
+            value.installMap(deleted.map)
             value.map?.removeStaleMaterial(value.files)
             value.cache = deleted.cache
             value.excludedLectures = deleted.excluded
@@ -244,27 +249,28 @@ extension LibraryStore {
     /// Starts an empty Ask AI chat. Its last change stays on the map and can no longer be undone.
     public func newMapChat(_ id: UUID, revision: Int) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { workspace, _ in
-            guard var map = workspace.map else { throw LectureError.staleSnapshot }
+            var map = workspace.conversation
             map.openChat(nil)
-            workspace.map = map
+            workspace.conversation = map
         }
     }
 
     public func resumeMapChat(_ id: UUID, chatID: UUID, revision: Int) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { workspace, _ in
-            guard var map = workspace.map, let chat = map.earlierChats.first(where: { $0.id == chatID }) else {
+            var map = workspace.conversation
+            guard let chat = map.earlierChats.first(where: { $0.id == chatID }) else {
                 throw LectureError.staleSnapshot
             }
             map.openChat(chat)
-            workspace.map = map
+            workspace.conversation = map
         }
     }
 
     public func deleteMapChat(_ id: UUID, chatID: UUID, revision: Int) throws -> ModuleWorkspace {
         try changeWorkspace(id, expected: revision) { workspace, _ in
-            guard var map = workspace.map else { throw LectureError.staleSnapshot }
+            var map = workspace.conversation
             map.savedChats?.removeAll { $0.id == chatID }
-            workspace.map = map
+            workspace.conversation = map
         }
     }
 
@@ -281,7 +287,7 @@ extension LibraryStore {
 
     /// `base` is the map the change started from.
     func publish(_ map: TopicMap, moduleID: UUID, revision: Int, base: TopicMap.Contents? = nil,
-                 excluding: Set<UUID>? = nil) throws -> ModuleWorkspace {
+                 excluding: Set<UUID>? = nil, noteEdits: [ModuleNoteEdit] = [], expectedNotes: [ModuleNote] = [], noteEvidence: [String] = []) throws -> ModuleWorkspace {
         try Task.checkCancellation()
         return try changeWorkspace(moduleID, expected: revision) { value, _ in
             let module = try moduleUnlocked(moduleID)
@@ -299,9 +305,12 @@ extension LibraryStore {
             }
             try Task.checkCancellation()
             var map = map
+            if let receipt = try applyTurnNotesUnlocked(moduleID: moduleID, edits: noteEdits, expected: expectedNotes, evidence: noteEvidence) {
+                map.noteReceipts = (map.noteReceipts ?? [:]).merging([String(map.messages.count - 1): receipt]) { _, new in new }
+            }
             if base != nil, let latest = value.map { map.refreshDetails(from: latest) }
             value.deleted = nil
-            value.map = map
+            value.installMap(map)
         }
     }
 }

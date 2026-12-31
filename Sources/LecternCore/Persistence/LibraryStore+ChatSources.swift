@@ -11,14 +11,11 @@ extension LibraryStore {
             let slots = module.resolvedLectureSlots(for: lectures.map(\.id))
             let sources = lectures.compactMap { lecture -> ChatSourceLecture? in
                 guard let number = slots[lecture.id] else { return nil }
-                return ChatSourceLecture(
-                    id: lecture.id, moduleID: module.id, moduleName: module.name, name: lecture.name,
-                    number: number, slideCount: lecture.pageCount,
-                    approvedCardCount: lecture.cards.filter { $0.verdict == .good && $0.isVisibleFlashcard }.count,
-                    hasSearchableSlideText: lecture.pageCount == 0 ? false :
-                        (try? index.hasSlideText(moduleID: module.id, lectureID: lecture.id,
-                                                pdfLayoutRevision: lecture.pdfLayoutRevision, pageCount: lecture.pageCount))
-                )
+                var item = ChatSourceLecture(lecture, in: module, number: number)
+                item.hasSearchableSlideText = lecture.pageCount == 0 ? false :
+                    (try? index.hasSlideText(moduleID: module.id, lectureID: lecture.id,
+                                            pdfLayoutRevision: lecture.pdfLayoutRevision, pageCount: lecture.pageCount))
+                return item
             }.sorted { $0.number < $1.number }
             return ChatSourceModule(id: module.id, name: module.name, isArchived: module.isArchived,
                                     plannedLectureCount: module.plannedLectureCount, lectures: sources)
@@ -45,5 +42,13 @@ extension LibraryStore {
                                           lecture: lecture, pdfURL: sourceURL(moduleID: source.moduleID, lectureID: source.id))
             }
         }
+    }
+}
+
+extension ChatSourceLecture {
+    init(_ lecture: Lecture, in module: Module, number: Int) {
+        self.init(id: lecture.id, moduleID: module.id, moduleName: module.name, name: lecture.name,
+                  number: number, slideCount: lecture.pageCount,
+                  approvedCardCount: lecture.cards.count { $0.verdict == .good && $0.isVisibleFlashcard })
     }
 }

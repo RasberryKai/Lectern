@@ -124,6 +124,8 @@ final class StudySessionModel {
     private(set) var sourceIndex = 0
     private(set) var pane: Pane?
     private(set) var chatModel: LectureWindowModel?
+    private var studyJobs = Set<UUID>()
+    var hiddenChats: [BackgroundChats.Run] { app.backgroundChats.hidden(inStudy: studyJobs) }
     private(set) var chatError: String?
     private(set) var toast: String?
     private(set) var canSkipCurrent = false
@@ -411,20 +413,45 @@ final class StudySessionModel {
         do {
             let lecture = try await app.store.loadLecture(moduleID: ref.moduleID, lectureID: ref.lectureID)
             guard !Task.isCancelled, pane == .ask, turnID == turn, chatModel == nil else { return }
-            let session = LectureSession(lecture: lecture, store: app.store, runner: app.runner)
-            session.startObserving()
-            chatModel = LectureWindowModel(ref: ref, session: session, app: app, isStudyChat: true)
-            chatModel?.chatContext.followsScreen = false
-            chatModel?.studyCardsChanged = { [weak self] owner in self?.updateChatCards(owner) }
-            chatModel?.currentStudyFocus = { [weak self] in self?.askFocus }
-            updateAskContext()
+            installChat(lecture, ref: ref)
         } catch {
             guard !Task.isCancelled, pane == .ask, turnID == turn else { return }
             chatError = error.localizedDescription
         }
     }
 
-    private func lectureRef(for entry: StudyCard) -> LectureRef {
+    private func installChat(_ lecture: Lecture, ref: LectureRef) {
+        let session = LectureSession(lecture: lecture, store: app.store, runner: app.runner)
+        session.startObserving()
+        chatModel = LectureWindowModel(ref: ref, session: session, app: app, isStudyChat: true)
+        chatModel?.chatContext.followsScreen = false
+        chatModel?.studyCardsChanged = { [weak self] owner in self?.updateChatCards(owner) }
+        chatModel?.currentStudyFocus = { [weak self] in self?.askFocus }
+        updateAskContext()
+        chatModel?.studyChatStarted = { [weak self] id in self?.studyJobs.insert(id) }
+    }
+
+    // Returning from Prepare may have dropped the pane. Reattach to the original
+    // lecture and chat without changing the card or creating a second request.
+    func openBackgroundChat(_ run: BackgroundChats.Run) async {
+        guard current != nil, editDraft == nil, !hasPendingGrade, app.activeLecture == nil,
+              hiddenChats.contains(where: { $0.id == run.id }) else { return }
+        let turn = turnID
+        await perform {
+            if chatModel?.ref != run.owner {
+                try await flushChatDraft()
+                let lecture = try await app.store.loadLecture(moduleID: run.owner.moduleID, lectureID: run.owner.lectureID)
+                guard !Task.isCancelled, turnID == turn, app.activeLecture == nil,
+                      lecture.jobs.contains(where: { $0.id == run.id && $0.state == .running }) else { return }
+                installChat(lecture, ref: run.owner)
+            }
+            guard let chatModel else { return }
+            await chatModel.openBackgroundChat(run)
+            if turnID == turn, chatModel.displayedChat.id == run.chat.id { pane = .ask }
+        }
+    }
+
+    func lectureRef(for entry: StudyCard) -> LectureRef {
         LectureRef(moduleID: entry.moduleID, lectureID: entry.lectureID)
     }
 

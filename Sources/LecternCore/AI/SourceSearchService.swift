@@ -520,6 +520,17 @@ public final class SourceSearchService: @unchecked Sendable {
         }
     }
 
+    // Only pages returned by a read, never search hits or linked lecture pages, can support map edits.
+    func readPages(in module: UUID) throws -> Set<TopicMap.Page> {
+        let manifest = try Self.readManifest(jobDirectory: jobDirectory)
+        return Set(manifest.readReferences.compactMap { ref in
+            guard manifest.partialItems?.contains(ref) != true, let row = manifest.references[ref],
+                  row.moduleID == module, row.kind == .slide,
+                  let page = row.page else { return nil }
+            return TopicMap.Page(lectureID: row.lectureID, page: page)
+        })
+    }
+
     public func receipt() throws -> ChatSourceReceipt {
         let manifest = try Self.readManifest(jobDirectory: jobDirectory)
         let referencesRead = manifest.readReferences.compactMap { manifest.references[$0] }

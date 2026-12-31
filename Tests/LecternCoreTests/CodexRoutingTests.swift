@@ -21,7 +21,7 @@ import Testing
         #expect(loaded.selectedModel == "gpt-custom")
     }
 
-    @Test func askAndAutomaticDistillationKeepConfiguredCodexModel() async throws {
+    @Test func askAndEditsKeepConfiguredCodexModelWithoutAutomaticExtraction() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-codex-routing-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -36,12 +36,9 @@ import Testing
             AIResponse(content: #"{"cards":[{"front":"Q","back":"A","sourceSlides":[1],"flag":null}],"skipped":[]}"#),
             AIResponse(content: #"{"cards":[{"front":"Q revised","back":"A revised","sourceSlides":[1],"flag":null}],"rationale":"Clarified."}"#),
             AIResponse(content: "The explanation."),
-            AIResponse(content: #"{"learningPoints":[]}"#),
             AIResponse(content: #"{"message":"The chat answer.","edits":[],"quiz":[]}"#),
-            AIResponse(content: #"{"learningPoints":[]}"#),
             AIResponse(content: #"{"message":"The lecture chat answer.","edits":[],"quiz":[]}"#),
             AIResponse(content: #"{"message":"Yes, that restatement is right.","edits":[],"quiz":[]}"#),
-            AIResponse(content: #"{"learningPoints":[]}"#)
         ], backend: .codexCLI)
         let runner = JobRunner(store: library, providers: [provider])
 
@@ -67,7 +64,7 @@ import Testing
             contextRefs: [.slide(1)], backend: .codexCLI, model: "gpt-custom")
         await runner.waitUntilIdle()
         let requests = await provider.requests
-        #expect(requests.map(\.model) == Array(repeating: "gpt-custom", count: 9))
-        #expect(requests.map(\.kind) == [.generate, .revise, .ask, .distil, .chat, .distil, .chat, .chat, .distil])
+        #expect(requests.map(\.model) == Array(repeating: "gpt-custom", count: 6))
+        #expect(requests.map(\.kind) == [.generate, .revise, .ask, .chat, .chat, .chat])
     }
 }

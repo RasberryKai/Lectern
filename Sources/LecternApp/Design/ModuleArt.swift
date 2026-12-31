@@ -90,6 +90,8 @@ struct ModuleHeader: View {
     let exam: String
     let look: ModuleLook
     var pace: String? = nil
+    var compact = false
+    var asking: Binding<Bool>?
     var settings: (() -> Void)? = nil
 
     var body: some View {
@@ -106,12 +108,15 @@ struct ModuleHeader: View {
                     .lineLimit(2).minimumScaleFactor(0.55).frame(maxWidth: preview ? 560 : 700, alignment: .leading)
                 if let settings {
                     Spacer(minLength: 0)
-                    Button("Module settings", action: settings).buttonStyle(SecondaryButtonStyle())
+                    HStack(spacing: 10) {
+                        Button("Module settings", action: settings).buttonStyle(SecondaryButtonStyle())
+                        if let asking { ModuleAskButton(asking: asking) }
+                    }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, preview ? 24 : 28).padding(.vertical, preview ? 20 : 24)
-            ModulePicture(look: look).frame(width: preview ? 280 : 393)
-        }.frame(height: preview ? 168 : 236).background(roles.groundColor).clipped()
+            if !compact { ModulePicture(look: look).frame(width: preview ? 280 : 393) }
+        }.frame(height: preview || compact ? 168 : 236).background(roles.groundColor).clipped()
     }
 }
 

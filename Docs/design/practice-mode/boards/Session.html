@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Practice session (interactive)</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&amp;family=STIX+Two+Text:ital,wght@0,400;0,500;1,400&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-pm.css">
+<style>body{margin:0}
+.part{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:var(--radius-8);border:1px solid transparent}
+.part.cur{background:var(--surface);border-color:var(--line2)}
+.fin{height:44px;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);padding:0 14px;font-size:15px;outline:none}
+.fin:focus,.ftx:focus{border-color:var(--ink)}
+.ftx{width:100%;height:190px;resize:none;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);padding:12px 14px;font-size:13.5px;line-height:1.6;outline:none}
+.gcell{height:40px;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:13.5px}
+.tab{display:grid;border:1px solid var(--line);border-radius:var(--radius-8);background:var(--surface);overflow:hidden;font-size:13.5px}
+.tab>span{padding:9px 12px;border-top:1px solid var(--line)}
+.ld{height:3px;width:120px;border-radius:var(--radius-4);background:var(--line);overflow:hidden;position:relative}
+.ld i{position:absolute;inset:0 auto 0 0;width:40%;background:var(--pri);animation:ld 1.1s ease-in-out infinite}
+@keyframes ld{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+.mv{display:grid;grid-template-columns:minmax(0,1fr) 18px 14px 18px 64px;gap:10px;align-items:center;padding:11px 0;border-top:1px solid var(--line);font-size:13.5px}
+.tk{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line);font-size:13.5px}</style>
+</head>
+<body>
+<div id="root"></div>
+<template id="board">
+<div class="w {{theme}}" style="width:1440px;height:900px">
+  <div class="tb" aria-hidden="true"><i></i><i></i><i></i></div>
+  <header class="hdr">
+    <a class="back" href="TopicMap.html" aria-label="Back to topic map" title="Back to topic map"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></a>
+    <span style="flex:1;min-width:0;display:flex;align-items:baseline;gap:12px"><span class="hd" style="font-size:18px;letter-spacing:-0.5px">Practice</span><span class="q" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{scopeName}}</span></span>
+    <span class="prog" aria-hidden="true"><i style="width:{{progW}}"></i></span>
+    <span style="font-variant-numeric:tabular-nums;width:52px">{{progT}}</span>
+    <span style="flex:1;display:flex;justify-content:flex-end;gap:16px"><sc-if value="{{none}}"><a class="lec-btn lec-btn--secondary lec-btn--md" href="TopicMap.html">End session<span class="lec-key">Esc</span></a></sc-if><sc-if value="{{some}}"><button type="button" class="lec-btn lec-btn--secondary lec-btn--md" onClick="{{finish}}">End session<span class="lec-key">Esc</span></button></sc-if></span>
+  </header>
+  <sc-if value="{{ended}}"><main class="lec-canvas" style="flex:1;display:flex;justify-content:center;align-items:flex-start;padding:40px 0">
+    <div class="lec-panel" style="width:760px;padding:30px 34px 24px;display:flex;flex-direction:column;gap:22px">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <p class="lec-eyebrow" style="display:flex;align-items:center;gap:8px"><span class="tile" style="width:22px;height:22px;background:{{wash}};color:{{ink}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0M10.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0"></path></svg></span>{{endMeta}}</p>
+        <h1 class="hd" style="font-size:22px">{{endTitle}}</h1>
+        <p class="q" style="font-size:13.5px">{{endSub}}</p>
+      </div>
+      <div><sc-for list="{{moves}}" as="m"><div class="mv"><span>{{m.name}}</span><span class="ring {{m.a}}" aria-hidden="true"></span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--faint)" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg><span class="ring {{m.b}}" aria-hidden="true"></span><span class="q" style="font-size:13px">{{m.to}}</span></div></sc-for></div>
+      <div>
+        <p class="lec-eyebrow" style="padding-bottom:8px">Your tasks</p>
+        <sc-for list="{{results}}" as="r"><div class="tk"><span style="flex:1">{{r.title}} <span class="q">· {{r.src}}</span></span><span style="width:7px;height:7px;border-radius:50%;background:{{r.dot}}"></span><span class="q" style="font-size:13px;width:56px">{{r.label}}</span></div></sc-for>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <sc-if value="{{isTopic}}"><a class="lec-btn lec-btn--secondary lec-btn--md" href="Session.html?scope=theme">Practice theme</a></sc-if>
+        <a class="lec-btn lec-btn--primary lec-btn--md" href="TopicMap.html">Back to topic map<span class="lec-key">↩</span></a>
+      </div>
+    </div>
+  </main></sc-if>
+  <sc-if value="{{working}}"><div class="app">
+    <main class="lec-canvas" style="flex:1;min-width:0;padding:24px 32px;display:flex;justify-content:center">
+      <div class="lec-panel" style="width:100%;max-width:1060px;height:762px;display:flex;overflow:hidden;border-radius:var(--radius-12)">
+        <section style="width:390px;flex:none;background:var(--sunk);border-right:1px solid var(--line);padding:26px;display:flex;flex-direction:column;gap:14px">
+          <p class="lec-eyebrow" style="display:flex;align-items:center;gap:8px"><span class="tile" style="width:22px;height:22px;background:{{wash}};color:{{ink}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0M10.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0"></path></svg></span>{{src}}</p>
+          <div style="display:flex;flex-direction:column;gap:6px"><h2 class="hd" style="font-size:24px">{{title}}</h2><sc-if value="{{isTheme}}"><p class="q" style="font-size:13px">{{topicName}}</p></sc-if></div>
+          <p style="font-size:13.5px;line-height:1.6">{{text}}</p>
+          <sc-if value="{{hasTable}}"><div class="tab" style="grid-template-columns:{{tcols}}"><sc-for list="{{cells}}" as="c"><span style="{{c.s}}">{{c.t}}</span></sc-for></div></sc-if>
+          <sc-if value="{{multi}}"><p class="lec-eyebrow" style="margin-top:8px">Parts</p><div style="display:flex;flex-direction:column;gap:4px"><sc-for list="{{parts}}" as="p"><div class="{{p.cls}}"><span class="ring" style="{{p.ringStyle}}" aria-hidden="true"></span><b style="font-weight:600;font-size:13.5px">{{p.l}} · {{p.name}}</b></div></sc-for></div></sc-if>
+        </section>
+        <section style="flex:1;min-width:0;display:flex;flex-direction:column">
+          <div style="flex:1;min-height:0;padding:26px 34px 0;display:flex;flex-direction:column;gap:16px">
+            <p class="lec-eyebrow">{{partHead}}</p>
+            <p style="font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.35">{{ask}}</p>
+            <sc-if value="{{isFields}}"><div style="display:flex;flex-direction:column;gap:14px;padding-top:6px"><sc-for list="{{fields}}" as="f"><label style="display:flex;{{f.dir}}"><span style="font-size:13.5px;{{f.lw}}">{{f.label}}</span><input class="fin" aria-label="{{f.label}}" value="{{f.v}}" onChange="{{f.set}}" style="{{f.style}}"></label></sc-for></div></sc-if>
+            <sc-if value="{{isGrid}}"><div style="display:grid;grid-template-columns:{{gcols}};gap:10px;align-items:center;padding-top:6px"><span></span><sc-for list="{{cols}}" as="h"><span class="q" style="text-align:center">{{h}}</span></sc-for><sc-for list="{{rows}}" as="r"><span style="font-size:15px;font-weight:600">{{r.name}}</span><sc-for list="{{r.cells}}" as="c"><button type="button" class="gcell" onClick="{{c.pick}}" style="{{c.style}}" aria-pressed="{{c.aria}}" aria-label="{{c.label}}">{{c.mark}}</button></sc-for></sc-for></div></sc-if>
+            <sc-if value="{{isText}}"><textarea class="ftx" aria-label="Your answer" placeholder="Your answer" value="{{textV}}" onChange="{{setText}}"></textarea></sc-if>
+            <sc-if value="{{hintOn}}"><div style="display:flex;flex-direction:column;gap:8px;border-left:3px solid var(--line2);padding:2px 0 2px 14px;max-width:560px"><p class="lec-eyebrow">Hint</p><p style="font-size:13.5px;line-height:1.55">{{hintText}}</p></div></sc-if>
+            <sc-if value="{{checked}}"><div style="{{fbBox}}"><p class="lec-eyebrow" style="color:{{fbColor}}">{{fbHead}}</p><p style="font-size:13.5px;line-height:1.55">{{fbText}}</p></div></sc-if>
+          </div>
+          <footer style="height:64px;flex:none;border-top:1px solid var(--line);padding:0 34px;display:flex;align-items:center;gap:14px">
+            <sc-if value="{{writing}}"><button type="button" class="lec-btn lec-btn--quiet lec-btn--md" onClick="{{showHint}}">Hint<span class="lec-key">H</span></button><span style="flex:1"></span><button type="button" class="lec-btn lec-btn--primary lec-btn--lg" onClick="{{check}}">Check<span class="lec-key">⌘↩</span></button></sc-if>
+            <sc-if value="{{loading}}"><span class="ld" aria-hidden="true"><i></i></span><span class="q">Checking…</span><span style="flex:1"></span><button type="button" class="lec-btn lec-btn--primary lec-btn--lg" disabled>Check<span class="lec-key" aria-hidden="true">⌘↩</span></button></sc-if>
+            <sc-if value="{{checked}}"><button type="button" class="lec-btn lec-btn--quiet lec-btn--md" onClick="{{revise}}">Revise<span class="lec-key">R</span></button><span style="flex:1"></span><div class="verdicts" role="radiogroup" aria-label="How did it go"><sc-for list="{{verdicts}}" as="v"><button type="button" role="radio" aria-checked="{{v.aria}}" class="lec-verdict {{v.cls}}" onClick="{{v.pick}}" style="--lec-verdict:{{v.dot}}"><span class="lec-verdict__dot"></span>{{v.label}}<span class="lec-key" aria-hidden="true">{{v.k}}</span></button></sc-for></div><button type="button" class="lec-btn lec-btn--primary lec-btn--lg" onClick="{{next}}" disabled="{{noVerdict}}">Continue<span class="lec-key">↩</span></button></sc-if>
+          </footer>
+        </section>
+      </div>
+    </main>
+  </div></sc-if>
+</div>
+</template>
+<script>
+// Stands in for the design tool's base class.
+class DCLogic { constructor(p) { this.props = p; } setState(x) { Object.assign(this.state, x); draw(); } }
+const TOPIC = 'Diagnose motivation through expectations and fairness', PAY = 'Evaluate performance incentives', THEME = 'Motivation and rewards';
+const TASKS = {
+  force: { topic: TOPIC, file: 'Tutorial 3', q: 'Question 1', title: 'Compare motivational force', text: 'Mia and Jon rated what they expect from extra effort at work.',
+    table: [['', 'Mia', 'Jon'], ['Expectancy', '0.9', '0.5'], ['Instrumentality', '0.3', '0.7'], ['Valence', '8', '6']],
+    parts: [
+      { type: 'fields', name: 'Motivational force', hint: 'Motivation is the product of all three values.', ask: 'Calculate the motivational force of each.', fields: [['Mia', '2.16'], ['Jon', '2.1']], num: true, start: ['2.16', '4.2'],
+        right: 'Mia is slightly ahead, 2.16 to 2.10.', wrong: 'Multiply all three values. Mia: 0.9 × 0.3 × 8 = 2.16. Jon: 0.5 × 0.7 × 6 = 2.10.' },
+      { type: 'grid', name: 'First change', hint: 'Look for the lowest of the two probabilities.', ask: 'Which value would you change first?', cols: ['Expectancy', 'Instrumentality', 'Valence'], rows: [['Mia', 1], ['Jon', 0]],
+        right: 'Mia doubts the reward will follow (0.3). Jon doubts that effort leads to a result (0.5).', wrong: 'Start with the weakest link. For Mia that is instrumentality (0.3), for Jon expectancy (0.5).' }
+    ] },
+  equity: { topic: TOPIC, file: 'Tutorial 3', q: 'Question 2', title: 'Read an equity questionnaire', text: 'Three employees filled in the equity-sensitivity questionnaire.',
+    table: [['', 'Score'], ['Tom', '41'], ['Aylin', '27'], ['Marc', '12']],
+    parts: [
+      { type: 'grid', name: 'Type', hint: 'A high score means giving matters more than getting.', ask: 'Which type is each of them?', cols: ['Benevolent', 'Equity sensitive', 'Entitled'], rows: [['Tom', 0], ['Aylin', 1], ['Marc', 2]],
+        right: 'A high score means giving matters more than getting.', wrong: 'A high score means giving matters more than getting: Tom is benevolent, Aylin equity sensitive, Marc entitled.' },
+      { type: 'grid', name: 'Reaction', hint: 'Ask who minds getting less than they give.', ask: 'How do they react to a smaller bonus?', cols: ['Stays calm', 'Puts in less', 'Demands more'], rows: [['Tom', 0], ['Aylin', 1], ['Marc', 2]],
+        right: 'Aylin restores the balance, Marc wants more in any case.', wrong: 'Tom tolerates it, Aylin restores the balance by putting in less, Marc demands more.' }
+    ] },
+  unfair: { topic: TOPIC, file: 'Tutorial 3', q: 'Question 3', title: 'Name the unfairness', text: 'Three employees complain about their bonus. Each complaint is about a different kind of fairness.', table: null,
+    parts: [{ type: 'fields', name: 'Kinds', hint: 'One is about the amount, one about the process, one about the tone.', ask: 'Name the kind of unfairness in each statement.', fields: [['“I got less than she did for the same work.”', 'distributive'], ['“Nobody could tell me how the bonus was set.”', 'procedural'], ['“He told me in front of the whole team.”', 'interactional']], start: ['', '', ''],
+      right: 'Outcome, procedure, personal treatment.', wrong: 'In order: distributive (the outcome), procedural (how it was decided), interactional (how the person was treated).' }] },
+  bonus: { topic: PAY, file: 'Tutorial 4', q: 'Question 1', title: 'Split a team bonus', text: 'You can hand out a bonus of 9,000 to three team members.',
+    table: [['', 'Sales', 'Helps others'], ['Ida', '120', 'Rarely'], ['Paul', '90', 'Often'], ['Sara', '75', 'Every day']],
+    parts: [{ type: 'text', name: 'Your split', hint: 'Decide first which behaviour you want to see more of.', ask: 'Split the bonus and justify it in three sentences.', solution: 'Several splits work. Name what yours rewards, what it discourages and how the team will read it. Paying for sales alone punishes Sara for helping every day.' }] }
+};
+const ORDER = { topic: ['force', 'equity', 'unfair'], theme: ['bonus', 'force', 'equity', 'unfair'] };
+const V = [['Got it', '1', 'var(--good)'], ['Missed', '2', 'var(--bad)'], ['Partly', '3', 'var(--amber)']];
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = this.first(props); }
+  first(props) {
+    const theme = props.scope === 'theme', order = ORDER[theme ? 'theme' : 'topic'], go = props.start;
+    // wins: how often each skill went well before this session. Two make it done.
+    const s = { i: 0, p: 0, st: 'writing', verdict: null, done: {}, res: {}, val: {}, end: false, hint: false, help: false, wins: go === 'solid' ? 1 : go === 'down' ? 2 : 0 };
+    if (go === 'hint') s.hint = s.help = true;
+    if (['checking', 'checked', 'next'].includes(go)) s.val = { force0: ['2.16', '4.2'] };
+    if (go === 'checking') s.st = 'loading';
+    if (go === 'checked') { s.st = 'checked'; s.verdict = 2; }
+    if (go === 'next') { s.p = 1; s.done = { force0: 2 }; s.val.force1 = [1]; }
+    if (go === 'compare') { s.st = 'checked'; s.val = { bonus0: ['Ida gets 3,000, Paul 3,000 and Sara 3,000. All three carry the result, and Sara’s help does not show in the sales numbers. An equal split keeps them helping each other.'] }; }
+    if (['end', 'solid', 'down'].includes(go)) {
+      s.end = true; s.i = order.length - 1;
+      const miss = go === 'solid' ? {} : go === 'down' ? { unfair0: 1 } : theme ? { bonus0: 2, unfair0: 1 } : { equity1: 1 };
+      order.forEach(k => { const vs = TASKS[k].parts.map((_, i) => s.done[k + i] = miss[k + i] || 0); s.res[k] = this.task(vs); });
+    }
+    return s;
+  }
+  task(vs) { return vs.every(x => x === 0) ? 0 : vs.every(x => x === 1) ? 1 : 2; }
+  // Not yet, shaky or solid, from the wins of a topic's skills.
+  level(w) { return w.every(x => x > 1) ? 2 : w.some(x => x > 0) ? 1 : 0; }
+  componentWillUnmount() { clearTimeout(this.t); }
+  right(part, i, v) {
+    if (part.type === 'grid') return v === part.rows[i][1];
+    const want = part.fields[i][1], t = String(v || '').trim().toLowerCase().replace(',', '.');
+    return part.num ? t !== '' && Math.abs(Number(t) - Number(want)) < 0.006 : t.length > 5 && want.startsWith(t.slice(0, 7)) || (want === 'interactional' && t.startsWith('interper'));
+  }
+  renderVals() {
+    const S = this.state, dark = !!this.props.dark, theme = this.props.scope === 'theme', order = ORDER[theme ? 'theme' : 'topic'];
+    const id = order[S.i], task = TASKS[id], part = task.parts[S.p], key = id + S.p, val = S.val[key] || [], checked = S.st === 'checked';
+    const set = (i, v) => { const a = val.slice(); a[i] = v; this.setState({ val: Object.assign({}, S.val, { [key]: a }) }); };
+    const ring = (ok) => ok ? 'border-color:var(--solve-green);box-shadow:inset 0 0 0 1px var(--solve-green)' : 'border-color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)';
+    const n = part.type === 'grid' ? part.rows.length : part.type === 'fields' ? part.fields.length : 0;
+    const hits = Array.from({ length: n }, (_, i) => this.right(part, i, val[i])).filter(Boolean).length;
+    const total = order.length, finished = Object.keys(S.res).length;
+    const parts = task.parts.map((p, i) => { const v = S.done[id + i], cur = i === S.p;
+      return { l: 'AB'[i], name: p.name, cls: 'part' + (cur ? ' cur' : ''), ringStyle: v !== undefined ? 'border:5px solid transparent;background:' + V[v][2] + ' padding-box' : 'border-color:' + (cur ? 'var(--ink)' : 'var(--line2)') }; });
+    const text = part.type === 'text', ok = !text && hits === n;
+    const fbColor = text ? 'var(--quiet)' : ok ? 'var(--good)' : 'var(--bad)';
+    const topics = theme ? [PAY, TOPIC] : [TOPIC];
+    const RING = ['', 'shaky', 'solid'], WORD = ['Not yet', 'Shaky', 'Solid'];
+    const moves = topics.map(name => { const keys = order.filter(k => TASKS[k].topic === name).flatMap(k => TASKS[k].parts.map((_, i) => k + i));
+      const after = keys.map(k => S.res[k.slice(0, -1)] === undefined ? S.wins : Math.max(0, Math.min(2, S.wins + [1, -1, 0][S.done[k]])));
+      const from = this.level([S.wins]), to = this.level(after); return { name, from, lv: to, a: RING[from], b: RING[to], to: WORD[to] }; });
+    const ups = moves.filter(m => m.lv > m.from).length, M = moves[0];
+    const parted = Object.keys(S.done).filter(k => S.res[k.slice(0, -1)] !== undefined), well = parted.filter(k => S.done[k] === 0).length, missed = parted.filter(k => S.done[k] === 1).length;
+    const skills = k => k + (k === 1 ? ' skill' : ' skills');
+    const topicEnd = M.lv < M.from ? [M.lv ? 'This topic is shaky again' : 'This topic moved down', 'You missed ' + skills(missed) + '. Do it well in another session to make the topic solid again.']
+      : M.lv === 2 ? ['This topic is solid', M.from === 2 ? 'Every skill went well again.' : 'Every skill went well in two sessions.']
+      : [M.lv > M.from ? 'This topic moved up' : M.lv ? 'This topic stays shaky' : 'This topic stays open', well ? well + ' of ' + skills(parted.length) + ' went well. The topic is solid once every skill went well in two sessions.' : 'Try it again when you’ve looked at the lecture pages.'];
+    const cells = (task.table || []).flatMap((r, ri) => r.map((t, ci) => ({ t, s: (ri === 0 ? 'border-top:0;color:var(--quiet);' : '') + (ci > 0 ? 'text-align:right;font-variant-numeric:tabular-nums' : '') })));
+    const w = part.num ? 'width:140px;' : 'width:320px;';
+    return {
+      theme: dark ? 'dark' : '', wash: dark ? '#2F2337' : '#F2EAF5', ink: dark ? '#CDA8DF' : '#6A4180',
+      isTopic: !theme, isTheme: theme, none: !finished && !S.end, some: finished > 0 && !S.end, scopeName: theme ? THEME : TOPIC, working: !S.end, ended: S.end,
+      progW: (S.end ? finished : S.i + 1) / total * 100 + '%', progT: (S.end ? finished : S.i + 1) + ' of ' + total,
+      src: task.file + ' · ' + task.q, title: task.title, topicName: task.topic, text: task.text,
+      hasTable: !!task.table, tcols: task.table ? '1.4fr repeat(' + (task.table[0].length - 1) + ',1fr)' : '', cells,
+      multi: task.parts.length > 1, parts, partHead: task.parts.length > 1 ? 'Part ' + 'AB'[S.p] + ' · ' + part.name : 'Your answer', ask: part.ask,
+      isFields: part.type === 'fields', isGrid: part.type === 'grid', isText: text,
+      fields: part.type === 'fields' ? part.fields.map((f, i) => ({ label: f[0], v: val[i] || '', set: e => !checked && set(i, e.target.value), dir: part.num ? 'align-items:center;gap:14px' : 'flex-direction:column;gap:7px', lw: part.num ? 'width:44px;font-weight:600' : '', style: w + (checked ? ring(this.right(part, i, val[i])) : '') })) : [],
+      cols: part.cols || [], gcols: '80px repeat(3,minmax(0,136px))',
+      rows: part.type === 'grid' ? part.rows.map((r, ri) => ({ name: r[0], cells: part.cols.map((c, ci) => { const on = val[ri] === ci;
+        return { mark: on ? '●' : '', aria: on ? 'true' : 'false', label: r[0] + ': ' + c, pick: () => !checked && set(ri, ci),
+          style: on && checked ? ring(ci === r[1]) + (ci === r[1] ? ';background:var(--goodW);color:var(--good)' : '') : on ? 'background:var(--ink);color:var(--canvas);border-color:var(--ink)' : checked && ci === r[1] ? 'border-color:var(--solve-green)' : '' }; }) })) : [],
+      textV: val[0] || '', setText: e => !checked && set(0, e.target.value),
+      writing: S.st === 'writing', loading: S.st === 'loading', checked,
+      fbHead: text ? 'Compare with the solution' : ok ? 'Right' : hits ? 'Partly right' : 'Not right', fbText: text ? part.solution : ok ? part.right : part.wrong, fbColor,
+      fbBox: 'display:flex;flex-direction:column;gap:8px;border-left:3px solid ' + (text ? 'var(--line2)' : fbColor) + ';padding:2px 0 2px 14px;max-width:560px',
+      verdicts: V.map((v, i) => ({ label: v[0], k: v[1], dot: v[2], aria: S.verdict === i ? 'true' : 'false', cls: S.verdict === i ? 'is-active' : '', pick: () => this.setState({ verdict: i }) })),
+      noVerdict: S.verdict === null, hintOn: S.hint && S.st !== 'checked', hintText: part.hint, showHint: () => this.setState({ hint: true, help: true }),
+      check: () => { this.setState({ st: 'loading' }); this.t = setTimeout(() => this.setState({ st: 'checked', verdict: text ? null : ok ? (S.help ? 2 : 0) : hits ? 2 : 1 }), text ? 300 : 700); },
+      revise: () => this.setState({ st: 'writing', verdict: null, help: true }),
+      next: () => { if (S.verdict === null) return; const done = Object.assign({}, S.done, { [key]: S.verdict });
+        if (S.p + 1 < task.parts.length) { this.setState({ done, p: S.p + 1, st: 'writing', verdict: null, hint: false, help: false }); return; }
+        const vs = task.parts.map((_, i) => done[id + i]).filter(v => v !== undefined), v = this.task(vs);
+        const res = Object.assign({}, S.res, { [id]: v }), last = S.i + 1 === total;
+        this.setState({ done, res, st: 'writing', verdict: null, hint: false, help: false, p: 0, i: last ? S.i : S.i + 1, end: last }); },
+      finish: () => this.setState({ end: true, st: 'writing' }),
+      moves, results: order.filter(k => S.res[k] !== undefined).map(k => ({ title: TASKS[k].title, src: TASKS[k].file + ', ' + TASKS[k].q.toLowerCase(), label: V[S.res[k]][0], dot: V[S.res[k]][2] })),
+      endMeta: 'Session done · ' + finished + (finished === 1 ? ' task' : ' tasks'),
+      endTitle: theme ? (ups === 1 ? '1 topic moved up' : ups ? ups + ' topics moved up' : 'No topic moved up yet') : topicEnd[0],
+      endSub: theme ? well + ' of ' + skills(parted.length) + ' went well. A topic is solid once every skill went well in two sessions.' : topicEnd[1]
+    };
+  }
+}
+
+// Small renderer for this board only. Nothing here belongs in the app.
+const look = (path, scope) => path.trim() === 'true' ? true : path.trim() === 'false' ? false : path.trim().split('.').reduce((o, k) => o == null ? o : o[k], scope);
+const fill = (text, scope) => text.replace(/\{\{(.*?)\}\}/g, (_, p) => look(p, scope) ?? '');
+function build(node, scope, into) {
+  if (node.nodeType === 3) return into.append(fill(node.data, scope));
+  if (node.nodeType !== 1) return;
+  const tag = node.localName, inner = (sc, to) => node.childNodes.forEach((n) => build(n, sc, to));
+  const hole = (a) => look(node.getAttribute(a).slice(2, -2), scope);
+  if (tag === 'sc-if') { if (hole('value')) inner(scope, into); return; }
+  if (tag === 'sc-for') { hole('list').forEach((x) => inner({ ...scope, [node.getAttribute('as')]: x }, into)); return; }
+  const el = node.cloneNode(false);
+  for (const { name, value } of [...node.attributes]) {
+    const one = /^\{\{(.*)\}\}$/.exec(value);
+    if (/^on(click|change)$/.test(name)) { el.removeAttribute(name); el.addEventListener(name === 'onchange' ? 'input' : 'click', look(one[1], scope)); }
+    else if (name === 'disabled' && one) { el.removeAttribute(name); el.toggleAttribute('disabled', !!look(one[1], scope)); }
+    else if (name === 'value' && tag === 'textarea') { el.removeAttribute(name); el.textContent = fill(value, scope); }
+    else if (value.includes('{{')) el.setAttribute(name, fill(value, scope));
+  }
+  inner(scope, el); into.append(el);
+}
+const root = document.getElementById('root'), q = new URLSearchParams(location.search);
+const board = new Component({ scope: q.get('scope') || 'topic', start: q.get('start') || 'work', dark: q.has('dark') });
+function draw() {
+  const fields = () => [...root.querySelectorAll('input, textarea')], at = fields().indexOf(document.activeElement), caret = at < 0 ? 0 : document.activeElement.selectionStart;
+  const next = document.createDocumentFragment();
+  document.getElementById('board').content.childNodes.forEach((n) => build(n, board.renderVals(), next));
+  root.replaceChildren(next);
+  if (at >= 0 && fields()[at]) { fields()[at].focus(); fields()[at].setSelectionRange(caret, caret); }
+}
+draw();
+</script>
+</body>
+</html>

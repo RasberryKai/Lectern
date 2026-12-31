@@ -126,11 +126,11 @@ struct MCPConnectionsTab: View {
                 switchRow("Original PDFs", detail: "File paths for shared modules. Nothing is uploaded.",
                           accessibility: "Share original PDFs", isOn: binding(\.pdfAccess))
                 Divider().overlay(Theme.border)
-                switchRow("Module instructions", detail: "Read your card generation instructions in shared modules.",
-                          accessibility: "Share module instructions", isOn: binding(\.moduleInstructionsAccess))
+                switchRow("What Lectern knows", detail: "Read module notes, their sources and any unmoved module instructions.",
+                          accessibility: "Share module notes", isOn: binding(\.moduleInstructionsAccess))
                 Divider().overlay(Theme.border)
-                switchRow("Edit study settings", detail: "Change study settings and any shared instructions of shared modules, and the custom study settings for all modules.",
-                          accessibility: "Allow study settings edits", isOn: binding(\.moduleSettingsWrites))
+                switchRow("Add notes and edit study settings", detail: "Add sourced notes to shared modules with one Undo, change their study settings, and edit custom study settings for all modules. Notes access is also needed to add notes.",
+                          accessibility: "Allow note additions and study settings edits", isOn: binding(\.moduleSettingsWrites))
             }
             .block()
             Text(sharedLine).font(Theme.small).foregroundStyle(Theme.faint)

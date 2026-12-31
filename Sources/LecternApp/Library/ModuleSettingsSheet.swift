@@ -15,8 +15,6 @@ struct ModuleSettingsSheet: View {
 
     @State private var loaded = false
     @State private var name = ""
-    @State private var instructions = ""
-    @State private var originalInstructions = ""
     @State private var planned = 0
     @State private var minimum = 0
     @State private var hasExam = false
@@ -167,17 +165,14 @@ struct ModuleSettingsSheet: View {
         }
         .disabled(archived)
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 5) {
-                Text("Module instructions").font(Theme.heading(14, weight: .semibold))
-                Text("optional").font(Theme.body).foregroundStyle(Theme.quiet)
-            }
-            TextEditor(text: $instructions)
-                .font(Theme.body).scrollContentBackground(.hidden)
-                .lecternField(size: .lg, height: 163)
-                .accessibilityLabel("Module instructions").disabled(archived)
-            Text("Added after your global card rules, before slide notes.")
-                .font(Theme.small).foregroundStyle(Theme.quiet)
+        HStack {
+            Text("Module instructions are now in What Lectern knows").font(Theme.body)
+            Spacer()
+            Button("Open") {
+                dismissSettings()
+                model.selection = .module(moduleID)
+                model.notesModuleID = moduleID
+            }.buttonStyle(SecondaryButtonStyle())
         }
     }
 
@@ -302,8 +297,6 @@ struct ModuleSettingsSheet: View {
             let module = try await model.store.loadModule(moduleID: moduleID)
             look = module.look
             name = module.name
-            instructions = module.instructions
-            originalInstructions = module.instructions
             minimum = module.lectureSlots.values.max() ?? 0
             planned = module.plannedLectureCount
             archived = module.isArchived
@@ -323,8 +316,7 @@ struct ModuleSettingsSheet: View {
             let exam = hasExam ? try ExamDate(date: examDate, timeZone: .current) : nil
             try await model.store.updateModuleSettings(moduleID: moduleID, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                                                        plannedLectureCount: planned, examDate: exam,
-                                                       instructions: instructions == originalInstructions ? nil : instructions,
-                                                       expectedInstructions: originalInstructions, look: look)
+                                                       look: look)
             try await model.reloadNow()
             dismissSettings()
         } catch {

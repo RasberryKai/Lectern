@@ -7,6 +7,7 @@ public struct ClaudeCLIProvider: AIProvider {
     public let backend: AIBackend = .claudeCLI
 
     private let executableURL: URL
+    var sourceMCPExecutableURL: URL?
     private let defaultModel: String
     private let timeout: TimeInterval
     private let maximumOutputBytes = 16 * 1_024 * 1_024
@@ -89,8 +90,8 @@ public struct ClaudeCLIProvider: AIProvider {
 
         let arguments = try Self.arguments(for: request,
                                            model: request.model.isEmpty ? defaultModel : request.model,
-                                           pdfURL: pdfURL)
-        let scopedMCP = request.hasSourceTools
+                                           pdfURL: pdfURL, sourceMCPExecutableURL: sourceMCPExecutableURL)
+        let scopedMCP = request.hasSourceTools || request.supportsQuestions
         onEvent(.stage("Starting Claude"))
         if let snapshot = request.chatSnapshot {
             let context = ChatProviderContext(request: request, snapshot: snapshot)
@@ -104,7 +105,7 @@ public struct ClaudeCLIProvider: AIProvider {
         }
         let preview = ChatPreviewEmitter(onEvent: onEvent)
         let tracker = request.chatSnapshot.map { ChatCLIReadTracker(context: ChatProviderContext(request: request, snapshot: $0), onEvent: onEvent, allowsWebSearch: request.allowsWebSearch) }
-        let sourceTracker = scopedMCP ? ChatSourceProgressTracker(onEvent: onEvent) : nil
+        let sourceTracker = scopedMCP ? ChatSourceProgressTracker(lookup: request.mapLookup, onEvent: onEvent) : nil
         let invocation = CLIInvocation(executableURL: executableURL,
                                        arguments: arguments,
                                        workingDirectory: inputDirectory,
@@ -114,7 +115,8 @@ public struct ClaudeCLIProvider: AIProvider {
                                        errorLimit: maximumErrorBytes,
                                        timeout: timeout,
                                        enablingScopedMCP: scopedMCP,
-                                       onText: { text in if request.chatSnapshot == nil { onEvent(.text(text)) } else { preview.append(text) } },
+                                       acceptsQuestion: request.supportsQuestions,
+                                       onText: { text in if request.chatSnapshot == nil && request.mapLookup?.overview == nil { onEvent(.text(text)) } else { preview.append(text) } },
                                        onLine: { line in
                                            tracker?.receive(line)
                                            sourceTracker?.receive(line)
@@ -130,6 +132,7 @@ public struct ClaudeCLIProvider: AIProvider {
         // Usage can exist even when the CLI exits nonzero or response validation fails.
         Self.captureReportedUsage(result.stdout, trace: trace)
         try Task.checkCancellation()
+        if let question = result.question { return AIResponse(question: question) }
         if result.wasCancelled { throw CancellationError() }
         if result.timedOut { throw AIError.limit("Claude Code exceeded the \(Int(timeout)) second time limit.") }
         if result.outputExceeded { throw AIError.limit("Claude Code output exceeded Lectern's 16 MB response limit.") }
@@ -275,10 +278,10 @@ public struct ClaudeCLIProvider: AIProvider {
         var tools = pdfURL == nil && request.chatSnapshot == nil && images.isEmpty ? [] : ["Read"]
         let webTools = request.allowsWebSearch ? ["WebSearch", "WebFetch"] : []
         tools += webTools
-        let sourcesEnabled = request.hasSourceTools
+        let scopedMCP = request.hasSourceTools || request.supportsQuestions
         var arguments = [
             "-p",
-            sourcesEnabled ? "--restricted" : "--safe-mode",
+            scopedMCP ? "--restricted" : "--safe-mode",
             "--no-session-persistence",
             "--no-chrome",
             "--disable-slash-commands",
@@ -291,15 +294,29 @@ public struct ClaudeCLIProvider: AIProvider {
         if !webTools.isEmpty {
             arguments += ["--allowedTools", webTools.joined(separator: ",")]
         }
-        if sourcesEnabled {
+        if scopedMCP {
             guard let executable = sourceMCPExecutableURL ?? resolveSourceMCPExecutableURL() else {
                 throw AIError.configuration("The Lectern source-search helper is missing. Run the packaged app or build the lectern command-line tool alongside the app.")
             }
-            arguments += ["--strict-mcp-config", "--mcp-config", try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory),
-                          "--allowedTools", "mcp__lectern__search_sources",
-                          "--allowedTools", "mcp__lectern__read_source",
-                          "--allowedTools", "mcp__lectern__read_lecture",
-                          "--max-turns", "32"]
+            if let lookup = request.mapLookup {
+                let config = try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory, mode: "mcp-map")
+                arguments += ["--strict-mcp-config", "--mcp-config", config, "--max-turns", lookup.hasSources ? "32" : "16"]
+                let tools = lookup.scopedTools + (lookup.hasSources ? ChatSourceToolContract.mcpTools : []) + (request.noteModuleID == nil ? [] : [ModuleNotesTool.tool])
+                for name in tools.compactMap({ $0["name"] as? String }) {
+                    arguments += ["--allowedTools", "mcp__lectern__" + name]
+                }
+            } else {
+                let mode = request.supportsQuestions ? (request.hasSourceTools ? "mcp-chat-sources" : "mcp-chat") : "mcp-sources"
+                let config = try sourceMCPConfiguration(executableURL: executable, jobDirectory: request.workingDirectory, mode: mode)
+                arguments += ["--strict-mcp-config", "--mcp-config", config, "--max-turns", "32"]
+                if request.supportsQuestions { arguments += ["--allowedTools", "mcp__lectern__ask_question"] }
+                if request.noteModuleID != nil { arguments += ["--allowedTools", "mcp__lectern__" + ModuleNotesTool.name] }
+                if request.hasSourceTools {
+                    for name in ChatSourceToolContract.mcpTools.compactMap({ $0["name"] as? String }) {
+                        arguments += ["--allowedTools", "mcp__lectern__" + name]
+                    }
+                }
+            }
         }
         if let snapshot = request.chatSnapshot {
             let context = ChatProviderContext(request: request, snapshot: snapshot)
@@ -332,7 +349,7 @@ public struct ClaudeCLIProvider: AIProvider {
             guard let schema = request.outputSchema else {
                 throw AIError.configuration("No output schema is available for this structured CLI job.")
             }
-            if sourcesEnabled {
+            if scopedMCP {
                 arguments += ["--output-format", "stream-json", "--verbose", "--json-schema", schema]
             } else {
                 arguments += ["--output-format", "json", "--json-schema", schema]
@@ -341,10 +358,10 @@ public struct ClaudeCLIProvider: AIProvider {
         return arguments
     }
 
-    static func sourceMCPConfiguration(executableURL: URL, jobDirectory: URL) throws -> String {
+    static func sourceMCPConfiguration(executableURL: URL, jobDirectory: URL, mode: String = "mcp-sources") throws -> String {
         let configuration: [String: Any] = ["mcpServers": [ChatSourceToolContract.mcpServerName: [
             "command": executableURL.standardizedFileURL.path,
-            "args": ["mcp-sources", "--job", jobDirectory.standardizedFileURL.path]
+            "args": [mode, "--job", jobDirectory.standardizedFileURL.path]
         ]]]
         let data = try JSONSerialization.data(withJSONObject: configuration,
                                               options: [.sortedKeys, .withoutEscapingSlashes])
@@ -413,7 +430,6 @@ public struct ClaudeCLIProvider: AIProvider {
             guard let event = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
             if event["type"] as? String == "result" { final = event }
             if event["type"] as? String == "system", event["subtype"] as? String == "init",
-               ChatSourceToolContract.isEnabled(in: snapshot),
                let detail = Self.mcpServerStartupError(event) {
                 throw AIError.configuration("Claude Code could not start Lectern's scoped source-search MCP server: \(detail)")
             }
@@ -727,6 +743,7 @@ private struct CLIProcessResult: Sendable {
     var timedOut: Bool
     var outputExceeded: Bool
     var emittedText: Bool
+    var question: ChatQuestion?
 }
 
 /// Owns one child process and drains both output pipes immediately. The CLI gets
@@ -737,6 +754,8 @@ private final class CLIInvocation: @unchecked Sendable {
     private let stderrPipe = Pipe()
     private let lock = NSLock()
     private let streaming: Bool
+    private let acceptsQuestion: Bool
+    private var question: ChatQuestion?
     private let outputLimit: Int
     private let errorLimit: Int
     private let timeout: TimeInterval
@@ -768,12 +787,14 @@ private final class CLIInvocation: @unchecked Sendable {
          errorLimit: Int,
          timeout: TimeInterval,
          enablingScopedMCP: Bool = false,
+         acceptsQuestion: Bool = false,
          onText: @escaping @Sendable (String) -> Void,
          onLine: @escaping @Sendable (Data) -> Void = { _ in },
          diagnosticPrefix: String = "cli") {
         self.trace = AIDiagnostics.current
         self.diagnosticPrefix = diagnosticPrefix
         self.streaming = streaming
+        self.acceptsQuestion = acceptsQuestion
         self.outputLimit = outputLimit
         self.errorLimit = errorLimit
         self.timeout = timeout
@@ -910,7 +931,7 @@ private final class CLIInvocation: @unchecked Sendable {
                                 wasCancelled: cancelled,
                                 timedOut: timedOut,
                                 outputExceeded: outputExceeded,
-                                emittedText: emittedText)
+                                emittedText: emittedText, question: question)
     }
 
     private func pipesDrained() -> Bool {
@@ -1000,6 +1021,17 @@ private final class CLIInvocation: @unchecked Sendable {
         onLine(line)
         guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let type = message["type"] as? String else { return }
+        // A complete tool block ends this ephemeral run. No CLI waits for the user.
+        if acceptsQuestion, question == nil, type == "assistant",
+           let body = message["message"] as? [String: Any],
+           let blocks = body["content"] as? [[String: Any]],
+           let call = blocks.first(where: { $0["type"] as? String == "tool_use" && $0["name"] as? String == "mcp__lectern__ask_question" }),
+           call["id"] is String, let input = call["input"] as? [String: Any],
+           let prompt = try? ChatQuestion(arguments: input) {
+            question = prompt
+            DispatchQueue.global().async { [weak self] in self?.cancel() }
+            return
+        }
         let event = type == "stream_event" ? message["event"] as? [String: Any] : message
         guard let event, event["type"] as? String == "content_block_delta",
               let delta = event["delta"] as? [String: Any],

@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - Shared chat card chrome
 
-private struct ChatChangeCard<Content: View>: View {
+struct ChatChangeCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -15,7 +15,7 @@ private struct ChatChangeCard<Content: View>: View {
     }
 }
 
-private struct ChatChangeHeader<Title: View>: View {
+struct ChatChangeHeader<Title: View>: View {
     var reason: String? = nil
     @ViewBuilder var title: Title
 
@@ -47,7 +47,7 @@ extension View {
     }
 }
 
-private struct ChatChangeButtons<Content: View>: View {
+struct ChatChangeButtons<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -145,7 +145,7 @@ private func chatCardNumber(_ id: UUID, job: Job?, model: LectureWindowModel) ->
     return frozen?.firstIndex(of: id).map { $0 + 1 } ?? model.cardNumbers[id]
 }
 
-private struct ChatChangeReceipt<Content: View>: View {
+struct ChatChangeReceipt<Content: View>: View {
     var symbol = "checkmark"
     @ViewBuilder var content: Content
 
@@ -177,7 +177,6 @@ struct ChatAddedCardsReceipt: View {
     let messageID: UUID
     let cardIDs: [UUID]
     let job: Job?
-    @State private var showsSkips = false
 
     var body: some View {
         let numbers = model.cardNumbers
@@ -198,11 +197,8 @@ struct ChatAddedCardsReceipt: View {
                     Button("Undo") { Task { await model.dispatch(.undoCreation(messageID: messageID)) } }
                         .buttonStyle(QuietButtonStyle(color: Theme.ink, size: .sm))
                         .disabled(model.readOnly || live.count != cardIDs.count)
-                    if !skipped.isEmpty {
-                        Button("Why skipped?") { showsSkips.toggle() }.buttonStyle(LinkButtonStyle(size: .sm))
-                    }
                 }.padding(.top, 4)
-                if showsSkips {
+                if !skipped.isEmpty {
                     ForEach(skipped.indices, id: \.self) { i in
                         Text("Slide \(skipped[i].slide) · \(skipped[i].reason)").font(Theme.small)
                     }
@@ -687,115 +683,6 @@ private struct ChatDeleteCheckboxStyle: ToggleStyle {
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) { configuration.label }
                 .toggleStyle(.checkbox)
-        }
-    }
-}
-
-// MARK: - Review suggestions
-
-struct CardSuggestionBlock: View {
-    let model: LectureWindowModel
-    let message: ChatMessage
-    let suggestion: CardSuggestion
-    @State private var expanded = false
-    @State private var resolving = false
-
-    var body: some View {
-        switch suggestion.state {
-        case .pending:
-            preview(readOnly: false)
-        case .applied:
-            if let id = suggestion.cardID ?? suggestion.createdCardID, !suggestion.isEdit {
-                ChatChangeReceipt {
-                    Text("Added")
-                    if let number = model.cardNumbers[id] { ChatCardChip(model: model, cardID: id, number: number) }
-                }
-            } else {
-                ChatChangeReceipt {
-                    Text(suggestion.isEdit ? "Edited" : "Added a card").fontWeight(.semibold)
-                    if let id = suggestion.cardID, let number = model.cardNumbers[id] {
-                        ChatCardChip(model: model, cardID: id, number: number)
-                    }
-                    if let target, model.lecture.needsReview(target) { Text("· to review") }
-                }
-            }
-        case .dismissed:
-            Button {
-                expanded.toggle()
-            } label: {
-                HStack(spacing: 5) {
-                    Text(suggestion.isEdit ? "Dismissed card edit" : "Dismissed new card")
-                        .font(Theme.small).foregroundStyle(Theme.quiet)
-                    ChatChangeChevron(expanded: expanded)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(expanded ? "Hide dismissed suggestion" : "Show dismissed suggestion")
-            if expanded { preview(readOnly: true) }
-        }
-    }
-
-    private var target: Card? {
-        suggestion.cardID.flatMap { id in model.activeCards.first { $0.id == id } }
-    }
-
-    private var warning: String? {
-        guard suggestion.isEdit else { return nil }
-        guard let target else { return "The card was deleted or replaced." }
-        guard target.solve == nil, target.currentRevisionID == suggestion.baseRevisionID else {
-            if let number = model.cardNumbers[target.id] { return "C\(number) changed since. Dismiss or ask again." }
-            return "The card changed. Dismiss or ask again."
-        }
-        return nil
-    }
-
-    private func preview(readOnly: Bool) -> some View {
-        let warning = readOnly ? nil : warning
-        let historical = target?.history.first { $0.id == suggestion.baseRevisionID }
-        return ChatChangeCard {
-            ChatChangeHeader(reason: warning == nil ? suggestion.reason : nil) {
-                if let id = suggestion.cardID {
-                    if let number = model.cardNumbers[id] {
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            Text("Edit")
-                            ChatCardChip(model: model, cardID: id, number: number)
-                            if !readOnly { Text("?") }
-                        }
-                    } else {
-                        Text(readOnly ? "Card edit" : "Edit a card that’s gone?")
-                    }
-                } else {
-                    Text(readOnly ? "New card" : "Add this card?")
-                }
-            }
-            if warning == nil {
-                ChatChangeDivider()
-                ChatFlipCardContent(oldFront: historical?.front ?? (readOnly ? nil : target?.front), newFront: suggestion.front,
-                                    oldBack: historical?.back ?? (readOnly ? nil : target?.back), newBack: suggestion.back)
-            }
-            if !readOnly {
-                ChatChangeButtons {
-                    if let warning {
-                        ChatChangeWarning(text: warning)
-                    } else {
-                        Button(suggestion.isEdit ? "Apply" : "Add card") { resolve(apply: true) }
-                            .buttonStyle(PrimaryButtonStyle())
-                            .disabled(resolving || model.readOnly)
-                    }
-                    Button("Dismiss") { resolve(apply: false) }
-                        .buttonStyle(QuietButtonStyle(size: .sm))
-                        .disabled(resolving || model.readOnly)
-                }
-            }
-        }
-    }
-
-    private func resolve(apply: Bool) {
-        guard !resolving else { return }
-        resolving = true
-        Task {
-            defer { resolving = false }
-            await model.resolveSuggestion(message, apply: apply)
         }
     }
 }

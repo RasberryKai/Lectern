@@ -42,11 +42,11 @@ import LecternCore
             try LibraryMCPServer(reader: reader).run()
             return
         }
-        if arguments.first == "mcp-sources" {
+        if let mode = arguments.first, ["mcp-sources", "mcp-chat", "mcp-chat-sources", "mcp-map"].contains(mode) {
             guard arguments.count == 3, arguments[1] == "--job" else {
                 throw LibraryError.invalid("mcp-sources requires exactly --job <frozen-job-directory>.")
             }
-            try SourceMCPServer(jobDirectory: URL(fileURLWithPath: arguments[2], isDirectory: true)).run()
+            try SourceMCPServer(jobDirectory: URL(fileURLWithPath: arguments[2], isDirectory: true)).run(mode: mode)
             return
         }
         var root: URL?

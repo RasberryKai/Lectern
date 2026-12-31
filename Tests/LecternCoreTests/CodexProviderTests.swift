@@ -7,6 +7,19 @@ import Testing
 @testable import LecternCore
 
 @Suite struct CodexProviderTests {
+    @Test func questionToolEndsAnEphemeralThreadWithoutSources() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = try fixture(in: root, mode: "question")
+        var request = try makeRequest(root: root, kind: .chat)
+        let cards = Data("[]".utf8)
+        try cards.write(to: request.workingDirectory.appendingPathComponent("cards.json"))
+        request.chatSnapshot = ChatSnapshot(slides: [], cards: [], initialRefs: [])
+        request.chatSnapshot?.assetHashes = ["cards.json": PromptBuilder.hash(cards)]
+        let result = try await makeProvider(executable: executable, root: root).execute(request, onEvent: { _ in })
+        #expect(result.question?.options.map(\.label) == ["One", "Two"])
+    }
+
     // Feed the same pipe callback synchronously before starting the consumer.
     private func unstartedConnection() -> CodexRPCConnection {
         let root = FileManager.default.temporaryDirectory
@@ -74,6 +87,48 @@ import Testing
         } catch AIError.limit(let reason) {
             #expect(reason.contains("64 MiB"))
         }
+    }
+
+    @Test func moduleOverviewCodexRoundTrip() async throws {
+        let f = try await ModuleAskFixture()
+        defer { f.clean() }
+        let executable = try fixture(in: f.root, mode: "moduleAsk")
+        let provider = makeProvider(executable: executable, root: f.root)
+        let runner = JobRunner(store: f.store, providers: [provider])
+        let (events, sink) = AsyncStream<TopicMapAskStep>.makeStream()
+        let result = try await runner.askMap("Rename my first lecture to Cash", in: f.module.id,
+            backend: .codexCLI, model: "gpt-fixture", revision: 0, topicID: nil, overviewSources: .init()) { sink.yield($0) }
+        sink.finish()
+        var steps = [TopicMapAskStep]()
+        for await step in events { steps.append(step) }
+        let module = try await f.store.loadModule(moduleID: f.module.id)
+        let overview = TopicMapAskStep.module(.overview(imported: 1, planned: module.plannedLectureCount))
+        // A list_themes call without a map and a change proposal should both be silent.
+        #expect(steps == [overview, .module(.reading(lectures: [1], slides: false, cards: true)), overview, .module(.writing)])
+        guard case .module(let proposal) = result else { Issue.record("Missing proposal"); return }
+        #expect(proposal.lectureID == f.lecture.id)
+        #expect(try await f.store.loadLecture(moduleID: f.module.id, lectureID: f.lecture.id).name == "Ledger")
+        _ = try await f.store.applyModuleProposal(proposal)
+        #expect(try await f.store.loadLecture(moduleID: f.module.id, lectureID: f.lecture.id).name == "Cash")
+        let record = try String(contentsOf: f.root.appendingPathComponent("moduleAsk/requests.jsonl"), encoding: .utf8)
+        #expect(record.contains("propose_lecture_order"))
+        #expect(record.contains("read_lecture") && record.contains("list_themes") && record.contains("propose_module_change"))
+        #expect(!record.contains("LinkedEvidence") && !record.contains("NotApproved"))
+    }
+
+    @Test func mapLookupRoundTrip() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = try fixture(in: root, mode: "mapLookup")
+        let provider = makeProvider(executable: executable, root: root)
+        var request = try makeRequest(root: root)
+        var map = TopicMap()
+        map.contents.topics = [.init(title: "Revenue", parts: [.init(title: "Price", sources: []), .init(title: "Archived", sources: [], hidden: true)])]
+        request.mapLookup = MapLookup(map, module: UUID())
+        _ = try await provider.execute(request, onEvent: { _ in })
+        let record = try String(contentsOf: executable.deletingLastPathComponent().appendingPathComponent("requests.jsonl"), encoding: .utf8)
+        #expect(record.contains("Archived") && record.contains("propose_unhide"))
+        #expect(record.contains("Price") && record.contains("list_topics") && !record.contains("read_slides"))
     }
 
     @Test func structuredGenerateRecordsJSONRPCDiagnostics() async throws {
@@ -585,9 +640,17 @@ private func fixture(in root: URL, mode: String) throws -> URL {
             send({"id": request_id, "result": {"loginId": "fixture", "authUrl": "https://auth.openai.com/fixture"}})
             send({"method": "account/login/completed", "params": {"loginId": "fixture", "success": True}})
         elif method == "thread/start":
+            if mode == "question":
+                names = [tool["name"] for tool in params["dynamicTools"]]
+                assert "ask_question" in names and "search_sources" not in names
             send({"id": request_id, "result": {"thread": {"id": "thread-fixture"}, "model": params.get("model")}})
         elif method == "turn/start":
             send({"id": request_id, "result": {"turn": {"id": "turn-fixture"}}})
+            if mode == "question":
+                send({"id": 901, "method": "item/tool/call", "params": {"tool": "ask_question",
+                     "arguments": {"question": "Which?", "options": [{"label": "One"}, {"label": "Two"}]}}})
+                read()
+                break
             if mode in ("largeEchoes", "oversizedAnswer", "oversizedRequest", "oversizedEOF"):
                 image = "data:image/png;base64," + "A" * (17 * 1024 * 1024)
                 user = {"id": "user-1", "type": "userMessage", "content": [{"type": "image", "url": image}]}
@@ -612,6 +675,22 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                 break
             if mode == "missingCompletion":
                 break
+            if mode == "mapLookup":
+                args = {}
+                for j, name in enumerate(["list_themes","list_topics","list_skills"]):
+                    send({"id": 500+j, "method": "item/tool/call", "params": {
+                        "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": name, "arguments": args}})
+                    row = json.loads(read()["result"]["contentItems"][0]["text"])["items"][0]
+                    if j < 2: args = {"themeID" if j == 0 else "topicID": row["id"]}
+                topic = args["topicID"]
+                send({"id": 503, "method": "item/tool/call", "params": {
+                    "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": "list_skills",
+                    "arguments": {"topicID": topic, "visibility": "hidden"}}})
+                skill = json.loads(read()["result"]["contentItems"][0]["text"])["items"][0]
+                send({"id": 504, "method": "item/tool/call", "params": {
+                    "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": "propose_unhide",
+                    "arguments": {"topicID": topic, "kind": "skill", "skillID": skill["id"]}}})
+                assert json.loads(read()["result"]["contentItems"][0]["text"])["action"] == "show"
             if mode == "toolRoundTrip":
                 send({"id": 9001, "method": "item/tool/call", "params": {
                     "threadId": "thread-fixture", "turnId": "turn-fixture", "tool": "read_slides", "arguments": {"pages": [1]}}})
@@ -685,6 +764,20 @@ private func fixture(in root: URL, mode: String) throws -> URL {
                 text = "{\"message\":\"Read the frozen material.\",\"edits\":[],\"quiz\":[]}"
             if mode == "solveCaseLookup":
                 text = "{\"message\":\"Read the frozen solve cases.\",\"edits\":[],\"quiz\":[]}"
+            if mode == "moduleAsk":
+                def call(i, name, args):
+                    send({"id": i, "method":"item/tool/call", "params": {
+                        "threadId":"thread-fixture", "turnId":"turn-fixture", "tool":name,"arguments":args}})
+                    result = read()["result"]
+                    assert result["success"], result
+                    return json.loads(result["contentItems"][0]["text"])
+                call(509, "list_themes", {})
+                row = call(510, "list_lectures", {})["items"][0]
+                assert "UniqueEvidence" not in str(params) and "Ledger" not in str(params)
+                assert "UniqueEvidence" in str(call(511, "read_lecture", {"lectureID":row["lectureID"], "content":"cards"}))
+                assert "effectiveStudy" in call(512, "get_module_settings", {})
+                preview = call(513, "propose_lecture_change", {"moduleID":row["moduleID"], "lectureID":row["lectureID"], "action":"rename", "name":"Cash"})
+                text = json.dumps({"message":"Review the change.", "edits":[], "proposalID":preview["proposalID"]})
             if mode == "sourceRead" and "cards" not in params.get("outputSchema", {}).get("properties", {}):
                 text = "{\"message\":\"Read [L1 S1] from the selected source.\",\"edits\":[],\"quiz\":[]}"
             if mode == "webActivity":

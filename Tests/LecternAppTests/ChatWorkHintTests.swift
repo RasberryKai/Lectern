@@ -236,6 +236,17 @@ struct ChatWorkHintTests {
         #expect(ChatWorkHint.current(retry)?.chips == [])
     }
 
+    @Test func lectureSearchUsesTheLensAndKeepsItsSourceLabel() {
+        var progress = pending()
+        progress.apply(.stage("Sending"))
+        progress.apply(.activity(.searchingSources))
+        let hint = ChatWorkHint.current(progress, sourceLabel: "Accounting")
+        #expect(hint?.doing == "Searching Accounting")
+        #expect(hint?.glyph == .sourceSearch)
+        progress.apply(.activity(.readingSources))
+        #expect(ChatWorkHint.current(progress)?.glyph == .slides)
+    }
+
     private func pending(jobID: UUID = UUID()) -> JobProgress {
         JobProgress(moduleID: UUID(), lectureID: UUID(), jobID: jobID, stage: "Queued", streamedText: "")
     }
@@ -256,7 +267,7 @@ private actor ActivityFixtureProvider: AIProvider {
     var attemptCount: Int { attempts.count }
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
-        guard request.kind == .chat else { return AIResponse(content: #"{"learningPoints":[]}"#) }
+        guard request.kind == .chat else { return AIResponse(content: #"{"summary":"","scope":"none","wish":"","earlierID":null}"#) }
         let (events, continuation) = AsyncStream<AIEvent>.makeStream()
         attempts.append(continuation)
         for await event in events { onEvent(event) }

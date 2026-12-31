@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Topic-5-next-part</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&amp;family=STIX+Two+Text:ital,wght@0,400;0,500;1,400&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../css/lectern-tokens.css">
+<link rel="stylesheet" href="../css/lectern-ds.css">
+<link rel="stylesheet" href="../css/lectern-pm.css">
+<style>body{margin:0}
+.part{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:var(--radius-8);border:1px solid transparent}
+.part.cur{background:var(--surface);border-color:var(--line2)}
+.fin{height:44px;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);padding:0 14px;font-size:15px;outline:none}
+.fin:focus,.ftx:focus{border-color:var(--ink)}
+.ftx{width:100%;height:190px;resize:none;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);padding:12px 14px;font-size:13.5px;line-height:1.6;outline:none}
+.gcell{height:40px;border:1px solid var(--line2);border-radius:var(--radius-8);background:var(--surface);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:13.5px}
+.tab{display:grid;border:1px solid var(--line);border-radius:var(--radius-8);background:var(--surface);overflow:hidden;font-size:13.5px}
+.tab>span{padding:9px 12px;border-top:1px solid var(--line)}
+.ld{height:3px;width:120px;border-radius:var(--radius-4);background:var(--line);overflow:hidden;position:relative}
+.ld i{position:absolute;inset:0 auto 0 0;width:40%;background:var(--pri);animation:ld 1.1s ease-in-out infinite}
+@keyframes ld{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+.mv{display:grid;grid-template-columns:minmax(0,1fr) 18px 14px 18px 64px;gap:10px;align-items:center;padding:11px 0;border-top:1px solid var(--line);font-size:13.5px}
+.tk{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line);font-size:13.5px}</style>
+</head>
+<body>
+<div class="w " style="width:1440px;height:900px">
+  <div class="tb" aria-hidden="true"><i></i><i></i><i></i></div>
+  <header class="hdr">
+    <a class="back" href="Topic-map.html" aria-label="Back to topic map" title="Back to topic map"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></a>
+    <span style="flex:1;min-width:0;display:flex;align-items:baseline;gap:12px"><span class="hd" style="font-size:18px;letter-spacing:-0.5px">Practice</span><span class="q" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Diagnose motivation through expectations and fairness</span></span>
+    <span class="prog" aria-hidden="true"><i style="width:33.33333333333333%"></i></span>
+    <span style="font-variant-numeric:tabular-nums;width:52px">1 of 3</span>
+    <span style="flex:1;display:flex;justify-content:flex-end;gap:16px"><a class="lec-btn lec-btn--secondary lec-btn--md" href="Topic-map.html">End session<span class="lec-key">Esc</span></a></span>
+  </header>
+  
+  <div class="app">
+    <main class="lec-canvas" style="flex:1;min-width:0;padding:24px 32px;display:flex;justify-content:center">
+      <div class="lec-panel" style="width:100%;max-width:1060px;height:762px;display:flex;overflow:hidden;border-radius:var(--radius-12)">
+        <section style="width:390px;flex:none;background:var(--sunk);border-right:1px solid var(--line);padding:26px;display:flex;flex-direction:column;gap:14px">
+          <p class="lec-eyebrow" style="display:flex;align-items:center;gap:8px"><span class="tile" style="width:22px;height:22px;background:#F2EAF5;color:#6A4180"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0M10.5 12a5 5 0 1 0 10 0a5 5 0 1 0-10 0"></path></svg></span>Tutorial 3 · Question 1</p>
+          <div style="display:flex;flex-direction:column;gap:6px"><h2 class="hd" style="font-size:24px">Compare motivational force</h2></div>
+          <p style="font-size:13.5px;line-height:1.6">Mia and Jon rated what they expect from extra effort at work.</p>
+          <div class="tab" style="grid-template-columns:1.4fr repeat(2,1fr)"><span style="border-top:0;color:var(--quiet);"></span><span style="border-top:0;color:var(--quiet);text-align:right;font-variant-numeric:tabular-nums">Mia</span><span style="border-top:0;color:var(--quiet);text-align:right;font-variant-numeric:tabular-nums">Jon</span><span style="">Expectancy</span><span style="text-align:right;font-variant-numeric:tabular-nums">0.9</span><span style="text-align:right;font-variant-numeric:tabular-nums">0.5</span><span style="">Instrumentality</span><span style="text-align:right;font-variant-numeric:tabular-nums">0.3</span><span style="text-align:right;font-variant-numeric:tabular-nums">0.7</span><span style="">Valence</span><span style="text-align:right;font-variant-numeric:tabular-nums">8</span><span style="text-align:right;font-variant-numeric:tabular-nums">6</span></div>
+          <p class="lec-eyebrow" style="margin-top:8px">Parts</p><div style="display:flex;flex-direction:column;gap:4px"><div class="part"><span class="ring" style="border:5px solid transparent;background:var(--amber) padding-box" aria-hidden="true"></span><b style="font-weight:600;font-size:13.5px">A · Motivational force</b></div><div class="part cur"><span class="ring" style="border-color:var(--ink)" aria-hidden="true"></span><b style="font-weight:600;font-size:13.5px">B · First change</b></div></div>
+        </section>
+        <section style="flex:1;min-width:0;display:flex;flex-direction:column">
+          <div style="flex:1;min-height:0;padding:26px 34px 0;display:flex;flex-direction:column;gap:16px">
+            <p class="lec-eyebrow">Part B · First change</p>
+            <p style="font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.35">Which value would you change first?</p>
+            
+            <div style="display:grid;grid-template-columns:80px repeat(3,minmax(0,136px));gap:10px;align-items:center;padding-top:6px"><span></span><span class="q" style="text-align:center">Expectancy</span><span class="q" style="text-align:center">Instrumentality</span><span class="q" style="text-align:center">Valence</span><span style="font-size:15px;font-weight:600">Mia</span><button type="button" class="gcell" style="" aria-pressed="false" aria-label="Mia: Expectancy"></button><button type="button" class="gcell" style="background:var(--ink);color:var(--canvas);border-color:var(--ink)" aria-pressed="true" aria-label="Mia: Instrumentality">●</button><button type="button" class="gcell" style="" aria-pressed="false" aria-label="Mia: Valence"></button><span style="font-size:15px;font-weight:600">Jon</span><button type="button" class="gcell" style="" aria-pressed="false" aria-label="Jon: Expectancy"></button><button type="button" class="gcell" style="" aria-pressed="false" aria-label="Jon: Instrumentality"></button><button type="button" class="gcell" style="" aria-pressed="false" aria-label="Jon: Valence"></button></div>
+            
+            
+            
+          </div>
+          <footer style="height:64px;flex:none;border-top:1px solid var(--line);padding:0 34px;display:flex;align-items:center;gap:14px">
+            <button type="button" class="lec-btn lec-btn--quiet lec-btn--md">Hint<span class="lec-key">H</span></button><span style="flex:1"></span><button type="button" class="lec-btn lec-btn--primary lec-btn--lg">Check<span class="lec-key">⌘↩</span></button>
+            
+            
+          </footer>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

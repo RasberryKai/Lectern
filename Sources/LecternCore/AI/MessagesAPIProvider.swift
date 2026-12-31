@@ -65,7 +65,7 @@ public struct MessagesAPIProvider: AIProvider {
             }
 
             let response: AIResponse
-            if (request.kind == .chat && request.chatSnapshot != nil) || request.hasSourceTools {
+            if (request.kind == .chat && request.chatSnapshot != nil) || request.hasSourceTools || request.mapLookup != nil {
                 response = try await executeWithTools(request, apiKey: apiKey, onEvent: forwardEvent)
             } else {
                 let pdf = try Self.pdfData(for: request)
@@ -152,7 +152,13 @@ public struct MessagesAPIProvider: AIProvider {
             ChatSourceToolContract.reportPastedTextIfPresent(in: snapshot, onEvent: onEvent)
         }
         let sourceService = request.hasSourceTools ? try SourceSearchService(jobDirectory: request.workingDirectory) : nil
-        let tools = (context == nil ? [] : Self.chatTools) + (sourceService == nil ? [] : ChatSourceToolContract.messagesTools)
+        let scopedTools = (request.mapLookup?.scopedTools ?? (context == nil ? [] : [ChatSourceToolContract.questionTool])) + (request.noteModuleID == nil ? [] : [ModuleNotesTool.tool])
+        let sidebarTools: [[String: Any]] = scopedTools.map { tool in
+            var result = tool
+            result["input_schema"] = result.removeValue(forKey: "inputSchema")
+            return result
+        }
+        let tools = sidebarTools + (context == nil ? [] : Self.chatTools) + (sourceService == nil ? [] : ChatSourceToolContract.messagesTools)
         let maximumRounds = sourceService == nil ? 16 : 24
         let initial = try context?.initialContent() ?? (blocks: [], refs: [])
         var read = initial.refs
@@ -162,7 +168,7 @@ public struct MessagesAPIProvider: AIProvider {
         var proposed: [ChatCardEdit] = []
         var searched = false
         var urlRequest = try Self.makeURLRequest(prompt: request.prompt, kind: request.kind, pdf: request.pdf,
-                systemPrompt: request.systemPrompt, apiKey: apiKey,
+                systemPrompt: request.providerSystemPrompt, apiKey: apiKey,
                 model: request.model.hasPrefix("claude-") ? request.model : model,
                 apiVersion: apiVersion, endpoint: endpoint, maxOutputTokens: maxOutputTokens, outputSchema: request.outputSchema,
                 supportingImages: (request.generationImages ?? []).map { ($0, try $0.verifiedData(in: request.workingDirectory)) })
@@ -204,6 +210,12 @@ public struct MessagesAPIProvider: AIProvider {
                 return response
             }
             guard round.stopReason == "tool_use" else { throw AIError.invalidResponse("Claude returned unfinished chat tool calls.") }
+            if request.supportsQuestions, let call = tools.first(where: { $0["name"] as? String == ChatSourceToolContract.questionName }) {
+                guard tools.count == 1, call["id"] is String, let input = call["input"] as? [String: Any] else {
+                    throw AIError.invalidResponse("Ask one question at a time.")
+                }
+                return try AIResponse(question: ChatQuestion(arguments: input), usage: total, read: read, searched: searched)
+            }
             messages.append(["role": "assistant", "content": blocks])
             var results: [[String: Any]] = []
             trace?.phase("tool_execution")
@@ -211,9 +223,30 @@ public struct MessagesAPIProvider: AIProvider {
                 try Task.checkCancellation()
                 guard let id = tool["id"] as? String, let name = tool["name"] as? String,
                       let input = tool["input"] as? [String: Any] else { throw AIError.invalidResponse("Malformed chat tool call.") }
+                if request.noteModuleID != nil, ModuleNotesTool.matches(name) {
+                    onEvent(.stage("Noting this down"))
+                    onEvent(.moduleActivity(.noting))
+                    do {
+                        let text = try ModuleNotesTool.call(input, in: request.workingDirectory)
+                        results.append(["type": "tool_result", "tool_use_id": id, "content": text])
+                    } catch {
+                        results.append(["type": "tool_result", "tool_use_id": id, "content": error.localizedDescription, "is_error": true])
+                    }
+                    continue
+                }
+                if let step = request.mapLookup?.activity(for: name, arguments: input) { onEvent(.moduleActivity(step)) }
                 var content: [[String: Any]]
                 var isToolError = false
-                if let stage = ChatSourceToolContract.stage(for: name) {
+                if let lookup = request.mapLookup, ChatSourceToolContract.localName(for: name) == nil {
+                    guard tools.count <= 8 else { throw AIError.limit("Too many map lookups.") }
+                    do {
+                        content = [["type": "text", "text": try lookup.call(name, input, in: request.workingDirectory)]]
+                    } catch {
+                        guard let message = ChatSourceToolContract.recoverableToolError(error) else { throw error }
+                        content = [["type": "text", "text": message]]
+                        isToolError = true
+                    }
+                } else if let stage = ChatSourceToolContract.stage(for: name) {
                     guard let sourceService else { throw AIError.invalidResponse("No source lectures attached.") }
                     onEvent(.stage(stage))
                     do {

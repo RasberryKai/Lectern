@@ -313,7 +313,7 @@ struct ExplanationText: View {
 
 struct ExplanationMath: View {
     let text: String
-    let preview: String
+    let stream: TopicMathStream
     let emphasized: Bool
     @Environment(\.self) private var environment
     @State private var height: CGFloat = 0
@@ -323,12 +323,12 @@ struct ExplanationMath: View {
         ZStack(alignment: .topLeading) {
             // Reserve the wrapped source's height until WebKit measures the full field.
             if height == 0 {
-                ExplanationText(text: text, writing: false, emphasized: emphasized)
+                ExplanationText(text: stream.placeholder, writing: stream.caret, emphasized: emphasized)
             }
-            MathPreviewWebView(previewText: preview, emphasisRuns: [],
+            MathPreviewWebView(previewText: "", emphasisRuns: [],
                                appearance: .init(size: size, emphasized: emphasized,
                                                  ink: Theme.ink.resolve(in: environment), lineHeight: size + 9),
-                               contentHeight: $height)
+                               contentHeight: $height, topic: stream)
                 .frame(height: max(1, height))
                 .opacity(height == 0 ? 0 : 1)
                 .accessibilityLabel(text)

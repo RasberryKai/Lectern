@@ -56,6 +56,7 @@ final class AppModel {
 
     let store: LibraryStore
     let runner: JobRunner
+    let backgroundChats = BackgroundChats()
     let library: LibraryService
     let keychain: KeychainStore
     let settingsStore = AISettingsStore()
@@ -104,6 +105,9 @@ final class AppModel {
         didSet { UserDefaults.standard.set(adhdModeActivity.rawValue, forKey: "lectern.adhdModeActivity") }
     }
     var showNewModule = false
+    var pendingPracticeTopicID: UUID?
+    let knowledgeWriter = KnowledgeWriter()
+    var notesModuleID: UUID?
     var settingsModuleID: UUID? = nil
     var topicModuleID: UUID?
     var choosingTopicLectures: UUID?
@@ -324,11 +328,13 @@ final class AppModel {
         if apiKeyRefreshRevision == revision { apiKeySaved = exists }
     }
 
-    private func observeJobs() {
+    func observeJobs() {
+        guard eventTask == nil else { return }
         eventTask = Task { [weak self, runner] in
             let events = await runner.events()
             for await event in events {
                 guard let self else { return }
+                self.backgroundChats.receive(event)
                 if ["Succeeded", "Failed", "Cancelled", "Persistence failed", "Queued"].contains(event.stage) {
                     if event.stage == "Persistence failed" {
                         self.unpersistedJobFailures.insert(event.jobID)
@@ -343,6 +349,13 @@ final class AppModel {
 
     private func observeEnvironment() {
         let center = NotificationCenter.default
+        observers.append(DistributedNotificationCenter.default().addObserver(
+            forName: .moduleNotesChanged, object: PromptBuilder.hash(store.rootURL.resolvingSymlinksInPath().path),
+            queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.scheduleReload() } })
+        observers.append(center.addObserver(forName: .moduleNotesChanged, object: nil, queue: nil) { [weak self] _ in
+            Task { @MainActor in self?.scheduleReload() }
+        })
         let names: [Notification.Name] = [NSApplication.didBecomeActiveNotification, .NSCalendarDayChanged, .NSSystemTimeZoneDidChange]
         for name in names {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -376,7 +389,15 @@ final class AppModel {
         guard revision == libraryReloadRevision, !Task.isCancelled else { return }
         let list = snapshot.modules
         if dashboard != snapshot.dashboard { dashboard = snapshot.dashboard }
-        if modules != list { modules = list }
+        if modules != list {
+            let previous = Dictionary(uniqueKeysWithValues: modules.map { ($0.id, $0) })
+            modules = list
+            if phase == .ready {
+                for module in list where previous[module.id]?.activeNotes != module.activeNotes {
+                    knowledgeWriter.update(module, app: self)
+                }
+            }
+        }
         if lectureRowsByModule != snapshot.rowsByModule {
             lectureRowsByModule = snapshot.rowsByModule
             for module in list where !module.isArchived {
@@ -599,6 +620,34 @@ final class AppModel {
         return module
     }
 
+    func removeLecture(_ ref: LectureRef) async {
+        await perform { try await removeLecture(ref, confirming: nil) }
+    }
+
+    private func removeLecture(_ ref: LectureRef, confirming proposal: ModuleProposal?) async throws {
+        guard lectureWindows[ref.lectureID] == nil, activeLecture != ref else {
+            throw LibraryError.invalid("Close this lecture before removing it.")
+        }
+        try await store.removeLecture(moduleID: ref.moduleID, lectureID: ref.lectureID, confirming: proposal)
+        try await reloadNow()
+    }
+
+    func applyModuleChange(_ proposal: ModuleProposal, confirmedRemoval: UUID?) async throws -> ModuleWorkspace {
+        let moduleID = proposal.moduleID
+        guard selection == .module(moduleID), !isArchived(moduleID) else { throw LectureError.staleSnapshot }
+        if proposal.removesLecture {
+            guard let id = confirmedRemoval, proposal.lectureID == id else { throw LectureError.staleSnapshot }
+            try await removeLecture(.init(moduleID: moduleID, lectureID: id), confirming: proposal)
+            return try await store.workspace(moduleID)
+        }
+        let window = proposal.lectureID.flatMap { lectureWindows[$0] }
+        try await window?.flushAllThrowing()
+        let result = try await store.applyModuleProposal(proposal)
+        try await window?.session.refresh()
+        try await reloadNow()
+        return result
+    }
+
     func setLectureStatus(_ status: LectureProgressStatus?, for ref: LectureRef) async {
         await perform {
             _ = try await store.updateLecture(moduleID: ref.moduleID, lectureID: ref.lectureID) {
@@ -675,13 +724,6 @@ final class AppModel {
             }
         }
         try await store.exportModule(moduleID: moduleID, contents: contents, to: url)
-    }
-
-    func saveInstructions(moduleID: UUID, instructions: String) async throws {
-        var module = try await store.loadModule(moduleID: moduleID)
-        module.instructions = instructions
-        try await store.updateModule(module)
-        try await reloadNow()
     }
 
     /// One PDF imports straight away. Two or more open the import sheet, which merges them into one lecture.

@@ -1,6 +1,9 @@
 import Foundation
 
 public struct TopicMap: Codable, Equatable, Sendable {
+    // A generation constraint, never a limit on the student's own organization.
+    static let automaticSkillLimit = 8
+
     public struct Page: Codable, Hashable, Sendable {
         public var lectureID: UUID
         public var page: Int
@@ -48,7 +51,7 @@ public struct TopicMap: Codable, Equatable, Sendable {
                 $0.pages.count == $1.pages.count ? $0.id.uuidString < $1.id.uuidString : $0.pages.count > $1.pages.count
             }
         }
-        var canRegroup: Bool { !edited && !pinned && !hidden }
+        var canRegroup: Bool { !edited && !pinned && !hidden && parts.count <= TopicMap.automaticSkillLimit }
         public var edited = false
         public var pinned = false
         public var hidden = false
@@ -79,6 +82,9 @@ public struct TopicMap: Codable, Equatable, Sendable {
 
     mutating func discardRedo() {
         guard redo != nil else { return }
+        if let index = changedMessage, messages.indices.contains(index), !index.isMultiple(of: 2) {
+            messages[index] = changes.count == 1 ? "The change is undone." : "The changes are undone."
+        }
         redo = nil
         changes = []
         changedMessage = nil
@@ -130,6 +136,26 @@ public struct TopicMap: Codable, Equatable, Sendable {
     public var canUndo: Bool { previous != nil }
     public var lectureCount: Int { readings.count }
     public var messages: [String] = []
+    package var linkedSources: ChatSources?
+    // The transcript stores pairs. Keep the submitted answer durable even while
+    // the matching reply is in flight or a change is awaiting approval.
+    package var noteReceipts: [String: ModuleNoteReceipt]?
+    package var fileReceipts: [String: FileReceipt]?
+    package var questionPrompt: ChatQuestion?
+    package var submittedAnswer: ChatQuestion.Answer?
+    package var skippedAnswers: Set<Int>?
+    package var pendingQuestion: ChatQuestion? { submittedAnswer == nil ? questionPrompt : nil }
+
+    mutating func appendTurn(_ text: String, reply: String, prompt: ChatQuestion? = nil) {
+        if let answer = submittedAnswer {
+            if answer.text == nil { skippedAnswers = (skippedAnswers ?? []).union([messages.count]) }
+            if answer.message != text { messages += [answer.message, ""] }
+        }
+        messages += [text, reply]
+        submittedAnswer = nil
+        questionPrompt = prompt
+        chatUpdatedAt = Date()
+    }
     /// When the current chat last got an answer.
     var chatUpdatedAt: Date?
     /// An Ask AI chat that New chat put aside. Questions and answers alternate in `messages`.
@@ -137,7 +163,16 @@ public struct TopicMap: Codable, Equatable, Sendable {
         public var id = UUID()
         public var messages: [String]
         public var updatedAt: Date
-        public var title: String { messages.first ?? "" }
+        var linkedSources: ChatSources?
+        package var noteReceipts: [String: ModuleNoteReceipt]?
+        package var fileReceipts: [String: FileReceipt]?
+        package var questionPrompt: ChatQuestion?
+        var submittedAnswer: ChatQuestion.Answer?
+        var skippedAnswers: Set<Int>?
+        public var title: String {
+            guard let first = messages.first else { return "" }
+            return first.isEmpty ? "Attachment" : first
+        }
     }
     /// Optional, because maps saved before chats were kept have no value.
     var savedChats: [Chat]?
@@ -145,13 +180,21 @@ public struct TopicMap: Codable, Equatable, Sendable {
 
     /// Puts the current chat aside and opens another one, or an empty one. The map itself keeps its last change.
     mutating func openChat(_ chat: Chat?) {
+        discardRedo()
         var chats = earlierChats
         chats.removeAll { $0.id == chat?.id }
-        if !messages.isEmpty { chats.insert(Chat(messages: messages, updatedAt: chatUpdatedAt ?? Date()), at: 0) }
+        if !messages.isEmpty { chats.insert(Chat(messages: messages, updatedAt: chatUpdatedAt ?? Date(), linkedSources: linkedSources,
+                                                noteReceipts: noteReceipts, fileReceipts: fileReceipts, questionPrompt: questionPrompt, submittedAnswer: submittedAnswer,
+                                                skippedAnswers: skippedAnswers), at: 0) }
         savedChats = chats
         messages = chat?.messages ?? []
+        noteReceipts = chat?.noteReceipts
+        fileReceipts = chat?.fileReceipts
+        linkedSources = chat?.linkedSources
+        questionPrompt = chat?.questionPrompt
+        submittedAnswer = chat?.submittedAnswer
+        skippedAnswers = chat?.skippedAnswers
         chatUpdatedAt = chat?.updatedAt
-        discardRedo()
         if !changes.isEmpty {
             changes = []
             changedMessage = nil
@@ -220,13 +263,35 @@ extension TopicMap {
         var next = self
         for edit in edits {
             guard !automatic || edit.action == .add else { throw LectureError.staleSnapshot }
+            if !automatic { try next.validateProposalTargets(edit) }
             try next.perform(edit, read: read, automatic: automatic)
-        }
-        guard next.topics.allSatisfy({ $0.parts.count <= 8 }) else {
-            throw LibraryError.invalid("Split topics with more than eight parts.")
         }
         next.trimThemes()
         self = next
+    }
+
+    // Validate against each intermediate state. A preceding move or rename can change
+    // which titles are unique, including the destination of a merge.
+    private func validateProposalTargets(_ edit: Edit) throws {
+        let ambiguous = LibraryError.invalid("Ambiguous title. Select the topic and specify a skill number.")
+        guard edit.sources.isEmpty || edit.action == .add || edit.action == .split else {
+            throw LibraryError.invalid("Only adding or splitting a skill takes lecture pages.")
+        }
+        if edit.action == .renameTheme || edit.action == .moveTopic {
+            let name = edit.action == .renameTheme ? edit.topic : edit.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard contents.themes?.filter({ $0.name == name }).count == 1 else {
+                throw LibraryError.invalid("Choose a unique theme from this map.")
+            }
+            if edit.action == .renameTheme { return }
+        }
+        let matches = topics.filter { $0.title == edit.topic }
+        guard matches.count <= 1, (matches.first?.parts.filter { $0.title == edit.part }.count ?? 0) <= 1
+        else { throw ambiguous }
+        if edit.action == .move || (edit.action == .merge && edit.part.isEmpty) {
+            guard topics.filter({ $0.title == edit.value }).count <= 1 else { throw ambiguous }
+        } else if edit.action == .merge {
+            guard (matches.first?.parts.filter { $0.title == edit.value }.count ?? 0) <= 1 else { throw ambiguous }
+        }
     }
 
     struct Split: Decodable, Sendable {
@@ -242,7 +307,7 @@ extension TopicMap {
             guard edit.action == .add else { throw LectureError.staleSnapshot }
             var split: Split?
             if let topic = next.topics.first(where: { $0.title == edit.topic }),
-               topic.parts.count == 8, topic.canRegroup,
+               topic.parts.count == Self.automaticSkillLimit, topic.canRegroup,
                topic.parts.filter(\.canRegroup).count >= 2,
                !topic.parts.contains(where: { $0.title == edit.part }) {
                 split = try? await choose(topic.title, topic.parts.map { $0.canRegroup ? $0.title : $0.title + " (edited)" } + [edit.part])
@@ -276,7 +341,7 @@ extension TopicMap {
                 contents.topics[i].parts[j].sources += edit.sources.filter { !old.contains($0) }
                 if !automatic { contents.topics[i].parts[j].edited = true }
             } else {
-                if automatic && topics[i].parts.count == 8 {
+                if automatic && topics[i].parts.count >= Self.automaticSkillLimit {
                     let movable = topics[i].parts.filter(\.canRegroup)
                     guard topics[i].canRegroup, movable.count >= 2 else {
                         // What the student changed stays put, so new parts collect in a follow-on topic.
@@ -291,13 +356,13 @@ extension TopicMap {
                         title = topics[i].title + " \(suffix)"
                     }
                     var ids = Set(movable.suffix(3).map(\.id))
-                    ids.insert(parts[8].id)
+                    ids.insert(parts[Self.automaticSkillLimit].id)
                     if let split {
                         let name = split.title.trimmingCharacters(in: .whitespacesAndNewlines)
                         let picks = Set(split.indices)
                         if !name.isEmpty, !topics.contains(where: { $0.title == name }),
                            (3...6).contains(picks.count), picks.count == split.indices.count,
-                           picks.allSatisfy({ (1...9).contains($0) && parts[$0 - 1].canRegroup }) {
+                           picks.allSatisfy({ (1...parts.count).contains($0) && parts[$0 - 1].canRegroup }) {
                             title = name
                             ids = Set(picks.map { parts[$0 - 1].id })
                         }

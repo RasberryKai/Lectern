@@ -238,18 +238,28 @@ public enum ChatSourceToolContract {
 final class ChatSourceProgressTracker: @unchecked Sendable {
     private let onEvent: @Sendable (AIEvent) -> Void
 
-    init(onEvent: @escaping @Sendable (AIEvent) -> Void) {
+    private let lookup: MapLookup?
+
+    init(lookup: MapLookup? = nil, onEvent: @escaping @Sendable (AIEvent) -> Void) {
+        self.lookup = lookup
         self.onEvent = onEvent
     }
 
     func receive(_ data: Data) {
         guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              event["type"] as? String == "assistant",
               let message = event["message"] as? [String: Any],
               let blocks = message["content"] as? [[String: Any]] else { return }
         for block in blocks where block["type"] as? String == "tool_use" {
-            guard let name = block["name"] as? String,
-                  let stage = ChatSourceToolContract.stage(for: name) else { continue }
-            onEvent(.stage(stage))
+            guard let name = block["name"] as? String else { continue }
+            if ModuleNotesTool.matches(name) {
+                onEvent(.stage("Noting this down"))
+                onEvent(.moduleActivity(.noting))
+            }
+            if let input = block["input"] as? [String: Any], let activity = lookup?.activity(for: name, arguments: input) {
+                onEvent(.moduleActivity(activity))
+            }
+            if let stage = ChatSourceToolContract.stage(for: name) { onEvent(.stage(stage)) }
         }
     }
 }

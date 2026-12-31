@@ -7,6 +7,64 @@ import Testing
 
 @Suite(.serialized)
 struct SourceMCPProcessTests {
+    @Test func moduleOverviewClaudeHelperCombinesScopes() async throws {
+        guard let path = ProcessInfo.processInfo.environment["LECTERN_MCP_EXECUTABLE"] else { return }
+        let f = try await ModuleAskFixture()
+        defer { f.clean() }
+        let second = try await f.store.createLecture(.init(moduleID: f.module.id, name: "Second"))
+        let request = try await f.request()
+        let executable = URL(fileURLWithPath: path)
+        let args = try ClaudeCLIProvider.arguments(for: request, model: "opus", pdfURL: nil,
+                                                   sourceMCPExecutableURL: executable)
+        #expect(args.contains("mcp__lectern__propose_lecture_change") && args.contains("mcp__lectern__read_lecture"))
+        #expect(args.contains("mcp__lectern__propose_lecture_order"))
+        let config = try #require(args.firstIndex(of: "--mcp-config"))
+        let server = try #require(JSONSerialization.jsonObject(with: Data(args[config + 1].utf8)) as? [String: [String: [String: Any]]])
+        let launch = try #require(server["mcpServers"]?["lectern"]?["args"] as? [String])
+        try JSONEncoder().encode(request.mapLookup).write(to: request.workingDirectory.appendingPathComponent("map.json"))
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = launch
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        try process.run()
+        let calls: [[String: Any]] = [
+            ["name": "list_lectures"], ["name": "list_themes"],
+            ["name": "read_lecture", "arguments": ["lectureID": f.lecture.id.uuidString, "content": "cards"]],
+            ["name": "read_lecture", "arguments": ["lectureID": f.linked.id.uuidString, "content": "cards"]],
+            ["name": "propose_module_change", "arguments": ["moduleID": f.module.id.uuidString, "icon": "curve"]],
+            ["name": "propose_lecture_order", "arguments": ["moduleID": f.module.id.uuidString,
+                "lectureIDs": [second.id.uuidString, f.lecture.id.uuidString]]]
+        ]
+        for (id, params) in calls.enumerated() {
+            let data = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params])
+            input.fileHandleForWriting.write(data + Data([10]))
+        }
+        input.fileHandleForWriting.closeFile()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        let rows = try data.split(separator: 10).map { row -> (Bool, String) in
+            let response = try #require(JSONSerialization.jsonObject(with: Data(row)) as? [String: Any])
+            let result = try #require(response["result"] as? [String: Any])
+            let blocks = try #require(result["content"] as? [[String: String]])
+            return (result["isError"] as? Bool == true, blocks.first?["text"] ?? "")
+        }
+        try #require(rows.count == 6)
+        #expect(rows.map(\.0) == [false, false, false, true, false, false])
+        #expect(rows[0].1.contains("Ledger") && rows[1].1.contains("All topics"))
+        #expect(rows[2].1.contains("UniqueEvidence") && !rows[3].1.contains("LinkedEvidence"))
+        let receipt = try #require(JSONSerialization.jsonObject(with: Data(rows[4].1.utf8)) as? [String: Any])
+        let token = try #require(UUID(uuidString: receipt["proposalID"] as? String ?? ""))
+        let lookup = try #require(request.mapLookup?.overview)
+        let proposal = try lookup.proposal(token, in: request.workingDirectory, question: "Change icon")
+        #expect(proposal.lines == ["Icon → curve"])
+        #expect(rows[5].1.contains("L2 → L1") && rows[5].1.contains("L1 → L2"))
+        #expect(try await f.store.loadModule(moduleID: f.module.id).lectureIDs == [f.lecture.id, second.id])
+        #expect(try await f.store.loadModule(moduleID: f.module.id).look.icon == f.module.look.icon)
+    }
+
     enum Storage: CaseIterable { case legacy, migrated, restored }
 
     @Test(arguments: Storage.allCases)
@@ -237,7 +295,7 @@ struct LibraryMCPProcessTests {
         let catalog = try await request("tools/list")
         let tools = try #require(catalog["tools"] as? [[String: Any]])
         #expect(Set(tools.compactMap { $0["name"] as? String }) == [
-            "app_info", "get_study_overview", "get_module_settings", "update_module_settings",
+            "app_info", "get_study_overview", "get_module_notes", "add_module_notes", "get_module_settings", "update_module_settings",
             "get_custom_study_settings", "update_custom_study_settings",
             "get_topic_map", "get_topic_theme", "get_topic",
             "list_modules", "get_module", "search_module", "read_lecture", "lecture_pdfs"
@@ -404,14 +462,18 @@ struct LibraryMCPProcessTests {
             let replaced = try await patch(revision, change)
             #expect(replaced["isError"] as? Bool == true)
             token = try #require(reread["readToken"] as? String)
-            let edit = try payload(await patch(revision, ["instructions": "Practice with simple examples.",
-                                                         "studyOverrides": ["newCardLimit": 8]]))
+            let instructionWrite = try await patch(revision, ["instructions": "Practice with simple examples.",
+                                                              "studyOverrides": ["newCardLimit": 8]])
+            #expect(instructionWrite["isError"] as? Bool == true)
+            let afterDenied = try payload(await tool("get_module_settings", moduleArgs))
+            token = try #require(afterDenied["readToken"] as? String)
+            let edit = try payload(await patch(revision, ["studyOverrides": ["newCardLimit": 8]]))
             #expect((edit["studyOverrides"] as? [String: Any])?["newCardLimit"] as? Int == 8)
-            #expect(edit["instructions"] as? String == "Practice with simple examples.")
+            #expect(edit["instructions"] as? String == "SYNTHETIC MODULE INSTRUCTIONS")
             let stale = try await patch(revision, ["studyOverrides": ["newCardLimit": 9]])
             #expect(stale["isError"] as? Bool == true)
             let saved = try await store.loadModule(moduleID: module.id)
-            #expect(saved.instructions == "Practice with simple examples.")
+            #expect(saved.instructions == "SYNTHETIC MODULE INSTRUCTIONS")
             #expect(saved.plannedLectureCount == 3)
             #expect(saved.examDate == (try ExamDate(year: 2027, month: 2, day: 12)))
             let currentRevision = try #require(edit["revision"] as? String)
@@ -516,6 +578,13 @@ struct LibraryMCPProcessTests {
             let reply = try await call(name, args)
             return try #require(reply["structuredContent"] as? [String: Any])
         }
+        try await save(map)
+        // Established groups retain their visible members even below the
+        // creation threshold. Test a genuinely flat map separately.
+        let filtered = try await read("get_topic_theme", ["theme_id": themeID.uuidString])
+        #expect(filtered["topic_count"] as? Int == 1)
+        #expect((filtered["topics"] as? [[String: Any]])?.first?["topic_id"] as? String == topicID.uuidString)
+        map.contents.themes = nil
         try await save(map)
         let flat = try await read("get_topic_map")
         #expect(flat["has_themes"] as? Bool == false)

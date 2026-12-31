@@ -18,7 +18,8 @@ import Testing
         if ProcessInfo.processInfo.environment["LECTERN_UPDATE_GOLDENS"] == "1" { try Data(prompt.utf8).write(to: fixture) }
         #expect(prompt == (try String(contentsOf: fixture, encoding: .utf8)))
         #expect(!prompt.contains("Excluded misconception")); #expect(!prompt.contains("Other slide only"))
-        #expect(PromptBuilder.systemPrompt.contains("global rules < module instructions < slide text < chat card drafts and included learning points < explicit slide notes"))
+        #expect(!prompt.contains("Parameter vs statistic."))
+        #expect(!PromptBuilder.systemPrompt.contains("chat card drafts and included learning points"))
     }
     @Test func explicitGenerationRequestsMayGoBeyondTheSlides() throws {
         let module = Module(name: "Math")
@@ -46,7 +47,7 @@ import Testing
                                              pages: [1], existingFronts: [card.front], card: card, feedback: "Explain why.")
         #expect(!prompt.contains("ALREADY COVERED")); #expect(prompt.contains("Original?")); #expect(prompt.contains("Explain why."))
     }
-    @Test func conversationsExcludeCardRulesAndDistillationAvoidsExistingPoints() throws {
+    @Test func allActionsReceiveRulesWithoutExposingHiddenLegacyPoints() throws {
         let module = Module(name: "M")
         let lecture = Lecture(moduleID: module.id, name: "Lecture", pageCount: 1)
         let thread = SlideThread(anchorPage: 1, learningPoints: [
@@ -55,14 +56,10 @@ import Testing
         for kind in [JobKind.ask, .distil] {
             let prompt = try PromptBuilder.build(kind: kind, rules: "CARD RULE SENTINEL", module: module,
                 lecture: lecture, pages: [1], existingFronts: [], thread: thread, question: "Why?")
-            #expect(!prompt.contains("CARD RULE SENTINEL"))
-            #expect(!prompt.contains("GLOBAL CARD RULES"))
-            #expect(!PromptBuilder.systemPrompt(for: kind).contains("global rules"))
-            if kind == .distil {
-                #expect(prompt.contains("Keep this excluded insight excluded."))
-                #expect(prompt.contains("latest question and answer"))
-                #expect(prompt.contains("empty learningPoints array"))
-            }
+            #expect(prompt.contains("CARD RULE SENTINEL"))
+            #expect(prompt.contains("GLOBAL CARD RULES"))
+            #expect(!prompt.contains("Keep this excluded insight excluded."))
+            #expect(!prompt.contains("Extract 0 to 3 NEW concise learning points"))
         }
     }
     @Test func allStructuredSchemasAreValidJSONAndHashChangesWithInput() throws {
@@ -113,7 +110,7 @@ import Testing
         let lecture = Lecture(moduleID: module.id, name: "Lecture", pageCount: 0, cards: [card])
         let prompt = try PromptBuilder.build(kind: .chat, rules: "GLOBAL CARD RULE SENTINEL", module: module,
             lecture: lecture, pages: [], existingFronts: [], question: "Make the back shorter.", contextCards: [card])
-        #expect(!prompt.contains("GLOBAL CARD RULE SENTINEL"))
+        #expect(prompt.contains("GLOBAL CARD RULE SENTINEL"))
         #expect(!prompt.contains("This chat returns advice"))
         #expect(prompt.contains("\"baseRevisionID\":\"\(revisionID.uuidString)\""))
         #expect(prompt.contains("only when the student directly requests"))

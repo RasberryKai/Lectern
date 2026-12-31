@@ -1,0 +1,31 @@
+/* Question types. Inputs only; card, buttons and colours come from practice-screen.css. */
+.w.qb{border-radius:0;border:0;padding:24px;flex-direction:row;gap:20px;align-items:flex-start}
+.qb .card{height:690px}
+.qb .ctx{width:330px;max-height:none}
+.ask{font-size:20px;font-weight:600;line-height:1.4;letter-spacing:-.01em}
+.hint{font-size:14px;color:var(--quiet)}
+.opt{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;min-height:46px;padding:9px 14px;text-align:left;border:1px solid var(--line2);border-radius:var(--radius-8);background:transparent;font-size:16px;line-height:1.4;cursor:pointer}
+.opt small{display:block;font-size:14px;color:var(--quiet);margin-top:1px}
+.opt i{width:20px;height:20px;border:1.5px solid var(--line2);border-radius:var(--radius-4);display:flex;align-items:center;justify-content:center;color:var(--surface)}
+.opt.one i{border-radius:50%}
+.opt.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.opt.on i{background:var(--ink);border-color:var(--ink)}
+.opt.ok{border-color:var(--good);box-shadow:inset 0 0 0 1px var(--good)}.opt.ok i{background:var(--good);border-color:var(--good)}
+.opt.no{border-color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)}.opt.no i{background:var(--bad);border-color:var(--bad)}
+.opt.miss{border:1px dashed var(--good)}
+.word{font-size:13px;font-weight:600}.word.ok{color:var(--good)}.word.no{color:var(--bad)}
+.opt:disabled,.op:disabled,.sel:disabled{color:inherit;cursor:default;opacity:1}
+.ln{display:grid;gap:12px;align-items:center;font-size:16px;min-height:44px}
+.fix{font-size:14px;font-weight:600;color:var(--good);font-variant-numeric:tabular-nums}
+.sel{appearance:none;font-family:inherit;color:var(--ink);height:44px;width:100%;border:1px solid var(--line2);border-radius:var(--radius-8);padding:0 34px 0 14px;font-size:16px;background:transparent;text-overflow:ellipsis}
+.sel option{color:var(--ink);background:var(--surface)}
+.selw{position:relative;display:block}.selw svg{position:absolute;right:12px;top:15px;pointer-events:none;color:var(--quiet)}
+.sel.ok{box-shadow:inset 0 0 0 2px var(--good);border-color:transparent}.sel.no{box-shadow:inset 0 0 0 2px var(--bad);border-color:transparent}
+.sent{font-size:19px;line-height:2.9}
+.sent .in{display:inline-block;width:150px;margin:0 3px 0 6px;font-size:18px;vertical-align:middle}
+.step{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:48px;padding:4px 8px 4px 14px;border:1px solid var(--line2);border-radius:var(--radius-8);font-size:16px}
+.step.ok{border-color:var(--good)}.step.no{border-color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)}
+.mv{width:32px;height:32px;border:0;border-radius:var(--radius-8);background:transparent;color:var(--quiet);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.mv:hover{background:var(--inset);color:var(--ink)}.mv:disabled{opacity:.3;cursor:default}
+.col8{display:flex;flex-direction:column;gap:8px}
+.w :focus-visible{outline:2px solid var(--ai);outline-offset:2px}

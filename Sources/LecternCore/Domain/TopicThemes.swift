@@ -12,10 +12,10 @@ extension TopicMap {
         let topics: [Int]
     }
 
-    /// Keep known placements below the threshold so later uploads can reuse them.
+    /// The threshold applies when creating themes. Visibility only filters established membership.
     public var themes: [Group] {
         let visible = Set(topics.filter { !$0.hidden }.map(\.id))
-        guard visible.count >= 20, let groups = contents.themes else { return [] }
+        guard let groups = contents.themes else { return [] }
         var remaining = visible
         var result: [Group] = []
         for var group in groups {
@@ -39,7 +39,7 @@ extension TopicMap {
     var unplaced: Set<UUID> {
         let assigned = Set(contents.themes?.flatMap(\.topicIDs) ?? [])
         let visible = topics.filter { !$0.hidden }
-        return visible.count < 20 ? [] : Set(visible.map(\.id)).subtracting(assigned)
+        return assigned.isEmpty && visible.count < 20 ? [] : Set(visible.map(\.id)).subtracting(assigned)
     }
 
     /// Provider numbers address the input snapshot. Publish only a complete partition.

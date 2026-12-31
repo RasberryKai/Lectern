@@ -167,7 +167,7 @@ private func isInsideManagedProjectsRoot(_ destinationURL: URL, rootURL: URL?) -
     return destination == sourceDirectory || destination.hasPrefix(sourceDirectory + "/")
 }
 
-private func outputContainsExpectedContent(
+func outputContainsExpectedContent(
     _ output: PDFDocument,
     selected: [Int],
     notes: [Int: String]
@@ -177,10 +177,19 @@ private func outputContainsExpectedContent(
     guard selected.allSatisfy({ sourceNumber in
         strings.contains { $0.contains("Source slide \(sourceNumber + 1)") }
     }) else { return false }
-    return notes.filter { selected.contains($0.key) && !$0.value.isEmpty }.allSatisfy {
-        let tokens = normalizeWhitespace($0.value).split(separator: " ")
-        return tokens.allSatisfy { outputText.contains($0) }
+    let missingTokens = notes.lazy.filter { selected.contains($0.key) }
+        .flatMap { normalizeWhitespace($0.value).split(separator: " ") }
+        .filter { !outputText.contains($0) }
+    guard !missingTokens.isEmpty else { return true }
+
+    // PDFKit can extract a visual line break after an existing hyphen, e.g.
+    // "cost-\nbenefit". Repair only that line boundary on the same page. Do not
+    // remove arbitrary spaces or the hyphen itself: missing text must still fail.
+    let unwrappedPages = strings.map {
+        $0.replacingOccurrences(of: #"(?<=\S)([-‐‑])[^\S\r\n]*\R[^\S\r\n]*(?=\S)"#,
+                                with: "$1", options: .regularExpression)
     }
+    return missingTokens.allSatisfy { token in unwrappedPages.contains { $0.contains(token) } }
 }
 
 private func normalizeWhitespace(_ text: String) -> String {

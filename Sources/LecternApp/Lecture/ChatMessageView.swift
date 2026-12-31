@@ -22,7 +22,8 @@ struct ChatMessageView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if message.role == .user { question }
+        if message.skippedQuestion == true { SkippedChatQuestion() }
+        else if message.role == .user { question }
         else { answer }
     }
 
@@ -54,13 +55,29 @@ struct ChatMessageView: View {
     private var answer: some View {
         VStack(alignment: .leading, spacing: 10) {
             receipt
+            if !streaming, message.noteReceipt?.ownerModuleID == nil { knowledgeReceipt }
             if streaming || !message.text.isEmpty {
                 ChatCitedMarkdownView(model: model, text: message.text, jobID: message.editJobID,
                                       sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []),
                                       streaming: streaming, onRevealCompleted: onRevealCompleted)
             }
-            if !streaming { savedDetails }
+            if !streaming {
+                savedDetails
+                if message.noteReceipt?.ownerModuleID != nil { knowledgeReceipt }
+            }
         }.frame(maxWidth: .infinity, alignment: .leading).onHover { hovering = $0 }
+    }
+
+    @ViewBuilder private var knowledgeReceipt: some View {
+        if let receipt = message.noteReceipt {
+            let owner = receipt.ownerModuleID ?? model.ref.moduleID
+            KnowledgeReceipt(app: model.app, moduleID: owner, receipt: receipt) {
+                Task {
+                    await model.app.returnToLibrary(destination: .module(owner))
+                    if model.app.selection == .module(owner) { model.app.notesModuleID = owner }
+                }
+            }
+        }
     }
 
     @ViewBuilder private var receipt: some View {
@@ -105,19 +122,9 @@ struct ChatMessageView: View {
            job.chatEdits?.isEmpty == false || job.chatEditUndo?.isEmpty == false {
             ChatEditBlock(model: model, job: job, folded: hasLaterUserMessage)
         }
-        if let suggestion = message.suggestion { CardSuggestionBlock(model: model, message: message, suggestion: suggestion) }
         HStack(spacing: 14) {
             ChatMessageAction.copy(message.text)
                 .opacity(hovering ? 1 : 0).accessibilityHidden(!hovering)
-            if lectureChatJob?.state == .succeeded {
-                Button { Task { await model.toggleClicked(message) } } label: {
-                    Label("Clicked", systemImage: message.clicked ? "checkmark.circle.fill" : "checkmark.circle").font(.system(size: 10.5, weight: message.clicked ? .semibold : .regular))
-                }
-                .buttonStyle(.plain).foregroundStyle(message.clicked ? Theme.good : Theme.faint)
-                .help(message.clicked ? "Unmark this explanation" : "This explanation worked: use it for your cards")
-                .opacity(hovering || message.clicked ? 1 : 0).accessibilityHidden(!hovering && !message.clicked)
-                .disabled(model.readOnly)
-            }
             if message.createdCardIDs?.isEmpty != false,
                message.deletionRequests?.contains(where: { $0.state == .deleted }) != true,
                canRetryAnswer {

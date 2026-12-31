@@ -128,15 +128,6 @@ struct PaneDivider: View {
     }
 }
 
-struct ShortcutKey: View {
-    let text: String
-    var body: some View {
-        Text(text).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.quiet)
-            .padding(.horizontal, 4).padding(.vertical, 1)
-            .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(Theme.borderStrong))
-    }
-}
-
 struct WorkspaceBackButton: View {
     let label: String
     let action: () -> Void

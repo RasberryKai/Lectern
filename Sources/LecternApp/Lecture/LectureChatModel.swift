@@ -15,6 +15,7 @@ struct ChatMention: Identifiable {
     var isSelected = false
     var id: Action { action }
 
+    static let sources = Self(label: "Sources", icon: "books.vertical", action: .openSources)
     static let attachment = Self(label: "Image or file…", icon: "paperclip", action: .attachFile)
 
     static func scopeChoices(context: ChatContext, cardsFirst: Bool, canPickSources: Bool) -> [Self] {
@@ -26,13 +27,19 @@ struct ChatMention: Identifiable {
                          isSelected: context.pins.contains(.allCards))
         var choices = cardsFirst ? [screen, cards, slides] : [screen, slides, cards]
         if canPickSources {
-            choices.append(Self(label: "Sources", icon: "books.vertical", action: .openSources))
+            choices.append(.sources)
         }
         return choices
     }
 }
 
 struct ChatMentionMenu {
+    static func query(in draft: String, focused: Bool, dismissed: String?) -> String? {
+        guard focused, dismissed != draft, let at = draft.lastIndex(of: "@") else { return nil }
+        let query = String(draft[draft.index(after: at)...])
+        return query.contains("\n") ? nil : query
+    }
+
     let rows: [ChatMention]
     let enabledRowIDs: [ChatMention.ID]
     let highlighted: ChatMention?
@@ -60,6 +67,7 @@ struct ChatPreparationFailure {
     let message: String
     let wasStopped: Bool
     var restoredInDraft: Bool
+    var answer: ChatQuestion.Answer? = nil
 }
 
 struct PendingChatMessage {
@@ -94,13 +102,6 @@ extension LectureWindowModel {
               !messages.contains(where: { $0.id == pendingChatMessage.message.id }) else { return messages }
         return messages + [pendingChatMessage.message]
     }
-    var chatLearningPoints: [LearningPoint] { lecture.learningPoints }
-    /// Card drafts from understood explanations the student hasn't added or skipped yet: what the drawer above the composer shows.
-    /// Older points without a draft still wait here for Keep or Drop.
-    var newChatLearningPoints: [LearningPoint] { lecture.learningPoints.filter { $0.included && !$0.reviewed && ($0.cardIDs ?? []).isEmpty } }
-    /// Points whose discussion ended at this message: the chat marks the end of the concept there.
-    func pointsEnding(at messageID: UUID) -> [LearningPoint] { lecture.learningPoints.filter { $0.episodeEndMessageID == messageID } }
-    func cardNumber(replacedBy point: LearningPoint) -> Int? { point.draft?.replacesCardID.flatMap { cardNumbers[$0] } }
     var runningChat: Job? { runningJobs.first { ($0.kind == .chat || $0.kind == .ask || $0.isLectureChat == true) && $0.threadID == displayedChat.id } }
     var chatFailures: [Job] {
         lecture.jobs.filter { ($0.kind == .chat || $0.kind == .ask || $0.isLectureChat == true) && $0.threadID == displayedChat.id && [.failed, .interrupted].contains($0.state) && !dismissedJobIDs.contains($0.id) }
@@ -179,15 +180,17 @@ extension LectureWindowModel {
         }
     }
     func sendChat(retrying failure: ChatPreparationFailure? = nil, sources: ChatSources? = nil,
-                  resolveSources: Bool = false, offersAskActivity: Bool = false) async {
+                  resolveSources: Bool = false, offersAskActivity: Bool = false, answering: ChatQuestion.Answer? = nil) async {
+        let answer = failure?.answer ?? answering
+        guard displayedChat.messages.last?.questionPrompt?.id == answer?.questionID else { return }
         guard !readOnly, pendingNewChat == nil, runningChat == nil, !isStartingChat, !isImportingChatImages, !isShowingAskActivity else { return }
         guard failure != nil || canSendStudyFocus else { return }
         let studyFocus = failure == nil ? (chatContext.followsScreen ? currentStudyFocus?() : nil) : failure?.studyFocus
-        let question = failure?.question ?? chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let question = answer?.message ?? failure?.question ?? chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let isPrepare = mode == .prepare && !isStudyChat
-        let pages = usesTickedSlides ? generationPages : nil
+        let pages = answer == nil && usesTickedSlides ? generationPages : nil
         let refs = pages?.map(ContextRef.slide) ?? failure?.refs ?? resolvedChatContext
-        let attachments = failure?.attachments ?? chatDraftAttachments
+        let attachments = failure?.attachments ?? (answer == nil ? chatDraftAttachments : [])
         let studyContext = failure == nil ? (studyFocus?.checkedExerciseContext ?? studySolveContext) : failure?.studyContext
         let followsOtherLecture = (studyFocus?.entry.lectureID ?? ref.lectureID) != ref.lectureID
         let allowsCardCreation = failure?.allowsCardCreation ?? (!isStudyChat && studyContext == nil && !followsOtherLecture)
@@ -209,9 +212,10 @@ extension LectureWindowModel {
         let messageID = failure?.messageID ?? UUID()
         let turn = AskTurn(chatID: chatID, questionID: messageID)
         let activity = offersAskActivity && pages == nil && !Job.requestsCards(question) && failure == nil && app.adhdModeEnabled ? app.adhdModeActivity.activity() : nil
-        let consumesDraft = failure == nil ||
-            (chatPreparationFailure?.messageID == messageID && chatPreparationFailure?.restoredInDraft == true)
+        let consumesDraft = answer == nil && (failure == nil ||
+            (chatPreparationFailure?.messageID == messageID && chatPreparationFailure?.restoredInDraft == true))
         var message = ChatMessage(id: messageID, role: .user, text: question)
+        if let answer, answer.text == nil { message.skippedQuestion = true }
         message.context = refs
         if followsOtherLecture { message.studyFocusLabel = studyFocus?.label }
         message.attachments = attachments
@@ -254,10 +258,11 @@ extension LectureWindowModel {
                 try await session.refresh()
                 return
             }
-            _ = try await session.chat(question: question, contextRefs: refs, attachments: attachments,
+            let started = try await session.chat(question: question, contextRefs: refs, attachments: attachments,
                                        sources: selection, messageID: messageID, expectedChatID: chatID, draftSubmission: draftSubmission, backend: backend, model: model,
                                        allowsCardCreation: allowsCardCreation, isPrepareChat: isPrepare, studyExerciseContext: studyContext,
-                                       preservesCardApproval: isStudyChat, studyFocus: studyFocus)
+                                       preservesCardApproval: isStudyChat, studyFocus: studyFocus, answer: answer)
+            studyChatStarted?(started)
         }
         chatPreparationTask = preparation
         do {
@@ -273,7 +278,7 @@ extension LectureWindowModel {
                 let retryText = failure == nil ? submittedDraft : question
                 var restoredInDraft = false
                 // The separate retry request survives any subsequent typing.
-                if chatDraftEditID == editorRevision, chatDraft.isEmpty, chatDraftAttachments.isEmpty,
+                if answer == nil, chatDraftEditID == editorRevision, chatDraft.isEmpty, chatDraftAttachments.isEmpty,
                    consumesDraft || (persistedChat.draft.isEmpty && persistedChat.draftAttachments.isEmpty) {
                     do {
                         let restored = try await session.restoreUnsentQuestion(retryText, attachments: attachments, chatID: chatID,
@@ -290,7 +295,7 @@ extension LectureWindowModel {
                                                                     allowsCardCreation: allowsCardCreation, studyContext: studyContext,
                                                                     studyFocus: studyFocus, sourcePage: sourcePage, sources: sourceSelection, resolveSources: shouldResolveSources,
                                                                     message: stopped ? "You can send this question again." : Self.describe(error),
-                                                                    wasStopped: stopped, restoredInDraft: restoredInDraft)
+                                                                    wasStopped: stopped, restoredInDraft: restoredInDraft, answer: answer)
                 }
             }
         }
@@ -333,18 +338,11 @@ extension LectureWindowModel {
         guard let pendingNewChat else { return }
         newChatSaveError = nil
         let task = Task {
-            let shouldDistil = try await session.commitNewChat(leavingChatID: pendingNewChat.leavingChatID, nextChatID: pendingNewChat.chat.id,
+            _ = try await session.commitNewChat(leavingChatID: pendingNewChat.leavingChatID, nextChatID: pendingNewChat.chat.id,
                                                                draft: pendingNewChat.draft, attachments: pendingNewChat.attachments)
             self.pendingNewChat = nil
             if !chatDraft.isEmpty { setChatDraft(chatDraft) }
-            if shouldDistil {
-                let backend = settings.backend
-                let model = settings.selectedModel
-                Task { [runner = session.runner, ref] in
-                    try? await runner.endChatDiscussions(moduleID: ref.moduleID, lectureID: ref.lectureID, chatID: pendingNewChat.leavingChatID,
-                                                         reason: .newChat, backend: backend, model: model)
-                }
-            }
+
         }
         newChatSaveTask = task
         defer { newChatSaveTask = nil }
@@ -380,53 +378,6 @@ extension LectureWindowModel {
         chatContext = ChatContext()
     }
     func deleteChat(_ id: UUID) async { guard !readOnly else { return }; await run { try await session.deleteArchivedChat(id: id) } }
-    func removeChatLearningPoint(_ id: UUID) async {
-        guard !readOnly else { return }
-        await run { try await session.dispatch(.skipLearningPoint(pointID: id)) }
-    }
-    func keepChatLearningPoints(_ ids: [UUID]) async {
-        guard !readOnly, !ids.isEmpty else { return }
-        await run {
-            _ = try await app.store.updateLecture(moduleID: ref.moduleID, lectureID: ref.lectureID) { lecture in
-                for index in lecture.learningPoints.indices where ids.contains(lecture.learningPoints[index].id) { lecture.learningPoints[index].reviewed = true }
-            }
-            try await session.refresh()
-        }
-    }
-    /// Adds the card (or applies it to the card it improves). Edited text replaces the draft.
-    func addChatCardDraft(_ point: LearningPoint, front: String? = nil, back: String? = nil) async {
-        guard !readOnly, let draft = point.draft else { return }
-        await run {
-            try await session.dispatch(.acceptLearningPointDraft(pointID: point.id, front: front ?? draft.front, back: back ?? draft.back,
-                                                               preservesCardApproval: isStudyChat))
-        }
-    }
-    func addAllChatCardDrafts() async {
-        guard !readOnly else { return }
-        let drafts = newChatLearningPoints.filter { $0.draft != nil }
-        let legacy = newChatLearningPoints.filter { $0.draft == nil }.map(\.id)
-        await run {
-            for point in drafts {
-                guard let draft = point.draft else { continue }
-                try await session.dispatch(.acceptLearningPointDraft(pointID: point.id, front: draft.front, back: draft.back,
-                                                                   preservesCardApproval: isStudyChat))
-            }
-        }
-        await keepChatLearningPoints(legacy)
-    }
-    func toggleClicked(_ message: ChatMessage) async {
-        guard !readOnly else { return }
-        await run { try await session.setAnswerClicked(messageID: message.id, clicked: !message.clicked, backend: settings.backend, model: settings.selectedModel) }
-    }
-    func resolveSuggestion(_ message: ChatMessage, apply: Bool) async {
-        guard !readOnly else { return }
-        await run {
-            try await session.flushEdits()
-            try await session.dispatch(.resolveCardSuggestion(chatID: displayedChat.id, messageID: message.id, apply: apply,
-                                                              preservesCardApproval: isStudyChat))
-        }
-        syncEditor(); app.scheduleReload()
-    }
     func hasChat(forPage page: Int) -> Bool { firstChatMessage(forPage: page) != nil }
     func firstChatMessage(forPage page: Int) -> (chatID: UUID, messageID: UUID)? {
         // Card runs carry every ticked slide; only real questions mark a slide as discussed.
@@ -447,30 +398,6 @@ extension LectureWindowModel {
             chatScrollTarget = nil
             chatScrollTarget = target.messageID
         }
-    }
-    /// Opens the chat at the discussion a learning point came from.
-    func showChat(for point: LearningPoint) {
-        showAsk()
-        guard let target = chatLocation(for: point) else {
-            errorMessage = "The source chat for this card is no longer available."
-            return
-        }
-        Task {
-            if target.chatID != displayedChat.id { await resumeChat(target.chatID) }
-            guard displayedChat.id == target.chatID,
-                  displayedChat.messages.contains(where: { $0.id == target.messageID }) else {
-                errorMessage = "The source chat for this card is no longer available."
-                return
-            }
-            chatScrollTarget = nil
-            chatScrollTarget = target.messageID
-        }
-    }
-    func canShowChat(for point: LearningPoint) -> Bool { chatLocation(for: point) != nil }
-    private func chatLocation(for point: LearningPoint) -> (chatID: UUID, messageID: UUID)? {
-        guard let messageID = point.episodeEndMessageID ?? point.evidence?.last?.messageID,
-              let chat = ([lecture.currentChat] + lecture.archivedChats).first(where: { $0.messages.contains { $0.id == messageID } }) else { return nil }
-        return (chat.id, messageID)
     }
     func fixFlagWithClaude(cardID: UUID) {
         guard !readOnly, pendingNewChat == nil, runningChat == nil, !isStartingChat, !isShowingAskActivity,
@@ -516,10 +443,6 @@ extension LectureWindowModel {
             break
         }
     }
-    func previewLearningPointSlide(_ page: Int) {
-        guard page > 0, page <= lecture.pageCount else { return }
-        if mode == .prepare { focus(page - 1) } else { enlargedPage = page }
-    }
     func openChatCard(_ id: UUID) {
         if isStudyChat {
             Task { await app.studySession?.openChatCard(id, from: self) }
@@ -550,7 +473,11 @@ extension LectureWindowModel {
     func retryChatAnswer(_ message: ChatMessage) async {
         guard !readOnly, runningChat == nil, !isShowingAskActivity else { return }
         if askFlashcardJobID == message.editJobID { askFlashcard = nil }
-        await run { _ = try await session.retryChat(messageID: message.id, backend: settings.backend, model: settings.selectedModel); try await session.refresh() }
+        await run {
+            try await session.retryChat(messageID: message.id, backend: settings.backend, model: settings.selectedModel)
+            if let id = message.editJobID { studyChatStarted?(id) }
+            try await session.refresh()
+        }
     }
     func chatEditPending(_ job: Job) -> Bool { job.chatEditDisposition == .proposed }
     func chatEditHasFlipReplacement(_ job: Job) -> Bool {

@@ -11,6 +11,8 @@ struct ChatComposerTextView: NSViewRepresentable {
     @Binding var height: CGFloat
     @Binding var hasContentAbove: Bool
     var placeholder: String
+    var inputLabel = "Ask AI message"
+    var isQuestionAnswer = false
     var sourceRange: NSRange?
     var focused: Bool
     var editable: Bool
@@ -38,9 +40,17 @@ struct ChatComposerTextView: NSViewRepresentable {
         editor.isRichText = false
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
-        editor.textContainerInset = NSSize(width: 0, height: 5)
+        editor.textContainerInset = NSSize(width: 0, height: isQuestionAnswer ? 4 : 5)
+        if isQuestionAnswer {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.minimumLineHeight = Self.fontSize * 1.45
+            paragraph.maximumLineHeight = paragraph.minimumLineHeight
+            editor.defaultParagraphStyle = paragraph
+            editor.typingAttributes[.paragraphStyle] = paragraph
+            editor.textColor = NSColor(Theme.ink)
+        }
         editor.textContainer?.lineFragmentPadding = 0
-        editor.setAccessibilityLabel("Ask AI message")
+        editor.setAccessibilityLabel(inputLabel)
         editor.isVerticallyResizable = true
         editor.isHorizontallyResizable = false
         editor.autoresizingMask = [.width]
@@ -135,7 +145,9 @@ struct ChatComposerTextView: NSViewRepresentable {
             let lineHeight = layout.defaultLineHeight(for: font)
             let textHeight = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
             let lines = min(8, max(1, Int((textHeight / lineHeight).rounded())))
-            let height = ChatComposerTextView.minimumHeight + CGFloat(lines - 1) * ceil(lineHeight)
+            let height = parent.isQuestionAnswer
+                ? min(164, max(ChatComposerTextView.minimumHeight, ceil(textHeight + 8)))
+                : ChatComposerTextView.minimumHeight + CGFloat(lines - 1) * ceil(lineHeight)
             if parent.height != height { parent.height = height }
             let hasContentAbove = scroll.contentView.bounds.minY > 1
             if parent.hasContentAbove != hasContentAbove { parent.hasContentAbove = hasContentAbove }
