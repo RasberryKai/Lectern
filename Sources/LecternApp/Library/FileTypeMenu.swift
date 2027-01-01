@@ -46,7 +46,7 @@ struct FileTypeAnchors: PreferenceKey {
 struct FileTypeMenu: View {
     let current: PracticeFile.Kind
     let choose: (ModuleFileType?) -> Void
-    @FocusState private var focused: ModuleFileType?
+    @State private var keyboardChoice: ModuleFileType?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,7 +58,7 @@ struct FileTypeMenu: View {
                             Text(type.title)
                             Spacer()
                             if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
-                        }.font(Theme.question.bold()).foregroundStyle(Theme.ink)
+                        }.font(Theme.question.weight(.semibold)).foregroundStyle(Theme.ink)
                         Text(type.detail).font(Theme.questionDetail).foregroundStyle(Theme.quiet)
                             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     }
@@ -67,23 +67,31 @@ struct FileTypeMenu: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(InsetRowStyle())
-                .focused($focused, equals: type)
+                .overlay {
+                    if keyboardChoice == type {
+                        RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.ai, lineWidth: 2)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(6).frame(width: 300).panel(padding: 0, stroke: Theme.borderStrong)
         .shadow(color: Theme.shadow.opacity(0.14), radius: 12, y: 8)
-        .onAppear { focused = .material(current) }
-        .onExitCommand { choose(nil) }
-        .onMoveCommand { direction in
-            let choices = ModuleFileType.choices
-            guard let focused, let index = choices.firstIndex(of: focused) else { return }
-            switch direction {
-            case .up: self.focused = choices[(index + choices.count - 1) % choices.count]
-            case .down: self.focused = choices[(index + 1) % choices.count]
-            default: break
+        .background(KeyMonitor { event, _ in
+            guard Key.modifiers(event).isEmpty else { return false }
+            let choice = keyboardChoice ?? .material(current)
+            switch event.keyCode {
+            case Key.escape: choose(nil)
+            case Key.returnKey, Key.enter, Key.space: choose(choice)
+            case Key.up, Key.down:
+                let choices = ModuleFileType.choices
+                guard let index = choices.firstIndex(of: choice) else { return false }
+                let step = event.keyCode == Key.up ? -1 : 1
+                keyboardChoice = choices[(index + step + choices.count) % choices.count]
+            default: return false
             }
-        }
-        .onKeyPress(.return) { choose(focused); return .handled }
+            return true
+        })
     }
 }

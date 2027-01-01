@@ -92,7 +92,7 @@ struct ModuleView: View {
                 }
             }
         }
-        .onChange(of: controller.working || controller.generating || archived || showingNotes) {
+        .onChange(of: controller.working || controller.generating || archived || showingNotes || model.showSettings) {
             typeMenuID = nil
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
