@@ -66,6 +66,30 @@ struct ModuleFileReadingTests {
         #expect(try await f.store.loadModule(moduleID: f.module.id).activeNotes.isEmpty)
     }
 
+    @Test func addingAnotherLectureKeepsDeletedMapAvailableForUndo() async throws {
+        let f = try await ModuleAskFixture()
+        defer { f.clean() }
+        let provider = FakeAIProvider(responses: [
+            .init(content: #"{"skills":[{"topic":"Revenue","part":"Price","pages":[1]},{"topic":"Revenue","part":"Timing","pages":[1]}]}"#),
+            .init(content: #"{"topics":[],"parts":[]}"#),
+            .init(content: #"{"kind":"Lecture","questions":[],"notes":[]}"#),
+            .init(content: #"{"notes":[],"guidance":"New lecture."}"#)
+        ])
+        let id = f.module.id
+        let runner = JobRunner(store: f.store, providers: [provider])
+        _ = try await f.store.importPDF(from: pdf(f.root, name: "First lecture", count: 1), moduleID: id)
+        let first = try await runner.generateMap(id, backend: .claudeCLI, model: "test") { _, _, _ in }
+        _ = try await f.store.deleteMap(id, revision: first.revision)
+        let url = try pdf(f.root, name: "Later lecture", count: 2)
+        let saved = try await runner.readModuleFiles([.upload(url, slot: nil)], moduleID: id,
+                                                     backend: .claudeCLI, model: "test") { _, _ in }
+        #expect(saved.map == nil && saved.canRestoreMap && saved.cache.isEmpty)
+        #expect(await provider.requests.count == 4)
+        let undo = try await f.store.restoreMap(id, revision: saved.revision)
+        #expect(undo.map?.topics == first.map?.topics && undo.cache == first.cache)
+        #expect(undo.conversation.fileReceipts?["1"]?.items.first?.name == "Later lecture")
+    }
+
     @Test func firstLectureStartsMapAndClassifiesBeforeItsReading() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

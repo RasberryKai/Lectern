@@ -50,7 +50,7 @@ struct TopicLecturePicker: View {
                             .font(Theme.body).frame(maxWidth: .infinity, alignment: .leading)
                         Button("Cancel") { app.choosingTopicLectures = nil }
                             .buttonStyle(SecondaryButtonStyle(size: .lg)).keyboardShortcut(.cancelAction)
-                        Button("Update topic map") {
+                        Button(controller.workspace.canRestoreMap ? "Regenerate topic map" : "Update topic map") {
                             app.choosingTopicLectures = nil
                             controller.choose(app, excluding: excluded)
                         }.buttonStyle(PrimaryButtonStyle(size: .lg)).keyboardShortcut(.defaultAction)

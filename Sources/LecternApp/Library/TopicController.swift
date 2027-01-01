@@ -404,6 +404,7 @@ import SwiftUI
     }
 
     func choose(_ app: AppModel, excluding ids: Set<UUID>) {
+        guard !working, !generating, !app.isArchived(moduleID) else { return }
         if workspace.map != nil && ids.isSuperset(of: workspace.excluded) {
             let revision = workspace.revision
             update(app) { try await app.store.selectMapLectures(self.moduleID, revision: revision, excluding: ids) }
@@ -703,14 +704,23 @@ struct TopicMapLine: View {
         return progress + " \(tested) came up in \(exam.name)."
     }
 
+    @ViewBuilder private var deletedMessage: some View {
+        Text("You deleted the topic map.").font(Theme.body).foregroundStyle(Theme.quiet)
+            .fixedSize(horizontal: false, vertical: true)
+        Button("Undo") { controller.restore(app) }.buttonStyle(LinkButtonStyle()).disabled(controller.working)
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Topic map").font(Theme.heading(20))
                 if controller.workspace.canRestoreMap && !controller.generating {
-                    HStack(spacing: 8) {
-                        Text("You deleted the topic map.").font(Theme.body).foregroundStyle(Theme.quiet)
-                        Button("Undo") { controller.restore(app) }.buttonStyle(LinkButtonStyle()).disabled(controller.working)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { deletedMessage }
+                        VStack(alignment: .leading, spacing: 2) { deletedMessage }
+                    }
+                    if count == 0 {
+                        Text("Add a lecture to generate a new map.").font(Theme.small).foregroundStyle(Theme.quiet)
                     }
                 } else {
                     Text(subtitle).font(.system(size: 13.5)).monospacedDigit().foregroundStyle(Theme.quiet)
@@ -724,11 +734,17 @@ struct TopicMapLine: View {
                 }
                 if let error = controller.error {
                     Text(error).font(Theme.small).foregroundStyle(Theme.bad)
-                    Button("Try again") { controller.generate(app) }.buttonStyle(LinkButtonStyle())
+                    if !controller.workspace.canRestoreMap {
+                        Button("Try again") { controller.generate(app, selection: controller.workspace.map == nil ? controller.workspace.excluded : nil) }
+                            .buttonStyle(LinkButtonStyle()).disabled(controller.working)
+                    }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if controller.generating {
                 Button("Stop") { controller.stop() }.buttonStyle(SecondaryButtonStyle())
+            } else if controller.workspace.canRestoreMap && count > 0 {
+                Button("Regenerate…") { app.choosingTopicLectures = controller.moduleID }
+                    .buttonStyle(SecondaryButtonStyle()).disabled(controller.working)
             } else if controller.workspace.map != nil {
                 Button("Open") { app.topicModuleID = controller.moduleID }.buttonStyle(SecondaryButtonStyle())
             }

@@ -378,6 +378,76 @@ struct TopicAskTests {
         #expect(cards.first { $0.card.id == event.id }?.memory == miss)
     }
 
+    @Test func regenerateAfterFailureReadsFreshAndPreservesModuleWork() async throws {
+        let f = try await Fixture()
+        defer { f.remove() }
+        let store = f.app.store, id = f.controller.moduleID
+        let original = try #require(f.controller.workspace.map)
+        let lecture = try #require(original.readings.keys.first)
+        let card = Card(front: "What is revenue?", back: "Sales income", verdict: .good)
+        _ = try await store.updateLecture(moduleID: id, lectureID: lecture) { $0.cards = [card] }
+        let now = Date()
+        let entry = try #require(try await store.studyCatalog(now: now, timeZone: .current).decks.first?.approvedCards.first)
+        let memory = try await store.gradeStudyCard(entry, rating: .good, eventID: UUID(), now: now,
+            answeringTime: 3, permitEarly: false, extraNewPerModule: 0, timeZone: .current)
+        let notes = try #require(try await store.changeNotes(moduleID: id, edits: [.init(text: "Short answers")],
+                                                            source: "You", evidence: [])?.notes)
+        let data = try Data(contentsOf: f.root.appendingPathComponent("FS1.pdf"))
+        let sheet = PracticeFile(name: "Worksheet", kind: .exercises,
+            questions: [.init(page: 1, text: "Explain the price", type: "Theory")],
+            pageCount: 1, digest: PromptBuilder.hash(data))
+        _ = try await store.addPractice([(sheet, data)], moduleID: id)
+        let topic = try #require(original.topics.first)
+        let skill = try #require(topic.parts.first)
+        let task = PracticeTask(source: sheet.name, title: skill.title, facts: "", parts: [
+            .init(skillID: skill.id, name: skill.title, prompt: "Explain", hint: "", solution: "Sales", field: .written)
+        ])
+        f.controller.workspace = try await store.changeWorkspace(id) { @Sendable value, _ in
+            var record = PracticeRecord()
+            record.tasks = [task]
+            try record.append(PracticeAttempt(sessionID: UUID(), scope: .topic(topic.id), task: task,
+                responses: [.init(answers: [.text("Sales")], verdict: .gotIt, helped: false)]))
+            value.practice = record
+        }
+        let practice = f.controller.workspace.practice
+        f.controller.delete(f.app)
+        try await settle(f.controller)
+        let providers = AIBackend.allCases.map { backend in
+            FakeAIProvider(responses: [
+                .init(content: "{}"),
+                .init(content: #"{"skills":[{"topic":"New map","part":"Read prices","pages":[1]}]}"#),
+                .init(content: #"{"matches":[{"question":1,"part":""}]}"#),
+                .init(content: #"{"topics":[],"parts":[]}"#)
+            ], backend: backend)
+        }
+        let app = AppModel(store: store, fixtureProviders: providers)
+        let controller = app.topics(id)
+        app.selection = .module(id)
+        try await app.reloadNow()
+        // Wait for the overview's sync to load the deletion from disk.
+        for _ in 0..<1000 where !controller.workspace.canRestoreMap { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(controller.workspace.canRestoreMap && !controller.generating)
+        let provider = try #require(providers.first { $0.backend == app.settings.backend })
+        #expect(await provider.requests.isEmpty)
+        controller.choose(app, excluding: [])
+        controller.choose(app, excluding: [])
+        try await settle(controller)
+        #expect(controller.error != nil && controller.workspace.map == nil && controller.workspace.canRestoreMap)
+        #expect(await provider.requests.count == 1)
+        controller.choose(app, excluding: [])
+        controller.choose(app, excluding: [])
+        try await settle(controller)
+        let reopened = LibraryStore(rootURL: store.rootURL)
+        let result = try await reopened.workspace(id)
+        #expect(controller.error == nil && result == controller.workspace)
+        #expect(result.map?.topics.first?.title == "New map" && !result.canRestoreMap)
+        #expect(await provider.requests.filter { $0.pdf != nil }.count == 2)
+        #expect(result.files == [sheet] && result.practice == practice)
+        #expect(try await reopened.practicePDF(moduleID: id, file: sheet) == data)
+        #expect(try await reopened.loadModule(moduleID: id).activeNotes == notes)
+        #expect(try await reopened.studyCatalog(now: now, timeZone: .current).decks.first?.approvedCards.first?.memory == memory)
+    }
+
     @Test func deleteStopAndUndoFromModule() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }

@@ -149,9 +149,10 @@ extension JobRunner {
                 if let exercise {
                     workspace = try await reviewExercises(exercise, moduleID: moduleID, backend: backend, model: model, freshImport: true) { _, _, _ in }
                 }
-                if state.hasMap || state.lectureID != nil {
+                // Only the first lecture starts a map automatically. Deletion waits for Undo or Regenerate.
+                if state.hasMap || (state.lectureID != nil && !workspace.canRestoreMap) {
                     let priorIDs = Set(workspace.map?.topics.map(\.id) ?? [])
-                    workspace = try await generateMap(moduleID, backend: backend, model: model) { _, _, _ in }
+                    workspace = try await generateMap(moduleID, backend: backend, model: model, automatic: state.hasMap) { _, _, _ in }
                     if let map = workspace.map, state.hasMap {
                         let matched = Set(map.evidence.filter { $0.fileID == id }.compactMap(\.partID))
                         let topics = map.topics.filter { !$0.hidden }
