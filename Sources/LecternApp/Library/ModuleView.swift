@@ -13,6 +13,7 @@ struct ModuleView: View {
         var proposalID: UUID?
     }
     @State private var lectureToRemove: Removal?
+    @State private var typeMenuID: UUID?
     @State private var asking = false
     @State private var askingAboutNotes = false
     @State private var notesFocus = 0
@@ -68,6 +69,32 @@ struct ModuleView: View {
 
     var body: some View {
         content
+        .overlayPreferenceValue(FileTypeAnchors.self) { anchors in
+            if let id = typeMenuID, let anchor = anchors[id],
+               let file = controller.workspace.files.first(where: { $0.id == id }) {
+                GeometryReader { proxy in
+                    let button = proxy[anchor]
+                    let height = proxy.size.height
+                    ZStack(alignment: .topTrailing) {
+                        Color.clear.contentShape(Rectangle()).onTapGesture { typeMenuID = nil }
+                        FileTypeMenu(current: file.kind) { type in
+                            typeMenuID = nil
+                            guard let type, type != .material(file.kind) else { return }
+                            asking = true
+                            controller.selectType(type, for: file, app: model)
+                        }
+                        .alignmentGuide(.top) { menu in
+                            let above = button.minY - 6 - menu.height
+                            return -(above >= 0 ? above : max(0, min(button.maxY + 6, height - menu.height)))
+                        }
+                        .padding(.trailing, proxy.size.width - button.maxX)
+                    }
+                }
+            }
+        }
+        .onChange(of: controller.working || controller.generating || archived || showingNotes) {
+            typeMenuID = nil
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
         .task {
             controller.sync(model, rows: allLectures, force: controller.workspace.map == nil)
@@ -175,7 +202,8 @@ struct ModuleView: View {
                             table
                             lectureArchive
                         }
-                        PracticeMaterialBox(moduleID: moduleID, controller: controller, archived: archived, onFileAction: { asking = true })
+                        PracticeMaterialBox(moduleID: moduleID, controller: controller, archived: archived,
+                                            onFileAction: { asking = true }, showTypes: { typeMenuID = $0 })
                             .frame(width: narrow ? nil : 316)
                     }
                 }

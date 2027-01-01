@@ -9,6 +9,7 @@ struct PracticeMaterialBox: View {
     private var workspace: ModuleWorkspace { controller.workspace }
     let archived: Bool
     var onFileAction: () -> Void = {}
+    var showTypes: (UUID) -> Void = { _ in }
     @State private var preview: PracticeFile?
     @State private var dropping: String?
     @State private var readingRowID = UUID()
@@ -101,32 +102,29 @@ struct PracticeMaterialBox: View {
                         .buttonStyle(.plain).accessibilityHint("Open PDF").help("Open PDF")
                 } else { rowLabel(item) }
                 if let file = item.file, !archived {
-                    Menu {
-                        Button { onFileAction(); controller.makeLecture(file, app: model) } label: {
-                            Text("Lecture")
-                            Text("You go through it and make cards")
-                        }
-                        ForEach(PracticeFile.Kind.allCases, id: \.self) { kind in
-                            Button { change(file, to: kind) } label: {
-                                Label(typeName(kind), systemImage: kind == file.kind ? "checkmark" : "")
-                                Text(typeDetail(kind))
-                            }
-                        }
-                        Divider()
-                        if file.interrupted {
-                            Button("Retry AI check") { onFileAction(); controller.retryReview(file, app: model) }
-                        }
-                        Button("Remove", role: .destructive) { change(file, to: nil) }
-                    } label: {
+                    let title = ModuleFileType.material(file.kind).title
+                    Button { showTypes(file.id) } label: {
                         HStack(spacing: 6) {
-                            Text(typeName(file.kind))
+                            Text(title)
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                         }.frame(width: 92)
                     }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
                     .buttonStyle(SecondaryButtonStyle(size: .sm)).fixedSize()
-                    .disabled(!canAdd).accessibilityLabel("Type of \(item.name): \(typeName(file.kind))")
+                    .disabled(!canAdd).accessibilityLabel("Type of \(item.name): \(title)")
+                    .anchorPreference(key: FileTypeAnchors.self, value: .bounds) { [file.id: $0] }
+                }
+            }
+            .contextMenu {
+                if let file = item.file, !archived {
+                    if file.interrupted {
+                        Button("Retry AI check") { onFileAction(); controller.retryReview(file, app: model) }
+                            .disabled(!canAdd)
+                    }
+                    Button("Remove", role: .destructive) {
+                        onFileAction()
+                        controller.changePractice(file, to: nil, app: model)
+                    }.disabled(!canAdd)
                 }
             }
         }
@@ -147,20 +145,6 @@ struct PracticeMaterialBox: View {
         guard canAdd else { return }
         onFileAction()
         controller.addFiles(urls, app: model)
-    }
-    private func change(_ file: PracticeFile, to kind: PracticeFile.Kind?) {
-        onFileAction()
-        controller.changePractice(file, to: kind, app: model)
-    }
-    private func typeName(_ kind: PracticeFile.Kind) -> String {
-        switch kind { case .exam: "Old exam"; case .exercises: "Exercises"; case .other: "Background" }
-    }
-    private func typeDetail(_ kind: PracticeFile.Kind) -> String {
-        switch kind {
-        case .exam: "Shows what comes up and how"
-        case .exercises: "You get the tasks in Practice"
-        case .other: "Summaries, mind maps, notes. Lectern reads them for you"
-        }
     }
 }
 

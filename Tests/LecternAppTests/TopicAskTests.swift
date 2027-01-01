@@ -378,6 +378,57 @@ struct TopicAskTests {
         #expect(cards.first { $0.card.id == event.id }?.memory == miss)
     }
 
+    @Test func otherFileTypesRouteToTheSelectedActionWithoutRecreatingADeletedMap() async throws {
+        let f = try await Fixture()
+        defer { f.remove() }
+        let store = f.app.store, id = f.controller.moduleID
+        let providers = AIBackend.allCases.map { backend in
+            FakeAIProvider(responses: [
+                .init(content: #"{"kind":"Other","questions":[],"notes":[{"page":1,"text":"Revenue summary"}]}"#),
+                // The student's explicit Lecture choice wins even if the classifier disagrees.
+                .init(content: #"{"kind":"Other","questions":[],"notes":[]}"#),
+                .init(content: #"{"notes":[],"guidance":"Use this lecture."}"#)
+            ], backend: backend)
+        }
+        let app = AppModel(store: store, fixtureProviders: providers)
+        let controller = app.topics(id)
+        let pdf = PDFDocument()
+        pdf.insert(PDFPage(), at: 0)
+        pdf.insert(PDFPage(), at: 1)
+        let data = try #require(pdf.dataRepresentation())
+        let file = PracticeFile(name: "Worksheet", kind: .exercises,
+            questions: [.init(page: 1, text: "Define revenue", type: "Theory")],
+            pageCount: 2, digest: PromptBuilder.hash(data))
+        controller.workspace = try await store.addPractice([(file, data)], moduleID: id)
+        controller.delete(app)
+        try await settle(controller)
+        try #require(controller.workspace.canRestoreMap)
+        #expect(ModuleFileType.choices.map(\.title) == ["Lecture", "Old exam", "Exercises", "Background"])
+        #expect(ModuleFileType.choices == [.lecture, .material(.exam), .material(.exercises), .material(.other)])
+        let before = controller.workspace
+        controller.selectType(.material(.exercises), for: file, app: app)
+        #expect(!controller.working && controller.workspace == before)
+        for kind in [PracticeFile.Kind.exam, .other, .exercises] {
+            let current = try #require(controller.workspace.files.first)
+            controller.selectType(.material(kind), for: current, app: app)
+            try await settle(controller)
+            let saved = try #require(try await store.workspace(id).files.first)
+            #expect(saved.kind == kind && saved.id == file.id)
+            #expect(saved.questions == (kind == .other ? [] : file.questions))
+            #expect(controller.practiceError == nil)
+        }
+        let current = try #require(controller.workspace.files.first)
+        controller.selectType(.lecture, for: current, app: app)
+        try await settle(controller)
+        #expect(controller.practiceError == nil)
+        let saved = try await store.workspace(id)
+        #expect(saved.files.isEmpty && saved.map == nil && saved.canRestoreMap)
+        #expect(saved.conversation.fileReceipts?["1"]?.items.first?.wasConverted == true)
+        #expect(app.lectureRows(in: id).contains { $0.id == file.id && $0.pageCount == 2 })
+        let provider = try #require(providers.first { $0.backend == app.settings.backend })
+        #expect(await provider.requests.count == 3)
+    }
+
     @Test func regenerateAfterFailureReadsFreshAndPreservesModuleWork() async throws {
         let f = try await Fixture()
         defer { f.remove() }
