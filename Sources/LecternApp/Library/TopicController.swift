@@ -34,6 +34,8 @@ import SwiftUI
     var generating = false
     var working = false
     var readingFile: FileReadingState?
+    var uploadBatch: UploadBatch?
+    var lectureUploadError: String?
     var fileTask: Task<Void, Never>?
     /// Keep imports attached to their module when the student navigates away.
     struct PracticeBatch {

@@ -2,8 +2,28 @@ import LecternCore
 import SwiftUI
 
 extension TopicController {
-    func addFiles(_ urls: [URL], app: AppModel, slot: Int? = nil) {
-        readFiles(urls.enumerated().map { .upload($0.element, slot: $0.offset == 0 ? slot : nil) }, app: app)
+    struct UploadBatch {
+        let items: [ModuleUpload]
+        var current = 0
+        var pending: ArraySlice<ModuleUpload> { items.dropFirst(current) }
+        var active: ModuleUpload? { pending.first }
+    }
+
+    var readingID: UUID? { readingFile?.fileID ?? uploadBatch?.active?.id }
+
+    func addFiles(_ urls: [URL], to destination: ModuleUpload.Destination, app: AppModel, slot: Int? = nil) {
+        guard !urls.isEmpty, !working, !generating, !app.isArchived(moduleID) else { return }
+        let occupied = Set((app.module(moduleID)?.lectureSlots ?? [:]).values)
+        var next = slot ?? 1
+        var seen = Set<URL>()
+        let items = urls.filter { seen.insert($0.standardizedFileURL).inserted }.map { url in
+            guard destination == .lecture else { return ModuleUpload(url, to: destination) }
+            while occupied.contains(next) { next += 1 }
+            defer { next += 1 }
+            return ModuleUpload(url, to: destination, slot: next)
+        }
+        uploadBatch = UploadBatch(items: items)
+        readFiles(items.map(ModuleFileInput.upload), app: app)
     }
 
     func makeLecture(_ file: PracticeFile, app: AppModel) {
@@ -18,35 +38,44 @@ extension TopicController {
         guard !files.isEmpty, !working, !generating, !app.isArchived(moduleID) else { return }
         working = true
         practiceError = nil
+        lectureUploadError = nil
         fileTask = Task {
-            defer { readingFile = nil; working = false; fileTask = nil }
+            defer { readingFile = nil; uploadBatch = nil; working = false; fileTask = nil }
             do {
-                workspace = try await app.runner.readModuleFiles(files, moduleID: moduleID, backend: app.settings.backend,
-                                                                  model: app.settings.selectedModel) { state, workspace in
+                workspace = try await app.runner.readModuleFiles(
+                    files, moduleID: moduleID, backend: app.settings.backend, model: app.settings.selectedModel,
+                    willStart: { index in await self.startFile(index) }
+                ) { state, workspace in
                     await self.showFile(state, workspace: workspace, app: app)
                 }
             } catch {
-                practiceError = Task.isCancelled ? "Reading stopped. Completed imports are still available." : error.localizedDescription
+                let message = Task.isCancelled ? "Reading stopped. Completed imports are still available." : error.localizedDescription
+                if uploadBatch?.active?.destination == .lecture { lectureUploadError = message }
+                else { practiceError = message }
                 if let saved = try? await app.store.workspace(moduleID) { workspace = saved }
             }
-            try? await app.reloadNow()
+            // Reload even after Stop. The last file may have been saved before its AI work finished.
+            await Task { try? await app.reloadNow() }.value
         }
+    }
+
+    private func startFile(_ index: Int) {
+        readingFile = nil
+        uploadBatch?.current = index
     }
 
     private func showFile(_ state: FileReadingState, workspace: ModuleWorkspace, app: AppModel) async {
         readingFile = state
         self.workspace = workspace
-        if let id = state.lectureID {
+        if state.classification != nil && state.comparison == nil && (state.lectureID != nil || uploadBatch == nil) {
             try? await app.reloadNow()
-            if !state.hasMap && app.selection == .module(moduleID) {
-                app.openLecture(LectureRef(moduleID: moduleID, lectureID: id), mode: nil)
-            }
         }
     }
 }
 
 struct FileReadingBlock: View {
     let state: FileReadingState
+    let batch: TopicController.UploadBatch?
     var body: some View {
         let reading = state.classification == nil
         let comparing = state.hasMap && state.comparison == nil
@@ -56,7 +85,8 @@ struct FileReadingBlock: View {
                                        result: state.classification, isComplete: !reading)] +
             (state.hasMap ? [ModuleReadingStep(title: "Comparing with your topics", result: state.comparison, isComplete: !comparing)] : []) +
             [ModuleReadingStep(title: "Checking what Lectern knows")]
-        ModuleWorkingBlock(kind: kind, title: "Reading " + state.name, detail: "Step \(current + 1) of \(steps.count)",
+        let position = batch.flatMap { $0.items.count > 1 ? "File \($0.current + 1) of \($0.items.count) · " : nil } ?? ""
+        ModuleWorkingBlock(kind: kind, title: "Reading " + state.name, detail: position + "Step \(current + 1) of \(steps.count)",
                            steps: steps, currentStep: current)
             .id(state.name + String(current))
     }

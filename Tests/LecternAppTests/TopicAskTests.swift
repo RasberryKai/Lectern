@@ -385,8 +385,7 @@ struct TopicAskTests {
         let providers = AIBackend.allCases.map { backend in
             FakeAIProvider(responses: [
                 .init(content: #"{"kind":"Other","questions":[],"notes":[{"page":1,"text":"Revenue summary"}]}"#),
-                // The student's explicit Lecture choice wins even if the classifier disagrees.
-                .init(content: #"{"kind":"Other","questions":[],"notes":[]}"#),
+                // Explicit conversion to Lecture skips classification and proceeds directly to guidance.
                 .init(content: #"{"notes":[],"guidance":"Use this lecture."}"#)
             ], backend: backend)
         }
@@ -426,7 +425,8 @@ struct TopicAskTests {
         #expect(saved.conversation.fileReceipts?["1"]?.items.first?.wasConverted == true)
         #expect(app.lectureRows(in: id).contains { $0.id == file.id && $0.pageCount == 2 })
         let provider = try #require(providers.first { $0.backend == app.settings.backend })
-        #expect(await provider.requests.count == 3)
+        #expect(await provider.requests.count == 2)
+        #expect(await provider.requests.last?.outputSchemaOverride?.contains("guidance") == true)
     }
 
     @Test func regenerateAfterFailureReadsFreshAndPreservesModuleWork() async throws {

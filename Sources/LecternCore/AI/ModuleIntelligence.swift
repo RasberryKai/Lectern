@@ -312,6 +312,10 @@ extension JobRunner {
         """
         let result = try await moduleRequest(PracticeIndex.self, backend: backend, model: model,
                                        prompt: prompt, moduleID: moduleID, schema: choices, pdf: pdf, onStart: onStart)
+        // Some providers ignore the schema. A deck dropped in Other files needs a real page index.
+        if result.isLecture && !includeLectures && kind == nil {
+            return try await practiceIndex(pdf, backend: backend, model: model, kind: .other, moduleID: moduleID, onStart: onStart)
+        }
         guard includeLectures || !result.isLecture, kind == nil || result.kind == kind else {
             throw AIError.invalidResponse("Unexpected file type.")
         }

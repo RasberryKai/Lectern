@@ -12,9 +12,7 @@ struct PracticeMaterialBox: View {
     var showTypes: (UUID) -> Void = { _ in }
     @State private var preview: PracticeFile?
     @State private var dropping: String?
-    @State private var readingRowID = UUID()
     private var canAdd: Bool { !archived && !controller.working && !controller.generating }
-    private var readingHere: Bool { controller.readingFile?.lectureID == nil && controller.readingFile != nil }
     private var empty: Bool { rows.isEmpty }
 
     var body: some View {
@@ -50,9 +48,9 @@ struct PracticeMaterialBox: View {
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
             .overlay(RoundedRectangle(cornerRadius: Radius.l)
                 .strokeBorder(empty ? Theme.borderStrong : Theme.border, style: StrokeStyle(lineWidth: 1, dash: empty ? [4, 3] : [])))
-            .onDrop(of: [.fileURL], delegate: PracticeDropDelegate(dropping: $dropping, enabled: canAdd, perform: add))
             if let error = controller.practiceError { Text(error).font(Theme.body).foregroundStyle(Theme.bad) }
         }
+        .onDrop(of: [.fileURL], delegate: PracticeDropDelegate(dropping: $dropping, enabled: canAdd, perform: add))
         .sheet(item: $preview) { file in PracticePDFWindow(controller: controller, selection: file.id) }
         .task(id: moduleID) { controller.sync(model, rows: model.lectureRows(in: moduleID)) }
     }
@@ -70,12 +68,17 @@ struct PracticeMaterialBox: View {
             let type = file.kind == .exam ? "question" : "task"
             let count = file.kind == .other ? Format.count(file.pageCount, "page") : Format.count(file.questions.count, type)
             return MaterialRow(id: file.id, name: file.name, detail: count,
-                               file: file, reading: controller.reclassifying == file.id || controller.formatting == file.id || controller.readingFile?.fileID == file.id)
+                               file: file, reading: controller.reclassifying == file.id || controller.formatting == file.id || controller.readingID == file.id)
         }
         var result = workspace.files.map(saved)
-        if readingHere, let reading = controller.readingFile, !result.contains(where: { $0.id == reading.fileID }) {
-            // Classification has not happened: no type may be shown yet.
-            result.insert(MaterialRow(id: readingRowID, name: reading.name, detail: "Reading…", file: nil, reading: true), at: 0)
+        if let batch = controller.uploadBatch, batch.active?.destination == .other {
+            // Saved rows stay at the front, followed by the remaining selection, then older files.
+            let ids = Set(batch.items.map(\.id))
+            let savedIDs = Set(workspace.files.map(\.id))
+            let pending = batch.pending.filter { !savedIDs.contains($0.id) }.map { item in
+                MaterialRow(id: item.id, name: item.name, detail: "Queued", file: nil, reading: item.id == batch.active?.id)
+            }
+            result.insert(contentsOf: pending, at: result.prefix { ids.contains($0.id) }.count)
         }
         if let batch = controller.practiceBatch {
             var remaining = Dictionary(uniqueKeysWithValues: workspace.files.map { ($0.id, $0) })
@@ -144,7 +147,7 @@ struct PracticeMaterialBox: View {
     private func add(_ urls: [URL]) {
         guard canAdd else { return }
         onFileAction()
-        controller.addFiles(urls, app: model)
+        controller.addFiles(urls, to: .other, app: model)
     }
 }
 

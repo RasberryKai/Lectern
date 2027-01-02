@@ -201,7 +201,7 @@ struct TopicAskPanel: View {
                             }
                         }
                     }
-                    if let state = controller.readingFile { FileReadingBlock(state: state) }
+                    if let state = controller.readingFile { FileReadingBlock(state: state, batch: controller.uploadBatch) }
                     else if controller.moduleActivity.current == .noting { NotingBlock() }
                     else if let hint { ChatWorkingIndicator(hint, module: overview) }
                     if let failure = controller.askFailure { banner(failure) }

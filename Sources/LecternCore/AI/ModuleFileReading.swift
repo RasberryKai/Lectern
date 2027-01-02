@@ -33,8 +33,26 @@ package struct FileReceipt: Identifiable, Equatable, Codable, Sendable {
     package var title: String { items.count == 1 ? "Read " + items[0].name : "Read \(items.count) files" }
 }
 
+package struct ModuleUpload: Identifiable, Sendable {
+    package enum Destination: Equatable, Sendable {
+        case lecture, other, automatic
+    }
+
+    package let id = UUID()
+    package let url: URL
+    package let destination: Destination
+    package let slot: Int?
+    package var name: String { url.deletingPathExtension().lastPathComponent }
+
+    package init(_ url: URL, to destination: Destination, slot: Int? = nil) {
+        self.url = url
+        self.destination = destination
+        self.slot = slot
+    }
+}
+
 package enum ModuleFileInput: Sendable {
-    case upload(URL, slot: Int?)
+    case upload(ModuleUpload)
     case toLecture(PracticeFile)
     case toOther(UUID, String, PracticeFile.Kind)
 }
@@ -61,6 +79,7 @@ private struct Findings: Decodable, Sendable {
 extension JobRunner {
     /// Each event exposes only completed work. A failed later step leaves the imported original accessible.
     package func readModuleFiles(_ inputs: [ModuleFileInput], moduleID: UUID, backend: AIBackend, model: String,
+        willStart: @Sendable (Int) async -> Void = { _ in },
         progress: @Sendable (FileReadingState, ModuleWorkspace) async -> Void) async throws -> ModuleWorkspace {
         var workspace = try await store.workspace(moduleID)
         guard workspace.conversation.questionPrompt == nil else { throw LibraryError.invalid("Answer or skip the open question first.") }
@@ -68,26 +87,38 @@ extension JobRunner {
         var additions = [(String, [String])]()
         var conflict: Findings.Conflict?
         var failures = [String]()
-        for input in inputs {
+        var previousFileID: UUID?
+        var importedDigests = Set<String>()
+        let module = try await store.loadModule(moduleID: moduleID)
+        // Hash existing slides only when the byte count matches an incoming PDF.
+        let slides = Dictionary(grouping: module.lectureSlots.keys.map {
+            store.sourceURL(moduleID: moduleID, lectureID: $0)
+        }) { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }
+        for (offset, input) in inputs.enumerated() {
             var name = ""
             do {
                 try Task.checkCancellation()
+                await willStart(offset)
                 let data: Data
+                var upload: ModuleUpload?
+                var destination: ModuleUpload.Destination
                 var forced: PracticeFile.Kind?
                 var source: PracticeFile?
                 var originalLecture: UUID?
-                var targetSlot: Int?
                 switch input {
-                case .upload(let url, let slot):
-                    name = url.deletingPathExtension().lastPathComponent
-                    data = try practiceData(url)
-                    targetSlot = slot
+                case .upload(let item):
+                    upload = item
+                    destination = item.destination
+                    name = item.name
+                    data = try practiceData(item.url)
                 case .toLecture(let file):
                     name = file.name
+                    destination = .lecture
                     source = file
                     data = try await store.practicePDF(moduleID: moduleID, file: file)
                 case .toOther(let id, let title, let kind):
                     name = title
+                    destination = .other
                     forced = kind
                     originalLecture = id
                     data = try Data(contentsOf: store.sourceURL(moduleID: moduleID, lectureID: id))
@@ -96,36 +127,40 @@ extension JobRunner {
                     throw AIError.slideRead("Choose a readable PDF.")
                 }
                 let digest = PromptBuilder.hash(data)
-                if source == nil && workspace.files.contains(where: { $0.digest == digest }) {
+                if upload != nil && (importedDigests.contains(digest) || workspace.files.contains { $0.digest == digest }
+                    || slides[data.count, default: []].contains { (try? LibraryLayout.assetHash($0)) == "sha256:" + digest }) {
                     throw LibraryError.invalid("This file is already in the module.")
                 }
                 var state = FileReadingState(name: name, pages: pdf.pageCount, landscape: rect.width > rect.height, hasMap: workspace.map != nil)
-                state.fileID = source?.id
+                state.fileID = upload?.id ?? source?.id ?? originalLecture
                 await progress(state, workspace)
-                let index = try await practiceIndex(data, backend: backend, model: model, kind: forced, moduleID: moduleID,
-                                                     includeLectures: forced == nil, onStart: {})
+                // A lecture needs no practice index. Only the module background accepts either type.
+                let index = destination == .lecture ? nil : try await practiceIndex(
+                    data, backend: backend, model: model, kind: forced, moduleID: moduleID,
+                    includeLectures: destination == .automatic, onStart: {})
                 try Task.checkCancellation()
                 let id: UUID
                 let label: String
                 var exercise: PracticeFile?
-                if index.isLecture || source != nil {
+                if destination == .lecture || (destination == .automatic && index?.isLecture == true) {
                     let lecture: Lecture
                     if let source {
                         lecture = try await store.convertToLecture(moduleID: moduleID, file: source)
                     } else {
-                        var fresh = Lecture(moduleID: moduleID, name: name, sourceFilename: name + ".pdf", pageCount: pdf.pageCount)
+                        var fresh = Lecture(id: upload?.id ?? UUID(), moduleID: moduleID, name: name, sourceFilename: name + ".pdf", pageCount: pdf.pageCount)
                         fresh.pdfParts = [.init(filename: name + ".pdf", pageCount: pdf.pageCount)]
                         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
                         try data.write(to: temporary, options: .atomic)
                         defer { try? FileManager.default.removeItem(at: temporary) }
-                        lecture = try await store.createLecture(fresh, sourceURL: temporary, slot: targetSlot)
+                        lecture = try await store.createLecture(fresh, sourceURL: temporary, slot: upload?.slot)
                     }
                     id = lecture.id
                     state.lectureID = id
                     label = "Lecture · \(pdf.pageCount) pages"
                     workspace = try await store.workspace(moduleID)
                 } else {
-                    let key = workspace.fileConversions?.first { $0.value.lectureID == originalLecture }?.key ?? UUID()
+                    guard let index else { throw AIError.invalidResponse("Missing file index.") }
+                    let key = upload?.id ?? workspace.fileConversions?.first { $0.value.lectureID == originalLecture }?.key ?? UUID()
                     let file = PracticeFile(id: key, name: name, kind: index.kind, questions: index.kind == .other ? [] : index.questions,
                                             pageCount: pdf.pageCount, digest: digest, notes: index.kind == .other ? index.notes : nil,
                                             layouts: index.layouts, review: index.kind == .exercises ? .init() : nil)
@@ -138,8 +173,12 @@ extension JobRunner {
                     }
                     if let originalLecture {
                         workspace = try await store.convertToOther(moduleID: moduleID, lectureID: originalLecture, file: file)
-                    } else { workspace = try await store.addPractice([(file, data)], moduleID: moduleID) }
+                    } else {
+                        workspace = try await store.addPractice([(file, data)], moduleID: moduleID, after: previousFileID)
+                        previousFileID = id
+                    }
                 }
+                importedDigests.insert(digest)
                 state.fileID = id
                 state.classification = label
                 batch.items.append(.init(id: id, name: name, lecture: state.lectureID != nil, classification: label,
@@ -159,7 +198,7 @@ extension JobRunner {
                         if state.lectureID != nil {
                             let added = topics.filter { !priorIDs.contains($0.id) }
                             state.comparison = added.isEmpty ? "No new topics" : "New topics · " + added.map(\.title).joined(separator: ", ")
-                        } else if index.kind == .other {
+                        } else if index?.kind == .other {
                             let count = topics.count { topic in topic.parts.contains { $0.supportingPages.contains { $0.fileID == id } } }
                             state.comparison = "Background for \(count) topics. No new ones."
                         } else {
@@ -187,14 +226,15 @@ extension JobRunner {
                 additions.append((name, finding.notes.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }))
                 batch.items[last].guidance = finding.guidance
             } catch {
-                failures.append("\(name): \(error.localizedDescription)")
                 if Task.isCancelled { break }
+                failures.append("\(name): \(error.localizedDescription)")
             }
         }
         if !batch.items.isEmpty {
             workspace = try await store.finishUpload(moduleID, batch: batch, additions: additions,
                                                        question: conflict?.prompt(), conflictID: conflict?.noteID)
         }
+        try Task.checkCancellation()
         if !failures.isEmpty { throw LibraryError.invalid(failures.joined(separator: "\n")) }
         return workspace
     }
