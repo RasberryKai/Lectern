@@ -198,7 +198,7 @@ struct TopicMapScreen: View {
                     Text(level.label)
                     if let rating = progress.ratings[id] {
                         Text(rating, format: .percent.precision(.fractionLength(0))).monospacedDigit()
-                            .help("Average fill of visible skill circles. A skill becomes Solid after two good sessions. Assisted work doesn’t change the level.")
+                            .help("Average fill of visible skill circles. Solid means independent use in an unfamiliar multi-step problem. Assisted work doesn’t change the level.")
                     }
                 }
             }

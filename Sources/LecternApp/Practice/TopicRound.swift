@@ -70,7 +70,7 @@ import SwiftUI
     }
 
     // One fresh independent success covers a skill for this round. A later miss reopens it.
-    // Permanent levels still use the full session in PracticeRecord.
+    // Round coverage is independent of the saved mastery estimate.
     func needed(_ session: PracticeSession) -> [UUID] {
         var covered = initiallyCovered
         var eligible = skills
@@ -116,7 +116,13 @@ import SwiftUI
             if left == 0 { stop(.complete); session.end() }
             return
         }
-        if let request, !weak.contains(request.target) { stop(.idle) }
+        if let request {
+            // A newly confirmed embedded step can invalidate an unseen follow-up too.
+            let changed = session.finished.dropFirst(count).contains {
+                PracticeRecord.results([$0])[request.target] != nil
+            }
+            if (changed && request.pending == nil) || !weak.contains(request.target) { stop(.idle) }
+        }
         if stage.interrupted { return }
         if let held, let request, let baseline, left == 0 {
             let id = token

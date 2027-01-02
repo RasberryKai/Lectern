@@ -16,6 +16,7 @@ struct PracticeScreen: View {
 
     @State private var showingSkills = false
     @State private var caseOpen = false
+    @State private var skillHeight: CGFloat = 48
 
     private func prepareExercise() {
         guard app.settingsLoaded, let item = session.current, session.feedback == nil else { return }
@@ -88,6 +89,11 @@ struct PracticeScreen: View {
                     select: select, perform: { action, item in advance(item, action: action) })
             })
             .onChange(of: session.current?.key, initial: true) { prepareExercise() }
+            .onChange(of: app.module(controller.moduleID)?.aiNotes) {
+                session.refreshPreferences()
+                prepareExercise()
+                drive()
+            }
             .onChange(of: app.settingsLoaded) { prepareExercise() }
             .onChange(of: app.settings) {
                 session.cancelGrading()
@@ -158,13 +164,18 @@ struct PracticeScreen: View {
         session.selectPart(index)
     }
 
+    private func save(_ attempt: PracticeAttempt) async throws {
+        try await session.save(attempt, controller: controller, store: app.store,
+                               assessor: .init(runner: app.runner, backend: app.settings.backend, model: app.settings.selectedModel))
+    }
+
     private func leave(ending: Bool) {
         guard let item = session.current else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
         session.cancelGrading()
         Task {
             guard session.isCurrent(item) else { return }
-            await session.leaveQuestion(ending: ending) { try await session.save($0, controller: controller, store: app.store) }
+            await session.leaveQuestion(ending: ending, save: save)
         }
     }
 
@@ -285,9 +296,13 @@ struct PracticeScreen: View {
             }.padding(.horizontal, -26)
             if let error = session.error { Text(error).foregroundStyle(Theme.bad) }
             if let result = session.result, result != .unassessed || session.linked(item).count > 1 {
-                let count = result == .unassessed ? session.linked(item).count : session.picks(item).count
-                ScrollView { PracticeSkillChoices(session: session, item: item) }
-                    .scrollBounceBehavior(.basedOnSize).frame(height: min(132, max(26, CGFloat(count * 38 - 8))))
+                // Let wrapped topic names and feedback determine the height. Only long
+                // lists need a separate scroll area, leaving room for the answer above.
+                ScrollView {
+                    PracticeSkillChoices(session: session, item: item)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { skillHeight = $0 }
+                }.scrollBounceBehavior(.basedOnSize).frame(height: min(188, skillHeight))
             }
             rule
             PracticeActions(session: session, item: item, check: { check(item, retry: $0) },
@@ -357,9 +372,9 @@ struct PracticeScreen: View {
         Task {
             guard session.isCurrent(item) else { return }
             if let action {
-                await session.perform(action, for: item) { try await session.save($0, controller: controller, store: app.store) }
+                await session.perform(action, for: item, save: save)
             } else {
-                await session.advance { try await session.save($0, controller: controller, store: app.store) }
+                await session.advance(save: save)
             }
         }
     }

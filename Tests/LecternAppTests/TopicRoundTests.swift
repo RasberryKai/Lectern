@@ -9,11 +9,13 @@ private actor PausedGenerator: AIProvider {
     var released = false
     let skill: UUID
     let source: Int
+    var allowedCalls = 1
+    func allowRedraft() { allowedCalls = 2 }
     init(skill: UUID, source: Int = 1) { self.skill = skill; self.source = source }
     func resume() { released = true }
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
         calls += 1
-        if calls > 1 { throw AIError.configuration("No more fixtures") }
+        if calls > allowedCalls { throw AIError.configuration("No more fixtures") }
         while !released { try await Task.sleep(for: .milliseconds(5)) }
         return .init(content: PracticeVariantTests.tiles(skill, source: source))
     }
@@ -96,6 +98,8 @@ private actor PausedGenerator: AIProvider {
             #expect(updated.revision == controller.workspace.revision)
             controller.workspace.takeExplanation(for: topic.id, from: updated)
         }
+        let redraft = ["early", "late", "explanation"].contains(path)
+        if redraft { await provider.allowRedraft() }
         if path == "early" || path == "mastered" {
             await provider.resume()
             try await until { round.stage == .ready }
@@ -126,14 +130,14 @@ private actor PausedGenerator: AIProvider {
         #expect(saved.practice?.attempts.count == (path == "skip" ? 1 : 2))
         #expect(saved.practice?.attempts == session.finished)
         #expect(session.variant?.matchedKey == nil)
-        #expect(await provider.calls == 1)
+        #expect(await provider.calls == (redraft ? 2 : 1))
         let generated = session.current?.task.id
         await session.skipEmptyQuestion()
         drive()
         try await until { round.stage == .failed }
         #expect(session.current == nil && generated != nil)
         #expect(try await store.workspace(module.id) == saved)
-        #expect(await provider.calls == 2)
+        #expect(await provider.calls == (redraft ? 3 : 2))
         round.stop()
     }
 
@@ -185,7 +189,7 @@ private actor PausedGenerator: AIProvider {
         #expect(session.variant?.coverage == skill.title && session.current?.part.prompt == original)
         #expect(session.variant?.rubrics?.count == (mixed ? 2 : 1))
         #expect(requests[0].prompt.contains("same or similar skills"))
-        #expect(requests[0].prompt.contains("same method with fresh inputs"))
+        #expect(requests[0].prompt.contains("vary the setting"))
         #expect(requests[0].prompt.contains("missed target skill"))
         #expect(!requests[0].prompt.contains("private wrong answer"))
         #expect(try await store.workspace(module.id).practice?.attempts == session.finished)
@@ -331,7 +335,7 @@ private actor PausedGenerator: AIProvider {
         #expect(session.ended && round.stage == .complete)
         let latest = try await LibraryStore(rootURL: root).workspace(lab.module.id)
         #expect(latest.practice?.attempts.count == 6 && latest.variants?.count == 5)
-        #expect(latest.practice?.goodSessions[lab.a] == 0)
+        #expect(latest.practice?.goodSessions[lab.a] == 1)
         #expect(VariantScope(module: lab.module, workspace: latest, catalog: PracticeCatalog(latest),
                             topicID: lab.topic.id, skillID: lab.a) == nil)
         #expect(await fake.requests.last?.prompt.hasPrefix("TOPIC ") == true)
@@ -401,7 +405,7 @@ private actor PausedGenerator: AIProvider {
         try await lab.confirm(session, [lab.b: .gotIt])
         lab.drive(session, job)
         #expect(round.stage == .complete && session.ended)
-        #expect(lab.controller.workspace.practice?.goodSessions == [lab.a: 1, lab.b: 0])
+        #expect(lab.controller.workspace.practice?.goodSessions == [lab.a: 1, lab.b: 1])
         let recap = PracticeRun(session: session)
         #expect(recap.rows.first { $0.id == lab.a }?.marks.count == 1)
         #expect(recap.rows.first { $0.id == lab.b }?.marks.count == 2)
@@ -413,10 +417,14 @@ private actor PausedGenerator: AIProvider {
         let lab = try await roundLab(root, mixed: true)
         let initial = try await lab.open()
         let sheet = try #require(initial.sheets.first)
-        try await lab.confirm(initial, [lab.a: .gotIt])
-        // Deliberately open the supplied sheet to establish a second independent session.
-        let manual = try PracticeSession.sheet(sheet, topicID: lab.topic.id, workspace: lab.controller.workspace)
-        try await lab.confirm(manual, [lab.a: .gotIt])
+        // Preserve a previously Solid legacy skill alongside an untested one.
+        let task = try #require(initial.current?.task)
+        for _ in 0..<2 {
+            let legacy = PracticeAttempt(sessionID: UUID(), scope: initial.scope, task: task,
+                                         responses: [.init(answers: [.text("Five")], verdict: .gotIt, helped: false)])
+            lab.controller.workspace = try await lab.store.savePracticeAttempt(legacy, moduleID: lab.module.id,
+                revision: lab.controller.workspace.revision, pilot: sheet)
+        }
         let session = try await lab.open()
         let round = try #require(session.round)
         #expect(round.needed(session) == [lab.b])
@@ -472,5 +480,48 @@ private actor PausedGenerator: AIProvider {
         #expect(await retry.requests.count == 1)
         #expect(lab.controller.workspace.variants?.count == 1)
         #expect(lab.controller.workspace.practice?.attempts == session.finished)
+    }
+}
+
+extension TopicRoundTests {
+    @Test(arguments: ["embeddedSuccess", "embeddedMiss", "unrelated"])
+    func valuationWhileWACCIsPrewarming(_ path: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lab = try await roundLab(root, mixed: true)
+        lab.controller.workspace = try await lab.store.changeWorkspace(lab.module.id) { @Sendable workspace, _ in
+            workspace.map?.contents.topics[0].parts[0].title = "Value a business"
+            workspace.map?.contents.topics[0].parts[1].title = "Compute WACC"
+        }
+        let session = try await lab.open()
+        let round = try #require(session.round)
+        defer { round.stop() }
+        func exercise(_ name: String) -> AIResponse {
+            .init(content: #"{"skill":"\#(lab.b)","question":"\#(name) Compute the cost of capital.","key":{"kind":"written","value":""},"sources":[1],"solution":"Weight debt and equity by their market proportions.","rubrics":[{"skill":"\#(lab.b)","step":"cost of capital","criterion":"Use appropriate weights for debt and equity.","source":1}]}"#)
+        }
+        let provider = FakeAIProvider(responses: [exercise("Pending drill."), exercise("Updated exercise.")])
+        let runner = JobRunner(store: lab.store, providers: [provider])
+        lab.drive(session, runner)
+        try await until { round.stage == .ready }
+        #expect(round.target == lab.b && lab.controller.workspace.variants == nil)
+        let active = try #require(session.current)
+        #expect(active.part.skillID == lab.a)
+        var verdicts = [lab.a: PracticeVerdict.gotIt]
+        if path != "unrelated" { verdicts[lab.b] = path == "embeddedSuccess" ? .gotIt : .missed }
+        try await lab.confirm(session, verdicts)
+        lab.drive(session, runner)
+        if path == "embeddedSuccess" {
+            #expect(round.stage == .complete && session.ended)
+            #expect(lab.controller.workspace.variants == nil)
+            #expect(await provider.requests.count == 1)
+        } else {
+            try await until { session.variant != nil }
+            let shown = try #require(session.current)
+            #expect(shown.part.prompt.hasPrefix(path == "unrelated" ? "Pending drill." : "Updated exercise."))
+            #expect(await provider.requests.count == (path == "unrelated" ? 1 : 2))
+            lab.drive(session, runner)
+            #expect(session.current?.task == shown.task)
+            #expect(lab.controller.workspace.variants?.count == 1)
+        }
     }
 }

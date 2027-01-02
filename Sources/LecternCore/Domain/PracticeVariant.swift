@@ -130,7 +130,9 @@ package struct VariantScope: Sendable {
             }
         }
         guard !refs.isEmpty else { return nil }
-        let names = Dictionary(uniqueKeysWithValues: topic.visibleSkills.map { ($0.id, $0.title) })
+        // Source and target eligibility stay scoped. Supporting steps may belong to another topic.
+        let names = Dictionary(catalog.topics.flatMap(\.visibleSkills).map { ($0.id, $0.title) },
+                               uniquingKeysWith: { first, _ in first })
         candidates = names
         let history = (workspace.variants ?? []).filter { $0.topicID == topicID && $0.skillID == skillID }
         // A lecture moving to another slot can change its allowed exam format.
@@ -174,6 +176,11 @@ extension LibraryStore {
             allowed.takeExplanation(for: topic.id, from: latest)
         }
         if let verdict {
+            // An unshown draft is valid across unrelated work only. A resumed exercise
+            // has already been shown, so its original question must remain intact.
+            if scope.pending == nil, PracticeRecord.results([verdict])[scope.target] != nil {
+                throw LectureError.staleSnapshot
+            }
             guard let saved = latest.practice?.attempts, saved.last == verdict,
                   Array(saved.dropLast()) == (baseline.practice?.attempts ?? []),
                   latest.practice?.tasks == (baseline.practice?.tasks ?? []) else { throw LectureError.staleSnapshot }

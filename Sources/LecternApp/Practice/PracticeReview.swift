@@ -43,11 +43,17 @@ extension PracticeSession {
         return [(item.part.skillID, grade)]
     }
 
+    func role(_ skill: UUID, for item: Item) -> PracticeRole {
+        review?.rows.first { $0.skillID == skill }?.role ??
+            (skill == (variant?.skillID ?? item.part.skillID) ? .primary : .embedded)
+    }
+
     func offersPartial(_ skill: UUID) -> Bool {
         review?.rows.contains { $0.skillID == skill && $0.proposal == .partly } == true
     }
 
     func choose(_ grade: PracticeVerdict, skill: UUID) {
+        guard !saving else { return }
         if let index = review?.rows.firstIndex(where: { $0.skillID == skill }) {
             review?.rows[index].verdict = grade
         } else { verdict = grade }
@@ -111,6 +117,19 @@ struct PracticeReview: View {
     }
 }
 
+struct PracticeSkillLabel: View {
+    let row: PracticeRun.Row
+    let role: PracticeRole
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            PracticeText(row.name).font(Theme.heading(14, weight: .medium))
+            Text("\(role == .primary ? "Primary" : "Embedded") · \(row.topic)")
+                .font(Theme.small).foregroundStyle(Theme.quiet)
+        }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct PracticeSkillChoices: View {
     @Bindable var session: PracticeSession
     let item: PracticeSession.Item
@@ -146,9 +165,12 @@ struct PracticeSkillChoices: View {
                 ForEach(picks, id: \.0) { id, chosen in
                     if let row = run.rows.first(where: { $0.id == id }) {
                         HStack(spacing: 10) {
-                            PracticeText(row.name).font(Theme.heading(14, weight: .medium))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            PracticeLevelChange(row: row, proposed: true)
+                            PracticeSkillLabel(row: row, role: session.role(id, for: item))
+                            if let reason = session.review?.rows.first(where: { $0.skillID == id && $0.proposal == chosen })?.reason,
+                               !reason.isEmpty {
+                                PracticeText(reason, feedback: true).font(Theme.small)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             if picks.count > 1 || session.offersPartial(id) {
                                 let options: [PracticeVerdict] = session.offersPartial(id) ? [.gotIt, .partly, .missed] : [.gotIt, .missed]
                                 HStack(spacing: 6) {

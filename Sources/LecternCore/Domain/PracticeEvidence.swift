@@ -18,6 +18,10 @@ package struct PracticeRubric: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+package enum PracticeRole: String, Codable, Sendable {
+    case primary, embedded
+}
+
 package struct PracticeObservation: Codable, Equatable, Sendable, Identifiable {
     package let id: String
     package let skillID: UUID
@@ -25,6 +29,33 @@ package struct PracticeObservation: Codable, Equatable, Sendable, Identifiable {
     package let proposal: PracticeVerdict?
     package let quote, reason: String
     package let carried: Bool
+    package var role: PracticeRole?
+    package var transfer: Bool?
+    package var observation: String?
+
+    /// Never reuse a rejected diagnosis, its quote or a worked answer.
+    package func confirmed(primary: UUID) -> Self {
+        var row = PracticeObservation(id: id, skillID: skillID, verdict: verdict)
+        guard let verdict else { return row }
+        row.transfer = transfer == true && verdict == .gotIt
+        row.role = role ?? (skillID == primary ? .primary : .embedded)
+        if proposal == verdict, !reason.isEmpty {
+            row.observation = String(reason.prefix(240))
+        } else {
+            row.observation = proposal == nil ? "Confirmed \(verdict.rawValue)." : "Student corrected verdict to \(verdict.rawValue)."
+        }
+        return row
+    }
+
+    private init(id: String, skillID: UUID, verdict: PracticeVerdict?) {
+        self.id = id
+        self.skillID = skillID
+        self.verdict = verdict
+        proposal = nil
+        quote = ""
+        reason = ""
+        carried = false
+    }
 
     package init(_ rubric: PracticeRubric, proposed: PracticeVerdict? = nil,
                  quote: String = "", reason: String = "", carried: Bool = false) {
@@ -76,7 +107,7 @@ extension PracticeAttempt.Response {
         }
     }
 
-    func valid(for part: PracticeTask.Part) -> Bool {
+    func valid(for part: PracticeTask.Part, task: UUID? = nil, index: Int = 0, visible: Set<UUID> = []) -> Bool {
         if part.locallyKeyed {
             // Only the confirmed choice is persisted. A skipped part has no observations.
             guard hasWork else { return observations == nil && unassessed == true }
@@ -97,7 +128,13 @@ extension PracticeAttempt.Response {
         guard let observations else { return true } // Original worksheet and local-key response format.
         guard case .written = part.field else { return observations.isEmpty && part.rubrics == nil }
         let rubrics = part.rubrics ?? []
-        guard observations.count == rubrics.count else { return false }
+        guard observations.count >= rubrics.count,
+              Set(observations.map(\.skillID)).count == observations.count else { return false }
+        for row in observations.dropFirst(rubrics.count) {
+            guard let task, visible.contains(row.skillID), row.id == "\(task)/\(index)/\(row.skillID)",
+                  row.verdict != nil, row.proposal == nil, !helped, submittedText != nil,
+                  row.quote.isEmpty, row.reason.isEmpty, !row.carried else { return false }
+        }
         return zip(observations, rubrics).allSatisfy { row, rubric in
             guard row.id == rubric.id, row.skillID == rubric.skillID,
                   row.proposal != .partly,

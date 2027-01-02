@@ -15,7 +15,7 @@ package enum PracticePrompt: String, CaseIterable, Sendable {
         switch self {
         case .generation:
             """
-            Create a different self-contained exercise on the same or similar skills, with a worked solution and rubric. Follow the module’s methods, language and exam priorities. Ground every required step in the numbered sources. Match the difficulty of the work being practised.
+            Create a different self-contained exercise on the same or similar skills, with a worked solution and rubric. Follow the module’s methods, language and exam priorities. Ground every required step in the numbered sources. Choose difficulty from the confirmed work and the module’s exam scope.
 
             For a single skill, especially after a miss, keep the method and choose fresh inputs that require a new solution. For combined skills, consider changing what is given or what must be inferred. Ask for intermediate results so each step can be assessed independently, even if an earlier value was wrong. Avoid giving away the answer.
 

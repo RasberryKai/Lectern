@@ -112,7 +112,11 @@ struct PracticeActions: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if session.previouslyConfirmed {
+            if session.saving {
+                CheckingBar()
+                Text("Saving your practice…").foregroundStyle(Theme.quiet)
+                Spacer()
+            } else if session.previouslyConfirmed {
                 Text("Previously confirmed").foregroundStyle(Theme.quiet)
                 Spacer(minLength: 0)
                 Button("Continue", action: primary).buttonStyle(PrimaryButtonStyle(size: .lg))

@@ -16,7 +16,7 @@ struct SkillMasteryRing: View {
 }
 
 /// The same projection drives the proposed change, run popover and final recap.
-/// Each skill can move only once, even across multiple tasks in this session.
+/// Only saved assessments can change a level. Proposals display the current level.
 struct PracticeRun {
     struct Mark {
         let part: String
@@ -30,27 +30,26 @@ struct PracticeRun {
         let before: PracticeLevel
         var marks: [Mark] = []
 
-        var after: PracticeLevel {
-            if marks.contains(where: { $0.grade == .missed }) {
-                return before == .solid ? .shaky : .notYet
-            }
-            if marks.contains(where: { $0.retry || $0.grade == .partly }) { return before }
-            return before == .notYet ? .shaky : .solid
-        }
+        let after: PracticeLevel
+        let topic: String
+        var role: PracticeRole
         var order: Int { after == before ? 2 : after.rawValue < before.rawValue ? 0 : 1 }
     }
 
     let rows: [Row]
 
     init(session: PracticeSession, proposing: Bool = false) {
-        let skills = session.topics.flatMap(\.visibleSkills)
         var items = [Row]()
-        func add(_ id: UUID, _ grade: PracticeVerdict, _ part: String, _ retry: Bool) {
-            guard let skill = skills.first(where: { $0.id == id }) else { return }
+        func add(_ id: UUID, _ grade: PracticeVerdict, _ part: String, _ retry: Bool, _ role: PracticeRole) {
+            guard let topic = session.moduleTopics.first(where: { $0.visibleSkills.contains { $0.id == id } }),
+                  let skill = topic.visibleSkills.first(where: { $0.id == id }) else { return }
             if !items.contains(where: { $0.id == id }) {
-                items.append(Row(id: id, name: skill.title, before: session.before.mastery(for: id).level))
+                items.append(Row(id: id, name: skill.title, before: session.before.mastery(for: id).level,
+                                 after: (session.progress ?? session.before).mastery(for: id).level,
+                                 topic: topic.title, role: role))
             }
             if let index = items.firstIndex(where: { $0.id == id }) {
+                if role == .primary { items[index].role = .primary }
                 items[index].marks.append(.init(part: part, grade: grade, retry: retry))
             }
         }
@@ -59,9 +58,9 @@ struct PracticeRun {
             let part = Self.part(task, index)
             if let observations = response.observations {
                 for row in observations {
-                    if let grade = row.verdict { add(row.skillID, grade, part, response.retried == true) }
+                    if let grade = row.verdict { add(row.skillID, grade, part, response.retried == true, row.role ?? .primary) }
                 }
-            } else { add(task.parts[index].skillID, response.verdict, part, response.retried == true) }
+            } else { add(task.parts[index].skillID, response.verdict, part, response.retried == true, .primary) }
         }
         for attempt in session.finished {
             guard let task = session.tasks.first(where: { $0.id == attempt.taskID }) else { continue }
@@ -72,7 +71,7 @@ struct PracticeRun {
                 if let response = session.responses[index] { collect(response, item.task, index) }
             }
             for (id, grade) in session.picks(item) where proposing {
-                add(id, grade, Self.part(item.task, item.index), session.isRetry(item))
+                add(id, grade, Self.part(item.task, item.index), session.isRetry(item), session.role(id, for: item))
             }
         }
         rows = items.sorted { $0.order < $1.order }
@@ -93,12 +92,9 @@ struct PracticeRun {
 
 struct PracticeLevelChange: View {
     let row: PracticeRun.Row
-    var proposed = false
-
     var body: some View {
-        let miss = proposed && row.marks.last?.grade == .gotIt ? row.marks.dropLast().first { $0.grade == .missed } : nil
         HStack(spacing: 8) {
-            if row.before != row.after && miss == nil {
+            if row.before != row.after {
                 PracticeRing(level: row.before, size: 16)
                 Text(row.before.label).foregroundStyle(Theme.quiet)
                 Image(systemName: row.order == 1 ? "arrow.up" : "arrow.down")
@@ -107,8 +103,7 @@ struct PracticeLevelChange: View {
                 Text(row.after.label).fontWeight(.semibold)
             } else {
                 PracticeRing(level: row.after, size: 16)
-                Text(miss.map { row.after.label + ($0.part.isEmpty ? ", missed earlier" : ", missed in " + $0.part) }
-                     ?? "Stays at \(row.after.label)").foregroundStyle(Theme.quiet)
+                Text("Stays at \(row.after.label)").foregroundStyle(Theme.quiet)
             }
         }.font(Theme.heading(14, weight: .regular)).fixedSize()
             .accessibilityElement(children: .ignore)
@@ -123,8 +118,7 @@ struct PracticeRunList: View {
             ForEach(run.rows) { row in
                 if row.id != run.rows.first?.id { Rectangle().fill(Theme.border).frame(height: 1) }
                 HStack(spacing: 16) {
-                    PracticeText(row.name).font(Theme.heading(14, weight: .medium))
-                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    PracticeSkillLabel(row: row, role: row.role)
                     let parts = row.marks.filter { !$0.part.isEmpty }
                     if !parts.isEmpty {
                         ScrollView(.horizontal) {
@@ -162,12 +156,12 @@ struct PracticeSummary: View {
         VStack(alignment: .leading, spacing: 22) {
             Text(run.title).font(Theme.heading(26)).tracking(-0.52)
             if session.round?.stage == .complete, !session.isModule {
-                Text("Round complete. A skill becomes Solid after two good sessions.")
+                Text("Round complete. Solid means independent use in an unfamiliar multi-step problem.")
                     .font(Theme.body).foregroundStyle(Theme.quiet)
             }
-            ForEach(session.topics) { topic in
+            ForEach(session.moduleTopics) { topic in
                 let ids = topic.visibleSkills.map(\.id)
-                if !ids.isEmpty && (session.topics.count == 1 || run.rows.contains(where: { ids.contains($0.id) })) {
+                if !ids.isEmpty && (session.scope == .topic(topic.id) || run.rows.contains(where: { ids.contains($0.id) })) {
                     let was = ids.filter { session.before.mastery(for: $0).level == .solid }.count
                     let solid = ids.filter { progress.mastery(for: $0).level == .solid }.count
                     VStack(spacing: 10) {

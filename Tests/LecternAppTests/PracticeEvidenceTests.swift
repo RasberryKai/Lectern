@@ -214,7 +214,14 @@ private actor DelayedGrade: AIProvider {
             let root = fixture.appendingPathComponent("Library")
             try #require(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
             let parts = ProcessInfo.processInfo.environment["LECTERN_MULTIPART_QA"]
-            _ = try await lab(root, multipart: parts == "1" || parts == "4", fourParts: parts == "4")
+            let fixtureLab = try await lab(root, multipart: parts == "1" || parts == "4", fourParts: parts == "4")
+            if ProcessInfo.processInfo.environment["LECTERN_MASTERY_QA"] == "1" {
+                let other = TopicMap.Topic(title: "Sales planning", parts: [volume])
+                _ = try await fixtureLab.store.changeWorkspace(fixtureLab.module.id) { @Sendable workspace, _ in
+                    workspace.map?.contents.topics[0].parts.remove(at: 1)
+                    workspace.map?.contents.topics.append(other)
+                }
+            }
             try Data(margin.id.uuidString.utf8).write(to: root.appendingPathComponent("lectern-format-target"))
             try Data().write(to: root.appendingPathComponent("lectern-ask-fixture"))
             return
@@ -260,7 +267,7 @@ private actor DelayedGrade: AIProvider {
         let after = PracticeProgress(workspace: reopened)
         #expect(after.ratings[lab.topic.id] == 1.0 / 6)
         #expect(PracticeProgress(workspace: initial).mastery(for: margin.id).label == "Untested")
-        #expect(after.mastery(for: margin.id).level == .notYet && after.mastery(for: margin.id).label == "Missed")
+        #expect(after.mastery(for: margin.id).level == .notYet && after.mastery(for: margin.id).label == "Not yet")
         #expect(after.mastery(for: volume.id).level == .shaky && after.mastery(for: volume.id).label == "Shaky")
         #expect(after.mastery(for: lab.topic.parts[2].id).label == "Untested")
         let pilot = try #require(session.sheets.first)
@@ -273,10 +280,10 @@ private actor DelayedGrade: AIProvider {
             await lab.save(next)
         }
         let final = lab.controller.workspace
-        #expect(final.practice?.goodSessions == [margin.id: 2, volume.id: 2])
+        #expect(final.practice?.goodSessions == [margin.id: 1, volume.id: 1])
         let progress = PracticeProgress(workspace: final, linked: lab.controller.catalog)
-        #expect(progress.mastery(for: margin.id).level == .solid && progress.mastery(for: margin.id).label == "Solid")
-        #expect(progress.ratings[lab.topic.id] == 4.0 / 6 && progress.levels[lab.topic.id] == .shaky)
+        #expect(progress.mastery(for: margin.id).level == .shaky && progress.mastery(for: margin.id).label == "Shaky")
+        #expect(progress.ratings[lab.topic.id] == 2.0 / 6 && progress.levels[lab.topic.id] == .shaky)
         #expect(final.files == initial.files && final.map == initial.map)
     }
 
@@ -890,7 +897,7 @@ private actor DelayedGrade: AIProvider {
           {"question":"Find the break-even volume.","solution":"Divide the fixed costs by eight to obtain fifteen.","key":{"kind":"number","value":"15"},"rubrics":[{"skill":"\#(volume.id)","step":"break-even volume","criterion":"Divide rent by the margin.","source":1}]},
           {"question":"Explain why the break-even volume covers rent.","solution":"At fifteen units, total margin equals rent.","key":{"kind":"written","value":""},"rubrics":[{"skill":"\#(volume.id)","step":"break-even volume","criterion":"Explain how the total margin equals fixed costs.","source":1}]}]}
         """#
-        for invalid in [content.replacingOccurrences(of: volume.id.uuidString, with: outsider.id.uuidString),
+        for invalid in [content.replacingOccurrences(of: volume.id.uuidString, with: UUID().uuidString),
                         content.replacingOccurrences(of: volume.id.uuidString, with: unrelated.id.uuidString),
                         content.replacingOccurrences(of: #""step":"unit margin""#, with: #""step":"break-even volume""#),
                         content.replacingOccurrences(of: #""value":"8""#, with: #""value":"NaN""#),
@@ -917,7 +924,7 @@ private actor DelayedGrade: AIProvider {
         let (same, _) = try await runner.practiceVariant(pending, backend: .claudeCLI, model: "opus")
         #expect(same.task == task && same.id == variant.id)
         #expect(await provider.requests.count == 1)
-        #expect(await provider.requests.first?.prompt.contains(outsider.id.uuidString) == false)
+        #expect(await provider.requests.first?.prompt.contains(outsider.id.uuidString) == true)
         let first = try #require(session.current)
         session.answers = [.text("20 - 12 = 8")]
         await session.checkAnswer(first, controller: lab.controller, module: lab.module, runner: runner,
@@ -926,7 +933,7 @@ private actor DelayedGrade: AIProvider {
         try await provider.waitFor(2)
         let input = try #require(await provider.requests.last)
         #expect(input.prompt.contains("Subtract twelve") && !input.prompt.contains("Divide the fixed"))
-        #expect(input.prompt.contains("Generated key (verify independently): 8") && !input.prompt.contains(volume.id.uuidString))
+        #expect(input.prompt.contains("Generated key (verify independently): 8") && input.prompt.contains(volume.id.uuidString))
         let row = try #require(first.part.rubrics?.first)
         session.selectPart(1)
         session.answers = [.text("15")]
@@ -1226,7 +1233,7 @@ private actor DelayedGrade: AIProvider {
         #expect(PracticeRun(session: session, proposing: true).rows.allSatisfy { $0.before == $0.after })
         await lab.save(session)
         #expect(session.finished.first?.responses.first?.retried == true)
-        #expect(lab.controller.workspace.practice?.goodSessions[margin.id] == 0)
+        #expect(lab.controller.workspace.practice?.goodSessions[margin.id] == nil)
     }
 
 
@@ -1456,5 +1463,67 @@ private actor DelayedGrade: AIProvider {
         #expect(record.goodSessions.isEmpty && PracticeRecord.results([attempt]).isEmpty)
         #expect(PracticeCompletion(record).finished.contains(task.id))
         #expect(try JSONDecoder().decode(DevResponse.self, from: JSONEncoder().encode(response)).unassessed == true)
+    }
+}
+
+extension PracticeEvidenceTests {
+    @Test func roundingNotesAndAssessmentOutage() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let lab = try await lab(temp.appendingPathComponent("Library"))
+        let id = lab.module.id
+        let other = try await lab.store.createModule(name: "Other course")
+        try await lab.store.changeNotes(moduleID: other.id, edits: [.init(text: "FOREIGN_ROUNDING")], source: "You", evidence: [])
+        let first = try await lab.open()
+        first.answers = [.text(work)]
+        await first.submit()
+        first.choose(.gotIt, skill: margin.id)
+        await lab.save(first)
+        let baseline = lab.controller.workspace
+        let pilot = try #require(first.sheets.first)
+        let score = try #require(baseline.practice?.skillHistory[margin.id]?.score)
+        var noteID: UUID?
+        for rule in ["Round to two decimals.", "Round to three decimals.", nil] {
+            try await lab.store.changeNotes(moduleID: id, edits: [.init(id: noteID, text: rule)], source: "You", evidence: [])
+            let module = try await lab.store.loadModule(moduleID: id)
+            noteID = module.activeNotes.first?.id
+            let session = try PracticeSession.sheet(pilot, topicID: lab.topic.id, workspace: baseline)
+            let item = try #require(session.current)
+            session.answers = [.text(work)]
+            await session.submit()
+            let reference = #"{"sufficientContext":true,"workedAnswer":"Subtract the unit cost."}"#
+            let fixture = FakeAIProvider(responses: [reference, try diagnosis(session), PracticeVariantTests.tiles(margin.id),
+                try masteryReply([margin.id: 50])].map { .init(content: $0) })
+            let job = JobRunner(store: lab.store, providers: [fixture])
+            _ = try await job.workedAnswer(for: .init(stem: "", question: question), backend: .claudeCLI, model: "opus", moduleID: id)
+            session.grade(item, controller: lab.controller, module: module, runner: job, backend: .claudeCLI, model: "opus",
+                          template: PracticePrompt.grading.standard)
+            await session.grading?.value
+            let scope = try #require(VariantScope(module: module, workspace: baseline, catalog: lab.controller.catalog,
+                                                   topicID: lab.topic.id, skillID: margin.id))
+            _ = try await job.prepareVariant(scope, workspace: baseline, backend: .claudeCLI, model: "opus")
+            let attempt = try #require(first.finished.first)
+            let fresh = PracticeAttempt(sessionID: UUID(), scope: session.scope, task: item.task, responses: attempt.responses)
+            _ = try await job.assessPractice(fresh, task: item.task, workspace: baseline, moduleID: id, backend: .claudeCLI, model: "opus")
+            let calls = await fixture.requests
+            try #require(calls.count == 4)
+            for request in calls {
+                #expect(!request.prompt.contains("FOREIGN_ROUNDING"))
+                #expect(request.prompt.contains("Round to two decimals.") == (rule == "Round to two decimals."))
+                #expect(request.prompt.contains("Round to three decimals.") == (rule == "Round to three decimals."))
+            }
+            #expect(try await lab.store.workspace(id) == baseline)
+            if rule == nil {
+                let failed = JobRunner(store: lab.store, providers: [])
+                await session.advance {
+                    try await session.save($0, controller: lab.controller, store: lab.store,
+                        assessor: .init(runner: failed, backend: .claudeCLI, model: "opus"))
+                }
+                let after = try await lab.store.workspace(id)
+                #expect(after.practice?.attempts.count == 2 && after.practice?.attempts.last?.estimates == [:])
+                #expect(after.practice?.skillHistory[margin.id]?.score == score)
+            }
+        }
     }
 }

@@ -72,7 +72,7 @@ import Testing
         #expect(session.review?.rows.first?.quote == "" && session.picks(item).count == 1 && session.offersPartial(skill.id))
         let prompts = await grades.requests
         #expect(prompts.count == 1 && prompts.first?.prompt.contains("this exact part") == true)
-        #expect(prompts.first?.prompt.contains("Unrelated tax skill") == false)
+        #expect(prompts.first?.prompt.contains("Unrelated tax skill") == true)
         #expect(controller.workspace.practice?.attempts.isEmpty != false)
         // The same overall rating cannot by itself supply a skill verdict.
         let input = try #require(PracticeSubmission(task: item.task, index: 0, answers: session.answers, earlier: [:], generated: true))

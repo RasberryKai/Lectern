@@ -26,6 +26,7 @@ import SwiftUI
                                       before: PracticeProgress(workspace: workspace, linked: catalog),
                                       check: Feedback.deterministic)
         session?.revision = workspace.revision
+        session?.moduleTopics = catalog.topics
         session?.variant = variant
         session?.resume(catalog.completion)
         return session
@@ -36,6 +37,7 @@ import SwiftUI
     let scope: PracticeScope
     let name: String
     let topics: [TopicMap.Topic]
+    private(set) var moduleTopics: [TopicMap.Topic]
     private(set) var tasks: [PracticeTask]
     var round: TopicRound?
     var revision: Int?
@@ -133,6 +135,13 @@ import SwiftUI
         }
     }
 
+    func refreshPreferences() {
+        cancelGrading()
+        comparison.clear()
+        modulePreferences = nil
+        if let round, round.stage.waiting { round.retry() }
+    }
+
     func cancelGrading() {
         draft.cancel()
         for other in drafts.values { other.cancel() }
@@ -153,7 +162,8 @@ import SwiftUI
         guard owns(item, work), usesAI(item, work: work), !saving, !work.pending, work.feedback != nil,
               work.feedback?.suggestion == nil, work.review?.proposed == false, work.review?.answers == work.answers,
               let input = PracticeSubmission(task: item.task, index: item.index, answers: work.answers,
-                                             earlier: item.responses, generated: variant?.id == item.task.id) else { return }
+                                             earlier: item.responses, generated: variant?.id == item.task.id,
+                                             topics: moduleTopics, target: variant?.skillID) else { return }
         let preferences = VariantScope.preferenceID(module)
         guard let revision, revision == controller.workspace.revision, module.id == controller.moduleID,
               modulePreferences == nil || modulePreferences == preferences else {
@@ -390,6 +400,7 @@ import SwiftUI
         self.scope = scope
         self.name = name
         self.topics = topics
+        self.moduleTopics = topics
         self.tasks = tasks
         self.before = before
         self.check = check
@@ -526,14 +537,8 @@ import SwiftUI
             if rows.isEmpty, let verdict {
                 response = PracticeAttempt.Response(answers: answers, verdict: verdict, helped: helped)
             } else {
-                // Persist confirmed grades only, never the provider’s quotes, explanations or suggestions.
-                let criteria = item.part.rubrics ?? []
-                guard criteria.count == rows.count else { return }
-                let confirmed = zip(criteria, rows).map { rubric, row in
-                    var grade = PracticeObservation(rubric)
-                    grade.verdict = row.verdict
-                    return grade
-                }
+                let focus = variant?.skillID ?? item.part.skillID
+                let confirmed = rows.map { $0.confirmed(primary: focus) }
                 response = PracticeAttempt.Response(answers: answers, helped: helped, observations: confirmed)
             }
         } else {
@@ -564,6 +569,11 @@ import SwiftUI
     /// Declining a grade advances one part. Skip question and End leave the whole exercise.
     func continueWithoutGrade(save: (PracticeAttempt) async throws -> Void) async {
         guard let item = current, !saving, result == .unassessed else { return }
+        if review?.failure == true, hasAnswer, responses[partIndex] == nil {
+            // A provider outage must not lose the work or turn it into a miss.
+            await advance(save: save)
+            return
+        }
         skipped.insert(partIndex)
         if let next = nextPart(in: item.task) {
             showPart(next)
@@ -593,20 +603,48 @@ import SwiftUI
             self.error = error.localizedDescription
             return false
         }
-        finished.append(attempt)
+        finished.append(savedAttempt ?? attempt)
+        savedAttempt = nil
         moveOn()
         return true
     }
 
-    func save(_ attempt: PracticeAttempt, controller: TopicController, store: LibraryStore) async throws {
+    struct Assessor {
+        let runner: JobRunner
+        let backend: AIBackend
+        let model: String
+    }
+    private var savedAttempt: PracticeAttempt?
+    private(set) var progress: PracticeProgress?
+
+    func save(_ attempt: PracticeAttempt, controller: TopicController, store: LibraryStore,
+              assessor: Assessor) async throws {
         let expected = revision ?? controller.workspace.revision
         guard expected == controller.workspace.revision, attempt.sessionID == id, attempt.taskID == current?.task.id
         else { throw LectureError.staleSnapshot }
         // The latest compatible saved exercise may have been skipped in this round.
         let skipped = Set(tasks.prefix(position).map(\.id)).subtracting(finished.map(\.taskID))
-        let saved = try await store.savePracticeAttempt(attempt, moduleID: controller.moduleID, revision: expected,
+        var assessed = attempt
+        assessed.estimates = [:]
+        if let task = current?.task {
+            let snapshot = controller.workspace
+            let module = controller.moduleID
+            let estimation = Task {
+                try await assessor.runner.assessPractice(attempt, task: task, workspace: snapshot, moduleID: module,
+                                                         backend: assessor.backend, model: assessor.model)
+            }
+            let timeout = Task {
+                try await Task.sleep(for: checkTimeout)
+                estimation.cancel()
+            }
+            defer { timeout.cancel() }
+            assessed.estimates = (try? await estimation.value) ?? [:]
+        }
+        let saved = try await store.savePracticeAttempt(assessed, moduleID: controller.moduleID, revision: expected,
                                                          pilot: source(for: attempt.taskID), modulePreferences: modulePreferences,
                                                          skippedVariants: skipped)
+        savedAttempt = assessed
+        progress = PracticeProgress(workspace: saved)
         revision = saved.revision
         if saved.revision >= controller.workspace.revision { controller.workspace = saved }
     }
@@ -716,6 +754,7 @@ import SwiftUI
                                             tasks: tasks, before: before, waitingForFirst: waitingForFirst,
                                             check: Feedback.deterministic) else { throw LectureError.staleSnapshot }
         session.revision = workspace.revision
+        session.moduleTopics = catalog.topics
         session.sheets = sheets
         session.sources = sources
         return session

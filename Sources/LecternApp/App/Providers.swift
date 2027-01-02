@@ -263,6 +263,20 @@ actor AskFixtureProvider: AIProvider {
                let target = try? String(contentsOf: root.appendingPathComponent("Library/lectern-format-target"), encoding: .utf8),
                UUID(uuidString: target) != nil {
                 #if LECTERN_QA
+                if schema.contains(#""forgottenFact""#) {
+                    // Let the recap use its normal practice-only fallback for the synthetic miss.
+                    return AIResponse(content: #"{"results":[]}"#)
+                }
+                if schema.contains(#""estimates""#),
+                   let line = request.prompt.components(separatedBy: "\nSkills: ").last?.components(separatedBy: "\n").first,
+                   let skills = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [[String: Any]] {
+                    let values = skills.compactMap { item -> [String: Any]? in
+                        guard let id = item["skill"] as? String else { return nil }
+                        return ["skill": id, "score": 54, "recognized": false]
+                    }
+                    let data = try JSONSerialization.data(withJSONObject: ["estimates": values])
+                    return AIResponse(content: String(decoding: data, as: UTF8.self))
+                }
                 if schema.contains(#""observations""#), request.prompt.contains("apply it to the seller"),
                    let line = request.prompt.components(separatedBy: "Candidate rubrics: ").last?.components(separatedBy: "\n").first,
                    let row = try? JSONDecoder().decode([PracticeRubric].self, from: Data(line.utf8)).first {
@@ -278,7 +292,7 @@ actor AskFixtureProvider: AIProvider {
                     // Give native QA time to switch to B and type before A returns.
                     let slowPart = request.prompt.contains("Find the unit margin.") && request.prompt.contains("variable cost 12")
                     try await Task.sleep(for: slowPart ? .seconds(12) : .milliseconds(500))
-                    let observations = rows.map { rubric -> [String: Any] in
+                    var observations = rows.map { rubric -> [String: Any] in
                         let margin = rubric.title == "Contribution margin"
                         let volume = rubric.title == "Break-even volume"
                         let quote = margin ? "20 - 12 = 6" : "120 / 6 = 20"
@@ -286,6 +300,13 @@ actor AskFixtureProvider: AIProvider {
                         return ["id": rubric.id, "skillID": rubric.skillID.uuidString, "certain": exact,
                                 "decision": exact ? (margin ? "error" : "carried") : "unassessed", "quote": exact ? quote : "",
                                 "reason": !exact ? "No evidence for this skill." : margin ? "The difference should be 8." : "Correctly divided fixed costs by your earlier margin."]
+                    }
+                    if let line = request.prompt.components(separatedBy: "Additional visible module skills [UUID, topic and name]: ").last?.components(separatedBy: "\n").first,
+                       let extras = try? JSONDecoder().decode([[String]].self, from: Data(line.utf8)),
+                       let id = extras.first(where: { $0.last?.hasSuffix("Break-even volume") == true })?.first,
+                       request.prompt.components(separatedBy: "Current submission: ").last?.contains("120 / 6 = 20") == true {
+                        observations.append(["id": id, "skillID": id, "certain": true, "decision": "carried",
+                                             "role": "embedded", "quote": "120 / 6 = 20", "reason": "Correctly divided by your earlier margin."])
                     }
                     let complete = request.prompt.contains(#"Current submission: "15""#)
                     let prose = request.prompt.components(separatedBy: "Current submission: ").last?.contains("added the cost") == true
