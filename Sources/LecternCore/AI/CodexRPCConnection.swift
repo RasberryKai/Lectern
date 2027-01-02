@@ -121,10 +121,11 @@ final class CodexRPCConnection: @unchecked Sendable {
         process.executableURL = executable
         process.currentDirectoryURL = directory
         let webSearchMode = allowsWebSearch ? "live" : "disabled"
-        let overrides = ["model_provider=\"openai\"", "forced_login_method=\"chatgpt\"", "features.shell_tool=false",
+        var overrides = ["model_provider=\"openai\"", "forced_login_method=\"chatgpt\"", "features.shell_tool=false",
                          "features.view_image=false", "features.apps=false", "features.multi_agent=false", "features.hooks=false",
                          "features.memories=false", "features.remote_plugin=false", "web_search=\"\(webSearchMode)\"",
                          "project_doc_max_bytes=0", "history.persistence=\"none\"", "notify=[]", "mcp_servers={}"]
+        if CodexCLIProvider.standardService { overrides += ["service_tier=\"default\"", "features.fast_mode=false"] }
         process.arguments = ["app-server", "--listen", "stdio://"] + overrides.flatMap { ["-c", $0] }
         // The engine owns this isolated login profile. Never inherit API credentials,
         // provider overrides, personal Codex configuration, or an alternate CODEX_HOME.

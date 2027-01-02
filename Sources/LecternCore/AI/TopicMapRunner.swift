@@ -133,10 +133,15 @@ extension JobRunner {
                 guard let doc = PDFDocument(data: pdf), doc.pageCount == row.pageCount, !doc.isLocked else {
                     throw LibraryError.invalid("Unable to read \(row.name).")
                 }
-                let output = try await moduleRequest(List.self, backend: backend, model: model,
-                    prompt: TopicMapPrompt.read + context + "\nExisting map (\(map.topics.count) topics): " + ChatSourceToolContract.readMap(map),
-                    moduleID: id, schema: TopicMapPrompt.skills, pdf: pdf)
-                skills = output.skills
+                if let experiment = MapExperiment.current, experiment.independent {
+                    skills = try await experiment.read(runner: self, backend: backend, model: model,
+                        module: id, lecture: row.id, pdf: pdf, pages: row.pageCount)
+                } else {
+                    let output = try await moduleRequest(List.self, backend: backend, model: model,
+                        prompt: TopicMapPrompt.read + context + "\nExisting map (\(map.topics.count) topics): " + ChatSourceToolContract.readMap(map),
+                        moduleID: id, schema: TopicMapPrompt.skills, pdf: pdf)
+                    skills = output.skills
+                }
                 guard skills.allSatisfy({ !$0.topic.isEmpty && !$0.part.isEmpty && !$0.pages.isEmpty &&
                     $0.pages.allSatisfy((1...row.pageCount).contains) }) else {
                     throw AIError.invalidResponse("The reading of \(row.name) contains an invalid page.")
@@ -192,6 +197,7 @@ extension JobRunner {
             }
         }
         map.prune()
+        try MapExperiment.current?.beforeReview(map)
         // One optional text-only review after all readings, splits and question matches.
         // A failed combined review must not trigger a second sorting call on opening.
         if changed || addedNotes {
