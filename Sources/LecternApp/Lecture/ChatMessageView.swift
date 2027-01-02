@@ -52,11 +52,13 @@ struct ChatMessageView: View {
         return Format.count(job.pages.count, "ticked slide")
     }
 
+    private var hasAnswerText: Bool { message.text.contains { !$0.isWhitespace } }
+
     private var answer: some View {
         VStack(alignment: .leading, spacing: 10) {
             receipt
             if !streaming, message.noteReceipt?.ownerModuleID == nil { knowledgeReceipt }
-            if streaming || !message.text.isEmpty {
+            if streaming || hasAnswerText {
                 ChatCitedMarkdownView(model: model, text: message.text, jobID: message.editJobID,
                                       sourceReferences: Set(message.sourceReceipt?.references.keys.map { $0 } ?? []),
                                       streaming: streaming, onRevealCompleted: onRevealCompleted)
@@ -123,8 +125,10 @@ struct ChatMessageView: View {
             ChatEditBlock(model: model, job: job, folded: hasLaterUserMessage)
         }
         HStack(spacing: 14) {
-            ChatMessageAction.copy(message.text)
-                .opacity(hovering ? 1 : 0).accessibilityHidden(!hovering)
+            if hasAnswerText {
+                ChatMessageAction.copy(message.text)
+                    .opacity(hovering ? 1 : 0).accessibilityHidden(!hovering)
+            }
             if message.createdCardIDs?.isEmpty != false,
                message.deletionRequests?.contains(where: { $0.state == .deleted }) != true,
                canRetryAnswer {

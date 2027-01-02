@@ -353,6 +353,76 @@ private struct PartialThenOfflineProvider: AIProvider {
         #expect(session.lecture.currentChat.messages.allSatisfy { $0.role == .user })
     }
 
+    @Test(arguments: [1, 4]) @MainActor
+    func editOnlyReplyKeepsApprovalAndUndoFlow(count: Int) async throws {
+        let (store, _, lecture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let edits = try lecture.cards.prefix(count).map { card in
+            ChatCardEdit(cardID: card.id, baseRevisionID: try #require(card.currentRevisionID),
+                         front: card.front, back: "Revised")
+        }
+        let reply = ChatReply(message: "", edits: edits, newCards: [], deletions: [])
+        let provider = FakeAIProvider(responses: [.init(content: try ChatContextJSON.encode(reply))], backend: .codexCLI)
+        let runner = JobRunner(store: store, providers: [provider])
+        let session = LectureSession(lecture: lecture, store: store, runner: runner)
+        let refs: [ContextRef] = count == 1 ? [.card(lecture.cards[0].id)] : [.allCards]
+        let jobID = try await session.chat(question: "Revise the answers", contextRefs: refs,
+                                           backend: .codexCLI, model: "gpt-fixture")
+        await runner.waitUntilIdle()
+        try await session.refresh()
+
+        let job = try #require(session.lecture.jobs.first { $0.id == jobID })
+        try #require(job.state == .succeeded)
+        let receipt = try #require(session.lecture.currentChat.messages.last { $0.role == .assistant })
+        #expect(receipt.editJobID == jobID)
+        #expect(receipt.text.isEmpty)
+        #expect(job.chatEdits == edits)
+        if count == 4 {
+            #expect(job.chatEditDisposition == .proposed)
+            #expect(session.lecture.cards == lecture.cards)
+            try await session.resolveChatEdits(messageID: receipt.id, apply: true)
+        }
+        #expect(session.lecture.jobs.first { $0.id == jobID }?.chatEditDisposition == .applied)
+        #expect(session.lecture.cards.prefix(count).allSatisfy { $0.back == "Revised" })
+        #expect(session.lecture.cards.dropFirst(count) == lecture.cards.dropFirst(count))
+        #expect(session.lecture.canUndoChatEdits(jobID: jobID))
+        try await session.dispatch(.undoChatEdits(jobID: jobID))
+        #expect(session.lecture.cards.map(\.back) == lecture.cards.map(\.back))
+    }
+
+    @Test(arguments: ["empty", "whitespace", "stale", "invalid"]) @MainActor
+    func emptyOrInvalidEditOnlyReplyFailsWithoutChangingCards(_ scenario: String) async throws {
+        let (store, _, lecture, root) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let card = lecture.cards[0]
+        let revision = try #require(card.currentRevisionID)
+        var edits = [ChatCardEdit]()
+        let reason: String
+        switch scenario {
+        case "stale":
+            edits = [.init(cardID: card.id, baseRevisionID: UUID(), front: card.front, back: "Revised")]
+            reason = "frozen flashcard revision"
+        case "invalid":
+            edits = [.init(cardID: card.id, baseRevisionID: revision, front: card.front, back: " ")]
+            reason = "invalid exercise or text content"
+        default:
+            reason = "empty answer"
+        }
+        let reply = ChatReply(message: scenario == "whitespace" ? " \n " : "", edits: edits)
+        let provider = FakeAIProvider(responses: [.init(content: try ChatContextJSON.encode(reply))], backend: .codexCLI)
+        let runner = JobRunner(store: store, providers: [provider])
+        let session = LectureSession(lecture: lecture, store: store, runner: runner)
+        let jobID = try await session.chat(question: "Revise the answer", contextRefs: [.card(card.id)],
+                                           backend: .codexCLI, model: "gpt-fixture")
+        await runner.waitUntilIdle()
+        try await session.refresh()
+        let job = try #require(session.lecture.jobs.first { $0.id == jobID })
+        #expect(job.state == .failed)
+        #expect(job.error?.contains(reason) == true)
+        #expect(session.lecture.cards == lecture.cards)
+        #expect(session.lecture.currentChat.messages.map(\.role) == [.user])
+    }
+
     @Test @MainActor func bulkWaitsForApprovalAndConflictKeepsAnswer() async throws {
         let (store, _, lecture, root) = try await fixture(); defer { try? FileManager.default.removeItem(at: root) }
         let provider = FakeAIProvider(responses: [try response(lecture.cards, count: 4), AIResponse(content: "{\"learningPoints\":[]}")])

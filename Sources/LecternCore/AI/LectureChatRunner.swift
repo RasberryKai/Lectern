@@ -449,7 +449,8 @@ extension JobRunner {
             }
             return CardDraft(front: front, back: back, sourcePages: Set(draft.sourceSlides).sorted())
         }
-        guard !reply.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reply.quiz?.isEmpty == false || !newCards.isEmpty || !deletionRequests.isEmpty else {
+        guard !reply.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reply.quiz?.isEmpty == false ||
+              !edits.isEmpty || !newCards.isEmpty || !deletionRequests.isEmpty else {
             throw AIError.invalidResponse("AI returned an empty answer.")
         }
         let sourceReceipt = try snapshot?.sourceLectures.map { _ in

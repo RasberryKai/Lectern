@@ -515,6 +515,12 @@ actor AskFixtureProvider: AIProvider {
         }
         let scenario = request.prompt.components(separatedBy: "\nSTUDENT QUESTION:\n").last?.lowercased() ?? ""
         #if LECTERN_QA
+        if scenario.contains("qa-fix-only"), let card = snapshot.cards.first, let revision = card.currentRevisionID {
+            let edit = ChatCardEdit(cardID: card.id, baseRevisionID: revision, front: card.front,
+                                    back: "Revised explanation without a separate message.")
+            let reply = ChatReply(message: "", edits: [edit])
+            return AIResponse(content: String(decoding: try JSONEncoder().encode(reply), as: UTF8.self))
+        }
         if scenario.contains("qa-fix") || scenario.contains("qa-wait") {
             onEvent(.activity(.loading(.slide(1))))
             try await pause(scenario.contains("qa-wait") ? 45_000 : 12_000)
