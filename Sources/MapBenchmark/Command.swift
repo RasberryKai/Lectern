@@ -34,8 +34,14 @@ struct Command {
         for course in options.courses {
             try course.validate(in: options.root)
             if options.action == "validate" {
+                let rubric = try Rubric.read(course, in: options.root)
+                print("\(course.id) \(rubric.objectives.count) objectives, \(rubric.objectives.filter { $0.support == .confirmed }.count) confirmed")
                 print("\(course.id) \(course.lectures.count) PDFs, \(course.lectures.map(\.pages).reduce(0,+)) pages")
             }
+        }
+        if options.action == "grade" || options.action == "report" {
+            try await assess(options, provider: provider)
+            return
         }
         guard options.action == "generate" else { return }
         let revision = try revision()
