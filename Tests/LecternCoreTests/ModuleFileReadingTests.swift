@@ -4,6 +4,20 @@ import Testing
 @testable import LecternCore
 
 struct ModuleFileReadingTests {
+    private func read(_ runner: JobRunner, _ uploads: [ModuleUpload], in id: UUID,
+                      check: (ImportBatch.Item, ModuleWorkspace) -> Void = { _, _ in }) async throws -> ModuleWorkspace {
+        let store = await runner.store
+        var batch = try await store.admit(uploads, moduleID: id)
+        for _ in 0..<(uploads.count * 3 + 4) {
+            let workspace = try await store.workspace(id)
+            if let item = batch.active { check(item, workspace) }
+            if !batch.inProgress { return workspace }
+            try await runner.stepImport(batch, backend: .claudeCLI, model: "opus") { _, _ in }
+            batch = try #require(try await store.workspace(id).batch)
+        }
+        throw LibraryError.invalid("Import did not reach a final checkpoint.")
+    }
+
     private func pdf(_ folder: URL, name: String, count: Int) throws -> URL {
         let url = folder.appendingPathComponent(name + ".pdf")
         let document = PDFDocument()
@@ -22,11 +36,11 @@ struct ModuleFileReadingTests {
         let provider = FakeAIProvider(responses: [
             .init(content: #"{"kind":"Exam","questions":[{"page":1,"type":"Theory","text":"What is LIFO?"}],"notes":[]}"#),
             .init(content: #"{"notes":["Half multiple choice"],"guidance":"The exam includes theory.","conflict":{"noteID":"\#(note.id)","question":"Can LIFO come up?","options":[{"label":"No"},{"label":"Yes"}]}}"#),
+            .init(content: #"{"sentences":[{"paragraph":0,"before":"","highlight":"Half multiple choice","after":"","noteIDs":[1]},{"paragraph":0,"before":"","highlight":"Never LIFO","after":"","noteIDs":[2]}]}"#),
             .init(content: #"{"reply":"Then LIFO stays in.","text":"LIFO can come up"}"#)
         ])
         let runner = JobRunner(store: f.store, providers: [provider])
-        let work = try await runner.readModuleFiles([.upload(.init(url, to: .other))], moduleID: f.module.id, backend: .claudeCLI,
-                                                    model: "opus") { _, _ in }
+        let work = try await read(runner, [.init(url, to: .other)], in: f.module.id) { _, _ in }
         #expect(work.files.map(\.kind) == [.exam])
         #expect(try await f.store.loadModule(moduleID: f.module.id).lectureIDs == [f.lecture.id])
         let receipt = try #require(work.conversation.fileReceipts?["1"])
@@ -43,7 +57,7 @@ struct ModuleFileReadingTests {
                                         topicID: nil, overviewSources: .init(), answer: answer)
             let stored = try await f.store.loadModule(moduleID: f.module.id)
             #expect(stored.activeNotes.last?.text == (action == "Skip" ? "Never LIFO" : "LIFO can come up"))
-            #expect(await provider.requests.count == (action == "Skip" ? 2 : 3))
+            #expect(await provider.requests.count == (action == "Skip" ? 3 : 4))
         }
     }
 
@@ -54,10 +68,10 @@ struct ModuleFileReadingTests {
         let two = try pdf(f.root, name: "Mind map", count: 2)
         let reading = AIResponse(content: #"{"kind":"Other","questions":[],"notes":[{"page":1,"text":"Background"}]}"#)
         let provider = FakeAIProvider(responses: [reading, .init(content: #"{"notes":["No calculators"],"guidance":"Exam tip"}"#),
-                                                  reading, .init(content: #"{"notes":["Closed book"],"guidance":"Exam tip"}"#)])
+                                                  reading, .init(content: #"{"notes":["Closed book"],"guidance":"Exam tip"}"#),
+            .init(content: #"{"sentences":[{"paragraph":0,"before":"","highlight":"Closed book","after":"","noteIDs":[1]},{"paragraph":0,"before":"","highlight":"No calculators","after":"","noteIDs":[2]}]}"#)])
         let runner = JobRunner(store: f.store, providers: [provider])
-        let saved = try await runner.readModuleFiles([.upload(.init(one, to: .automatic)), .upload(.init(two, to: .automatic))], moduleID: f.module.id,
-                                                     backend: .claudeCLI, model: "opus") { _, _ in }
+        let saved = try await read(runner, [.init(one, to: .automatic), .init(two, to: .automatic)], in: f.module.id) { _, _ in }
         #expect(saved.conversation.messages.count == 2 && saved.map == nil)
         let receipt = try #require(saved.conversation.fileReceipts?["1"])
         #expect(receipt.items.count == 2 && receipt.notes?.notes.count == 2)
@@ -81,8 +95,7 @@ struct ModuleFileReadingTests {
         let first = try await runner.generateMap(id, backend: .claudeCLI, model: "test") { _, _, _ in }
         _ = try await f.store.deleteMap(id, revision: first.revision)
         let url = try pdf(f.root, name: "Later lecture", count: 2)
-        let saved = try await runner.readModuleFiles([.upload(.init(url, to: .automatic))], moduleID: id,
-                                                     backend: .claudeCLI, model: "test") { _, _ in }
+        let saved = try await read(runner, [.init(url, to: .automatic)], in: id) { _, _ in }
         #expect(saved.map == nil && saved.canRestoreMap && saved.cache.isEmpty)
         #expect(await provider.requests.count == 4)
         let undo = try await f.store.restoreMap(id, revision: saved.revision)
@@ -99,17 +112,14 @@ struct ModuleFileReadingTests {
         let url = try pdf(root, name: "Revenue", count: 3)
         let provider = FakeAIProvider(responses: [
             .init(content: #"{"kind":"Lecture","questions":[],"notes":[]}"#),
+            .init(content: #"{"notes":[],"guidance":"Study price."}"#),
             .init(content: #"{"skills":[{"topic":"Revenue","part":"Price","pages":[1]},{"topic":"Revenue","part":"Timing","pages":[2]}]}"#),
-            .init(content: #"{"topics":[],"parts":[]}"#),
-            .init(content: #"{"notes":[],"guidance":"Study price."}"#)
+            .init(content: #"{"topics":[],"parts":[]}"#)
         ])
         let runner = JobRunner(store: store, providers: [provider])
-        let result = try await runner.readModuleFiles([.upload(.init(url, to: .automatic))], moduleID: module.id,
-                                                     backend: .claudeCLI, model: "opus") { state, current in
-            #expect(!state.hasMap)
+        let result = try await read(runner, [.init(url, to: .automatic)], in: module.id) { state, current in
             #expect(state.pages == 3)
-            #expect(state.comparison == nil)
-            #expect((state.lectureID != nil) == (state.classification != nil))
+            #expect((state.isLecture == true) == (state.stage == .guidance))
             #expect(current.files.isEmpty)
             #expect(current.map == nil)
         }
@@ -123,14 +133,13 @@ struct ModuleFileReadingTests {
         defer { f.clean() }
         let upload = ModuleUpload(try pdf(f.root, name: "Old exam", count: 2), to: .lecture, slot: 5)
         let provider = FakeAIProvider(responses: [
+            .init(content: #"{"notes":[],"guidance":"New lecture."}"#),
             .init(content: #"{"skills":[{"topic":"Revenue","part":"Price","pages":[1]},{"topic":"Revenue","part":"Timing","pages":[2]}]}"#),
-            .init(content: #"{"topics":[],"parts":[]}"#),
-            .init(content: #"{"notes":[],"guidance":"New lecture."}"#)
+            .init(content: #"{"topics":[],"parts":[]}"#)
         ])
         let runner = JobRunner(store: f.store, providers: [provider])
-        let result = try await runner.readModuleFiles([.upload(upload)], moduleID: f.module.id,
-                                                       backend: .claudeCLI, model: "opus") { state, value in
-            #expect(state.fileID == upload.id)
+        let result = try await read(runner, [upload], in: f.module.id) { state, value in
+            #expect(state.id == upload.id)
             #expect(value.files.isEmpty)
         }
         let module = try await f.store.loadModule(moduleID: f.module.id)
@@ -138,7 +147,7 @@ struct ModuleFileReadingTests {
         #expect(result.map?.topics.first?.title == "Revenue")
         #expect(result.conversation.fileReceipts?["1"]?.items.first?.lecture == true)
         #expect(await provider.requests.count == 3)
-        #expect(await provider.requests.first?.outputSchemaOverride?.contains("skills") == true)
+        #expect(await provider.requests.first?.outputSchemaOverride?.contains("guidance") == true)
     }
 
     @Test func otherFilesExcludeLecturesAndRecoverFromAnInvalidLectureResponse() async throws {
@@ -151,8 +160,7 @@ struct ModuleFileReadingTests {
             .init(content: #"{"notes":[],"guidance":"Background."}"#)
         ])
         let runner = JobRunner(store: f.store, providers: [provider])
-        let result = try await runner.readModuleFiles([.upload(upload)], moduleID: f.module.id,
-                                                       backend: .claudeCLI, model: "opus") { _, _ in }
+        let result = try await read(runner, [upload], in: f.module.id) { _, _ in }
         #expect(await provider.requests.first?.outputSchemaOverride?.contains("\"Lecture\"") == false)
         #expect(result.files.map(\.id) == [upload.id])
         #expect(result.files.map(\.kind) == [.other])
@@ -172,16 +180,10 @@ struct ModuleFileReadingTests {
         let finding = AIResponse(content: #"{"notes":[],"guidance":"Background."}"#)
         let provider = FakeAIProvider(responses: [reading, finding, reading, finding])
         let runner = JobRunner(store: f.store, providers: [provider])
-        let inputs = [one, broken, copy, two].map { ModuleFileInput.upload(.init($0, to: .other)) }
-        do {
-            _ = try await runner.readModuleFiles(inputs, moduleID: f.module.id, backend: .claudeCLI, model: "opus") { _, _ in }
-            Issue.record("Expected an error for each rejected file")
-        } catch {
-            #expect(error.localizedDescription.contains("Broken"))
-            #expect(error.localizedDescription.contains("Copy"))
-        }
-        let saved = try await f.store.workspace(f.module.id)
-        #expect(saved.files.map(\.name) == ["One", "Two"])
+        let inputs = [one, broken, copy, two].map { ModuleUpload($0, to: .other) }
+        let saved = try await read(runner, inputs, in: f.module.id)
+        #expect(saved.batch?.leftOut.map(\.name) == ["Broken.pdf", "One.pdf"])
+        #expect(saved.files.map(\.name) == ["Copy", "Two"])
         #expect(saved.conversation.fileReceipts?["1"]?.items.map(\.id) == saved.files.map(\.id))
         #expect(await provider.requests.count == 4)
     }

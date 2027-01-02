@@ -112,6 +112,7 @@ enum Theme {
     static let topicBody = Font.system(size: 14.5)
     static let body = Font.system(size: 13)
     static let small = Font.system(size: 12)
+    static let importDetail = Font.system(size: 11.5)
     static let caption = Font.system(size: 11)
     static let eyebrow = Font.system(size: 10.5, weight: .semibold)
 
@@ -431,19 +432,28 @@ struct StatusDot: View {
 
 struct ProgressBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    enum Tone { case accent, ai }
+    enum Tone { case accent, ai, paused }
     let value: Double
     let total: Double
     var tone: Tone = .accent
+    var importing = false
+
+    private var color: Color {
+        switch tone {
+        case .accent: Theme.accentText
+        case .ai: Theme.ai
+        case .paused: Theme.faint
+        }
+    }
 
     var body: some View {
         let fraction = total > 0 ? min(max(value / total, 0), 1) : 0
         Capsule().fill(Theme.border)
             .overlay(alignment: .leading) {
                 GeometryReader { proxy in
-                    Capsule().fill(tone == .ai ? Theme.ai : Theme.accentText)
+                    Capsule().fill(color)
                         .frame(width: proxy.size.width * fraction)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: fraction)
+                        .animation(reduceMotion ? nil : importing ? .linear(duration: 0.2) : .easeOut(duration: 0.15), value: fraction)
                 }
             }
             .frame(height: 4)

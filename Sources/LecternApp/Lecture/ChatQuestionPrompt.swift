@@ -12,6 +12,7 @@ struct ChatQuestionSlot<Composer: View>: View {
     let working: Bool
     let focus: FocusState<EditorField?>.Binding
     var allowsNumbers = true
+    var allowsOther = true
     var enabled = true
     let submit: (ChatQuestion.Answer) -> Void
     @ViewBuilder let composer: () -> Composer
@@ -23,7 +24,7 @@ struct ChatQuestionSlot<Composer: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             if let prompt {
-                ChatQuestionPrompt(prompt: prompt, focus: focus, allowsNumbers: allowsNumbers, submit: submit)
+                ChatQuestionPrompt(prompt: prompt, focus: focus, allowsNumbers: allowsNumbers, allowsOther: allowsOther, submit: submit)
                     .id(prompt.id)
                     .disabled(!enabled)
                     .padding(.horizontal, 12).padding(.bottom, 12)
@@ -41,7 +42,7 @@ struct ChatQuestionSlot<Composer: View>: View {
                 composer().transition(.identity)
             }
         }
-        .animation(!reduceMotion && awaitingResult && prompt != nil ? .snappy(duration: 0.28) : nil, value: prompt?.id)
+        .animation(!reduceMotion && awaitingResult && prompt != nil ? .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.28) : nil, value: prompt?.id)
         .onChange(of: prompt?.id) { _, id in
             focusRequest = awaitingResult && editorFocused ? id : nil
         }
@@ -56,6 +57,7 @@ private struct ChatQuestionPrompt: View {
     let prompt: ChatQuestion
     let focus: FocusState<EditorField?>.Binding
     let allowsNumbers: Bool
+    let allowsOther: Bool
     let submit: (ChatQuestion.Answer) -> Void
     @State private var hovered: Int?
     @State private var editing = false
@@ -75,7 +77,7 @@ private struct ChatQuestionPrompt: View {
         .onKeyPress(characters: .decimalDigits, phases: .down) { key in
             guard allowsNumbers, key.modifiers.subtracting(.numericPad).isEmpty,
                   case .askOption = focus.wrappedValue,
-                  let number = Int(key.characters), (1...prompt.options.count + 1).contains(number) else { return .ignored }
+                  let number = Int(key.characters), (1...prompt.options.count + (allowsOther ? 1 : 0)).contains(number) else { return .ignored }
             pick(number - 1)
             return .handled
         }
@@ -100,7 +102,7 @@ private struct ChatQuestionPrompt: View {
                     choice(index, label: option.label, detail: option.detail)
                 }
                 if editing { other.padding(.top, 4) }
-                else { choice(prompt.options.count, label: "Other", detail: nil) }
+                else if allowsOther { choice(prompt.options.count, label: "Other", detail: nil) }
             }
             .padding(.horizontal, 6).padding(.bottom, 6)
         }

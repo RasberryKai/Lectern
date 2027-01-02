@@ -34,12 +34,13 @@ struct ModuleView: View {
     @AppStorage("v2.module.right") private var sidebarWidth = 360.0
     private var maximum: CGFloat { max(300, min(680, availableWidth - 560)) }
     private var sidebar: CGFloat { min(sidebarWidth, maximum) }
-    private var compact: Bool { asking && availableWidth - sidebar < 740 }
+    private var compact: Bool { availableWidth - (asking ? sidebar : 0) < 640 }
 
     private var lectures: [LectureRowSummary] { allLectures.filter { !$0.isArchived } }
     private var archivedLectures: [LectureRowSummary] { allLectures.filter(\.isArchived) }
     /// Number of files hovering over the lecture list, 0 when nothing is dragged over it.
     @State private var dropCount = 0
+    @State private var otherDropCount = 0
     /// The row under the cursor shows a drop hint. Each PDF creates its own lecture.
     @State private var dropLectureID: UUID?
     @State private var rowFrames: [UUID: CGRect] = [:]
@@ -69,6 +70,12 @@ struct ModuleView: View {
 
     var body: some View {
         content
+        .onChange(of: controller.startedImport) {
+            if model.selection == .module(moduleID), !showingNotes { asking = true }
+        }
+        .sheet(item: Binding(get: { controller.folderPlan }, set: { controller.folderPlan = $0 })) { plan in
+            FolderSheet(controller: controller, plan: plan)
+        }
         .overlayPreferenceValue(FileTypeAnchors.self) { anchors in
             if let id = typeMenuID, let anchor = anchors[id],
                let file = controller.workspace.files.first(where: { $0.id == id }) {
@@ -181,14 +188,16 @@ struct ModuleView: View {
                             knowledgeLink
                         }
                     }.panel(padding: 0).clipShape(RoundedRectangle(cornerRadius: Radius.l))
-                    if let batch = controller.uploadBatch, batch.active?.destination == .automatic {
-                        ForEach(batch.pending) { item in
+                    if !asking && !archived { ImportPageBlock(controller: controller) { asking = true } }
+                    OmissionList(controller: controller, destination: .automatic)
+                    if let batch = controller.uploadBatch {
+                        ForEach(batch.rows.filter { $0.destination == .automatic && $0.isLecture == nil }) { item in
                             if !allLectures.contains(where: { $0.id == item.id }) && !controller.workspace.files.contains(where: { $0.id == item.id }) {
                                 uploadRow(item)
                             }
                         }
                     }
-                    let columns = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
+                    let columns = narrow || asking ? AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
                                          : AnyLayout(HStackLayout(alignment: .top, spacing: 24))
                     columns {
                         VStack(alignment: .leading, spacing: 14) {
@@ -201,8 +210,8 @@ struct ModuleView: View {
                                 }
                                 Spacer()
                                 if !archived {
-                                    Button("Add files") { asking = true; choosingFiles = true }
-                                        .buttonStyle(SecondaryButtonStyle()).disabled(controller.working || controller.generating || importing)
+                                    Button("Add lectures") { choosingFiles = true }
+                                        .buttonStyle(SecondaryButtonStyle()).disabled(importing)
                                 }
                             }
                             if !slots.isEmpty { numberedSlots }
@@ -212,19 +221,22 @@ struct ModuleView: View {
                             }
                             lectureArchive
                         }
-                        .onDrop(of: [.fileURL], delegate: PDFDropDelegate(count: .constant(0), lectureID: .constant(nil), slot: .constant(nil),
-                            enabled: !archived && !controller.working && !controller.generating,
+                        .contentShape(Rectangle())
+                        .onDrop(of: [.fileURL], delegate: PDFDropDelegate(count: $dropCount, lectureID: .constant(nil), slot: .constant(nil),
+                            enabled: !archived,
                             lectureAt: { _ in nil }, slotAt: { _ in nil }) { urls, _, _ in
                             addFiles(urls)
                         })
                         PracticeMaterialBox(moduleID: moduleID, controller: controller, archived: archived,
-                                            onFileAction: { asking = true }, showTypes: { typeMenuID = $0 })
-                            .frame(width: narrow ? nil : 316)
+                                            onFileAction: { asking = true }, showTypes: { typeMenuID = $0 },
+                                            otherDropCount: $otherDropCount, lectureDropCount: dropCount)
+                            .frame(width: narrow || asking ? nil : 316)
                     }
                 }
-                .onGeometryChange(for: Bool.self) { $0.size.width < 980 } action: { narrow = $0 }
+                .frame(maxWidth: 1160)
+                .onGeometryChange(for: Bool.self) { $0.size.width < 948 } action: { narrow = $0 }
                 .padding(.horizontal, compact ? 20 : 40).padding(.vertical, 32)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
         }
         .alert("Remove lecture?", isPresented: Binding(
@@ -242,13 +254,12 @@ struct ModuleView: View {
         } message: { target in
             Text("“\(target.lecture.name)” and its imported slides, flashcards, and notes will be removed from Lectern. This can’t be undone.")
         }
-        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.pdf, .folder], allowsMultipleSelection: true) { result in
             do { addFiles(try result.get()) }
             catch { controller.lectureUploadError = error.localizedDescription }
         }
         .onDrop(of: [.fileURL], delegate: PDFDropDelegate(count: $backgroundDropCount, lectureID: .constant(nil), slot: .constant(nil),
-                                                        enabled: !archived && !controller.working && !controller.generating, lectureAt: { _ in nil }, slotAt: { _ in nil }) { urls, _, _ in
-            asking = true
+                                                        enabled: !archived, lectureAt: { _ in nil }, slotAt: { _ in nil }) { urls, _, _ in
             controller.addFiles(urls, to: .automatic, app: model)
         })
     }
@@ -386,9 +397,11 @@ struct ModuleView: View {
     private var numberedSlots: some View {
         GeometryReader { geometry in
             let count = CGFloat(max(1, slots.count))
-            let slotWidth = min(96, max(34, (geometry.size.width - (count - 1) * 6) / count))
+            let many = count > 20
+            let gap = many ? 3.0 : 6.0
+            let slotWidth = min(96, max(many ? 5 : 34, (geometry.size.width - (count - 1) * gap) / count))
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 6) {
+                LazyHStack(spacing: gap) {
                     ForEach(slots) { slot in
                         let status = slot.status.cardMakingStatus
                         Button {
@@ -398,17 +411,18 @@ struct ModuleView: View {
                                 } else { model.openLecture(LectureRef(moduleID: moduleID, lectureID: id), mode: nil) }
                             } else { openSlot(slot) }
                         } label: {
-                            Text(String(format: "%02d", slot.id.index)).font(Theme.caption.monospacedDigit().weight(.semibold))
+                            Text(many ? "" : String(format: "%02d", slot.id.index)).font(Theme.caption.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(slotTextColor(status))
-                                .padding(.leading, 8).padding(.bottom, 6)
+                                .padding(.leading, many ? 0 : 8).padding(.bottom, many ? 0 : 6)
                                 .frame(width: slotWidth, height: 44, alignment: .bottomLeading)
                                 .background(status == .notImported ? Theme.surface : Theme.stage(status),
                                             in: RoundedRectangle(cornerRadius: Radius.s))
                                 .overlay(RoundedRectangle(cornerRadius: Radius.s).strokeBorder(status == .notImported ? Theme.borderStrong : .clear))
                         }
                         .buttonStyle(.plain).disabled(archived && slot.lectureID == nil)
-                        .onDrop(of: [.fileURL], delegate: PDFDropDelegate(count: .constant(0), lectureID: .constant(nil), slot: .constant(nil),
-                                                                        enabled: !archived && !controller.working && !controller.generating, lectureAt: { _ in nil },
+                        .contentShape(Rectangle())
+                        .onDrop(of: [.fileURL], delegate: PDFDropDelegate(count: $dropCount, lectureID: .constant(nil), slot: .constant(nil),
+                                                                        enabled: !archived, lectureAt: { _ in nil },
                                                                         slotAt: { _ in slot.lectureID == nil ? slot.id.index : nil }) { urls, _, destination in
                             addFiles(urls, slot: destination)
                         })
@@ -419,6 +433,7 @@ struct ModuleView: View {
                                 if !archived {
                                     Divider()
                                     Button("Remove Lecture…", role: .destructive) { lectureToRemove = Removal(lecture: lecture) }
+                                        .disabled(controller.uploadBatch?.pending.contains { $0.id == lecture.id } == true)
                                 }
                             }
                             if !archived {
@@ -435,7 +450,7 @@ struct ModuleView: View {
                 }
             }
         }
-        .frame(height: 48)
+        .frame(height: 44)
         .accessibilityLabel("Lecture slots")
     }
 
@@ -456,36 +471,27 @@ struct ModuleView: View {
     // MARK: Table
 
     private var table: some View {
-        // Empty planned positions remain available through the numbered slots.
-        // Reveal drop targets during a drag without reserving idle table rows.
-        let pending = Dictionary(uniqueKeysWithValues: (controller.uploadBatch?.pending ?? []).compactMap { item in
-            item.slot.map { ($0, item) }
-        })
-        var visible = slots.filter { $0.lectureID != nil || $0.statusOverride != nil || dropCount > 0 || pending[$0.id.index] != nil }
-        let plannedCount = slots.count
-        for index in pending.keys.sorted() where index > plannedCount {
-            visible.append(LectureSlot(id: .init(moduleID: moduleID, index: index), lectureID: nil,
-                                       status: .notImported, statusOverride: nil))
-        }
+        // Lectures already have real slots by the time the import is visible.
+        // Keep the drop target in place while dragging across the table.
+        let visible = slots.filter { $0.lectureID != nil || $0.statusOverride != nil }
         return LazyVStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text("Lecture").frame(maxWidth: .infinity, alignment: .leading)
                 if !compact {
-                    Text("Slides").frame(width: 52, alignment: .leading)
-                    Text("Cards").frame(width: 128, alignment: .leading)
+                    Text("Slides").frame(width: 48, alignment: .leading)
+                    Text("Cards").frame(width: 92, alignment: .leading)
                 }
-                Text("Progress").frame(width: 176, alignment: .leading)
-                Color.clear.frame(width: 80, height: 1)
+                Text("Progress").frame(width: 148, alignment: .leading)
+                Color.clear.frame(width: 76, height: 1)
             }
             .eyebrow()
-            .padding(.horizontal, 20).padding(.vertical, 12)
+            .padding(.horizontal, 20).frame(height: 36)
             Divider().overlay(Theme.border)
             ForEach(visible) { slot in
                 if let lectureID = slot.lectureID, let lecture = lectures.first(where: { $0.id == lectureID }) {
                     LectureRow(slotNumber: slot.id.index, lecture: lecture, compact: compact,
                                progress: progress?.lectures.first { $0.lectureID == lecture.id }, archived: archived,
-                               dropCount: dropLectureID == lecture.id ? dropCount : 0,
-                               reading: controller.readingID == lecture.id) { mode in
+                               reading: controller.readingFile?.fileID == lecture.id, controller: controller) { mode in
                         model.openLecture(LectureRef(moduleID: moduleID, lectureID: lecture.id), mode: mode)
                     } remove: {
                         lectureToRemove = Removal(lecture: lecture)
@@ -496,9 +502,6 @@ struct ModuleView: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("lectureTable")) } action: { rowFrames[lecture.id] = $0 }
                     .onDisappear { rowFrames[lecture.id] = nil }
                     Divider().overlay(Theme.border)
-                } else if let item = pending[slot.id.index] {
-                    uploadRow(item)
-                    Divider().overlay(Theme.border)
                 } else if slot.lectureID == nil {
                     emptySlotRow(slot)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("lectureTable")) } action: { emptyRowFrames[slot.id.index] = $0 }
@@ -506,20 +509,24 @@ struct ModuleView: View {
                     Divider().overlay(Theme.border)
                 }
             }
-            if dropCount > 0 && dropLectureID == nil && dropSlot == nil {
-                dropTarget
-            }
-            if !archived {
-                HStack {
-                    Text("Drop PDFs here to add lectures").font(Theme.body).foregroundStyle(Theme.quiet)
-                    Spacer()
-                }.padding(.horizontal, 20).frame(height: 46)
+            if dropCount > 0 || otherDropCount > 0 {
+                let numbers = freeNumbers(module, from: dropSlot, count: dropCount)
+                let title = PDFDropDelegate.folderTitle(count: dropCount) ?? (dropCount == 1 ? "Drop to add lecture " + numbers :
+                    "Drop to add " + Format.count(dropCount, "lecture") + ", " + numbers)
+                ImportDropBox(active: dropCount > 0, title: dropCount > 0 ? title : "Lectures",
+                              detail: "You go through them and make cards")
+                    .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 10)
+            } else if !archived {
+                OmissionList(controller: controller, destination: .lecture)
+                Text("Drop lectures here, one PDF each or a whole folder").font(Theme.body).foregroundStyle(Theme.quiet)
+                    .padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
             }
         }
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.l))
         .overlay(RoundedRectangle(cornerRadius: Radius.l).strokeBorder(Theme.border, lineWidth: 1))
+        .contentShape(Rectangle())
         .coordinateSpace(.named("lectureTable"))
-        .onDrop(of: [.fileURL], delegate: PDFDropDelegate(count: $dropCount, lectureID: $dropLectureID, slot: $dropSlot, enabled: !archived && !controller.working && !controller.generating,
+        .onDrop(of: [.fileURL], delegate: PDFDropDelegate(count: $dropCount, lectureID: $dropLectureID, slot: $dropSlot, enabled: !archived,
                                                           lectureAt: lectureAccepting, slotAt: { point in
             emptyRowFrames.first { $0.value.contains(point) }?.key
         }) { urls, _, slot in
@@ -527,23 +534,20 @@ struct ModuleView: View {
         })
     }
 
-    private func uploadRow(_ item: ModuleUpload) -> some View {
+    private func uploadRow(_ item: ImportBatch.Item) -> some View {
         let active = controller.readingID == item.id
         return HStack(spacing: 12) {
-            LectureRowTitle(name: item.name)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            HStack {
-                if active { ModuleReadingBar().frame(maxWidth: 150) }
-            }.frame(width: 176, alignment: .leading)
-            Text(active ? "Reading" : "Queued").font(Theme.small).foregroundStyle(Theme.quiet)
-                .frame(width: 80, alignment: .trailing)
-        }
-        .padding(.horizontal, 20).frame(height: 46)
+            LectureRowTitle(name: item.name).frame(maxWidth: .infinity, alignment: .leading)
+            if let error = item.failure { Text("Not read").font(Theme.small).foregroundStyle(Theme.bad).help(error) }
+            else if active && controller.uploadBatch?.pause == nil {
+                ProgressBar(value: model.imports.fraction, total: 1, tone: .ai, importing: true).frame(maxWidth: 150)
+            } else { Text(active ? "Paused" : "Queued").font(Theme.small).foregroundStyle(Theme.quiet) }
+            ImportRowAction(controller: controller, item: item, hovering: true)
+        }.padding(.horizontal, 20).frame(height: 46)
     }
 
     private func addFiles(_ urls: [URL], slot: Int? = nil) {
-        guard !archived, !controller.working, !controller.generating, !urls.isEmpty else { return }
-        asking = true
+        guard !archived, !urls.isEmpty else { return }
         controller.addFiles(urls, to: .lecture, app: model, slot: slot)
     }
 
@@ -582,24 +586,8 @@ struct ModuleView: View {
         }
     }
 
-    /// The next slot as a dashed drop target while files hover over the list.
-    private var dropTarget: some View {
-        let slot = String(format: "%02d", progress?.slots.first { $0.lectureID == nil && $0.status != .done }?.id.index ?? ((module?.plannedLectureCount ?? 0) + 1))
-        let what = "Drop to add \(Format.count(dropCount, "lecture"))"
-        return HStack(spacing: 12) {
-            Image(systemName: "arrow.down.to.line").font(.system(size: 15, weight: .medium))
-            Text(slot).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
-            Text(what).font(.system(size: 13, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .foregroundStyle(Theme.accentText)
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.m))
-        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
-        .padding(.horizontal, 10).padding(.vertical, 8)
-    }
-
     private func openSlot(_ slot: LectureSlot) {
-        guard !archived, !importing, controller.uploadBatch == nil else { return }
+        guard !archived, !importing else { return }
         importing = true
         Task {
             defer { importing = false }
@@ -622,7 +610,7 @@ struct ModuleView: View {
                 .font(Theme.small).foregroundStyle(Theme.quiet)
             Button("Open") { openSlot(slot) }
                 .buttonStyle(SecondaryButtonStyle(size: .sm)).disabled(archived || importing)
-                .frame(width: 80, alignment: .trailing)
+                .frame(width: 76, alignment: .trailing)
         }
         .font(Theme.body)
         .padding(.horizontal, 20).frame(height: 46)
@@ -675,13 +663,31 @@ struct PDFDropDelegate: DropDelegate {
         return true
     }
 
+    @MainActor static func folderTitle(count: Int) -> String? {
+        guard count == 1, let url = (NSPasteboard(name: .drag).readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL])?.first, (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return nil }
+        return "Drop to add the folder “\(url.lastPathComponent)”"
+    }
+
     static func urls(from providers: [NSItemProvider]) async -> [URL] {
         var urls: [URL] = []
         for provider in providers {
             let url: URL? = await withCheckedContinuation { continuation in
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
             }
-            if let url { urls.append(url) }
+            if let url, url.isFileURL {
+                urls.append(url)
+            } else {
+                let data: Data? = await withCheckedContinuation { continuation in
+                    _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                        continuation.resume(returning: data)
+                    }
+                }
+                if let data, let file = URL(dataRepresentation: data, relativeTo: nil), file.isFileURL {
+                    urls.append(file)
+                }
+            }
         }
         return urls
     }
@@ -702,43 +708,53 @@ private struct LectureRow: View {
     let compact: Bool
     let progress: LectureProgress?
     let archived: Bool
-    /// Files hovering over this row, 0 when none.
-    var dropCount: Int = 0
     var reading = false
+    let controller: TopicController
+    @State private var hovering = false
+    private var batchItem: ImportBatch.Item? {
+        controller.uploadBatch?.rows.first { $0.id == lecture.id && $0.stage != .done }
+    }
     let open: (LectureMode?) -> Void
     let remove: () -> Void
     let changeType: (PracticeFile.Kind) -> Void
 
     private var ref: LectureRef { LectureRef(moduleID: lecture.moduleID, lectureID: lecture.id) }
 
-    private var lectureName: String { Format.lectureName(lecture.name, slotNumber: slotNumber) }
+    private var cardCount: String {
+        if lecture.activeCardCount == 0 { return "No cards yet" }
+        let remaining = lecture.activeCardCount - lecture.approvedCardCount
+        return remaining > 0 ? "\(remaining) to review" : Format.count(lecture.activeCardCount, "card")
+    }
 
     var body: some View {
         HStack(spacing: 12) {
             Button { open(nil) } label: {
-                LectureRowTitle(name: lectureName)
+                HStack(spacing: 10) {
+                    Text(String(format: "%02d", slotNumber)).fontWeight(.semibold).monospacedDigit()
+                    if !lecture.name.isEmpty { Text(lecture.name).lineLimit(1) }
+                }
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
             if !compact {
                 Text(lecture.pageCount > 0 ? "\(lecture.pageCount)" : "No slides")
-                    .foregroundStyle(Theme.quiet).frame(width: 52, alignment: .leading)
-                Text(Format.moduleLectureCardCount(lecture)).frame(width: 128, alignment: .leading)
+                    .foregroundStyle(Theme.quiet).frame(width: 48, alignment: .leading)
+                Text(cardCount).foregroundStyle(Theme.quiet).frame(width: 92, alignment: .leading)
             }
-            status.frame(width: 176, alignment: .leading)
-            rowAction.frame(width: 80, alignment: .trailing)
+            status.frame(width: 148, alignment: .leading)
+            rowAction.frame(width: 76, alignment: .trailing)
         }
         .font(Theme.body)
         .padding(.horizontal, 20).frame(height: 46)
         .contentShape(Rectangle())
-        .overlay { if dropCount > 0 { dropTarget } }
+        .onHover { hovering = $0 }
         .contextMenu {
             Button("Open in Prepare") { open(.prepare) }.disabled(lecture.pageCount == 0)
             Button("Open in Review") { open(.review) }
             Button("Rename presentation…") {
                 model.renamingLecture = LectureRef(moduleID: lecture.moduleID, lectureID: lecture.id)
             }.disabled(archived)
-            Button("Move lecture…") { model.movingLecture = ref }.disabled(archived)
+            Button("Move lecture…") { model.movingLecture = ref }.disabled(archived || batchItem != nil)
             Button("Edit PDFs…") { Task { await model.openPDFEditor(for: ref) } }
                 .disabled(archived)
             if !archived, let progress {
@@ -754,29 +770,14 @@ private struct LectureRow: View {
                     Button("Old exam") { changeType(.exam) }
                     Button("Exercises") { changeType(.exercises) }
                     Button("Background") { changeType(.other) }
-                }.disabled(reading)
+                }.disabled(reading || batchItem != nil)
             }
             Divider()
             LecturePDFExportMenu(lecture: lecture)
             Button("Export Lecture Backup…") { exportBackup() }
             Divider()
-            Button("Remove Lecture…", role: .destructive, action: remove).disabled(archived)
+            Button("Remove Lecture…", role: .destructive, action: remove).disabled(archived || (batchItem != nil && batchItem?.failure == nil))
         }
-    }
-
-    private var dropTarget: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.down.to.line").font(.system(size: 15, weight: .medium))
-            Text("Drop to add \(Format.count(dropCount, "lecture"))")
-                .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .foregroundStyle(Theme.accentText)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.goodWash, in: RoundedRectangle(cornerRadius: Radius.m))
-        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
-        .padding(.horizontal, 10).padding(.vertical, 4)
     }
 
     @ViewBuilder private var rowAction: some View {
@@ -792,7 +793,16 @@ private struct LectureRow: View {
 
     @ViewBuilder private var status: some View {
         let count = lecture.runningGenerationIDs.filter { !model.unpersistedJobFailures.contains($0) }.count
-        if reading {
+        if let item = batchItem {
+            HStack(spacing: 6) {
+                if item.failure != nil { Text("Not read").font(Theme.small.weight(.medium)).foregroundStyle(Theme.bad) }
+                else if item.id == controller.readingID {
+                    if controller.uploadBatch?.pause != nil { Text("Paused").font(Theme.small).foregroundStyle(Theme.quiet) }
+                    else { ProgressBar(value: model.imports.fraction, total: 1, tone: .ai, importing: true).frame(maxWidth: 150) }
+                } else { Text("Queued").font(Theme.small).foregroundStyle(Theme.quiet) }
+                ImportRowAction(controller: controller, item: item, hovering: hovering)
+            }
+        } else if reading {
             ModuleReadingBar().frame(maxWidth: 150)
         } else if count > 0 {
             HStack(spacing: 6) {

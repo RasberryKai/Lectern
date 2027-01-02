@@ -56,6 +56,7 @@ final class AppModel {
 
     let store: LibraryStore
     let runner: JobRunner
+    let imports: ImportQueue
     let backgroundChats = BackgroundChats()
     let library: LibraryService
     let keychain: KeychainStore
@@ -116,6 +117,7 @@ final class AppModel {
     func topics(_ id: UUID) -> TopicController {
         if let existing = topicControllers[id] { return existing }
         let controller = TopicController(moduleID: id)
+        controller.imports = imports
         topicControllers[id] = controller
         return controller
     }
@@ -213,8 +215,19 @@ final class AppModel {
             ]
         }
         runner = JobRunner(store: store, providers: providers, waitsForStartupRecovery: fixtureStore == nil)
+        imports = ImportQueue(store: store, runner: runner)
         library = LibraryService(store: store, runner: runner)
         topicRecoveryComplete = fixtureStore != nil
+        imports.backend = settings.backend
+        imports.model = settings.selectedModel
+        imports.report = { [weak self] message in self?.errorMessage = message }
+        imports.changed = { [weak self] workspace, id in
+            guard let self else { return }
+            let controller = self.topics(id)
+            if workspace.revision >= controller.workspace.revision { controller.workspace = workspace }
+            do { try await self.reloadNow() } catch { self.errorMessage = error.localizedDescription }
+        }
+        if fixtureStore != nil { imports.enableProcessing() }
     }
 
     // MARK: Startup
@@ -302,6 +315,7 @@ final class AppModel {
         if recoveredJobs {
             await runner.finishStartupRecovery()
             topicRecoveryComplete = true
+            await imports.start(modules)
             for module in modules where !module.isArchived {
                 topics(module.id).sync(self, rows: lectureRows(in: module.id), force: true)
             }
@@ -317,6 +331,8 @@ final class AppModel {
     private func loadAISettings() async {
         settings = await settingsStore.load()
         providerConfiguration.update(settings)
+        imports.backend = settings.backend
+        imports.model = settings.selectedModel
         settingsLoaded = true
     }
 
@@ -850,12 +866,14 @@ final class AppModel {
             for job in running { try await runner.cancel(moduleID: moduleID, lectureID: job.lectureID, jobID: job.jobID) }
         }
         try await store.setModuleArchived(moduleID: moduleID, archived: true)
+        imports.setArchived(true, moduleID: moduleID)
         try await reloadNow()
         for window in lectureWindows.values where window.ref.moduleID == moduleID { await window.reloadAfterExternalChange() }
     }
 
     func unarchive(moduleID: UUID) async throws {
         try await store.setModuleArchived(moduleID: moduleID, archived: false)
+        imports.setArchived(false, moduleID: moduleID)
         try await reloadNow()
         for window in lectureWindows.values where window.ref.moduleID == moduleID { await window.reloadAfterExternalChange() }
     }
@@ -868,6 +886,8 @@ final class AppModel {
             try await self.settingsStore.save(value)
             self.settings = value
             self.providerConfiguration.update(value)
+            self.imports.backend = value.backend
+            self.imports.model = value.selectedModel
         }
     }
 

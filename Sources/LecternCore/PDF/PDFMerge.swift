@@ -11,7 +11,11 @@ public enum PDFMerge {
 
     /// Natural file-name order: `Part 2` before `Part 10`.
     public static func naturalOrder(_ urls: [URL]) -> [URL] {
-        urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        naturalOrder(urls, by: { $0 })
+    }
+
+    static func naturalOrder<Element>(_ files: [Element], by url: (Element) -> URL) -> [Element] {
+        files.sorted { url($0).lastPathComponent.localizedStandardCompare(url($1).lastPathComponent) == .orderedAscending }
     }
 
     /// Lecture name from the shared start of the file names, e.g. `05_Hypothesis_Tests_Part1.pdf` and

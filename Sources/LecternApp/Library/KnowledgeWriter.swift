@@ -15,11 +15,11 @@ import SwiftUI
         let id = module.id
         jobs.removeValue(forKey: id)?.cancel()
         failed.remove(id)
-        guard !module.knowledgeText.pending.isEmpty else { return }
+        guard app.imports.batches[id]?.inProgress != true, !module.knowledgeText.pending.isEmpty else { return }
         jobs[id] = Task { [weak app] in
             do {
                 try await Task.sleep(for: .milliseconds(300))
-                guard let app else { return }
+                guard let app, app.imports.batches[id]?.inProgress != true else { return }
                 try await app.runner.writeKnowledgeText(moduleID: id, backend: app.settings.backend,
                                                         model: app.settings.selectedModel)
                 try Task.checkCancellation()

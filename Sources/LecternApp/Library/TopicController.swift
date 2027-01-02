@@ -34,7 +34,11 @@ import SwiftUI
     var generating = false
     var working = false
     var readingFile: FileReadingState?
-    var uploadBatch: UploadBatch?
+    weak var imports: ImportQueue?
+    var uploadBatch: ImportBatch? { imports?.batches[moduleID] }
+    var filesHidden = false
+    var folderPlan: FolderPlan?
+    var startedImport: UUID?
     var lectureUploadError: String?
     var fileTask: Task<Void, Never>?
     /// Keep imports attached to their module when the student navigates away.
@@ -183,7 +187,9 @@ import SwiftUI
         Task {
             guard let value = try? await app.store.workspace(moduleID), value.revision >= workspace.revision else { return }
             workspace = value
-            guard fileTask == nil, app.topicRecoveryComplete else { return }
+            guard value.batch?.inProgress != true, fileTask == nil, app.topicRecoveryComplete else { return }
+            // Relaunch must not retry an all-failed import through map generation.
+            if let batch = value.batch, batch.completed.isEmpty, batch.rows.contains(where: { $0.failure != nil }) { return }
             if workspace.map != nil { generate(app) }
             else if app.selection == .module(moduleID) && !workspace.canRestoreMap && rows.contains(where: { !$0.isArchived && $0.pageCount > 0 }) {
                 generate(app, selection: workspace.excluded)
@@ -416,7 +422,7 @@ import SwiftUI
     }
 
     func generate(_ app: AppModel, selection: Set<UUID>? = nil) {
-        guard workspace.map != nil || selection != nil else { return }
+        guard uploadBatch?.inProgress != true, workspace.map != nil || selection != nil else { return }
         if generating || working { refreshPending = true; return }
         generating = true
         error = nil
@@ -688,6 +694,12 @@ struct TopicMapLine: View {
         PracticeProgress(workspace: controller.workspace, linked: controller.catalog).summary(topics.map(\.id))
     }
     private var subtitle: String {
+        if let batch = controller.uploadBatch, batch.inProgress {
+            guard batch.phase == .topics else { return "Updates after the last file." }
+            if batch.topicIndex > batch.topicCount { return "Sorting your topics." }
+            let position = "lecture \(batch.topicIndex) of \(batch.topicCount)."
+            return (batch.pause == nil ? "Reading " : "Paused at ") + position
+        }
         if controller.generating {
             if controller.scan?.sorting != nil { return "Sorting your topics into themes." }
             return controller.reading.isEmpty ? "Updating your topic map." : "Reading \(controller.reading)."

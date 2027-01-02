@@ -25,6 +25,11 @@ extension LibrarySQLite {
                                [.text(id.uuidString)]) { try JSONDecoder().decode(ModuleWorkspace.self, from: $0.data(0)) }.first ?? ModuleWorkspace()
     }
 
+    func saveWorkspace(_ workspace: ModuleWorkspace, id: UUID) throws {
+        try execute("UPDATE module_workspace SET workspace=? WHERE module_id=?",
+                    [.blob(try JSONEncoder().encode(workspace)), .text(id.uuidString)])
+    }
+
     func saveLook(_ look: ModuleLook, id: UUID) throws {
         try execute("""
             INSERT INTO module_workspace(module_id,appearance) VALUES (?,?)
@@ -53,8 +58,7 @@ extension LibraryStore {
             guard let sqlite, expected == nil || value.revision == expected else { throw LectureError.staleSnapshot }
             try change(&value, sqlite)
             if newRevision { value.revision += 1 }
-            try sqlite.execute("UPDATE module_workspace SET workspace=? WHERE module_id=?",
-                               [.blob(try JSONEncoder().encode(value)), .text(id.uuidString)])
+            try sqlite.saveWorkspace(value, id: id)
             guard try workspaceUnlocked(id) == value else { throw LectureError.staleSnapshot }
             return value
         }
@@ -287,10 +291,14 @@ extension LibraryStore {
 
     /// `base` is the map the change started from.
     func publish(_ map: TopicMap, moduleID: UUID, revision: Int, base: TopicMap.Contents? = nil,
-                 excluding: Set<UUID>? = nil, noteEdits: [ModuleNoteEdit] = [], expectedNotes: [ModuleNote] = [], noteEvidence: [String] = []) throws -> ModuleWorkspace {
+                 excluding: Set<UUID>? = nil, importing: UUID? = nil, noteEdits: [ModuleNoteEdit] = [], expectedNotes: [ModuleNote] = [], noteEvidence: [String] = []) throws -> ModuleWorkspace {
         try Task.checkCancellation()
         return try changeWorkspace(moduleID, expected: revision) { value, _ in
             let module = try moduleUnlocked(moduleID)
+            if let importing {
+                guard value.batch?.id == importing, value.batch?.phase == .topics,
+                      value.batch?.pause == nil, !value.canRestoreMap else { throw LectureError.staleSnapshot }
+            }
             if let excluding { value.excludedLectures = excluding }
             let lectures = try lectureListUnlocked(in: module).filter {
                 !$0.isArchived && $0.pageCount > 0 && !value.excluded.contains($0.id)

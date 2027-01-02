@@ -388,6 +388,9 @@ public actor LibraryStore {
     }
     public func createLecture(_ lecture: Lecture, sourceURL: URL? = nil, slot: Int? = nil) throws -> Lecture { try locked { try createLectureUnlocked(lecture, sourceURL: sourceURL, slot: slot) } }
     func createLectureUnlocked(_ lecture: Lecture, sourceURL: URL?, slot: Int? = nil) throws -> Lecture {
+        try createLectureUnlocked(lecture, sourceData: sourceURL.map { try Data(contentsOf: $0) }, slot: slot)
+    }
+    func createLectureUnlocked(_ lecture: Lecture, sourceData: Data?, slot: Int? = nil) throws -> Lecture {
         var lecture = lecture
         try validate(lecture)
         var module = try moduleUnlocked(lecture.moduleID)
@@ -407,8 +410,7 @@ public actor LibraryStore {
         guard try !hasLecture(moduleID: lecture.moduleID, id: lecture.id) else { throw LibraryError.alreadyExists(lecture.id) }
         guard module.lectureIDs.count < Module.maximumPlannedLectureCount else { throw LibraryError.invalid("This module has reached its lecture limit.") }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if let sourceURL {
-            let data = try Data(contentsOf: sourceURL)
+        if let data = sourceData {
             guard let pdf = PDFDocument(data: data), !pdf.isLocked, pdf.pageCount == lecture.pageCount else { throw LibraryError.invalid("PDF is unreadable or its page count differs from lecture metadata.") }
             try data.write(to: self.sourceURL(moduleID: lecture.moduleID, lectureID: lecture.id), options: .atomic)
         } else if lecture.pageCount > 0 && !FileManager.default.fileExists(atPath: self.sourceURL(moduleID: lecture.moduleID, lectureID: lecture.id).path) {

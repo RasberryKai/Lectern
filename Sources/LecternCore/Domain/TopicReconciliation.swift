@@ -17,7 +17,7 @@ extension TopicMap {
 
     // Only the optional provider step can fail open. Publishing and cancellation
     // retain the same checks as first-pass generation.
-    mutating func reconcile(before: Contents, files: [PracticeFile],
+    mutating func reconcile(before: Contents, files: [PracticeFile], required: Bool = false,
                             propose: @Sendable (Review) async throws -> Reconciliation) async throws {
         guard let review = Review(self, before: before, files: files) else { return }
         try Task.checkCancellation()
@@ -28,6 +28,7 @@ extension TopicMap {
             throw CancellationError()
         } catch {
             try Task.checkCancellation()
+            if required { throw error }
             return
         }
         try Task.checkCancellation()

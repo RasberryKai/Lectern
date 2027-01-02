@@ -25,6 +25,11 @@ struct TopicAskPanel: View {
     private var prompt: String { controller.askDraft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var question: String? { controller.asking ?? controller.askFailure?.question }
 
+    private var activeImport: ImportBatch? {
+        guard let batch = controller.uploadBatch, batch.inProgress else { return nil }
+        return batch
+    }
+
     private var pendingQuestion: ChatQuestion? {
         controller.answering == nil ? map.pendingQuestion : nil
     }
@@ -48,6 +53,12 @@ struct TopicAskPanel: View {
             }
         } content: {
             VStack(spacing: 0) {
+                if let batch = activeImport {
+                    ImportBlock(controller: controller, batch: batch)
+                        .padding(.horizontal, 18).padding(.vertical, 14)
+                        .layoutPriority(1)
+                    ChatChangeDivider()
+                }
                 transcript.overlay(alignment: .bottom) {
                     if let query = mentionQuery, let menu = fileMenu {
                         ChatMentionPicker(menu: menu, mentionDetail: { $0.action == .openSources ? "other lectures" : "or paste, drop" }, pick: pick).id(query)
@@ -59,10 +70,10 @@ struct TopicAskPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 12).padding(.bottom, 4)
                 }
-                ChatQuestionSlot(prompt: pendingQuestion, working: controller.asking != nil, focus: $focus,
-                                 enabled: !busy, submit: { answer in
+                ChatQuestionSlot(prompt: pendingQuestion, working: controller.asking != nil || activeImport != nil, focus: $focus,
+                                 allowsOther: !map.hasPendingImportConflict, enabled: !busy, submit: { answer in
                     controller.ask(app, answer.message, topicID: topicID, overview: overview, answer: answer)
-                }) { composer }
+                }) { composer }.layoutPriority(2)
             }
             .allowsHitTesting(preview == nil)
             .accessibilityHidden(preview != nil)
@@ -74,6 +85,11 @@ struct TopicAskPanel: View {
                         closePreview()
                     } : nil).id(preview.attachment.id)
                 }
+            }
+        }
+        .onChange(of: controller.uploadBatch?.phase, initial: true) { _, phase in
+            if phase == .finished, controller.uploadBatch?.dismissed == false {
+                app.imports.dismiss(controller.moduleID)
             }
         }
         .task(id: onNotesPage) {
@@ -130,7 +146,7 @@ struct TopicAskPanel: View {
 
     private var showsEmptyIntro: Bool {
         examHintIndex == nil && externalReceipt == nil &&
-        controller.readingFile == nil && map.messages.isEmpty && question == nil &&
+        controller.readingFile == nil && activeImport == nil && map.messages.isEmpty && question == nil &&
             controller.pendingHide == nil && controller.cancelledTurns.isEmpty && controller.moduleProposal == nil && controller.moduleChangeError == nil
     }
 
@@ -201,7 +217,7 @@ struct TopicAskPanel: View {
                             }
                         }
                     }
-                    if let state = controller.readingFile { FileReadingBlock(state: state, batch: controller.uploadBatch) }
+                    if let state = controller.readingFile { FileReadingBlock(state: state) }
                     else if controller.moduleActivity.current == .noting { NotingBlock() }
                     else if let hint { ChatWorkingIndicator(hint, module: overview) }
                     if let failure = controller.askFailure { banner(failure) }
@@ -484,6 +500,7 @@ struct TopicAskPanel: View {
         let text = prompt
         if let suggestion { controller.draftSources = suggestion }
         controller.askDraft = ""
+        if activeImport != nil { controller.filesHidden = true }
         controller.ask(app, text, topicID: topicID, overview: overview)
     }
 }

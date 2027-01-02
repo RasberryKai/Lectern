@@ -7,46 +7,61 @@ extension LibraryStore {
     }
 
     package func removeLecture(moduleID: UUID, lectureID: UUID, confirming proposal: ModuleProposal?) throws {
+        try removeLectures(moduleID: moduleID, confirming: proposal) { _ in [lectureID] }
+    }
+
+    /// The selection may also update queue metadata in the same SQLite transaction.
+    /// Keep every source recoverable until all removals and metadata changes commit.
+    func removeLectures(moduleID: UUID, confirming proposal: ModuleProposal? = nil,
+                        selecting select: (inout Module) throws -> [UUID]) throws {
         try locked(openRecords: false) {
             let fm = FileManager.default
-            let directory = lectureDirectory(moduleID, lectureID)
-            let pending = pendingLectureRemoval(moduleID, lectureID)
-            var staged = false
+            var staged: [(pending: URL, directory: URL)] = []
+            let ids: [UUID]
             do {
-                try withSQLiteRecords {
+                ids = try withSQLiteRecords {
                     var module = try moduleUnlocked(moduleID)
                     try requireEditable(module)
+                    let ids = try select(&module)
+                    guard !ids.isEmpty else { return [] }
                     if let proposal {
-                        guard proposal.removesLecture, proposal.lectureID == lectureID, proposal.moduleID == moduleID
+                        guard proposal.removesLecture, ids.count == 1, proposal.lectureID == ids.first, proposal.moduleID == moduleID
                         else { throw LectureError.staleSnapshot }
                         try validateProposal(proposal, module: module)
                     }
-                    guard module.lectureIDs.contains(lectureID) else {
-                        throw LibraryError.unavailable("This lecture is no longer in the module.")
-                    }
-                    let lecture = try readLecture(moduleID, lectureID)
-                    guard !lecture.jobs.contains(where: { $0.state == .running }) else {
-                        throw LibraryError.invalid("Wait for this lecture’s running jobs, or cancel them before removing it.")
-                    }
+                    for lectureID in ids {
+                        guard module.lectureIDs.contains(lectureID) else {
+                            throw LibraryError.unavailable("This lecture is no longer in the module.")
+                        }
+                        let lecture = try readLecture(moduleID, lectureID)
+                        guard !lecture.jobs.contains(where: { $0.state == .running }) else {
+                            throw LibraryError.invalid("Wait for this lecture’s running jobs, or cancel them before removing it.")
+                        }
 
-                    module.lectureIDs.removeAll { $0 == lectureID }
-                    module.lectureSlots[lectureID] = nil
-                    if fm.fileExists(atPath: directory.path) {
-                        try fm.moveItem(at: directory, to: pending)
-                        staged = true
-                        try LibraryLayout.synchronize(directory.deletingLastPathComponent())
+                        module.lectureIDs.removeAll { $0 == lectureID }
+                        module.lectureSlots[lectureID] = nil
+                        let directory = lectureDirectory(moduleID, lectureID)
+                        if fm.fileExists(atPath: directory.path) {
+                            let pending = pendingLectureRemoval(moduleID, lectureID)
+                            try fm.moveItem(at: directory, to: pending)
+                            staged.append((pending, directory))
+                            try LibraryLayout.synchronize(directory.deletingLastPathComponent())
+                        }
                     }
 
                     try saveModule(module)
                     if let sqlite {
-                        let key: [LibrarySQLite.Value] = [.text(moduleID.uuidString), .text(lectureID.uuidString)]
-                        try sqlite.execute("DELETE FROM migrated_pdf_versions WHERE module_id=? AND lecture_id=?", key)
-                        try sqlite.execute("DELETE FROM lectures WHERE module_id=? AND id=?", key)
-                        try sqlite.unlinkRemovedLecture(lectureID, from: moduleID, proposal: proposal)
+                        for lectureID in ids {
+                            let key: [LibrarySQLite.Value] = [.text(moduleID.uuidString), .text(lectureID.uuidString)]
+                            try sqlite.execute("DELETE FROM migrated_pdf_versions WHERE module_id=? AND lecture_id=?", key)
+                            try sqlite.execute("DELETE FROM lectures WHERE module_id=? AND id=?", key)
+                            try sqlite.unlinkRemovedLecture(lectureID, from: moduleID, proposal: proposal)
+                        }
                     }
+                    return ids
                 }
             } catch {
-                if staged {
+                for (pending, directory) in staged {
                     try fm.moveItem(at: pending, to: directory)
                     try LibraryLayout.synchronize(directory.deletingLastPathComponent())
                 }
@@ -54,8 +69,10 @@ extension LibraryStore {
             }
             // The record is already committed. A crash or failed unlink only leaves
             // hidden staged files, which the next library scan will reclaim.
-            if staged { try? fm.removeItem(at: pending) }
-            try? SourceSearchIndex(rootURL: rootURL).removeLecture(moduleID: moduleID, lectureID: lectureID)
+            for (pending, _) in staged { try? fm.removeItem(at: pending) }
+            for lectureID in ids {
+                try? SourceSearchIndex(rootURL: rootURL).removeLecture(moduleID: moduleID, lectureID: lectureID)
+            }
         }
     }
 
@@ -95,6 +112,9 @@ private extension LibrarySQLite {
         var value = try workspace(moduleID)
         let previous = value
         value.excludedLectures?.remove(lectureID)
+        // Removing a failed lecture must also release its digest for reimport.
+        value.batch?.items.removeAll { $0.id == lectureID && $0.stage != .done }
+        value.batch?.earlierFailures.removeAll { $0.id == lectureID }
         if let map = value.map {
             if let digest = map.readings[lectureID]?.digest { value.cache[digest] = nil }
             value.map = map.withoutDeletedLecture(lectureID)
@@ -108,8 +128,7 @@ private extension LibrarySQLite {
         proposal?.record(in: &value)
         guard value != previous else { return }
         value.revision += 1
-        try execute("UPDATE module_workspace SET workspace=? WHERE module_id=?",
-                    [.blob(try JSONEncoder().encode(value)), .text(moduleID.uuidString)])
+        try saveWorkspace(value, id: moduleID)
     }
 }
 

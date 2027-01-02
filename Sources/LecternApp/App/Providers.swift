@@ -108,6 +108,57 @@ actor AskFixtureProvider: AIProvider {
         FileManager.default.fileExists(atPath: $0.appendingPathComponent("Library/lectern-topic-motion").path)
     } ?? false
 
+    #if LECTERN_QA
+    private let batchFixtureLibrary = QAFixture.root.map { $0.appendingPathComponent("Library") }.flatMap { library in
+        FileManager.default.fileExists(atPath: library.appendingPathComponent("lectern-batch-fixture").path) ? library : nil
+    }
+
+    private func batchFixtureResponse(_ request: AIRequest, schema: String, library: URL) async throws -> AIResponse? {
+        if schema.contains(#""required":["kind","questions","notes"]"#) {
+            if request.pdf?.range(of: Data("Lectern QA Background".utf8)) != nil {
+                try await Task.sleep(for: .seconds(2))
+                return AIResponse(content: #"{"kind":"Other","questions":[],"notes":[{"page":1,"text":"Set useful life and residual value."}]}"#)
+            }
+            if request.pdf?.range(of: Data("Lectern QA Exercises".utf8)) != nil {
+                try await Task.sleep(for: .seconds(2))
+                return AIResponse(content: #"{"kind":"Exercises","questions":[{"page":1,"text":"Calculate depreciation.","type":"Calculation","marks":null,"partStarts":[],"mathSpans":[],"figures":[]}],"notes":[]}"#)
+            }
+        }
+        if schema.contains(#""required":["missingQuestions","missingPages","checks"]"#) {
+            try await Task.sleep(for: .seconds(2))
+            return AIResponse(content: #"{"missingQuestions":false,"missingPages":[],"checks":[{"number":1,"decision":"confirm","needsPage":false,"partStarts":[],"mathSpans":[],"figures":[]}]}"#)
+        }
+        if schema.contains(#""required":["notes","guidance","conflict"]"#) {
+            try await Task.sleep(for: .seconds(7))
+            let control = (try? String(contentsOf: library.appendingPathComponent("lectern-batch-provider-state"), encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            switch control {
+            case "offline": throw URLError(.notConnectedToInternet)
+            case "signed-out": throw AIError.configuration("Sign in to your AI provider to continue.")
+            case "limit": throw AIError.limit("Claude Code reached its limit.")
+            case "fail-item" where request.pdf?.range(of: Data("Lectern QA Failure".utf8)) != nil:
+                throw AIError.invalidResponse("Synthetic file reading failure.")
+            default: break
+            }
+            // Let the exam use the scripted findings and conflict below. Other fixtures add no notes.
+            guard request.pdf?.range(of: Data("Lectern QA Exam".utf8)) == nil else { return nil }
+            return AIResponse(content: #"{"notes":[],"guidance":"","conflict":null}"#)
+        }
+        if schema.contains(#""noteIDs""#),
+           let line = request.prompt.components(separatedBy: "\nNotes: ").last?.split(separator: "\n").first {
+            try await Task.sleep(for: .seconds(5))
+            nonisolated struct Input: Decodable { let id: Int; let write: Bool; let text: String }
+            let notes = try JSONDecoder().decode([Input].self, from: Data(line.utf8)).filter(\.write)
+            let sentences: [[String: Any]] = notes.map {
+                ["paragraph": 0, "before": "", "highlight": $0.text, "after": "", "noteIDs": [$0.id]]
+            }
+            return AIResponse(content: String(decoding: try JSONSerialization.data(withJSONObject: ["sentences": sentences]), as: UTF8.self))
+        }
+        if schema.contains(#""skills""#) { try await Task.sleep(for: .seconds(4)) }
+        return nil
+    }
+    #endif
+
     init(backend: AIBackend) { self.backend = backend }
 
     func execute(_ request: AIRequest, onEvent: @escaping @Sendable (AIEvent) -> Void) async throws -> AIResponse {
@@ -128,6 +179,10 @@ actor AskFixtureProvider: AIProvider {
         #endif
         if let schema = request.outputSchemaOverride {
             #if LECTERN_QA
+            if let fixture = batchFixtureLibrary,
+               let response = try await batchFixtureResponse(request, schema: schema, library: fixture) {
+                return response
+            }
             if schema.contains("\"noteIDs\""), let line = request.prompt.components(separatedBy: "\nNotes: ").last?.split(separator: "\n").first {
                 // Scripted, offline answers for the knowledge page's rewrite and retry states.
                 try await Task.sleep(for: .seconds(2))

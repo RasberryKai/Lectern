@@ -87,6 +87,7 @@ public struct PracticeFile: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct ModuleWorkspace: Codable, Equatable, Sendable {
+    package var batch: ImportBatch?
     public internal(set) var revision = 0
     public internal(set) var files: [PracticeFile] = []
     struct FileConversion: Codable, Equatable, Sendable {

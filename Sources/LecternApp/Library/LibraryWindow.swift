@@ -146,7 +146,8 @@ private struct Sidebar: View {
                     ForEach(active) { progress in
                         SidebarRow(title: progress.module.name,
                                    detail: "\(progress.cardMakingDoneCount) / \(progress.totals.plannedLectureCount)",
-                                   isSelected: isSelected(progress.module.id), look: progress.module.look) {
+                                   isSelected: isSelected(progress.module.id), look: progress.module.look,
+                                   batch: visibleImport(progress.module.id)) {
                             model.selection = .module(progress.module.id)
                         }
                     }
@@ -164,7 +165,7 @@ private struct Sidebar: View {
                 }
             }
             Spacer(minLength: 12)
-            let status = model.backendStatus
+            let status = providerStatus
             HStack(spacing: 8) {
                 Circle().fill(status.ready ? Theme.good : Theme.amber).frame(width: 7, height: 7)
                 Text(status.text).font(Theme.small).foregroundStyle(Theme.quiet)
@@ -177,6 +178,19 @@ private struct Sidebar: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 22).padding(.bottom, 20)
         }
+    }
+
+    private var providerStatus: (text: String, ready: Bool) {
+        for batch in model.imports.batches.values where batch.inProgress {
+            if let warning = batch.providerWarning { return (warning, false) }
+        }
+        return model.backendStatus
+    }
+
+    private func visibleImport(_ id: UUID) -> ImportBatch? {
+        guard let batch = model.imports.batches[id], batch.inProgress,
+              batch.pause != nil || model.imports.running == id else { return nil }
+        return batch
     }
 
     private func upcomingStudyRow(_ title: String, icon: String) -> some View {
@@ -246,6 +260,7 @@ private struct SidebarRow: View {
     var muted = false
     var icon: String? = nil
     var look: ModuleLook?
+    var batch: ImportBatch?
     let action: () -> Void
 
     var body: some View {
@@ -259,7 +274,17 @@ private struct SidebarRow: View {
                 }
                 Text(title).font(.system(size: 13, weight: isSelected ? .semibold : .regular)).lineLimit(1)
                 Spacer(minLength: 8)
-                if let detail { Text(detail).font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet) }
+                if let batch {
+                    HStack(spacing: 5) {
+                        if batch.pause != nil { Image(systemName: "pause.fill").font(.system(size: 8)) }
+                        Text(batch.sidebarLabel).font(Theme.small.weight(.semibold)).monospacedDigit()
+                    }
+                    .foregroundStyle(batch.pause == nil ? Theme.ai : Theme.quiet)
+                    .fixedSize().accessibilityElement(children: .combine)
+                    .accessibilityLabel(batch.pause == nil ? "Import, " + batch.sidebarLabel : "Paused, " + batch.sidebarLabel)
+                } else if let detail {
+                    Text(detail).font(Theme.small).monospacedDigit().foregroundStyle(Theme.quiet)
+                }
             }
             .foregroundStyle(isSelected ? Theme.accentText : muted ? Theme.quiet : Theme.ink)
             .padding(.horizontal, 12).padding(.vertical, 8)

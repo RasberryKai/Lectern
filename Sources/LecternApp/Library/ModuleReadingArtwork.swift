@@ -5,15 +5,18 @@ import SwiftUI
 struct ModuleReadingArtwork: View {
     enum Kind: Equatable { case pages, slides, topics, notes }
     let kind: Kind
+    var paused = false
+    var warning = false
+    @State private var pausedAt: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var started = Date()
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { timeline in
+        TimelineView(.animation(paused: reduceMotion || paused)) { timeline in
             Canvas { context, size in
                 var context = context
                 context.scaleBy(x: size.width / 112, y: size.height / 80)
-                let elapsed = max(0, timeline.date.timeIntervalSince(started))
+                let elapsed = max(0, (pausedAt ?? timeline.date).timeIntervalSince(started))
                 switch kind {
                 case .pages: pages(context, elapsed: elapsed)
                 case .slides: slides(context, elapsed: elapsed)
@@ -22,9 +25,20 @@ struct ModuleReadingArtwork: View {
                 }
             }
         }
-        .frame(width: 112, height: 80).background(Theme.canvas, in: RoundedRectangle(cornerRadius: Radius.m))
+        .frame(width: 112, height: 80).background(warning ? Theme.surface : Theme.canvas, in: RoundedRectangle(cornerRadius: Radius.m))
         .clipShape(RoundedRectangle(cornerRadius: Radius.m)).accessibilityHidden(true)
-        .onChange(of: kind) { _, _ in started = Date() }
+        .opacity(warning ? 0.8 : paused ? 0.55 : 1)
+        .onChange(of: kind) { _, _ in
+            started = Date()
+            pausedAt = paused ? started : nil
+        }
+        .onChange(of: paused, initial: true) { _, stopped in
+            if stopped { pausedAt = Date() }
+            else if let pausedAt {
+                started.addTimeInterval(Date().timeIntervalSince(pausedAt))
+                self.pausedAt = nil
+            }
+        }
     }
 
     private func pages(_ context: GraphicsContext, elapsed: Double) {
@@ -120,53 +134,116 @@ struct ModuleReadingStep: Identifiable {
     var isComplete = false
 }
 
-/// No timer advances these steps: results and completion come from the operation's events.
-struct ModuleWorkingBlock: View {
+/// Conversions and chat actions use the stop shortcut. Imports supply their own rows and controls.
+struct ModuleWorkingBlock<Rows: View, Footer: View>: View {
     let kind: ModuleReadingArtwork.Kind
     let title: String
-    var detail: String
-    var steps: [ModuleReadingStep] = []
-    var currentStep = 0
+    let detail: String
     var progress: Double? = nil
+    var paused = false
+    var warning = false
+    var onPage = false
+    @ViewBuilder var rows: () -> Rows
+    @ViewBuilder var footer: () -> Footer
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                ModuleReadingArtwork(kind: kind)
+                ModuleReadingArtwork(kind: kind, paused: paused, warning: warning)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title).font(Theme.body.weight(.semibold)).foregroundStyle(Theme.ink)
-                    Text(detail).font(Theme.small).foregroundStyle(Theme.quiet)
+                        .lineLimit(2).truncationMode(.middle).help(title)
+                    Text(detail).font(Theme.small.monospacedDigit()).foregroundStyle(warning ? Theme.ink : Theme.quiet)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let progress {
-                        ProgressBar(value: min(1, max(0, progress)), total: 1, tone: .ai)
+                        ProgressBar(value: progress, total: 1, tone: paused ? .paused : .ai, importing: true).padding(.top, 2)
                     } else { ModuleReadingBar() }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(11)
-            if !steps.isEmpty {
-                Divider()
-                VStack(alignment: .leading, spacing: 7) {
-                    ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
-                        HStack(spacing: 8) {
-                            ZStack {
-                                Circle().strokeBorder(step.isComplete ? Theme.good : index == currentStep ? Theme.ai : Theme.borderStrong, lineWidth: 1.5)
-                                if step.isComplete {
-                                    Circle().fill(Theme.good)
-                                    Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.surface)
-                                } else if index == currentStep { Circle().fill(Theme.ai).frame(width: 6, height: 6) }
-                            }.frame(width: 14, height: 14)
-                            Text(step.isComplete ? step.result ?? step.title : step.title)
-                                .font(.system(size: 12.5, weight: !step.isComplete && index == currentStep ? .medium : .regular))
-                                .foregroundStyle(step.isComplete ? Theme.quiet : index == currentStep ? Theme.ink : Theme.faint)
-                        }
-                    }
-                }.padding(.horizontal, 12).padding(.vertical, 9)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, onPage ? 6 : 0)
             }
-            Divider()
-            HStack(spacing: 4) {
-                Text("Stop with")
-                Image(systemName: "stop.fill").font(.system(size: 9))
-                Text("below or")
-                ShortcutKey(text: "⌘.")
-            }.font(Theme.small).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.vertical, 9)
-        }.panel(padding: 0, stroke: Theme.borderStrong).accessibilityElement(children: .combine)
+            .padding(11).background(warning ? Theme.amberWash : Color.clear)
+            .accessibilityElement(children: .combine)
+            rows()
+            ChatChangeDivider()
+            footer()
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Radius.l))
+        .panel(padding: 0, stroke: warning ? Theme.amber.opacity(0.45) : Theme.borderStrong)
+    }
+}
+
+extension ModuleWorkingBlock where Rows == ModuleWorkingSteps, Footer == ModuleStopFooter {
+    init(kind: ModuleReadingArtwork.Kind, title: String, detail: String,
+         steps: [ModuleReadingStep], currentStep: Int = 0) {
+        self.init(kind: kind, title: title, detail: detail) {
+            ModuleWorkingSteps(steps: steps, currentStep: currentStep)
+        } footer: { ModuleStopFooter() }
+    }
+}
+
+struct ModuleWorkingSteps: View {
+    let steps: [ModuleReadingStep]
+    let currentStep: Int
+    var body: some View {
+        if !steps.isEmpty {
+            ChatChangeDivider()
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
+                    ModuleStepLabel(title: step.isComplete ? step.result ?? step.title : step.title,
+                                    status: step.isComplete ? .done : index == currentStep ? .active : .later)
+                }
+            }.padding(.horizontal, 12).padding(.vertical, 9)
+        }
+    }
+}
+
+struct ModuleStopFooter: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("Stop with")
+            Image(systemName: "stop.fill").font(.system(size: 9))
+            Text("below or")
+            ShortcutKey(text: "⌘.")
+        }.font(Theme.small).foregroundStyle(Theme.quiet).padding(.horizontal, 12).padding(.vertical, 9)
+    }
+}
+
+struct ModuleStepLabel: View {
+    enum Status { case done, active, waiting, later, failed }
+    let title: String
+    let status: Status
+    var detail: String? = nil
+    var singleLine = false
+
+    private var ink: Color {
+        switch status {
+        case .done, .waiting: Theme.quiet
+        case .active, .failed: Theme.ink
+        case .later: Theme.faint
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ZStack {
+                if status == .done {
+                    Circle().fill(Theme.good)
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.surface)
+                } else {
+                    Circle().strokeBorder(status == .active ? Theme.ai : status == .failed ? Theme.bad : Theme.borderStrong,
+                                          lineWidth: 1.5)
+                    if status == .active { Circle().fill(Theme.ai).frame(width: 6, height: 6) }
+                }
+            }.frame(width: 14, height: 14).accessibilityHidden(true)
+            Text(title).font(Theme.questionDetail.weight(status == .active ? .medium : .regular))
+                .foregroundStyle(ink).lineLimit(singleLine ? 1 : nil)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let detail {
+                Text(detail).font(Theme.importDetail).fixedSize()
+                    .foregroundStyle(status == .active ? Theme.ai : status == .failed ? Theme.bad : Theme.quiet)
+            }
+        }
+        .frame(minHeight: 18).accessibilityElement(children: .combine)
+        .accessibilityValue(status == .done ? "Done" : "")
     }
 }
 

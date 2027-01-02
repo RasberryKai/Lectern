@@ -53,7 +53,7 @@ extension JobRunner {
 
     private struct Sorting: Decodable { let themes: [TopicMap.Placement] }
 
-    private func sortedMap(_ original: TopicMap, moduleID: UUID, backend: AIBackend, model: String) async throws -> TopicMap {
+    private func sortedMap(_ original: TopicMap, moduleID: UUID, backend: AIBackend, model: String, required: Bool = false) async throws -> TopicMap {
         let pending = original.unplaced
         guard !pending.isEmpty else { return original }
         var map = original
@@ -76,6 +76,7 @@ extension JobRunner {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            if required { throw error }
             // Incomplete assignments stay private. The index falls back to the full flat list.
         }
         try Task.checkCancellation()
@@ -84,16 +85,20 @@ extension JobRunner {
 
     public func sortLegacyMap(_ id: UUID, backend: AIBackend, model: String) async throws -> ModuleWorkspace {
         let workspace = try await store.workspace(id)
-        guard let map = workspace.map, map.needsThemeMigration else { return workspace }
+        guard workspace.batch?.inProgress != true, let map = workspace.map, map.needsThemeMigration else { return workspace }
         let sorted = try await sortedMap(map, moduleID: id, backend: backend, model: model)
         return try await store.publish(sorted, moduleID: id, revision: workspace.revision, base: map.contents)
     }
 
     public func generateMap(_ id: UUID, backend: AIBackend, model: String,
-                            automatic: Bool = false, excluding: Set<UUID>? = nil,
+                            automatic: Bool = false, excluding: Set<UUID>? = nil, importing: UUID? = nil,
                             progress: @Sendable (TopicMapStep, Int, Int) async -> Void) async throws -> ModuleWorkspace {
         try await store.assertModuleEditable(moduleID: id)
         var workspace = try await store.workspace(id)
+        if let importing {
+            guard workspace.batch?.id == importing, workspace.batch?.phase == .topics,
+                  workspace.batch?.pause == nil, !workspace.canRestoreMap else { throw LectureError.staleSnapshot }
+        } else if workspace.batch?.inProgress == true { return workspace }
         if automatic && workspace.map == nil { return workspace }
         let excluded = excluding ?? workspace.excluded
         let module = try await store.loadModule(moduleID: id)
@@ -191,14 +196,14 @@ extension JobRunner {
         // A failed combined review must not trigger a second sorting call on opening.
         if changed || addedNotes {
             if map.needsThemeMigration { map.contents.themes = [] }
-            try await map.reconcile(before: before, files: files) { review in
+            try await map.reconcile(before: before, files: files, required: importing != nil) { review in
                 try await self.moduleRequest(TopicMap.Reconciliation.self, backend: backend, model: model,
                     prompt: TopicMapPrompt.reconcile + "\n" + PromptBuilder.json(review),
                     moduleID: id, schema: TopicMapPrompt.reconciliation)
             }
         } else if excluding == nil {
             // A material-only update can retry an earlier incomplete partition.
-            map = try await sortedMap(map, moduleID: id, backend: backend, model: model)
+            map = try await sortedMap(map, moduleID: id, backend: backend, model: model, required: importing != nil)
         }
         map.discardRedo()
         if let original = workspace.map, excluding != nil {
@@ -215,7 +220,7 @@ extension JobRunner {
             else { map.notice = "Lectures updated" }
         }
         try Task.checkCancellation()
-        return try await store.publish(map, moduleID: id, revision: workspace.revision, base: before, excluding: excluding)
+        return try await store.publish(map, moduleID: id, revision: workspace.revision, base: before, excluding: excluding, importing: importing)
     }
 
     private func readPages(_ pages: [TopicMap.Page], from workspace: ModuleWorkspace, id: UUID) async throws -> Data? {
@@ -330,7 +335,10 @@ extension JobRunner {
         if let answer {
             guard let prompt = map.questionPrompt, answer == map.submittedAnswer, answer.message == question,
                   let original = map.messages.dropLast().last else { throw LectureError.staleSnapshot }
-            if let receipt = map.fileReceipts?[String(map.messages.count - 1)], !receipt.undone {
+            if let receipt = map.fileReceipts?.values.first(where: { receipt in
+                !receipt.undone && (receipt.questionID == prompt.id ||
+                    receipt.conflicts?.contains { $0.prompt.id == prompt.id } == true)
+            }) {
                 return .answer(try await resolveUpload(receipt, prompt: prompt, answer: answer, moduleID: id,
                                                        revision: revision, backend: backend, model: model))
             }
