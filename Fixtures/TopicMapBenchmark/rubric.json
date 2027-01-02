@@ -1,0 +1,49 @@
+{
+  "version": "v1",
+  "sources": [
+    {
+      "file": "reference.txt",
+      "version": "1",
+      "sha256": "3cc8b400380a9a53373dbb65bac20bbcaef6950e6f198d61a91b94ea6a7dfaaa"
+    }
+  ],
+  "objectives": [
+    {
+      "id": "Q1",
+      "section": "Geometry",
+      "source": "reference.txt",
+      "objective": "JUDGE_ONLY Compute perimeter",
+      "reference": "1",
+      "support": "confirmed",
+      "evidence": [
+        {
+          "slot": 1,
+          "page": 1
+        }
+      ]
+    },
+    {
+      "id": "Q2",
+      "section": "Geometry",
+      "source": "reference.txt",
+      "objective": "JUDGE_ONLY Explain area scaling",
+      "reference": "2",
+      "support": "confirmed",
+      "evidence": [
+        {
+          "slot": 3,
+          "page": 1
+        }
+      ]
+    },
+    {
+      "id": "Q3",
+      "section": "Geometry",
+      "source": "reference.txt",
+      "objective": "JUDGE_ONLY Calculate a diagonal",
+      "reference": "3",
+      "support": "supplement",
+      "evidence": []
+    }
+  ]
+}

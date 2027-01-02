@@ -33,8 +33,8 @@ struct Command {
     static func run(_ options: Options, provider: any AIProvider) async throws {
         for course in options.courses {
             try course.validate(in: options.root)
+            let rubric = try Rubric.read(course, in: options.root)
             if options.action == "validate" {
-                let rubric = try Rubric.read(course, in: options.root)
                 print("\(course.id) \(rubric.objectives.count) objectives, \(rubric.objectives.filter { $0.support == .confirmed }.count) confirmed")
                 print("\(course.id) \(course.lectures.count) PDFs, \(course.lectures.map(\.pages).reduce(0,+)) pages")
             }
@@ -47,9 +47,11 @@ struct Command {
         let revision = try revision()
         for trial in 1...options.repeats {
             for course in options.courses {
+                let rubric = try digest(encoded(Rubric.read(course, in: options.root)))
                 for variant in options.variants {
                     let plan = Plan(revision: revision, model: options.model, prompts: options.prompts, course: course,
-                                    trial: trial, variant: variant, provider: provider is CodexCLIProvider ? "codexCLI" : "simulation")
+                                    trial: trial, variant: variant, provider: provider is CodexCLIProvider ? "codexCLI" : "simulation",
+                                    rubricHash: rubric)
                     _ = try await generate(plan, input: options.root, output: options.output, provider: provider)
                 }
             }

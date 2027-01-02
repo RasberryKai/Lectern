@@ -1,0 +1,22 @@
+{
+  "courses": [
+    {
+      "id": "Squares",
+      "lectures": [
+        {
+          "slot": 1,
+          "pages": 1,
+          "file": "length.pdf",
+          "sha256": "459f8609dff3f7ca080626894ea3913d863dcfcadf8872ab524ff6bf46a6decb"
+        },
+        {
+          "slot": 3,
+          "pages": 1,
+          "file": "area.pdf",
+          "sha256": "9b3dffb5d89fa6a6e04aa57961e96713074bbb72ff4414a94d44bb2849ea5ce8"
+        }
+      ],
+      "rubric": "rubric.json"
+    }
+  ]
+}

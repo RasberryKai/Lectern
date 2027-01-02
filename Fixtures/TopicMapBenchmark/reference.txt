@@ -1,0 +1,4 @@
+JUDGE_ONLY
+1. Compute the perimeter of a square.
+2. Explain area scaling.
+3. Calculate a diagonal.

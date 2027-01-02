@@ -74,6 +74,7 @@ struct Plan: Codable, Equatable {
     let trial: Int
     var variant: Variant
     let provider: String
+    var rubricHash: String?
     var service = "standard"
     var effort = "medium"
 

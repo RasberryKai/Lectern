@@ -21,6 +21,7 @@ let package = Package(
             resources: [.copy("Resources/MathJax"), .copy("Resources/ModuleArt"), .copy("Resources/Interlude.js")],
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
+        .testTarget(name: "MapBenchmarkTests", dependencies: ["MapBenchmark", "LecternCore"]),
         .testTarget(name: "LecternCoreTests", dependencies: ["LecternCore"], resources: [.copy("Fixtures")]),
         .testTarget(name: "LecternAppTests", dependencies: ["LecternApp", "LecternCore"])
     ],
