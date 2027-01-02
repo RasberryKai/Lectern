@@ -179,7 +179,6 @@ struct ModuleView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(spacing: 0) {
                         header
-                        if !archived { Divider(); nextStep }
                         Divider()
                         let links = AnyLayout(HStackLayout(spacing: 0))
                         links {
@@ -287,111 +286,6 @@ struct ModuleView: View {
             Button(count == 0 && !archived ? "Tell Lectern" : "Open", action: openNotes)
                 .buttonStyle(SecondaryButtonStyle())
         }.padding(.horizontal, 28).padding(.vertical, 20)
-    }
-
-    private struct NextStep {
-        var title: String
-        var reason: String
-        var action: () -> Void
-    }
-
-    private var recommendation: NextStep {
-        let nextLecture = slots.compactMap { slot -> (LectureRowSummary, Int)? in
-            guard let row = lectures.first(where: { $0.id == slot.lectureID }), row.pageCount > 0,
-                  row.progress.status.cardMakingStatus != .done else { return nil }
-            return (row, slot.id.index)
-        }.first
-        let map = controller.workspace.map
-        let topics = map?.topics.filter { !$0.hidden } ?? []
-        let practiced = Set(controller.workspace.practice?.goodSessions.keys.map { $0 } ?? [])
-        let eligible = topics.filter { topic in
-            guard let module else { return false }
-            return !controller.catalog.targets(in: .topic(topic.id), workspace: controller.workspace, module: module).isEmpty
-        }
-        let unpracticedExam = eligible.filter { topic in
-            !topic.visibleSkills.contains { practiced.contains($0.id) } && !examQuestions(topic).isEmpty
-        }.sorted { lhs, rhs in
-            let a = examQuestions(lhs), b = examQuestions(rhs)
-            let left = a.reduce(0) { $0 + ($1.question.marks ?? 1) }, right = b.reduce(0) { $0 + ($1.question.marks ?? 1) }
-            return left == right ? a.count > b.count : left > right
-        }.first
-        let lectureExam = nextLecture.map { row, _ in
-            topics.filter { $0.lectures.contains { $0.id == row.id } }.flatMap { examQuestions($0) }
-        } ?? []
-        if let topic = unpracticedExam, nextLecture == nil || lectureExam.isEmpty {
-            let evidence = examQuestions(topic)
-            let source = evidence.first?.file.name ?? "an old exam"
-            let marks = evidence.filter { $0.file.id == evidence.first?.file.id }.compactMap { $0.question.marks }
-            let knownMarks = !marks.isEmpty && marks.count == evidence.filter { $0.file.id == evidence.first?.file.id }.count
-            let why = knownMarks ? "Questions on it carry \(marks.reduce(0, +)) marks in \(source), and you haven’t practised it yet."
-                                 : "It came up in \(source), and you haven’t practised it yet."
-            return NextStep(title: "Practise \(topic.title)", reason: why) {
-                model.pendingPracticeTopicID = topic.id
-                model.topicModuleID = moduleID
-            }
-        }
-        if let (lecture, slot) = nextLecture {
-            let name = Format.lectureName(lecture.name, slotNumber: slot)
-            let review = lecture.progress.status.cardMakingStatus == .toReview
-            let reason = lectureReason(lecture, reviewing: review)
-            let exam = lectureExam.first.map { " It came up in \($0.file.name)." } ?? ""
-            return NextStep(title: review ? "Review lecture \(name)" : "Learn lecture \(name)", reason: reason + exam) {
-                model.openLecture(LectureRef(moduleID: moduleID, lectureID: lecture.id), mode: review ? .review : .prepare)
-            }
-        }
-        let mastery = PracticeProgress(workspace: controller.workspace, linked: controller.catalog)
-        if let topic = eligible.first(where: { mastery.levels[$0.id] != .solid }) {
-            return NextStep(title: "Practise \(topic.title)", reason: "Practise this topic to make it solid.") {
-                model.pendingPracticeTopicID = topic.id
-                model.topicModuleID = moduleID
-            }
-        }
-        if lectures.isEmpty || slots.contains(where: { $0.lectureID == nil && $0.status != .done }) {
-            return NextStep(title: "Add your next lecture", reason: "Lectern reads the file, updates your topics and tells you what to do next.") {
-                asking = true; choosingFiles = true
-            }
-        }
-        return NextStep(title: "Keep your topics solid", reason: "Your lectures are ready. Practise what you’ve learned.") {
-            model.topicModuleID = moduleID
-        }
-    }
-
-    private func lectureReason(_ lecture: LectureRowSummary, reviewing: Bool) -> String {
-        if reviewing {
-            return lecture.progress.reviewCardCount > 0 ? "\(Format.count(lecture.progress.reviewCardCount, "card")) ready to review." : "Review this lecture’s cards."
-        }
-        if lecture.activeCardCount == 0 { return "You have no cards for it yet." }
-        guard let reason = lecture.progress.preparationReasons.first else { return "Continue preparing this lecture." }
-        switch reason {
-        case .selectSlides: return "Select the slides you want to learn."
-        case .generateMissingCoverage(let pages): return "\(Format.count(pages.count, "selected slide")) still need cards."
-        case .generateMoreCards: return "Some selected slides need more cards."
-        case .waitingForJobs: return "Cards are still being written."
-        case .addCards: return "Add cards for this lecture."
-        }
-    }
-
-    private func examQuestions(_ topic: TopicMap.Topic) -> [(file: PracticeFile, question: PracticeFile.Question)] {
-        let skills = Set(topic.visibleSkills.map(\.id))
-        var seen = Set<String>()
-        return (controller.workspace.map?.evidence ?? []).compactMap { item in
-            guard let id = item.partID, skills.contains(id),
-                  let file = controller.workspace.files.first(where: { $0.id == item.fileID && $0.kind == .exam }),
-                  file.questions.indices.contains(item.question - 1),
-                  seen.insert("\(file.id):\(item.question)").inserted else { return nil }
-            return (file, file.questions[item.question - 1])
-        }
-    }
-
-    private var nextStep: some View {
-        let step = recommendation
-        return HStack(spacing: 24) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(step.title).font(Theme.heading(20)).foregroundStyle(Theme.ink)
-                Text(step.reason).font(.system(size: 13.5)).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            Button("Start", action: step.action).buttonStyle(PrimaryButtonStyle(size: .lg)).disabled(controller.working)
-        }.padding(.horizontal, 28).padding(.top, 20).padding(.bottom, 22)
     }
 
     private var numberedSlots: some View {
